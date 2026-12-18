@@ -672,6 +672,8 @@ pub enum HyperProductHalt {
     Encoding(EncodingRefusal),
     /// An invariant of the product broke.
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch.
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
 }
 
 /// Which automaton of the body a [`HyperProduct`] follows.
@@ -863,13 +865,20 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         let mut tuples = cartesian_iter(&lists);
-        while let Some(components) = tuples.try_next(|| self.joint.admit_joint_tuple())? {
+        while let Some(components) = tuples.try_next_with_retained(
+            || self.joint.admit_joint_tuple(),
+            || self.joint.admit_tuple_staging(lists.len()),
+        )? {
             if self.cut(&components)? {
                 self.boundary.set(self.boundary.get().saturating_add(1));
                 continue;
             }
             let reading = self.joint.reading(&components)?;
             for property in self.step(Before::Start, &reading)? {
+                self.joint.admit_initial_candidate(
+                    &components,
+                    u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+                )?;
                 initial.push(self.created(components.clone(), property)?);
             }
         }

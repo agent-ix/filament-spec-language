@@ -913,14 +913,50 @@ pub fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
 where
     S::State: Clone,
 {
+    retain_reduced_admitting_with_edges_and_accounting(
+        system,
+        group,
+        ample,
+        config,
+        poll,
+        admit,
+        |_, _| Ok(()),
+        accounting,
+    )
+}
+
+/// Retain an admitted graph while charging both new states and edges before
+/// the graph stores each candidate.
+pub fn retain_reduced_admitting_with_edges_and_accounting<S: RetainedTransitionSystem>(
+    system: &S,
+    group: &SymmetryGroup,
+    ample: Option<&dyn Ample<S>>,
+    config: RetainConfig,
+    poll: impl FnMut() -> bool,
+    admit_state: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+    admit_edge: impl FnMut(&S::TransitionId, usize) -> Result<(), CatalogCode>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> RetainResult<S>
+where
+    S::State: Clone,
+{
     let identity = config.identity;
     let hooks = RetainHooks::<S, _, _, _, _>::new(
         |_: &S, _: &[S::State], _: usize| {},
         poll,
         |state: &S::State| encode(&system.key(state), identity),
-        admit,
+        admit_state,
     );
-    retain_reduced_with_key_with_accounting(system, group, ample, config, 1, hooks, accounting)
+    retain_reduced_with_key_with_edge_admission_and_accounting(
+        system,
+        group,
+        ample,
+        config,
+        1,
+        hooks,
+        admit_edge,
+        accounting,
+    )
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
@@ -971,6 +1007,45 @@ where
     Poll: FnMut() -> bool,
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+{
+    retain_reduced_with_key_with_edge_admission_and_accounting(
+        system,
+        group,
+        ample,
+        config,
+        workers,
+        hooks,
+        |_, _| Ok(()),
+        accounting,
+    )
+}
+
+/// Retain a graph with a separate admission callback before each stored edge.
+pub fn retain_reduced_with_key_with_edge_admission_and_accounting<
+    S,
+    Prefetch,
+    Poll,
+    Key,
+    Admit,
+    AdmitEdge,
+>(
+    system: &S,
+    group: &SymmetryGroup,
+    ample: Option<&dyn Ample<S>>,
+    config: RetainConfig,
+    workers: usize,
+    hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+    mut admit_edge: AdmitEdge,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> RetainResult<S>
+where
+    S: RetainedTransitionSystem,
+    S::State: Clone,
+    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
+    Poll: FnMut() -> bool,
+    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
+    Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+    AdmitEdge: FnMut(&S::TransitionId, usize) -> Result<(), CatalogCode>,
 {
     let RetainHooks {
         mut prefetch,
@@ -1122,6 +1197,7 @@ where
                     };
                 }
                 transitions += 1;
+                let transition_key_bytes = order.len();
                 let target = if let Some(id) = known.get(&state_identity)? {
                     ProductStateId(id)
                 } else {
@@ -1168,6 +1244,13 @@ where
                     queue.push_back(id.0, &mut scratch)?;
                     id
                 };
+                if let Err(cause) = admit_edge(&transition, transition_key_bytes) {
+                    break 'run Outcome::Stopped {
+                        stats: graph.stats(transitions),
+                        frontier: graph.frontier(source, &mut queue)?,
+                        cause,
+                    };
+                }
                 let transition_id =
                     intern_transition(&mut graph, &mut transition_ids, &transition, &order)?;
                 graph.outgoing[source.0].push(graph.edges.len());

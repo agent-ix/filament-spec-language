@@ -6,37 +6,12 @@ use super::{
     ModelSimState, Run, StepResult, StepVerdict,
 };
 use crate::model_check::refinement_protocol::step::ClosureSearch;
-use fsl_engine_kernel::model_check::refinement_kernel::step::{check_step_inner, StepProduct};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_engine_kernel::model_check::refinement_kernel::step::{
+    check_step_inner_with_admission, StepProduct,
+};
 use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_replay_base::refinement::step::vocabulary::RefinementPosition;
 use ix_trace_rs::implements;
-
-/// FR-142: check a step in the untimed explicit-state model checker.
-///
-/// Equal hidden abstract states are one candidate in this product. Candidate
-/// step rows still retain every source-to-target path. Timed refinement uses
-/// the shared step check so equal states with distinct clock blocks remain separate.
-#[implements("FR-141-AC-1")]
-fn check_step_for_model(
-    refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
-    pre: &RefinementPosition,
-    step: &ConcreteStep<'_>,
-) -> StepResult {
-    check_step_inner(
-        refinement,
-        concrete_system,
-        abstract_system,
-        pre,
-        step,
-        StepProduct {
-            allow_protocol_node: false,
-            merge_candidate_states: true,
-        },
-    )
-}
 
 impl Run<'_, '_> {
     #[implements("FR-148-AC-15", "FR-126-AC-33", "FR-126-AC-35")]
@@ -63,6 +38,8 @@ impl Run<'_, '_> {
                         self.fingerprint,
                         &mut self.fingerprint_key_inputs,
                         self.accounting.as_deref_mut(),
+                        self.output_owner,
+                        self.cancel,
                     ),
                 )?;
                 self.transitions = self.transitions.saturating_add(
@@ -110,15 +87,54 @@ impl Run<'_, '_> {
                     self.fingerprint,
                     &mut self.fingerprint_key_inputs,
                     self.accounting.as_deref_mut(),
+                    self.output_owner,
+                    self.cancel,
                 ),
             )?),
-            None => Ok(check_step_for_model(
-                self.refinement,
-                self.concrete,
-                self.abstract_system,
-                &self.nodes[at].position,
-                step,
-            )),
+            None => {
+                let output_owner = &mut *self.output_owner;
+                let cancel = self.cancel;
+                let mut admit_work = || {
+                    if cancel.poll() {
+                        if let Some(source) = cancel.cause() {
+                            return Err(StepVerdict::Cancelled(source));
+                        }
+                    }
+                    match output_owner.admit_work(1) {
+                        Ok(()) => Ok(()),
+                        Err(fsl_foundation::budget::OutputAdmissionFailure::Work {
+                            limit, ..
+                        }) => Err(StepVerdict::Stopped(
+                            fsl_replay_base::result::terminal_data::ReachedLimit {
+                                limit: ModelCheckLimit::EvaluationMeter {
+                                    counter: filament_exact::LimitKind::WorkUnits,
+                                },
+                                value: limit,
+                            },
+                        )),
+                        Err(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                            ..
+                        }) => Err(StepVerdict::Fault(
+                            fsl_semantic_value::catalog::InternalFault::new(
+                                "refinement-check",
+                                "nested-work-admission-is-work",
+                            ),
+                        )),
+                    }
+                };
+                Ok(check_step_inner_with_admission(
+                    self.refinement,
+                    self.concrete,
+                    self.abstract_system,
+                    &self.nodes[at].position,
+                    step,
+                    StepProduct {
+                        allow_protocol_node: false,
+                        merge_candidate_states: true,
+                    },
+                    &mut admit_work,
+                ))
+            }
         }
     }
 }

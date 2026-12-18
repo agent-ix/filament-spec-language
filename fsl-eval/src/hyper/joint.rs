@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -29,14 +29,27 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 /// that stopped; [`HyperProductHalt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
 
+/// Typed denial from the shared product work and retained-state owner.
+#[derive(Clone, Debug)]
+pub enum HyperAdmissionFailure {
+    /// The shared W owner refused another canonical tuple.
+    Work(u64),
+    /// The request R ledger refused another retained candidate.
+    Retained(u64),
+    /// The request was cancelled while admitting retained state.
+    Cancelled(CancelCause),
+    /// The owner reported an internal accounting fault.
+    Fault(InternalFault),
+}
+
 /// Request-owned coarse work admission for canonical product tuples.
 pub trait HyperWorkAdmission {
     /// Admit one tuple before generating it.
-    fn admit_tuple(&self) -> Result<(), u64>;
+    fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure>;
 
     /// Admit candidate identity and evidence bytes before the candidate is
     /// retained for canonical ordering. Direct callers may be unbounded.
-    fn admit_retained(&self, _bytes: u64) -> Result<(), u64> {
+    fn admit_retained(&self, _bytes: u64) -> Result<(), HyperAdmissionFailure> {
         Ok(())
     }
 }
@@ -45,7 +58,7 @@ pub trait HyperWorkAdmission {
 pub struct UnlimitedHyperWorkAdmission;
 
 impl HyperWorkAdmission for UnlimitedHyperWorkAdmission {
-    fn admit_tuple(&self) -> Result<(), u64> {
+    fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
         Ok(())
     }
 }
@@ -92,17 +105,24 @@ impl<'a> OutputHyperWorkAdmission<'a> {
 }
 
 impl HyperWorkAdmission for OutputHyperWorkAdmission<'_> {
-    fn admit_tuple(&self) -> Result<(), u64> {
+    fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
         self.output
             .borrow_mut()
             .admit_work(1)
             .map_err(|failure| match failure {
-                fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. } => limit,
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => u64::MAX,
+                fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. } => {
+                    HyperAdmissionFailure::Work(limit)
+                }
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
+                    HyperAdmissionFailure::Fault(InternalFault::new(
+                        "hyper-admission",
+                        "tuple-work-cannot-fail-output-bytes",
+                    ))
+                }
             })
     }
 
-    fn admit_retained(&self, bytes: u64) -> Result<(), u64> {
+    fn admit_retained(&self, bytes: u64) -> Result<(), HyperAdmissionFailure> {
         let Some(retained) = self.retained else {
             return Ok(());
         };
@@ -112,10 +132,24 @@ impl HyperWorkAdmission for OutputHyperWorkAdmission<'_> {
                 bytes,
             )
             .map_err(|stop| match stop {
-                fsl_foundation::budget::BudgetStop::Limit(limit) => limit.configured_bound(),
-                fsl_foundation::budget::BudgetStop::Cancelled(_)
-                | fsl_foundation::budget::BudgetStop::Accounting(_)
-                | fsl_foundation::budget::BudgetStop::NotHeld(_) => 0,
+                fsl_foundation::budget::BudgetStop::Limit(limit) => {
+                    HyperAdmissionFailure::Retained(limit.configured_bound())
+                }
+                fsl_foundation::budget::BudgetStop::Cancelled(source) => {
+                    HyperAdmissionFailure::Cancelled(source)
+                }
+                fsl_foundation::budget::BudgetStop::Accounting(_) => {
+                    HyperAdmissionFailure::Fault(InternalFault::new(
+                        "hyper-admission",
+                        "retained-accounting-failed",
+                    ))
+                }
+                fsl_foundation::budget::BudgetStop::NotHeld(_) => {
+                    HyperAdmissionFailure::Fault(InternalFault::new(
+                        "hyper-admission",
+                        "retained-setting-not-held",
+                    ))
+                }
             })
     }
 }
@@ -221,6 +255,13 @@ impl<'r, 's> Joint<'r, 's> {
         {
             return ExpansionStop::allocation(*requested);
         }
+        if let Some(HyperProductHalt::RuntimeInvariant(cause)) = slot.as_ref() {
+            return ExpansionStop {
+                cause: *cause,
+                limit: None,
+                allocation_requested: None,
+            };
+        }
         if let Some(HyperProductHalt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
             if stop.allocation_requested.is_some() || stop.is_internal_failure() {
                 return *stop;
@@ -241,6 +282,15 @@ impl<'r, 's> Joint<'r, 's> {
             cause: STOPPED,
             limit: None,
         }
+    }
+
+    fn record_admission_failure(&self, failure: HyperAdmissionFailure) -> ExpansionStop {
+        self.record(match failure {
+            HyperAdmissionFailure::Work(limit) => HyperProductHalt::Work(limit),
+            HyperAdmissionFailure::Retained(limit) => HyperProductHalt::Retained(limit),
+            HyperAdmissionFailure::Cancelled(source) => HyperProductHalt::Cancelled(source),
+            HyperAdmissionFailure::Fault(fault) => HyperProductHalt::Fault(fault),
+        })
     }
 
     pub(super) fn poll(&self) -> Result<(), ExpansionStop> {
@@ -270,6 +320,50 @@ impl<'r, 's> Joint<'r, 's> {
                     .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))
             })
             .collect()
+    }
+
+    /// Charge the first retained product state before it clones component or
+    /// property payloads into the initial graph.
+    pub(super) fn admit_initial_candidate(
+        &self,
+        components: &[ModelSimState],
+        property_bytes: u64,
+    ) -> Result<(), ExpansionStop> {
+        let keys = self.state_keys(components)?;
+        let bytes = keys
+            .iter()
+            .fold(property_bytes, |total, key| {
+                total
+                    .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
+                    .saturating_add(
+                        u64::try_from(std::mem::size_of::<ModelSimState>())
+                            .unwrap_or(u64::MAX),
+                    )
+            })
+            .saturating_add(
+                u64::try_from(std::mem::size_of::<crate::hyper::HyperState>())
+                    .unwrap_or(u64::MAX),
+            );
+        self.output_owner
+            .admit_retained(bytes)
+            .map_err(|failure| self.record_admission_failure(failure))
+    }
+
+    pub(super) fn admit_candidate_retention(
+        &self,
+        bytes: u64,
+    ) -> Result<(), ExpansionStop> {
+        self.output_owner
+            .admit_retained(bytes)
+            .map_err(|failure| self.record_admission_failure(failure))
+    }
+
+    /// Charge transient state-tuple staging before the Cartesian iterator
+    /// clones component states into a tuple.
+    pub(super) fn admit_tuple_staging(&self, components: usize) -> Result<(), ExpansionStop> {
+        let per_state = u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX);
+        let bytes = per_state.saturating_mul(u64::try_from(components).unwrap_or(u64::MAX));
+        self.admit_candidate_retention(bytes)
     }
 
     /// The letter of the joint position `components`, read once per tuple of
@@ -362,6 +456,9 @@ impl<'r, 's> Joint<'r, 's> {
             }
             Ok(MatchReading::Fault(fault)) => {
                 return Err(self.record(HyperProductHalt::Fault(fault)))
+            }
+            Ok(MatchReading::RuntimeInvariant(cause)) => {
+                return Err(self.record(HyperProductHalt::RuntimeInvariant(cause)))
             }
             Ok(MatchReading::Refused {
                 outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
@@ -461,7 +558,7 @@ impl<'r, 's> Joint<'r, 's> {
                     );
                 self.output_owner
                     .admit_retained(key_bytes)
-                    .map_err(|limit| self.record(HyperProductHalt::Retained(limit)))?;
+                    .map_err(|failure| self.record_admission_failure(failure))?;
                 if !component_groups.contains_key(&order) {
                     self.output_owner
                         .admit_retained(
@@ -469,7 +566,7 @@ impl<'r, 's> Joint<'r, 's> {
                                 .unwrap_or(u64::MAX)
                                 .saturating_add(u64::try_from(std::mem::size_of::<ComponentStep>()).unwrap_or(u64::MAX)),
                         )
-                        .map_err(|limit| self.record(HyperProductHalt::Retained(limit)))?;
+                        .map_err(|failure| self.record_admission_failure(failure))?;
                 }
                 component_groups
                     .entry(order.clone())
@@ -541,7 +638,7 @@ impl<'r, 's> Joint<'r, 's> {
                     );
                 self.output_owner
                     .admit_retained(candidate_bytes)
-                    .map_err(|limit| self.record(HyperProductHalt::Retained(limit)))?;
+                    .map_err(|failure| self.record_admission_failure(failure))?;
                 let identity: Vec<Vec<u8>> = groups
                     .iter()
                     .zip(&selected_groups)
@@ -569,7 +666,7 @@ impl<'r, 's> Joint<'r, 's> {
         self.poll()?;
         self.output_owner
             .admit_tuple()
-            .map_err(|limit| self.record(HyperProductHalt::Work(limit)))
+            .map_err(|failure| self.record_admission_failure(failure))
     }
 
     /// The canonical encoding that orders a joint step among its siblings.
@@ -648,18 +745,37 @@ impl<T: Clone> CartesianIter<'_, T> {
         &mut self,
         before: impl FnOnce() -> Result<(), ExpansionStop>,
     ) -> Result<Option<Vec<T>>, ExpansionStop> {
-        if self.done {
+        let has_next = !self.done
+            && (self.first
+                || self.indices.iter().enumerate().rev().any(|(index, value)| {
+                    value.saturating_add(1) < self.lists[index].len()
+                }));
+        if !has_next {
+            self.done = true;
             return Ok(None);
         }
-        let last = self.indices.iter().enumerate().all(|(index, value)| {
-            *value + 1 == self.lists[index].len()
-        });
         before()?;
-        let item = self.next();
-        if last {
+        Ok(self.next())
+    }
+
+    /// Charge transient tuple staging before `next` clones component values.
+    pub(super) fn try_next_with_retained(
+        &mut self,
+        before: impl FnOnce() -> Result<(), ExpansionStop>,
+        retain: impl FnOnce() -> Result<(), ExpansionStop>,
+    ) -> Result<Option<Vec<T>>, ExpansionStop> {
+        let has_next = !self.done
+            && (self.first
+                || self.indices.iter().enumerate().rev().any(|(index, value)| {
+                    value.saturating_add(1) < self.lists[index].len()
+                }));
+        if !has_next {
             self.done = true;
+            return Ok(None);
         }
-        Ok(item)
+        before()?;
+        retain()?;
+        Ok(self.next())
     }
 }
 
@@ -673,21 +789,23 @@ mod cartesian_admission_tests {
         let mut tuples = cartesian_iter(&lists);
         let mut grants = 0;
         assert!(matches!(
-            tuples.try_next(|| {
+            tuples.try_next(|| -> Result<(), super::ExpansionStop> {
                 grants += 1;
                 Ok(())
             }),
             Ok(Some(tuple)) if tuple == vec![1]
         ));
         assert!(matches!(
-            tuples.try_next(|| {
+            tuples.try_next(|| -> Result<(), super::ExpansionStop> {
                 grants += 1;
                 Ok(())
             }),
             Ok(Some(tuple)) if tuple == vec![2]
         ));
         assert!(matches!(
-            tuples.try_next(|| -> Result<(), ()> { panic!("no tuple remains") }),
+            tuples.try_next(|| -> Result<(), super::ExpansionStop> {
+                panic!("no tuple remains")
+            }),
             Ok(None)
         ));
         assert_eq!(grants, 2);
@@ -698,7 +816,9 @@ mod cartesian_admission_tests {
         let lists: [Vec<u8>; 1] = [Vec::new()];
         let mut tuples = cartesian_iter(&lists);
         assert!(matches!(
-            tuples.try_next(|| -> Result<(), ()> { panic!("no tuple exists") }),
+            tuples.try_next(|| -> Result<(), super::ExpansionStop> {
+                panic!("no tuple exists")
+            }),
             Ok(None)
         ));
     }

@@ -370,12 +370,18 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         let existential = numbered;
         let mut initial = Vec::new();
         let mut universal_tuples = cartesian_iter(&universal);
-        while let Some(components) = universal_tuples.try_next(|| self.joint.admit_joint_tuple())? {
+        while let Some(components) = universal_tuples.try_next_with_retained(
+            || self.joint.admit_joint_tuple(),
+            || self.joint.admit_tuple_staging(universal.len()),
+        )? {
             let mut members = Collected::new();
             let mut undefined = None;
             let mut existential_tuples = cartesian_iter(&existential);
             while let Some(tuple) =
-                existential_tuples.try_next(|| self.joint.admit_joint_tuple())?
+                existential_tuples.try_next_with_retained(
+                    || self.joint.admit_joint_tuple(),
+                    || self.joint.admit_tuple_staging(existential.len()),
+                )?
             {
                 let (indices, states): (Vec<u32>, Vec<ModelSimState>) = tuple.into_iter().unzip();
                 let mut joint = components.clone();
@@ -416,6 +422,21 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     members: members.into_ordered_members(),
                 }),
             };
+            let property_bytes = match &property {
+                Property::Witnesses(witnesses) => u64::try_from(
+                    witnesses
+                        .members()
+                        .len()
+                        .saturating_mul(std::mem::size_of::<WitnessMember>()),
+                )
+                .unwrap_or(u64::MAX)
+                .saturating_add(
+                    u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+                ),
+                _ => u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+            };
+            self.joint
+                .admit_initial_candidate(&components, property_bytes)?;
             let state = HyperState::new(components, property);
             let key = HyperKey::property_key(&self.joint.systems, &state, &self.automaton());
             initial.push(state.with_property_key(key));
@@ -483,6 +504,18 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         if count > self.max_witness_set {
             return Err(self.joint.record(HyperProductHalt::WitnessSet(count)));
         }
+        let retained_bytes = member.partner.state_keys().iter().fold(
+            u64::try_from(std::mem::size_of::<WitnessMember>()).unwrap_or(u64::MAX),
+            |total, key| {
+                total
+                    .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
+                    .saturating_add(
+                        u64::try_from(std::mem::size_of::<ModelSimState>())
+                            .unwrap_or(u64::MAX),
+                    )
+            },
+        );
+        self.joint.admit_candidate_retention(retained_bytes)?;
         collected.insert(member);
         Ok(())
     }

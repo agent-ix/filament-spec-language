@@ -34,8 +34,9 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
-    BodySense, CheckedHyperLetters, CheckedStepMatch, HyperFinding, HyperInputs, HyperLetters,
-    HyperProduct, HyperReconstruction, HyperState, HyperTransition, HyperWorkAdmission,
+    BodySense, CheckedHyperLetters, CheckedStepMatch, HyperAdmissionFailure, HyperFinding,
+    HyperInputs, HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition,
+    HyperWorkAdmission,
     MatchIncomplete, MatchReading, ParameterBinding, Property, StepLabel, StepMatch, WitnessInputs,
     WitnessProduct,
 };
@@ -1143,10 +1144,14 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
     struct OneTuple(std::cell::Cell<u64>);
 
     impl HyperWorkAdmission for OneTuple {
-        fn admit_tuple(&self) -> Result<(), u64> {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
             let admitted = self.0.get();
             self.0.set(admitted + 1);
-            if admitted == 0 { Ok(()) } else { Err(1) }
+            if admitted < 2 {
+                Ok(())
+            } else {
+                Err(HyperAdmissionFailure::Work(1))
+            }
         }
     }
 
@@ -1197,15 +1202,21 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
 #[trace("FR-184-AC-3")]
 #[test]
 fn hyper_product_admits_candidate_retention_before_staging() {
-    struct NoRetention;
+    struct NoRetention(std::cell::Cell<u64>);
 
     impl HyperWorkAdmission for NoRetention {
-        fn admit_tuple(&self) -> Result<(), u64> {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
             Ok(())
         }
 
-        fn admit_retained(&self, _bytes: u64) -> Result<(), u64> {
-            Err(0)
+        fn admit_retained(&self, _bytes: u64) -> Result<(), HyperAdmissionFailure> {
+            let admitted = self.0.get();
+            self.0.set(admitted + 1);
+            if admitted == 0 {
+                Ok(())
+            } else {
+                Err(HyperAdmissionFailure::Retained(0))
+            }
         }
     }
 
@@ -1221,7 +1232,7 @@ fn hyper_product_admits_candidate_retention_before_staging() {
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let owner = NoRetention;
+    let owner = NoRetention(std::cell::Cell::new(0));
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system; world.extra.clause.quantifiers().len()],
         instance: &instance,
@@ -1239,7 +1250,13 @@ fn hyper_product_admits_candidate_retention_before_staging() {
         constraint: None,
     })
     .expect("automaton admits");
-    assert!(product.start().is_err());
+    product.start().expect("initial tuple and candidate are admitted");
+    let initial = product
+        .initial_iter()
+        .next()
+        .expect("one initial state")
+        .expect("initial state is infallible");
+    assert!(product.successors(&initial).is_err());
     assert!(matches!(product.take_halt(), Some(fsl_eval::hyper::HyperProductHalt::Retained(0))));
 }
 

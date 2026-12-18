@@ -48,7 +48,8 @@ pub use finite::{
     FiniteTracePopulation, FiniteTupleOutcome,
 };
 pub use joint::{
-    cartesian, HyperWorkAdmission, OutputHyperWorkAdmission, UnlimitedHyperWorkAdmission,
+    cartesian, HyperAdmissionFailure, HyperWorkAdmission, OutputHyperWorkAdmission,
+    UnlimitedHyperWorkAdmission,
     UNLIMITED_HYPER_WORK_ADMISSION,
 };
 pub use product::{

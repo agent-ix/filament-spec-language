@@ -1077,15 +1077,27 @@ type EncodeProductKey =
     fn(&fsl_eval::hyper::HyperKey, IdentityLimits) -> Result<ProductStateKey, ModelCheckRefusal>;
 
 impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_> {
-    fn admit_tuple(&self) -> Result<(), u64> {
+    fn admit_tuple(
+        &self,
+    ) -> Result<(), fsl_eval::hyper::HyperAdmissionFailure> {
         match self.output_owner.borrow_mut().admit_work(1) {
             Ok(()) => Ok(()),
-            Err(OutputAdmissionFailure::Work { limit, .. }) => Err(limit),
-            Err(OutputAdmissionFailure::OutputBytes { .. }) => Err(u64::MAX),
+            Err(OutputAdmissionFailure::Work { limit, .. }) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Work(limit))
+            }
+            Err(OutputAdmissionFailure::OutputBytes { .. }) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Fault(InternalFault::new(
+                    "hyper-admission",
+                    "tuple-work-cannot-fail-output-bytes",
+                )))
+            }
         }
     }
 
-    fn admit_retained(&self, bytes: u64) -> Result<(), u64> {
+    fn admit_retained(
+        &self,
+        bytes: u64,
+    ) -> Result<(), fsl_eval::hyper::HyperAdmissionFailure> {
         match self
             .retained
             .borrow_mut()
@@ -1103,15 +1115,22 @@ impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_> {
                         None,
                     )
                 });
-                Err(limit.configured_bound())
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(
+                    limit.configured_bound(),
+                ))
             }
             Err(BudgetStop::Cancelled(source)) => {
                 self.retain_stop.borrow_mut().get_or_insert_with(|| {
                     Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
                 });
-                Err(0)
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source))
             }
-            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(u64::MAX),
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Fault(InternalFault::new(
+                    "hyper-admission",
+                    "retained-accounting-failed",
+                )))
+            }
         }
     }
 }
@@ -1814,6 +1833,11 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
+            HyperProductHalt::RuntimeInvariant(cause) => Ending::Stopped(
+                IncompleteCause::RuntimeInvariant(cause),
+                None,
+                None,
+            ),
             HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
                 Ending::Stopped(IncompleteCause::FamilySemanticIncomplete(cause), None, None)
             }

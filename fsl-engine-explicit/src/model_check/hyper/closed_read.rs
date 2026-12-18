@@ -80,7 +80,8 @@ fn read_closed_undefined(
         | ClosedVerdict::FamilyIncomplete(_)
         | ClosedVerdict::FamilyIncompleteShared(_)
         | ClosedVerdict::NativeConstruction(_)
-        | ClosedVerdict::Fault(_)) => return ClosedRead::Stopped(stopped),
+        | ClosedVerdict::Fault(_)
+        | ClosedVerdict::RuntimeInvariant(_)) => return ClosedRead::Stopped(stopped),
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => {}
     }
     read_contracts(inputs, systems, executions, None)

@@ -814,7 +814,9 @@ impl Run<'_, '_> {
     }
 
     fn retain_product_state(&mut self, key_bytes: usize) -> Result<(), End> {
-        let bytes = std::mem::size_of::<Node>().saturating_add(key_bytes);
+        // Charge the canonical product key and its independently retained
+        // identity copy; host struct layout is not part of logical R.
+        let bytes = key_bytes.saturating_mul(2);
         match self
             .retained
             .charge(Setting::AnalysisRetainedBytes, widen(bytes))
@@ -2889,6 +2891,10 @@ impl Run<'_, '_> {
             }))
         };
         match verdict {
+            StepVerdict::Cancelled(source) => Err(End::Stopped(
+                Box::new(IncompleteCause::Cancelled { source }),
+                None,
+            )),
             StepVerdict::Passes { post, taken } => Ok((*post, *taken)),
             StepVerdict::Fails(failure) => Err(failed(*failure, CounterexampleKind::Formula)),
             StepVerdict::Undefined(mut evaluation) => {

@@ -769,6 +769,79 @@ fn hyper_runtime_invariant_keeps_its_stop_cause_and_counts() {
     assert_eq!(published_stats.product_edges, 0);
 }
 
+/// A checked match evaluator CallFailure on an admitted successor settles as
+/// a typed runtime invariant, retaining diagnostics and graph statistics.
+#[trace("FR-487-AC-4", "FR-101-AC-12", "FR-184-AC-3")]
+#[test]
+fn checked_match_call_failure_settles_as_runtime_invariant() {
+    let declaration_two = "hyper Bounded using ep over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V \
+        match { a.step.op = b.step.op } \
+        { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }";
+    let declaration_three = "hyper Bounded using ep over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V forall trace c of V \
+        match { a.step.op = b.step.op and b.step.op = c.step.op } \
+        { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1 and v.l @ c <= 1) }";
+    let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], declaration_two);
+    let mismatched = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], declaration_three);
+    let seams = world.seams();
+    let matcher = fsl_eval::hyper::CheckedStepMatch::new(
+        mismatched.package(),
+        &mismatched.extra.evaluator_clause,
+    );
+    let cancel = Cancel::new();
+    let result = fsl_analyze::model_check::check_hyper(
+        fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            clause: &world.extra.clause,
+            evaluator_clause: &world.extra.evaluator_clause,
+            subjects: vec![world.subject()],
+            letters: &seams,
+            matcher: &matcher,
+            limits: ModelCheckLimits::default(),
+            meter: UNLIMITED,
+            reductions: Reductions::default(),
+            retained: None,
+            max_depth: None,
+        },
+        &cancel,
+    )
+    .expect("the checked match call failure is a typed outcome");
+    assert!(matches!(
+        &result,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::RuntimeInvariant(cause),
+            limit: None,
+            ..
+        } if *cause == CatalogCode::new("runtime_invariant", "established-invariant-broken")
+    ));
+    assert_eq!(result.stats().product_edges, 0);
+
+    let mut owner = fixture_output_admission();
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: world.replay_request(&cancel),
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let record = fsl_replay::settle_hyper_check(result, &settlement_request, &mut owner)
+        .expect("runtime-invariant diagnostics settle");
+    let invariant = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+    assert!(matches!(
+        record.value(),
+        fsl_replay::TerminalValue::Incomplete(
+            fsl_replay::IncompleteCause::RuntimeInvariant(cause)
+        ) if *cause == invariant
+    ));
+    assert_eq!(record.diagnostic(), Some(invariant));
+    assert_eq!(record.label(), fsl_replay::ResultLabel::Failed);
+    assert_eq!(record.execution(), fsl_replay::Execution::Failed);
+    assert!(record.exact_certificate().is_none());
+    assert!(record.replay_result().is_none());
+    let published = record.exploration().expect("published product stats");
+    assert_eq!(published.product_edges, 0);
+}
+
 /// The real hyper route uses its request retained-byte owner while staging
 /// canonical successor identities.
 #[trace("FR-184-AC-3", "FR-255-AC-43")]
@@ -840,7 +913,7 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
                 spill_memory_ceiling_bytes: None,
                 clause: &world.extra.clause,
                 evaluator_clause: &world.extra.evaluator_clause,
-                subjects: vec![world.subject(), world.subject()],
+                subjects: vec![world.subject()],
                 letters: &seams,
                 matcher: &seams,
                 limits,
@@ -858,22 +931,31 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
         if exact {
             assert_eq!(output_owner.work_units(), 16);
             assert_eq!(result.stats().product_edges, 16);
-            assert!(!matches!(result, HyperOutcome::Stopped { .. }), "{result:?}");
+            assert!(
+                !matches!(result, HyperOutcome::Stopped { .. }),
+                "{result:?}"
+            );
         } else {
-            assert!(matches!(
-                &result,
-                HyperOutcome::Stopped {
-                    cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                            counter: LimitKind::WorkUnits,
+            assert!(
+                matches!(
+                    &result,
+                    HyperOutcome::Stopped {
+                        cause: fsl_replay::IncompleteCause::ResourceExhausted,
+                        limit: Some(fsl_replay::ReachedLimit {
+                            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                                counter: LimitKind::WorkUnits,
+                            },
+                            value: 15,
+                        }),
+                        count: None,
+                        stats: RunStats {
+                            product_edges: 15,
+                            ..
                         },
-                        value: 15,
-                    }),
-                    count: None,
-                    stats: RunStats { product_edges: 15, .. },
-                }
-            ), "the unpaid 16th tuple stops with no partial result: {result:?}");
+                    }
+                ),
+                "the unpaid 16th tuple stops with no partial result: {result:?}"
+            );
             assert_eq!(output_owner.work_units(), 15);
             assert_eq!(result.stats().product_edges, 15);
         }

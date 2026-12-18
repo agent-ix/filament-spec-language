@@ -10,7 +10,7 @@
 //! lowered (FR-487).
 
 use filament_exact::{Incomplete, Meter, ObjectReference};
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::model_transition::ModelTransition;
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -96,8 +96,10 @@ pub enum MatchReading {
         outcome: ClauseOutcome,
     },
     /// The evaluator broke an invariant while reading a conjunct: the labels
-    /// or the conjunct are not the product's own. The run stops as a fault.
+    /// or the conjunct are not the product's own.
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch.
+    RuntimeInvariant(CatalogCode),
 }
 
 /// A conjunct whose evaluation exhausted the meter (FR-487).

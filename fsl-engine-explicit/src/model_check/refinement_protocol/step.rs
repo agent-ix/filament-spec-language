@@ -2,8 +2,7 @@
 //! Explicit-state checking of protocol refinement steps.
 
 mod closure;
-pub(crate) use closure::ClosureSearch;
-use closure::{protocol_closure_traces, ClosureError};
+pub(crate) use closure::{protocol_closure_traces, ClosureError, ClosureSearch};
 
 use filament_exact::Value;
 use filament_semantic_value::catalog::InternalFault;
@@ -13,25 +12,33 @@ use fsl_engine_kernel::model_check::refinement_kernel::{
     map::{lift_value, object_of},
     read::step_target,
     step::{
-        check_initial, check_step_inner, fails, fault, passes, protocol_class_named, state_key,
-        step_row, stop_verdict, undefined, visible_part, Soft, StepProduct,
+        check_initial, check_step_inner_with_admission, fails, fault, passes, protocol_class_named,
+        state_key, step_row, stop_verdict, undefined, visible_part, Soft, StepProduct,
     },
 };
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
-use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading};
+use fsl_eval::simulation::model::{
+    ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading,
+};
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, ProtocolCandidate, ProtocolTrace, Taken};
+use fsl_replay_base::certificate::simulation::vocabulary::{
+    CandidateStep, ProtocolCandidate, ProtocolTrace, Taken,
+};
 use fsl_replay_base::model_check::counterexample::{
-    MappingRowRef, MappingSite, RefinementFailure, StepArgument, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+    MappingRowRef, MappingSite, RefinementFailure, StepArgument, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::model_check::refusal::ModelCheckRefusal;
-use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined, Undetermined};
+use fsl_replay_base::proof_result::refinement_values::{
+    EvalFailure, MappingUndetermined, Undetermined,
+};
 use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
 use fsl_replay_base::refinement::map::vocabulary::Lifting;
-use fsl_replay_base::refinement::read::vocabulary::{MappingTarget as StepTarget, RefinementRead, StepMapping};
+use fsl_replay_base::refinement::read::vocabulary::{
+    MappingTarget as StepTarget, RefinementRead, StepMapping,
+};
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_semantics::model::state::ModelState;
@@ -164,9 +171,8 @@ pub(crate) fn check_protocol_step_with_transition_limit(
     let row = step
         .transition
         .and_then(|transition| step_row(refinement, transition));
-    let protocol_node =
-        row.is_some_and(|row| matches!(step_target(row), StepTarget::Node { .. }));
-    let model_result = check_step_inner(
+    let protocol_node = row.is_some_and(|row| matches!(step_target(row), StepTarget::Node { .. }));
+    let model_result = check_step_inner_with_admission(
         refinement,
         concrete_system,
         abstract_system,
@@ -176,6 +182,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
             allow_protocol_node: protocol_node,
             merge_candidate_states: false,
         },
+        &mut || search.admit_work().map_err(|verdict| *verdict),
     );
     let StepVerdict::Passes { mut post, taken } = model_result.verdict else {
         if matches!(
@@ -902,20 +909,13 @@ fn make_protocol_trace(
     })
 }
 
-/// FR-255 "Retained bytes": the fixed overhead of one stored protocol
-/// closure path node, including its owned key and transition representation.
-pub(super) const PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES: u64 = 256;
+/// Logical retained metadata charged alongside one canonical protocol key.
+pub(super) const PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES: u64 = 64;
 
 /// The charged bytes for one newly retained shared protocol path node.
 pub(crate) fn closure_path_node_bytes(candidate_key: &[u8]) -> u64 {
     let key_bytes = u64::try_from(candidate_key.len()).unwrap_or(u64::MAX);
-    let transition_bytes = u64::try_from(std::mem::size_of::<
-        fsl_eval::simulation::protocol::ProtocolTransition,
-    >())
-    .unwrap_or(u64::MAX);
-    PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES
-        .saturating_add(key_bytes)
-        .saturating_add(transition_bytes)
+    PROTOCOL_CLOSURE_PATH_OVERHEAD_BYTES.saturating_add(key_bytes)
 }
 
 /// Charge one newly allocated shared closure node to the item's
@@ -940,11 +940,7 @@ fn charge_closure_path(
             limit: ModelCheckLimit::AnalysisRetainedBytes,
             value: limit.configured_bound(),
         }))),
-        // A cancelled run decides nothing; the product polls its handle
-        // before each edge and settles the cancellation itself.
-        Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
-            Undetermined::UndecidedSuccessor,
-        ))),
+        Err(BudgetStop::Cancelled(source)) => Err(Box::new(StepVerdict::Cancelled(source))),
         Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
             Err(Box::new(fault("a-byte-charge-is-no-kernel-charge")))
         }
@@ -1052,23 +1048,18 @@ pub(crate) fn check_protocol_state_relations(
             continue;
         };
         let row = step_row(refinement, transition);
-        if row.is_some_and(|row| {
-            matches!(
-                step_target(row),
-                StepTarget::Stutter | StepTarget::Any
-            )
-        }) {
+        if row.is_some_and(|row| matches!(step_target(row), StepTarget::Stutter | StepTarget::Any))
+        {
             concrete_stable = false;
         }
         let mut record_visible =
             |transition: &fsl_eval::simulation::protocol::ProtocolTransition| {
-                let class =
-                    protocol_transition_class(protocol, transition).ok_or_else(|| {
-                        ProtocolRelationError::Fault(InternalFault::new(
-                            "refinement-relation",
-                            "protocol-transition-has-class",
-                        ))
-                    })?;
+                let class = protocol_transition_class(protocol, transition).ok_or_else(|| {
+                    ProtocolRelationError::Fault(InternalFault::new(
+                        "refinement-relation",
+                        "protocol-transition-has-class",
+                    ))
+                })?;
                 if internal.contains(class.as_str())
                     || transition.kind() == fsl_eval::simulation::protocol::StepKind::Finish
                 {

@@ -5,6 +5,8 @@ use super::{
     ModelCheckLimit, ModelFinding, ProtocolCandidate, ProtocolTrace, ReachedLimit, RefinementRead,
     StepVerdict,
 };
+use filament_exact::Cancel;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
 use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
@@ -17,6 +19,8 @@ pub(crate) struct ClosureSearch<'a> {
     fingerprint: Option<FingerprintOptions>,
     inputs: &'a mut u64,
     accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
+    output_owner: &'a mut OutputAdmission,
+    cancel: &'a Cancel,
 }
 
 impl<'a> ClosureSearch<'a> {
@@ -27,6 +31,8 @@ impl<'a> ClosureSearch<'a> {
         fingerprint: Option<FingerprintOptions>,
         inputs: &'a mut u64,
         accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
+        output_owner: &'a mut OutputAdmission,
+        cancel: &'a Cancel,
     ) -> Self {
         Self {
             resident,
@@ -34,7 +40,32 @@ impl<'a> ClosureSearch<'a> {
             fingerprint,
             inputs,
             accounting,
+            output_owner,
+            cancel,
         }
+    }
+
+    pub(super) fn admit_work(&mut self) -> Result<(), Box<StepVerdict>> {
+        if self.cancel.poll() {
+            if let Some(source) = self.cancel.cause() {
+                return Err(Box::new(StepVerdict::Cancelled(source)));
+            }
+        }
+        self.output_owner
+            .admit_work(1)
+            .map_err(|failure| match failure {
+                OutputAdmissionFailure::Work { limit, .. } => {
+                    Box::new(StepVerdict::Stopped(ReachedLimit {
+                        limit: ModelCheckLimit::EvaluationMeter {
+                            counter: filament_exact::LimitKind::WorkUnits,
+                        },
+                        value: limit,
+                    }))
+                }
+                OutputAdmissionFailure::OutputBytes { .. } => {
+                    Box::new(fault("closure-work-is-work"))
+                }
+            })
     }
 
     #[implements("FR-126-AC-33", "FR-621-AC-37")]
@@ -57,7 +88,7 @@ impl<'a> ClosureSearch<'a> {
 }
 
 #[derive(Debug)]
-pub(super) enum ClosureError {
+pub(crate) enum ClosureError {
     Verdict(Box<StepVerdict>),
     Storage(SpillStorageError),
 }
@@ -77,7 +108,7 @@ impl From<SpillStorageError> for ClosureError {
 #[implements("FR-148-AC-15")]
 #[implements("FR-148-AC-8")]
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
-pub(super) fn protocol_closure_traces(
+pub(crate) fn protocol_closure_traces(
     refinement: &dyn RefinementRead,
     system: &AbstractProtocolSystem<'_>,
     seeds: Vec<ProtocolTrace>,
@@ -133,6 +164,9 @@ pub(super) fn protocol_closure_traces(
                 .state_key(seed_candidate)
                 .map_err(|_| Box::new(fault("protocol-state-encodes")))?
                 .0;
+            if !closure_states.contains_key(&seed_key) {
+                charge_closure_path(retained, &seed_key)?;
+            }
             closure_states
                 .entry(seed_key.clone())
                 .or_insert_with(|| std::sync::Arc::new(seed_candidate.clone()));
@@ -162,6 +196,14 @@ pub(super) fn protocol_closure_traces(
                     .ok_or_else(|| Box::new(fault("protocol-closure-queue-has-candidate")))?
                     .clone();
                 if !expansions.contains_key(key) {
+                    if expanded >= remaining_transitions {
+                        return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
+                            limit: ModelCheckLimit::MaxTransitions,
+                            value: transition_limit,
+                        }))
+                        .into());
+                    }
+                    search.admit_work()?;
                     let expansion = system
                         .successors(state.as_ref())
                         .map_err(|stop| Box::new(stop_verdict(system.model(), stop)))?;
@@ -199,6 +241,24 @@ pub(super) fn protocol_closure_traces(
                             .transition_key(&transition)
                             .map_err(|_| Box::new(fault("protocol-transition-encodes")))?;
                         let edge_key = (key.clone(), transition_key, post_key.clone());
+                        let is_new_candidate = !closure_states.contains_key(&post_key);
+                        if is_new_candidate
+                            && u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
+                                >= system.model().max_candidates()
+                        {
+                            return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
+                                limit: ModelCheckLimit::MaxCandidates,
+                                value: system.model().max_candidates(),
+                            }))
+                            .into());
+                        }
+                        search.admit_work()?;
+                        if is_new_candidate {
+                            charge_closure_path(retained, &post_key)?;
+                        }
+                        if !closure_transitions.contains_key(&edge_key) {
+                            charge_closure_path(retained, &edge_key.1)?;
+                        }
                         let shared_transition = closure_transitions
                             .entry(edge_key)
                             .or_insert_with(|| std::sync::Arc::new(transition))
@@ -207,15 +267,6 @@ pub(super) fn protocol_closure_traces(
                             .entry(post_key)
                             .or_insert_with(|| std::sync::Arc::new(post))
                             .clone();
-                        if u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
-                            > system.model().max_candidates()
-                        {
-                            return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                                limit: ModelCheckLimit::MaxCandidates,
-                                value: system.model().max_candidates(),
-                            }))
-                            .into());
-                        }
                         closure_successors.push((shared_transition, shared_candidate));
                     }
                     findings.insert(key.clone(), finding);

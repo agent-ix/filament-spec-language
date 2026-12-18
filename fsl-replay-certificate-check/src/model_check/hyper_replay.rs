@@ -272,16 +272,37 @@ fn replay_model_relation_on(
     {
         return Err(shape_error("does not have the checked step-tuple shape"));
     }
-    if let Err(value) = admission.admit_tuple() {
-        return Ok(ModelTraceObservation::Stopped {
-            reached: ReachedLimit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                value,
-            },
-            count: None,
-        });
+    if let Err(failure) = admission.admit_tuple() {
+        return match failure {
+            fsl_eval::hyper::HyperAdmissionFailure::Work(value) => {
+                Ok(ModelTraceObservation::Stopped {
+                    reached: ReachedLimit {
+                        limit: ModelCheckLimit::EvaluationMeter {
+                            counter: filament_exact::LimitKind::WorkUnits,
+                        },
+                        value,
+                    },
+                    count: None,
+                })
+            }
+            fsl_eval::hyper::HyperAdmissionFailure::Retained(value) => {
+                Ok(ModelTraceObservation::Stopped {
+                    reached: ReachedLimit {
+                        limit: ModelCheckLimit::AnalysisRetainedBytes,
+                        value,
+                    },
+                    count: None,
+                })
+            }
+            fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source) => {
+                Err(ReplayRefusal::Cancelled(source))
+            }
+            fsl_eval::hyper::HyperAdmissionFailure::Fault(_) => {
+                Err(ReplayRefusal::Fault(fault_of(
+                    "relation-replay-admission-failed",
+                )))
+            }
+        };
     }
 
     let mut pre_observations = Vec::with_capacity(executions.len());

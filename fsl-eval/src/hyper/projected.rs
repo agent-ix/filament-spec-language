@@ -179,9 +179,16 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         let mut tuples = cartesian_iter(&lists);
-        while let Some(components) = tuples.try_next(|| self.joint.admit_joint_tuple())? {
+        while let Some(components) = tuples.try_next_with_retained(
+            || self.joint.admit_joint_tuple(),
+            || self.joint.admit_tuple_staging(lists.len()),
+        )? {
             let reading = self.joint.reading(&components)?;
             let property = self.read(None, &reading)?;
+            self.joint.admit_initial_candidate(
+                &components,
+                u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+            )?;
             let state = HyperState::new(components, property);
             let key = HyperKey::property_key(&self.joint.systems, &state, &self.automaton());
             initial.push(state.with_property_key(key));

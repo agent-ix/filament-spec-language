@@ -22,6 +22,13 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
     .expect("the compensating protocol opens");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
     let resident = Resident::new(None);
+    let cancel = Cancel::new();
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
     let mut inputs = 0;
     let state = systems
         .concrete
@@ -38,7 +45,15 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         u64::MAX,
         0,
         None,
-        ClosureSearch::new(&resident, None, None, &mut inputs, None),
+        ClosureSearch::new(
+            &resident,
+            None,
+            None,
+            &mut inputs,
+            None,
+            &mut output,
+            &cancel,
+        ),
     )
     .expect("initial states settle")
     .verdict
@@ -67,7 +82,15 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         u64::MAX,
         0,
         None,
-        ClosureSearch::new(&resident, None, None, &mut inputs, None),
+        ClosureSearch::new(
+            &resident,
+            None,
+            None,
+            &mut inputs,
+            None,
+            &mut output,
+            &cancel,
+        ),
     )
     .expect("the step uses no scratch storage")
     .verdict
@@ -82,12 +105,55 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
             .collect(),
         other => panic!("bump takes protocol traces: {other:?}"),
     };
+    let run_closure = |work_units| {
+        let mut output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let mut closure_inputs = 0;
+        let closure = crate::model_check::refinement_protocol::step::protocol_closure_traces(
+            &world.refinement(),
+            protocol,
+            traces.clone(),
+            u64::MAX,
+            u64::MAX,
+            None,
+            ClosureSearch::new(
+                &resident,
+                None,
+                None,
+                &mut closure_inputs,
+                None,
+                &mut output,
+                &cancel,
+            ),
+        );
+        (closure, output.work_units())
+    };
+    let (exact_closure, exact_work) = run_closure(u64::MAX);
+    assert!(exact_work > 0, "the closure admits actual protocol work");
+    assert!(matches!(exact_closure, Ok((paths, _)) if !paths.is_empty()));
+    let one_short = exact_work - 1;
+    let (stopped_closure, consumed) = run_closure(one_short);
+    assert_eq!(consumed, one_short);
+    assert!(matches!(
+        stopped_closure,
+        Err(crate::model_check::refinement_protocol::step::ClosureError::Verdict(stop))
+            if matches!(
+                *stop,
+                StepVerdict::Stopped(fsl_replay_base::result::terminal_data::ReachedLimit {
+                    limit: ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits },
+                    value,
+                }) if value == one_short
+            )
+    ));
     let fairness: Vec<_> = abstract_operation_fairness(&world.refinement())
         .cloned()
         .collect();
     let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
         .expect("both constraints name declared operations");
-    let cancel = Cancel::new();
     let mut run = Run {
         concrete_protocol: None,
         fairness: Vec::new(),

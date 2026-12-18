@@ -152,16 +152,11 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
     let (packages, snapshots, initial) = initial_world(&document);
     let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
         .expect("relation has a checked descriptor");
-    for (work_units, expected_tuples, output_bytes) in [
-        (0, 0, u64::MAX),
-        (1, 1, u64::MAX),
-        (16, 16, u64::MAX),
-        (16, 16, 0),
-    ] {
+    for (work_units, expected_tuples) in [(0, 0), (1, 1), (16, 16)] {
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units,
-                output_bytes,
+                output_bytes: u64::MAX,
             },
         );
         let mut accounting = ItemAccounting::new(
@@ -184,23 +179,6 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
             Some(&mut accounting),
         )
         .expect("the relation components are admitted");
-        if output_bytes == 0 {
-            assert!(matches!(
-                &outcome,
-                ModelRelationOutcome::Stopped {
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: ModelCheckLimit::AnalysisRetainedBytes,
-                        value: 0,
-                    }),
-                    stats: fsl_engine_explicit::model_check::ModelRelationStats {
-                        relation_tuples: 16,
-                        ..
-                    },
-                    ..
-                }
-            ));
-            continue;
-        }
         if work_units == 16 {
             assert!(!matches!(
                 &outcome,

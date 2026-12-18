@@ -28,6 +28,8 @@ pub struct StepResult {
 /// What deciding one concrete initial state or step gave (FR-141).
 #[derive(Debug)]
 pub enum StepVerdict {
+    /// The request was cancelled at a nested admission checkpoint.
+    Cancelled(filament_exact::CancelCause),
     /// Original physical native construction failure, with its requested
     /// bytes and no configured limit or refinement verdict.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),

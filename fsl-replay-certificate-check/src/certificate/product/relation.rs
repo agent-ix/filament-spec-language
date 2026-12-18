@@ -65,6 +65,35 @@ fn poll(cancel: &Cancel) -> Result<(), ProductClosureRefusal> {
     Ok(())
 }
 
+fn admission_refusal(
+    failure: fsl_eval::hyper::HyperAdmissionFailure,
+) -> ProductClosureRefusal {
+    match failure {
+        fsl_eval::hyper::HyperAdmissionFailure::Retained(value) => {
+            ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value,
+                required: None,
+            })
+        }
+        fsl_eval::hyper::HyperAdmissionFailure::Work(value) => {
+            ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+                required: None,
+            })
+        }
+        fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source) => {
+            ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
+        }
+        fsl_eval::hyper::HyperAdmissionFailure::Fault(_) => {
+            ProductClosureRefusal::Recompute("product-work-admission-fault")
+        }
+    }
+}
+
 #[derive(Default)]
 struct Counts {
     states: usize,
@@ -376,11 +405,7 @@ pub(super) fn check(
             let bytes = selected_tuple_retained_bytes(&choices, &positions);
             admission
                 .admit_retained(bytes)
-                .map_err(|value| ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::AnalysisRetainedBytes,
-                    value,
-                    required: None,
-                }))?;
+                .map_err(admission_refusal)?;
             let tuple = relation_tuple(&choices, &positions);
             return Ok(ProductClosureCheck::Stopped {
                 cause: IncompleteCause::LimitReached {
@@ -394,14 +419,14 @@ pub(super) fn check(
                 }),
             });
         }
-        if let Err(work_limit) = admission.admit_tuple() {
+        if let Err(failure) = admission.admit_tuple() {
+            let work_limit = match failure {
+                fsl_eval::hyper::HyperAdmissionFailure::Work(value) => value,
+                other => return Err(admission_refusal(other)),
+            };
             admission
                 .admit_retained(selected_tuple_retained_bytes(&choices, &positions))
-                .map_err(|value| ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::AnalysisRetainedBytes,
-                    value,
-                    required: None,
-                }))?;
+                .map_err(admission_refusal)?;
             let tuple = relation_tuple(&choices, &positions);
             return Ok(ProductClosureCheck::Stopped {
                 cause: IncompleteCause::LimitReached {

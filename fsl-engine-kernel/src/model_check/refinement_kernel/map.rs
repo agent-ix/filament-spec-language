@@ -37,8 +37,12 @@ use super::expression::read_expression;
 use super::history::history_environment;
 use fsl_replay_base::refinement::history::vocabulary::HistoryValues;
 
-pub(super) use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey, StepArgument};
-pub(super) use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
+pub(super) use fsl_replay_base::model_check::counterexample::{
+    MappingRowRef, ObjectKey, StepArgument,
+};
+pub(super) use fsl_replay_base::proof_result::refinement_values::{
+    EvalFailure, MappingUndetermined,
+};
 pub(super) use fsl_replay_base::refinement::map::vocabulary::Lifting;
 pub(super) use fsl_replay_base::refinement::map::vocabulary::{
     HiddenSlot, MappedState, MappingFailure,
@@ -113,6 +117,46 @@ pub fn map_state(
     state: &ModelState,
     history: &HistoryValues,
 ) -> Result<MappedState, MappingFailure> {
+    map_state_with_admission(
+        refinement,
+        concrete_system,
+        abstract_system,
+        state,
+        history,
+        &mut || Ok(()),
+    )
+    .map_err(|error| match error {
+        MapAdmissionError::Mapping(failure) => failure,
+        MapAdmissionError::Admission(_) => MappingFailure::Fault(BROKEN_INVARIANT),
+    })
+}
+
+/// Result of mapping when request-owned work can stop an individual row.
+pub enum MapAdmissionError {
+    /// A semantic mapping outcome.
+    Mapping(MappingFailure),
+    /// The request owner refused before a row was evaluated.
+    Admission(crate::model_check::refinement_kernel::step::StepVerdict),
+}
+
+impl From<MappingFailure> for MapAdmissionError {
+    fn from(value: MappingFailure) -> Self {
+        Self::Mapping(value)
+    }
+}
+
+/// FR-140 mapping with request-owned admission before each object row.
+pub fn map_state_with_admission(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    state: &ModelState,
+    history: &HistoryValues,
+    admit_work: &mut dyn FnMut() -> Result<
+        (),
+        crate::model_check::refinement_kernel::step::StepVerdict,
+    >,
+) -> Result<MappedState, MapAdmissionError> {
     check_systems(refinement, concrete_system, abstract_system)?;
     let populations = ordered_populations(super::read::population_mappings(refinement).collect());
     let mut visible = ModelState {
@@ -131,6 +175,7 @@ pub fn map_state(
             .into_iter()
             .flat_map(|objects| objects.iter())
         {
+            admit_work().map_err(MapAdmissionError::Admission)?;
             let at = ObjectKey {
                 population: row.concrete_population().clone(),
                 key: key.to_string(),

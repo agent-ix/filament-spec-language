@@ -50,6 +50,7 @@ use fsl_foundation::budget::OutputAdmission;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
@@ -332,17 +333,27 @@ struct Run<'r, 'a, 'capture> {
 }
 
 impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_, '_> {
-    fn admit_tuple(&self) -> Result<(), u64> {
+    fn admit_tuple(
+        &self,
+    ) -> Result<(), fsl_eval::hyper::HyperAdmissionFailure> {
         match self.output_owner.borrow_mut().admit_work(1) {
             Ok(()) => Ok(()),
-            Err(fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. }) => Err(limit),
+            Err(fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. }) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Work(limit))
+            }
             Err(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }) => {
-                Err(u64::MAX)
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Fault(InternalFault::new(
+                    "hyper-admission",
+                    "tuple-work-cannot-fail-output-bytes",
+                )))
             }
         }
     }
 
-    fn admit_retained(&self, bytes: u64) -> Result<(), u64> {
+    fn admit_retained(
+        &self,
+        bytes: u64,
+    ) -> Result<(), fsl_eval::hyper::HyperAdmissionFailure> {
         let Some(retained) = self.request.retained else {
             return Ok(());
         };
@@ -352,11 +363,20 @@ impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_, '_> {
         ) {
             Ok(()) => Ok(()),
             Err(fsl_foundation::budget::BudgetStop::Limit(limit)) => {
-                Err(limit.configured_bound())
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(
+                    limit.configured_bound(),
+                ))
             }
-            Err(fsl_foundation::budget::BudgetStop::Cancelled(_)
-            | fsl_foundation::budget::BudgetStop::Accounting(_)
-            | fsl_foundation::budget::BudgetStop::NotHeld(_)) => Err(0),
+            Err(fsl_foundation::budget::BudgetStop::Cancelled(source)) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source))
+            }
+            Err(fsl_foundation::budget::BudgetStop::Accounting(_)
+            | fsl_foundation::budget::BudgetStop::NotHeld(_)) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Fault(InternalFault::new(
+                    "hyper-admission",
+                    "retained-accounting-failed",
+                )))
+            }
         }
     }
 }
@@ -1016,6 +1036,10 @@ impl<'a> Run<'_, 'a, '_> {
             }
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
+                limit: None,
+            },
+            ProductHalt::RuntimeInvariant(cause) => Halt {
+                cause: IncompleteCause::RuntimeInvariant(cause),
                 limit: None,
             },
             ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
@@ -1888,6 +1912,13 @@ fn decide_closed(
                     }
                     ClosedVerdict::Fault(internal) => {
                         return Err(ModelCheckRefusal::Fault(internal));
+                    }
+                    ClosedVerdict::RuntimeInvariant(cause) => {
+                        stopped = Some(RunEnd::Stopped {
+                            cause: IncompleteCause::RuntimeInvariant(cause),
+                            limit: None,
+                        });
+                        break 'initials;
                     }
                     // A reading that stopped settles no witness: the search is
                     // incomplete, never a trap.
