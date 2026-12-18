@@ -1301,6 +1301,138 @@ fn every_scheduler_discrete_delay_refutes() {
     assert_eq!(mass, ratio(871, 160_000));
 }
 
+#[cfg(feature = "test-support")]
+fn settle_with_accounting_policy(
+    request: ProductRequest<'_>,
+    policy: fsl_foundation::budget::AccountingPolicy,
+) -> AnalyzeRecord {
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    analyze_items(
+        &Engines::fsl().expect("the linked engines are admitted"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item_with_policy(
+            RequestIndex::new(0),
+            request,
+            policy,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output,
+    )
+    .expect("the request admits")
+    .remove(0)
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-32", "FR-204-AC-1")]
+#[test]
+fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
+    use fsl_analyze::analyze::{
+        exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkPhase,
+    };
+    use fsl_foundation::budget::AccountingPolicy;
+
+    let world = retx(GUARD, true, TWO_DELAYS, &every_deadlines());
+    let run = |work_units, policy| {
+        let mut request = request(&world, "Strict");
+        request.subject.simulation.limits.meter.work_units = work_units;
+        reset_exact_work_checkpoints();
+        let record = settle_with_accounting_policy(request, policy);
+        (record, exact_work_checkpoints())
+    };
+    let (control, checkpoints) = run(u64::MAX, AccountingPolicy::V2);
+    assert!(is_refuted(&control), "{control:#?}");
+    let phase = |phase, completed| {
+        checkpoints
+            .iter()
+            .find(|point| point.phase == phase && point.completed == completed)
+            .expect("the expected work checkpoint was reached")
+            .consumed
+    };
+    let product = phase(ExactWorkPhase::Product, true);
+    let production = phase(ExactWorkPhase::WitnessProduction, true);
+    assert!(product > 0 && production > product);
+    assert_eq!(phase(ExactWorkPhase::WitnessReplay, false), production);
+    let complete = phase(ExactWorkPhase::WitnessReplay, true);
+    let replay = complete - production;
+    let short = complete - 1;
+    assert!(replay > 0 && production <= short && replay <= short);
+
+    let (denied, checkpoints) = run(short, AccountingPolicy::V2);
+    assert!(
+        matches!(
+            denied.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+                ..
+            })) if *value == short
+        ),
+        "{denied:#?}"
+    );
+    assert!(denied.probabilistic_counterexample.is_none());
+    assert!(checkpoints.iter().any(|point| {
+        point.phase == ExactWorkPhase::WitnessReplay
+            && !point.completed
+            && point.consumed == production
+    }));
+    let (exact, _) = run(complete, AccountingPolicy::V2);
+    let (v1, _) = run(u64::MAX, AccountingPolicy::V1);
+    for record in [exact, v1] {
+        let witness = record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("the full allowance replays the path witness");
+        assert_eq!(witness.mass(), Some(&ratio(871, 160_000)));
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-2", "FR-197-AC-4", "FR-924-AC-4")]
+#[test]
+fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
+    use fsl_foundation::budget::AccountingPolicy;
+
+    let finite = retx(GUARD, true, "", &every_deadlines());
+    let mut precision = request(&finite, "Deadline");
+    precision.limits.max_rational_bits = 4;
+    precision.limits.precision_bits = 4;
+    precision.limits.max_precision_bits = 4;
+    let precision = settle_with_accounting_policy(precision, AccountingPolicy::V2);
+    let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }) = precision
+        .terminal()
+        .expect("precision stop has a terminal record")
+        .value()
+    else {
+        panic!("{precision:#?}");
+    };
+    let threshold = ratio(99, 100);
+    assert!(*lower <= threshold && threshold <= *upper);
+    assert!(precision.probabilistic_counterexample.is_none());
+
+    let cyclic = retx("", false, "", &every_deadlines());
+    let mut iterations = request(&cyclic, "Deadline");
+    iterations.limits.max_policy_iterations = 0;
+    let iterations = settle_with_accounting_policy(iterations, AccountingPolicy::V2);
+    assert!(
+        matches!(
+            iterations.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
+                value: 0,
+                ..
+            }))
+        ),
+        "{iterations:#?}"
+    );
+    assert!(iterations.exact_probabilistic.is_none());
+    assert!(iterations.probabilistic_counterexample.is_none());
+}
+
 /// FSpec FR-421-AC-2 / TC-374: two losses at 2 ms and 4 ms form the one
 /// replayed counterexample path. After the second send resets `x` at the
 /// 4 ms horizon, the next send's `x >= 1 ms` guard cannot be met in-window.

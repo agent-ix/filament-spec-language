@@ -200,6 +200,32 @@ pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
+    build_retaining_monitor_with_key_budget_and_policy(
+        request,
+        identity,
+        budget,
+        work,
+        cancel,
+        AccountingPolicy::V1,
+        operations,
+    )
+}
+
+/// Build the identity-budgeted product using the caller's policy and work scope.
+///
+/// # Errors
+///
+/// The original product or identity admission failure.
+#[implements("FR-203-AC-29")]
+pub fn build_retaining_monitor_with_key_budget_and_policy<N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    work: WorkScope,
+    cancel: &Cancel,
+    search_policy: AccountingPolicy,
+    operations: N,
+) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
     let policy = KeyPolicy {
         identity,
         budget: RefCell::new(budget),
@@ -208,7 +234,7 @@ pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
         request,
         work,
         cancel,
-        SearchPolicy::V1,
+        search_policy,
         Some(&policy),
         None,
         operations,
@@ -245,7 +271,12 @@ pub fn admit_in_scope<'a>(
     admit_in_scope_with_policy(simulation, work, cancel, SearchPolicy::V1)
 }
 
-fn admit_in_scope_with_policy<'a>(
+/// Admit a model for probability construction under its selected policy.
+///
+/// # Errors
+///
+/// The original model admission, work or cancellation failure.
+pub fn admit_in_scope_with_policy<'a>(
     simulation: ModelSimulationRequest<'a>,
     work: WorkScope,
     cancel: &Cancel,

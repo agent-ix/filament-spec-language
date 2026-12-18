@@ -767,18 +767,19 @@ pub(super) fn build_product(
     let subject = cx.subject();
     let built = if let Some(budget) = candidate_budget {
         use crate::exact_probabilistic::{
-            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
+            build_retaining_monitor_with_key_budget_and_policy, BudgetedProductError,
         };
         record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, false);
         let identity = budget.identity;
         let mut admission = budget.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget_in_scope(
+        match build_retaining_monitor_with_key_budget_and_policy(
             accounting::product(accounting, request),
             identity,
             &mut admission,
             work.clone(),
             cancel,
+            accounting.policy(),
             candidate::NativeProbabilityOperations,
         ) {
             Ok(built) => built,
@@ -807,10 +808,12 @@ pub(super) fn build_product(
                     limits,
                 };
                 record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, work, false);
-                let result = build_retaining_monitor_in_scope(
+                let result = build_retaining_monitor_with_policy(
                     accounting::product(accounting, undefined_request),
                     work.clone(),
                     cancel,
+                    accounting.policy(),
+                    None,
                     candidate::NativeProbabilityOperations,
                 );
                 record_work_checkpoint(
@@ -825,10 +828,12 @@ pub(super) fn build_product(
             }
         }
     } else {
-        match build_retaining_monitor_in_scope(
+        match build_retaining_monitor_with_policy(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
+            accounting.policy(),
+            None,
             candidate::NativeProbabilityOperations,
         ) {
             Ok(built) => built,

@@ -62,7 +62,7 @@ use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::budget::Budget;
+use fsl_foundation::budget::{AccountingPolicy, Budget};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::settle::{ProofBasisSettlement, TerminalRecordSettlement};
 use fsl_replay::statistical::SubjectLimits;
@@ -129,7 +129,7 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::analyze::settlement::settle_product_refusal;
 use crate::engine_kernel::instance_tuples::parameter_instances;
 use crate::exact_probabilistic::{
-    admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
+    admit_in_scope, admit_in_scope_with_policy, build_retaining_monitor_with_policy,
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
     decide_expected_reward_with_budget, decide_reachability_with_budget, decide_until_with_budget,
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
@@ -494,6 +494,24 @@ pub fn exact_probabilistic_item<'a>(
     index: RequestIndex,
     request: ProductRequest<'a>,
 ) -> AnalyzeItem<'a> {
+    exact_item_with_policy(index, request, AccountingPolicy::V1)
+}
+
+/// Exercise the exact probability adapter with an explicitly selected accounting policy.
+#[cfg(feature = "test-support")]
+pub fn exact_probabilistic_item_with_policy<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    policy: AccountingPolicy,
+) -> AnalyzeItem<'a> {
+    exact_item_with_policy(index, request, policy)
+}
+
+fn exact_item_with_policy<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    policy: AccountingPolicy,
+) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::ProbabilisticSatisfaction,
@@ -501,7 +519,9 @@ pub fn exact_probabilistic_item<'a>(
         Mode::Unbounded,
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
-            Ok(run_accounted(index, request, cancel, None, None, None))
+            Ok(run_accounted_with_policy(
+                index, request, cancel, None, None, None, policy,
+            ))
         },
     )
 }
@@ -1474,17 +1494,24 @@ fn run_timed(
         claim,
         limits,
     };
-    let built = match build_retaining_monitor_routed(
+    if accounting.policy() == AccountingPolicy::V2 {
+        record_work_checkpoint(ExactWorkPhase::Product, &work, false);
+    }
+    let built = match build_retaining_monitor_with_policy(
         accounting::timed_product(accounting, product_request),
         work.clone(),
-        region,
         cancel,
+        accounting.policy(),
+        Some(region),
         candidate::NativeProbabilityOperations,
     ) {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
     let (built, monitor) = built;
+    if accounting.policy() == AccountingPolicy::V2 {
+        record_work_checkpoint(ExactWorkPhase::Product, &work, true);
+    }
     accounting::built(accounting, &built);
     let product = match built {
         ProbBuild::Built(product) => product,
@@ -2400,12 +2427,13 @@ fn refute_window_subsystem(request: RefuteWindowSubsystem<'_, '_>) -> EngineRepo
         if let Some(tamper) = tamper {
             tamper(&mut candidate);
         }
-        replayed = checker.replay_witness_with_work_scope(
+        replayed = checker.replay_witness_with_policy(
             identity,
             &candidate,
             accounting::replay(accounting, limits),
             cancel,
-            Some(work),
+            work,
+            accounting.policy(),
         );
         witness = Some(candidate);
         // A refused replay is the document naming the other objective.
@@ -2602,7 +2630,7 @@ fn run_timed_mean(
     } else {
         TimedProbabilityRoute::Digital
     };
-    let (built, monitor) = match build_retaining_monitor_routed(
+    let (built, monitor) = match build_retaining_monitor_with_policy(
         accounting::timed_product(
             accounting,
             ProductRequest {
@@ -2612,8 +2640,9 @@ fn run_timed_mean(
             },
         ),
         work.clone(),
-        region,
         cancel,
+        accounting.policy(),
+        Some(region),
         candidate::NativeProbabilityOperations,
     ) {
         Ok(built) => built,
@@ -2890,7 +2919,13 @@ fn run_timed_mean(
             };
             if fsl_semantics::check::claim_reads_clock(claim.claim()) {
                 if let Some(report) =
-                    mean_witness::refute(&product, &target, &refutation, tamper_witness)
+                    mean_witness::refute(
+                        &product,
+                        &target,
+                        &refutation,
+                        tamper_witness,
+                        accounting.policy(),
+                    )
                 {
                     return report;
                 }
@@ -3201,10 +3236,28 @@ fn run_accounted(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
-    let mut accounting = fsl_replay::outcome::accounting::AccountingRecord::new(
+    run_accounted_with_policy(
         index,
-        fsl_replay::outcome::accounting::AccountingSettlement::Result,
-    );
+        request,
+        cancel,
+        tamper,
+        tamper_witness,
+        tamper_chain,
+        AccountingPolicy::V1,
+    )
+}
+
+#[implements("FR-621-AC-37")]
+fn run_accounted_with_policy(
+    index: RequestIndex,
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    policy: AccountingPolicy,
+) -> EngineReport {
+    let mut accounting = accounting::Capture::new(index, policy);
     let report = run(
         request,
         cancel,
@@ -3214,7 +3267,7 @@ fn run_accounted(
         &mut accounting,
     );
     accounting::stopped(&mut accounting, &report);
-    report.with_accounting(accounting)
+    report.with_accounting(accounting.into_record())
 }
 
 /// The report of a claim with no initial state, or of an `over` or `on each`
@@ -7443,12 +7496,13 @@ fn replay_produced_witness<
         tamper(&mut witness);
     }
     finish_replay(
-        checker.replay_witness_with_work_scope(
+        checker.replay_witness_with_policy(
             &item,
             &witness,
             accounting::replay(accounting, limits),
             cancel,
-            Some(work),
+            work,
+            accounting.policy(),
         ),
         claim,
         system,
@@ -7762,6 +7816,9 @@ fn replay_timed_refutation(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{produce_witness_stopping, MonitorVerdict, WitnessScope};
+    if accounting.policy() == AccountingPolicy::V2 {
+        record_work_checkpoint(ExactWorkPhase::WitnessProduction, work, false);
+    }
     let forbidden = match bound {
         Bound::AtMost(_) => MonitorVerdict::Accept,
         Bound::AtLeast(_) => MonitorVerdict::Reject,
@@ -7861,6 +7918,41 @@ fn replay_timed_paths(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
+    use fsl_eval::simulation::model::{ClauseOutcome, ProbabilityAdmissionFailure};
+
+    let worker;
+    let system = if accounting.policy() == AccountingPolicy::V2 {
+        worker = match system.scoped_probability_worker_with_policy(
+            work.clone(),
+            cancel,
+            accounting.policy(),
+        ) {
+            Ok(worker) => worker,
+            Err(ProbabilityAdmissionFailure::NativeConstruction(stop)) => {
+                return settled(ExactProbBuildIssue::Expansion(stop), subject);
+            }
+            Err(failure) => {
+                if let Some(cause) = cancel.tripped() {
+                    return settled(ExactProbBuildIssue::Cancelled(cause), subject);
+                }
+                return match failure {
+                    ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+                        settled(ExactProbBuildIssue::Expansion(stop), subject)
+                    }
+                    ProbabilityAdmissionFailure::Admission(failure) => {
+                        build_refusal(ProductRefusal::Admission(failure), subject)
+                    }
+                    ProbabilityAdmissionFailure::Evaluation(stop) => settled(
+                        ExactProbBuildIssue::Predicate(ClauseOutcome::Incomplete(stop)),
+                        subject,
+                    ),
+                };
+            }
+        };
+        &worker
+    } else {
+        system
+    };
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
@@ -8150,14 +8242,26 @@ fn replay_timed_paths(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
+    if accounting.policy() == AccountingPolicy::V2 {
+        record_work_checkpoint(ExactWorkPhase::WitnessReplay, work, false);
+    }
+    let replayed = checker.replay_witness_with_policy(
+        &item,
+        &witness,
+        accounting::replay(accounting, limits),
+        cancel,
+        work,
+        accounting.policy(),
+    );
+    if accounting.policy() == AccountingPolicy::V2 {
+        record_work_checkpoint(
+            ExactWorkPhase::WitnessReplay,
+            work,
+            matches!(&replayed, Ok(ProbabilityWitnessReplay::Reproduced(_))),
+        );
+    }
     finish_replay(
-        checker.replay_witness_with_work_scope(
-            &item,
-            &witness,
-            accounting::replay(accounting, limits),
-            cancel,
-            Some(work),
-        ),
+        replayed,
         claim,
         system,
         ReplayWitness {

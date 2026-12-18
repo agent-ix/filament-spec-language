@@ -237,12 +237,13 @@ fn refute_symbolic(
         tamper(&mut witness);
     }
     finish_replay(
-        request.checker.replay_witness_with_work_scope(
+        request.checker.replay_witness_with_policy(
             &identity,
             &witness,
             accounting::replay(accounting, request.limits),
             request.cancel,
-            Some(request.work),
+            request.work,
+            accounting.policy(),
         ),
         request.claim,
         request.system,
@@ -320,7 +321,7 @@ pub(super) fn run(
         accounting: meter,
     };
     let admitted =
-        crate::exact_probabilistic::admit_in_scope(simulation.clone(), work.clone(), cancel);
+        admit_in_scope_with_policy(simulation.clone(), work.clone(), cancel, accounting.policy());
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
@@ -380,11 +381,12 @@ pub(super) fn run(
             Err(refusal) => return build_refusal(refusal, subject),
         }
     } else {
-        match build_retaining_monitor_routed(
+        match build_retaining_monitor_with_policy(
             accounting::timed_product(accounting, product_request),
             work.clone(),
-            region_route,
             cancel,
+            accounting.policy(),
+            Some(region_route),
             candidate::NativeProbabilityOperations,
         ) {
             Ok((built, monitor)) => (built, monitor, None),

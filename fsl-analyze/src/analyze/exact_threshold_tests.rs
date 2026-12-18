@@ -311,11 +311,10 @@ mod threshold_tests {
             matches!(&stopped, EngineReport::Exact(report) if matches!(**report, ExactReport::Settled(_))),
             "a stopped expansion keeps its budget"
         );
-        let mut accounting: accounting::Capture =
-            fsl_replay::outcome::accounting::AccountingRecord::new(
-                RequestIndex::new(17),
-                fsl_replay::outcome::accounting::AccountingSettlement::Result,
-            );
+        let mut accounting = accounting::Capture::new(
+            RequestIndex::new(17),
+            fsl_foundation::budget::AccountingPolicy::V1,
+        );
         accounting::limit(
             &mut accounting,
             ModelCheckLimit::MaxCandidates,
@@ -323,7 +322,7 @@ mod threshold_tests {
         );
         accounting::stopped(&mut accounting, &stopped);
         assert_eq!(
-            serde_json::to_value(accounting.expect("a genuine finite expansion stop"))
+            serde_json::to_value(accounting.into_record().expect("a genuine finite expansion stop"))
                 .expect("accounting serializes"),
             serde_json::json!({
                 "request_index": 17,

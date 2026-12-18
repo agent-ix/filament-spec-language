@@ -5,7 +5,7 @@ use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
-    build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
+    build_retaining_monitor_with_key_budget_and_policy, build_retaining_monitor_with_policy,
     decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, ProductKind,
 };
 use fsl_engine_probabilistic::exact_probabilistic::{LongRunResult, ZeroWeightResult};
@@ -89,7 +89,9 @@ pub(super) fn run_in_scope(
         expansion: simulation.limits.expansion,
         meter: &simulation.limits.meter,
     };
-    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
+    let system = match admit_in_scope_with_policy(
+        simulation.clone(), work.clone(), cancel, accounting.policy(),
+    ) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -123,10 +125,12 @@ pub(super) fn run_in_scope(
     let timed_subject =
         fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()).is_ok();
     if delay_weight || (every && weight.is_some() && timed_subject) {
-        return match build_retaining_monitor_in_scope(
+        return match build_retaining_monitor_with_policy(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
+            accounting.policy(),
+            None,
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
@@ -159,12 +163,13 @@ pub(super) fn run_in_scope(
         let identity = candidate.identity;
         let mut admission = candidate.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget_in_scope(
+        match build_retaining_monitor_with_key_budget_and_policy(
             accounting::product(accounting, request),
             identity,
             &mut admission,
             work.clone(),
             cancel,
+            accounting.policy(),
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
@@ -197,10 +202,12 @@ pub(super) fn run_in_scope(
                     claim,
                     limits,
                 };
-                match build_retaining_monitor_in_scope(
+                match build_retaining_monitor_with_policy(
                     accounting::product(accounting, undefined_request),
                     work.clone(),
                     cancel,
+                    accounting.policy(),
+                    None,
                     candidate::NativeProbabilityOperations,
                 ) {
                     Ok((ProbBuild::Undefined(path), monitor)) => {
@@ -451,12 +458,13 @@ pub(super) fn run_in_scope(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_work_scope(
+            checker.replay_witness_with_policy(
                 &item,
                 &witness,
                 accounting::replay(accounting, &limits),
                 cancel,
-                Some(&work),
+                &work,
+                accounting.policy(),
             ),
             claim,
             &system,
@@ -982,12 +990,13 @@ fn every_scheduler(
     if let Some(tamper) = tamper_witness {
         tamper(&mut witness);
     }
-    let replayed = checker.replay_witness_with_work_scope(
+    let replayed = checker.replay_witness_with_policy(
         item,
         &witness,
         accounting::replay(accounting, limits),
         cancel,
-        Some(candidate.work_scope()),
+        candidate.work_scope(),
+        accounting.policy(),
     );
     finish_replay(
         replayed,
@@ -1224,12 +1233,13 @@ fn fair_randomized_refutation(
         tamper(&mut witness);
     }
     finish_replay(
-        checker.replay_witness_with_work_scope(
+        checker.replay_witness_with_policy(
             item,
             &witness,
             accounting::replay(accounting, limits),
             cancel,
-            Some(budget.work_scope()),
+            budget.work_scope(),
+            accounting.policy(),
         ),
         claim,
         system,

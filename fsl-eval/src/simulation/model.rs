@@ -2140,6 +2140,12 @@ impl ModelSystem<'_> {
         }
     }
 
+    /// The accounting policy inherited by a route over this admitted model.
+    #[doc(hidden)]
+    pub fn accounting_policy(&self) -> AccountingPolicy {
+        self.search_policy
+    }
+
     /// Set the ordered admission for the sample currently using this worker.
     #[implements("FR-191-AC-8")]
     pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
@@ -2886,6 +2892,22 @@ impl<'a> ModelSystem<'a> {
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
+        self.scoped_probability_worker_with_policy(scope, cancel, self.search_policy)
+    }
+
+    /// Reconstruct the original subject for an independent read under the given policy.
+    ///
+    /// # Errors
+    ///
+    /// The original typed structural admission or scalar-evaluation stop.
+    #[doc(hidden)]
+    #[implements("FR-921-AC-29")]
+    pub fn scoped_probability_worker_with_policy(
+        &self,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+        search_policy: AccountingPolicy,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
         let request = self.worker_request.clone();
         let other_models = self
             .worker_other_populations
@@ -2910,7 +2932,7 @@ impl<'a> ModelSystem<'a> {
             self.worker_initial_set,
             scope,
             cancel,
-            self.search_policy,
+            search_policy,
         )
     }
 

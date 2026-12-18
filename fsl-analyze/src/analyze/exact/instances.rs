@@ -11,6 +11,7 @@ use super::accounting;
 use crate::analyze::items::NOT_YET;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome,
@@ -22,9 +23,9 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
-    graph_failure, settled, single_initial, EngineReport, ExactReport, ProductRefusal,
-    ProductRequest, Refusal, ReplayWitness,
+    admit_in_scope_with_policy, broken, build_refusal, check_subject, checked_report_in,
+    document_failure, finish_replay, graph_failure, settled, single_initial, EngineReport,
+    ExactReport, ProductRefusal, ProductRequest, Refusal, ReplayWitness,
 };
 
 #[implements(
@@ -79,8 +80,8 @@ pub(super) fn run(
         }
         _ => false,
     };
-    let admitted = if delay_window {
-        crate::exact_probabilistic::admit_in_scope(simulation, work.clone(), cancel)
+    let admitted = if delay_window || accounting.policy() == AccountingPolicy::V2 {
+        admit_in_scope_with_policy(simulation, work.clone(), cancel, accounting.policy())
     } else {
         ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
     };
@@ -305,12 +306,13 @@ pub(super) fn run(
             )
         }
         OnEachOutcome::Undefined { evidence } => {
-            let replayed = checker.replay_undefined_with_work_scope(
+            let replayed = checker.replay_undefined_with_policy(
                 &evidence.path.item,
                 &evidence,
                 accounting::replay(accounting, &limits),
                 cancel,
-                Some(&work),
+                &work,
+                accounting.policy(),
             );
             finish_undefined(
                 replayed, &system, claim, &evidence, &limits, subject, cancel,

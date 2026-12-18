@@ -246,9 +246,10 @@ pub use build::probe_deep_window_keys;
 pub use build::BudgetedProductError;
 #[doc(hidden)]
 pub use build::{
-    admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
-    build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
-    build_retaining_monitor_with_policy,
+    admit_in_scope, admit_in_scope_with_policy, automaton_refusal,
+    build_retaining_monitor_in_scope, build_retaining_monitor_routed,
+    build_retaining_monitor_with_budget_in_scope,
+    build_retaining_monitor_with_key_budget_and_policy, build_retaining_monitor_with_policy,
 };
 #[cfg(feature = "test-support")]
 pub use build::{

@@ -1,23 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Capture EN-5 configuration at the stage that consumes it.
 
-use fsl_replay::outcome::accounting::{AccountingError, AccountingRecord};
+use fsl_foundation::{budget::AccountingPolicy, RequestIndex};
+use fsl_replay::outcome::accounting::{AccountingError, AccountingRecord, AccountingSettlement};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, ProbabilityDocumentLimits, RecordedWarning};
 use ix_trace_rs::implements;
 
 use super::{EngineReport, ExactReport, ProductRequest, Refusal};
 use crate::exact_probabilistic::ExactProbLimits;
 
-pub(super) type Capture = Result<AccountingRecord<RecordedWarning>, AccountingError>;
+pub(super) struct Capture {
+    record: Result<AccountingRecord<RecordedWarning>, AccountingError>,
+    policy: AccountingPolicy,
+}
+
+impl Capture {
+    pub(super) fn new(index: RequestIndex, policy: AccountingPolicy) -> Self {
+        Self {
+            record: AccountingRecord::new(index, AccountingSettlement::Result),
+            policy,
+        }
+    }
+
+    pub(super) fn policy(&self) -> AccountingPolicy {
+        self.policy
+    }
+
+    pub(super) fn into_record(self) -> Result<AccountingRecord<RecordedWarning>, AccountingError> {
+        self.record
+    }
+}
 
 #[implements("FR-621-AC-37")]
 fn update(
     capture: &mut Capture,
     change: impl FnOnce(&mut AccountingRecord<RecordedWarning>) -> Result<(), AccountingError>,
 ) {
-    if let Ok(record) = capture {
+    if let Ok(record) = &mut capture.record {
         if let Err(error) = change(record) {
-            *capture = Err(error);
+            capture.record = Err(error);
         }
     }
 }
@@ -31,7 +52,7 @@ pub(super) fn limit(capture: &mut Capture, limit: ModelCheckLimit, value: u64) {
 pub(super) fn count(capture: &mut Capture, limit: ModelCheckLimit, value: usize) {
     match u64::try_from(value) {
         Ok(value) => self::limit(capture, limit, value),
-        Err(_) => *capture = Err(AccountingError::UnsafeCount),
+        Err(_) => capture.record = Err(AccountingError::UnsafeCount),
     }
 }
 
@@ -384,15 +405,12 @@ pub(super) fn unbounded_stop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_foundation::RequestIndex;
-    use fsl_replay::outcome::accounting::AccountingSettlement;
     use ix_trace_rs::trace;
 
     #[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
     #[test]
     fn auxiliary_stop_does_not_replace_the_consumed_item_limit() {
-        let mut capture: Capture =
-            AccountingRecord::new(RequestIndex::new(7), AccountingSettlement::Result);
+        let mut capture = Capture::new(RequestIndex::new(7), AccountingPolicy::V1);
         limit(
             &mut capture,
             ModelCheckLimit::ExactProbMaxAutomatonStates,
@@ -407,8 +425,7 @@ mod tests {
                 required: None,
             }));
         stopped(&mut capture, &stopped_report);
-        let mut equal: Capture =
-            AccountingRecord::new(RequestIndex::new(8), AccountingSettlement::Result);
+        let mut equal = Capture::new(RequestIndex::new(8), AccountingPolicy::V1);
         limit(
             &mut equal,
             ModelCheckLimit::ExactProbMaxAutomatonStates,
@@ -416,13 +433,15 @@ mod tests {
         );
         stopped(&mut equal, &stopped_report);
         assert!(
-            serde_json::to_value(equal.unwrap())
+            serde_json::to_value(equal.into_record().unwrap())
                 .unwrap()
                 .get("reached")
                 .is_none(),
             "equal counter spelling and value do not change the auxiliary setting owner"
         );
-        let core = capture.expect("independent auxiliary stop leaves primary accounting valid");
+        let core = capture
+            .into_record()
+            .expect("independent auxiliary stop leaves primary accounting valid");
         assert_eq!(
             serde_json::to_value(core).unwrap(),
             serde_json::json!({

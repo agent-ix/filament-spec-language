@@ -77,10 +77,12 @@ pub(super) fn run(
             claim,
             limits,
         };
-        match build_retaining_monitor_in_scope(
+        match build_retaining_monitor_with_policy(
             accounting::timed_product(accounting, timed_request),
             work.clone(),
             cancel,
+            accounting.policy(),
+            None,
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Undefined(path), monitor)) => {
@@ -127,10 +129,12 @@ pub(super) fn run(
     };
     let built = match timed_product {
         Some(built) => Ok(built),
-        None => build_retaining_monitor_in_scope(
+        None => build_retaining_monitor_with_policy(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
+            accounting.policy(),
+            None,
             candidate::NativeProbabilityOperations,
         ),
     };
@@ -1238,12 +1242,13 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match checker.replay_witness_with_work_scope(
+    match checker.replay_witness_with_policy(
         &item,
         &witness,
         accounting::replay(accounting, limits),
         cancel,
-        Some(work),
+        work,
+        accounting.policy(),
     ) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let mut spelled = Vec::new();
