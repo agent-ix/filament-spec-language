@@ -211,9 +211,15 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
                 .map(String::as_str)
                 .collect();
             let expected: &[&str] = if decisive {
-                &["analysis", "basis", "format", "witness"]
+                &[
+                    "accounting_policy",
+                    "analysis",
+                    "basis",
+                    "format",
+                    "witness",
+                ]
             } else {
-                &["analysis", "basis", "format"]
+                &["accounting_policy", "analysis", "basis", "format"]
             };
             assert_eq!(members, expected, "{kind} {label}");
             assert_eq!(value["format"], "native-run-result/3");

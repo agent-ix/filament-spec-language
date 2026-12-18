@@ -146,14 +146,14 @@ mod tests {
     /// FR-286-AC-44: the edge writer preserves the canonical outcome bytes.
     #[trace("FR-286-AC-44")]
     #[test]
-    fn outcome_document_byte_format_is_unchanged() {
+    fn outcome_document_byte_format_is_pinned() {
         let document =
             OutcomeDocument::new(Operation::Check, Some(OutcomeStage::S4), Category::Success);
         let bytes = outcome_document_bytes(&document).expect("outcome document encodes");
 
         assert_eq!(
             bytes,
-            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[],"last_stage":"S4","operation":"check","result":null}"#
+            br#"{"accounting_policy":"filament.value.accounting/v2","artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[],"last_stage":"S4","operation":"check","result":null}"#
         );
         assert_eq!(
             bytes,
@@ -163,6 +163,7 @@ mod tests {
 
     // Successor intake is not executable on this cohort. Check its actual
     // refusal on the public writer, rather than relabelling a legacy result.
+    #[trace("FR-286-AC-44")]
     #[test]
     fn route_capability_refusal_uses_the_one_accounting_format() {
         let refusal = crate::command::RunError::new(
@@ -179,7 +180,10 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["format"], "filament-outcome/2");
         assert_eq!(json["accounting_policy"], "filament.value.accounting/v2");
-        assert_eq!(json["diagnostics"][0]["cause"], "unsupported-requested-capability");
+        assert_eq!(
+            json["diagnostics"][0]["cause"],
+            "unsupported-requested-capability"
+        );
         assert!(json["result"].is_null());
     }
 

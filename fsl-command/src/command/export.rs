@@ -281,6 +281,7 @@ fn request_without_export(
     )?;
     serde_json::to_vec(&wire::Envelope {
         format: format.as_str().to_owned(),
+        accounting_policy: "filament.value.accounting/v2".to_owned(),
         request: &request,
     })
     .map_err(RunCause::Output)

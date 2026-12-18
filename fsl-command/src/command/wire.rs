@@ -54,8 +54,23 @@ impl RequestKind for CompileRequest {
 #[serde(deny_unknown_fields)]
 pub(super) struct Envelope<'a> {
     pub format: String,
+    #[serde(deserialize_with = "fixed_accounting_identity")]
+    pub accounting_policy: String,
     #[serde(borrow)]
     pub request: &'a RawValue,
+}
+
+fn fixed_accounting_identity<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<String, D::Error> {
+    let identity = String::deserialize(decoder)?;
+    if identity == "filament.value.accounting/v2" {
+        Ok(identity)
+    } else {
+        Err(serde::de::Error::custom(
+            "accounting_policy must be filament.value.accounting/v2",
+        ))
+    }
 }
 
 #[derive(Deserialize)]

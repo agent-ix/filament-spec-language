@@ -519,7 +519,10 @@ const MONITOR_RUN_PROTOCOL: &[Entry] = &[
 /// The members of FSpec FR-336's replay request, in the reader's order
 /// ([`crate::replay_request::MEMBERS`]).
 const REPLAY: &[Entry] = &[
-    required(crate::replay_request::MEMBERS[0], Shape::Leaf("[]")),
+    required(
+        crate::replay_request::MEMBERS[0],
+        Shape::Leaf("\"filament.value.accounting/v2\""),
+    ),
     required(crate::replay_request::MEMBERS[1], Shape::Leaf(NODE_PACKAGE)),
     required(crate::replay_request::MEMBERS[2], Shape::Leaf("[]")),
     required(
@@ -867,7 +870,7 @@ fn envelope_defect(
 ) -> bool {
     document
         .keys()
-        .any(|name| !matches!(name.as_str(), "format" | "request"))
+        .any(|name| !matches!(name.as_str(), "format" | "request" | "accounting_policy"))
         || (whole_document && fsl_foundation::unique_json::read(bytes).is_err())
         || repeats_a_name(bytes)
         || document
@@ -1223,7 +1226,7 @@ pub fn request_example(
         (WireFormat::MonitorRequest, None) => MONITOR,
         (_, None) => REPLAY,
     };
-    let mut out = format!("{{\n  \"format\": \"{}\",\n  \"request\": ", known.as_str());
+    let mut out = format!("{{\n  \"format\": \"{}\",\n  \"accounting_policy\": \"filament.value.accounting/v2\",\n  \"request\": ", known.as_str());
     write_object(entries, 1, &mut out);
     out.push_str("\n}");
     Ok(out)

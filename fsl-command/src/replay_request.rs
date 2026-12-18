@@ -240,6 +240,21 @@ pub fn read<E: From<RequestDefect>>(
     provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
     documents: Vec<Vec<u8>>,
 ) -> Result<ReplayRequestWire, E> {
+    let value = validate(request).map_err(E::from)?;
+    let members: BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_slice(request)
+            .map_err(|error| RequestDefect::new("", format!("expected a JSON object: {error}")))?;
+    let raw_package = members
+        .get("package")
+        .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
+    let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
+        .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
+    decode(&value, provide, package, documents, input_bytes)
+}
+
+/// Validate a replay request's closed top-level shape and fixed nested
+/// accounting identity without reading package or byte-provision inputs.
+pub fn validate(request: &[u8]) -> Result<Value, RequestDefect> {
     let members: BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_slice(request)
             .map_err(|error| RequestDefect::new("", format!("expected a JSON object: {error}")))?;
@@ -252,17 +267,15 @@ pub fn read<E: From<RequestDefect>>(
         return Err(RequestDefect::new(
             "/accounting_policy",
             "expected filament.value.accounting/v2",
-        )
-        .into());
+        ));
     }
-    let raw_package = members
-        .get("package")
-        .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
-    let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
-        .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
     let value = fsl_foundation::unique_json::read(request)
-        .map_err(|error| RequestDefect::new("", error.to_string()))?;
-    decode(&value, provide, package, documents, input_bytes)
+        .map_err(|error| RequestDefect::new("", error.to_string()))?
+        .into_inner();
+    if !value.is_object() {
+        return Err(RequestDefect::new("", "expected a JSON object"));
+    }
+    Ok(value)
 }
 
 /// Refuse a `clocks` member, any other member outside [`MEMBERS`] and the

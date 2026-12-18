@@ -40,6 +40,7 @@
     {"if": {"properties": {"operation": {"const": "generate"}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"$ref": "#/$defs/generateItem"}}, "artifacts": {"maxItems": 0}, "result": {"type": "null"}}}},
     {"if": {"properties": {"operation": {"not": {"const": "generate"}}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"properties": {"diagnostics": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"if": {"required": ["code"], "properties": {"code": {"const": "invalid_result"}}}, "then": {"$ref": "#/$defs/itemDiagnostic"}, "else": {"$ref": "#/$defs/diagnostic"}}}}}}}}},
     {"if": {"properties": {"result": {"type": "object", "properties": {"kind": {"const": "packaged"}}, "required": ["kind"]}}, "required": ["result"]}, "then": {"properties": {"result": {"type": "object", "required": ["kind", "package"], "properties": {"kind": {"const": "packaged"}, "package": {"type": "object", "required": ["bytes", "output", "handoff"], "properties": {"bytes": {"type": "integer", "minimum": 0}, "output": {"type": ["string", "null"]}, "handoff": {"type": ["string", "null"]}}, "additionalProperties": false}}, "additionalProperties": false}}}},
+    {"if": {"properties": {"operation": {"const": "replay"}}, "required": ["operation"]}, "then": {"properties": {"result": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/replayedOutcome"}]}}}},
     {"if": {"properties": {"operation": {"not": {"enum": ["analyze", "execute", "prove"]}}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"required": ["result"]}}}}},
     {"if": {"properties": {"operation": {"const": "prove"}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"required": ["record"], "properties": {"record": {"type": "object", "required": ["settled_by"]}}, "allOf": [{"if": {"properties": {"record": {"properties": {"settled_by": {"const": "disposition"}}, "required": ["settled_by"]}}, "required": ["record"]}, "then": {"not": {"required": ["result"]}}, "else": {"required": ["result"]}}]}}}}},
     {"if": {"properties": {"operation": {"enum": ["analyze", "prove", "generate"]}}, "required": ["operation"]}, "then": {"required": ["aggregate", "registry"]}},
@@ -50,6 +51,25 @@
   ],
   "unevaluatedProperties": false,
   "$defs": {
+    "replayReport": {
+      "type": "object",
+      "required": ["format", "accounting_policy", "results"],
+      "properties": {
+        "format": {"const": "native-replay-report/2"},
+        "accounting_policy": {"const": "filament.value.accounting/v2"},
+        "results": {"type": "array", "items": {"type": "object"}}
+      },
+      "additionalProperties": false
+    },
+    "replayedOutcome": {
+      "type": "object",
+      "required": ["kind", "report"],
+      "properties": {
+        "kind": {"const": "replayed"},
+        "report": {"$ref": "#/$defs/replayReport"}
+      },
+      "additionalProperties": false
+    },
     "clauseItem": {
       "type":"object",
       "required":["clause"],

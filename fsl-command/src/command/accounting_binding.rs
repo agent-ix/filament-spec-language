@@ -79,6 +79,11 @@ pub(super) fn refuse_unimplemented(
 ) -> Result<()> {
     if format(bytes) == Some(expected) {
         let envelope = read(bytes)?;
+        if expected == WireFormat::ReplayRequest {
+            crate::replay_request::validate(envelope.request.get().as_bytes()).map_err(
+                |defect| malformed(&format!("/request{}", defect.pointer()), defect.message()),
+            )?;
+        }
         explicit_work(envelope.request, expected, caller_work)?;
         return Err(unsupported_route(reason));
     }

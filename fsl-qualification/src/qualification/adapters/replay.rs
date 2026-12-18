@@ -3,14 +3,10 @@
 //! against the published schema, is read by the one FSpec FR-336 replay
 //! request reader (`fsl_command::replay_request`, FR-862) and replayed.
 
-use std::path::{Component, Path};
+use std::path::Path;
 
-use fsl_foundation::unique_json::{self, Deep};
-use fsl_foundation::{SettingLimits, SettingName};
-use fsl_replay::settle::ReplayReport;
-use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
+use fsl_replay::{Operation, OutcomeDiagnostic};
 use ix_trace_rs::implements;
-use serde_json::Value;
 
 use super::{document, from_document, Execution, Failure, InputKind, Inputs};
 
@@ -24,189 +20,29 @@ impl From<fsl_command::replay_request::RequestDefect> for Failure {
 #[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
-    root: &Path,
-    limits: &fsl_replay::CallerLimits,
-    overrides: &[String],
+    _root: &Path,
+    _limits: &fsl_replay::CallerLimits,
+    _overrides: &[String],
     schema: &jsonschema::JSONSchema,
-    cancel: &fsl_replay::Cancel,
+    _cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
-    let (request_file, bytes) = inputs.one(InputKind::ReplayRequest)?;
+    let (_, bytes) = inputs.one(InputKind::ReplayRequest)?;
     drop(document(bytes, schema)?);
-    let documents = inputs
-        .files
-        .iter()
-        .filter(|(file, _)| {
-            matches!(
-                file.kind,
-                InputKind::Model | InputKind::ObjectContext | InputKind::Population
-            )
-        })
-        .map(|(_, bytes)| bytes.clone())
-        .collect();
-    let mut request = fsl_command::replay_request::read(
-        bytes,
-        limits.replay.input_bytes,
-        |path, pointer| corpus_bytes(inputs, root, path, pointer),
-        documents,
-    )?;
-    if let Some((path, error)) = inputs.unreadable_bytes.first() {
-        return Err(Failure::io(path, error));
-    }
-    for operand in overrides {
-        let Some((name, _)) = operand.split_once('=') else {
-            continue;
-        };
-        let bound = match SettingName::from_name(name) {
-            Some(SettingName::Accounting(setting)) => limits
-                .accounting
-                .bounds()
-                .into_iter()
-                .find(|(candidate, _)| *candidate == setting)
-                .map(|(_, bound)| bound),
-            Some(SettingName::Stage(setting)) => limits
-                .spine
-                .bounds()
-                .into_iter()
-                .find(|(candidate, _)| *candidate == setting)
-                .map(|(_, bound)| bound),
-            None => None,
-        };
-        if let Some(bound) = bound {
-            if fsl_replay::StageLimits::default()
-                .with_named(name, bound)
-                .is_ok()
-            {
-                request.stage_limits.insert(name.to_owned(), bound);
-            }
-        }
-    }
-    let packages =
-        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-            .map_err(|refusal| Failure::decode("", format!("model package intake: {refusal:?}")))?;
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting_limits.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &limits.spine.package.emit(),
-            )
-            .0,
-        },
+    fsl_command::replay_request::validate(bytes)
+        .map_err(|defect| Failure::decode(defect.pointer(), defect.message()))?;
+    let diagnostic = OutcomeDiagnostic::new(
+        Some("unsupported-requested-capability"),
+        "unknown_required_feature",
+        None,
+        "the replay route does not yet supply the accounting scheduler cohort",
     );
-    let result = fsl_replay::replay(
-        fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(request, limits.replay),
-            &packages,
-            limits.replay,
-            &mut output_owner,
-        )
-        .with_cancel(cancel),
-    );
-    let mut outcome_document = None;
-    let actual = match &result {
-        Ok(result) => {
-            let report = match ReplayReport::from_result(result, Some(&mut output_owner)) {
-                Ok(report) => report,
-                Err(error) => {
-                    return from_document(
-                        fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
-                        None,
-                    );
-                }
-            };
-            let report_json = report
-                .to_json()
-                .map_err(|error| Failure::decode("", error.to_string()))?;
-            let report_value = unique_json::read(report_json.as_bytes())
-                .map_err(|error| Failure::decode("", error))?
-                .into_inner();
-            let row = report_value["results"][0].to_string();
-            outcome_document = Some(fsl_replay::OutcomeDocument::from_replay_report(report));
-            Some(replay_value(&row)?)
-        }
-        Err(refusal @ (ReplayRefusal::Package(_) | ReplayRefusal::PackageWithIdentity { .. })) => {
-            // Corpus diagnostics locate the embedded package in its request;
-            // the retained operation bytes keep the native artifact locus.
-            let locus = refusal.pointer().map(|pointer| OutcomeLocus::Document {
-                document: None,
-                path: Some(request_file.path.clone()),
-                pointer: pointer.into_owned(),
-                object: None,
-                member: None,
-            });
-            let diagnostic = OutcomeDiagnostic::new(
-                refusal.cause(),
-                refusal.code().as_str(),
-                locus,
-                refusal.to_string(),
-            );
-            Some(Deep::new(
-                serde_json::to_value(diagnostic)
-                    .map_err(|error| Failure::decode("", error.to_string()))?,
-            ))
-        }
-        Err(_) => None,
-    };
-    let document =
-        outcome_document.unwrap_or_else(|| fsl_replay::OutcomeDocument::from_replay(&result));
-    let mut execution = from_document(document, actual)?;
-    if result.as_ref().is_ok_and(|result| {
-        result.limit().is_some()
-            || result.pre_call_limit().is_some_and(|stop| {
-                matches!(
-                    stop.cause,
-                    filament_semantic_value::supplied_stop::SuppliedCause::Limit(_)
-                        | filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(_)
-                )
-            })
-    }) {
-        execution.partition = super::Partition::Incomplete;
-    }
-    Ok(execution)
-}
-
-/// A corpus byte provision row's file: a listed, readable bytes input whose
-/// path is relative to, and resolves inside, the corpus root.
-fn corpus_bytes(
-    inputs: &Inputs<'_>,
-    root: &Path,
-    path: &str,
-    pointer: &str,
-) -> Result<Vec<u8>, Failure> {
-    let relative = Path::new(path);
-    if relative.is_absolute()
-        || relative
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(Failure::decode(
-            pointer,
-            "byte path is not relative to the corpus",
-        ));
-    }
-    let bytes = inputs
-        .files
-        .iter()
-        .find(|(file, _)| file.kind == InputKind::Bytes && file.path == path)
-        .map(|(_, bytes)| bytes.clone())
-        .ok_or_else(|| {
-            Failure::decode(pointer, "byte path is not a listed, readable bytes input")
-        })?;
-    let resolved = std::fs::canonicalize(root.join(relative))
-        .map_err(|error| Failure::decode(pointer, error.to_string()))?;
-    if !resolved.starts_with(root) {
-        return Err(Failure::decode(pointer, "byte path escapes the corpus"));
-    }
-    Ok(bytes)
-}
-
-#[implements("FR-350-AC-11")]
-fn replay_value(row: &str) -> Result<Deep, Failure> {
-    let row = unique_json::read(row.as_bytes()).map_err(|error| Failure::decode("", error))?;
-    // Moved, not written through `json!`, which would walk the row again.
-    let results = Value::Array(vec![row.into_inner()]);
-    Ok(Deep::new(Value::Object(
-        std::iter::once(("results".to_owned(), results)).collect(),
-    )))
+    let document = fsl_replay::OutcomeDocument::new(
+        Operation::Replay,
+        None,
+        filament_semantic_value::catalog::Category::Unsupported,
+    )
+    .with_diagnostics(vec![diagnostic]);
+    from_document(document, None)
 }
 
 #[cfg(test)]
