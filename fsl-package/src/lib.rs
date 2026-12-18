@@ -209,10 +209,10 @@ pub use fsl_package_write::{
     is_model_binding_name, link_prepared, link_with, link_with_accounting_policy,
     link_with_prepared, link_with_prepared_accounting_policy, original_source_operation,
     profile_clock_kind, provide_closure, provide_package, read_evaluation_emission,
-    read_evaluation_package, read_import_view, remembered_emission, source_emission_operation,
-    supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire,
-    Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
-    RegionResolver, SourceEmissionOperation,
+    read_evaluation_package, read_import_view, read_versioned_import_view, remembered_emission,
+    source_emission_operation, supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest,
+    Linked, MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate,
+    ProtocolEmissionResult, ProtocolResults, RegionResolver, SourceEmissionOperation,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::{Import, LinkRefusal};

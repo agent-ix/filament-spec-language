@@ -303,23 +303,24 @@ fn check_dependency_emission(
         identity: import.identity.clone(),
         refusal: Some(Box::new(refusal)),
     };
-    let request = EmitRequest::new(emit).accounting_policy(policy);
-    let emission = match remembered_emission(&import.package) {
-        Some(emission) => {
-            let package = emission.package();
-            require_accounting_policy(package.name(), package.accounting_policy(), policy)
-                .map_err(dependency_refusal)?;
-            emission
-        }
-        None => Arc::new(
-            if checked_data::source_use_owner(&import.package).is_some() {
+    if let Some((name, bound)) = request::bound_accounting_policy(&import.package) {
+        require_accounting_policy(name, bound, policy).map_err(dependency_refusal)?;
+    }
+    let emission = match request::dependency_emission_plan(&import.package, policy) {
+        request::DependencyEmissionPlan::Reuse(emission) => emission,
+        request::DependencyEmissionPlan::Emit(selections) => {
+            let mut request = EmitRequest::new(emit)
+                .accounting_policy(policy)
+                .dependency();
+            request.temporal_selections = selections.as_deref();
+            let emission = if checked_data::source_use_owner(&import.package).is_some() {
                 original_source_operation(&import.package)
                     .and_then(|mut operation| operation.emit(&request))
             } else {
                 crate::emit(&import.package, &request)
-            }
-            .map_err(dependency_refusal)?,
-        ),
+            };
+            Arc::new(emission.map_err(dependency_refusal)?)
+        }
     };
     if !emission.omitted().is_empty() {
         return Err(LinkRefusal::DependencyEmission {
@@ -14101,14 +14102,7 @@ pub fn read_import_view(
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<ImportView, ImportViewRefusal> {
-    if !emission.omitted().is_empty() {
-        return Err(ImportViewRefusal::Emission {
-            package: identity,
-            refusal: None,
-        });
-    }
-    let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
-    let closure = fsl_package_base::ClosureProvision::new(emissions, emission.evidence().clone());
+    let closure = provision_import_view(package, emission, &identity, admitted, emit)?;
     fsl_package_read::read_import_view(
         emission.package(),
         package.checker_record().source().clone(),
@@ -14118,6 +14112,50 @@ pub fn read_import_view(
         limits,
         &closure,
     )
+}
+
+/// Read a legacy or successor package with the exact executable dependency
+/// snapshots selected at link time. This grants package admission only.
+#[implements("FSpec-FR-322-AC-684")]
+pub fn read_versioned_import_view(
+    package: &CheckedPackage,
+    emission: &Emission,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    admitted: &mut AdmittedPackages,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+) -> Result<ImportView, ImportViewRefusal> {
+    let closure = provision_import_view(package, emission, &identity, admitted, emit)?;
+    fsl_package_read::read_versioned_import_view(
+        emission.package(),
+        package.checker_record().source().clone(),
+        identity,
+        domain_packages,
+        admitted,
+        limits,
+        &closure,
+    )
+}
+
+fn provision_import_view(
+    package: &CheckedPackage,
+    emission: &Emission,
+    identity: &LibraryName,
+    admitted: &AdmittedPackages,
+    emit: EmitLimits,
+) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
+    if !emission.omitted().is_empty() {
+        return Err(ImportViewRefusal::Emission {
+            package: identity.clone(),
+            refusal: None,
+        });
+    }
+    let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
+    Ok(fsl_package_base::ClosureProvision::new(
+        emissions,
+        emission.evidence().clone(),
+    ))
 }
 
 /// Produce the emitted dependency closure of `root` for a later byte-only I2

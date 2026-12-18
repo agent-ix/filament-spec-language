@@ -87,6 +87,87 @@ pub fn read_import_view(
     limits: V2ReadLimits,
     closure: &ClosureProvision,
 ) -> Result<ImportView, ImportViewRefusal> {
+    read_import_closure(
+        package,
+        artifact_identity,
+        identity,
+        domain_packages,
+        ClosureAdmissions {
+            admitted,
+            staging: None,
+        },
+        limits,
+        closure,
+    )
+}
+
+/// Admit a package and its linked dependencies under their checked wire
+/// formats. The strict reader verifies that all executable dependencies bind
+/// the same accounting policy before this call publishes the closure.
+#[implements("FSpec-FR-322-AC-684")]
+pub fn read_versioned_import_view(
+    package: &EmittedPackage,
+    artifact_identity: RawSourceRef,
+    identity: LibraryName,
+    domain_packages: &ModelPackageInput,
+    admitted: &mut AdmittedPackages,
+    limits: V2ReadLimits,
+    closure: &ClosureProvision,
+) -> Result<ImportView, ImportViewRefusal> {
+    read_import_closure(
+        package,
+        artifact_identity,
+        identity,
+        domain_packages,
+        ClosureAdmissions {
+            admitted,
+            staging: Some(AdmittedPackages::default()),
+        },
+        limits,
+        closure,
+    )
+}
+
+struct ClosureAdmissions<'a> {
+    admitted: &'a mut AdmittedPackages,
+    // The successor lends a closure only after its root binds every child.
+    // The legacy entry retains individual reads as it advances.
+    staging: Option<AdmittedPackages>,
+}
+
+impl ClosureAdmissions<'_> {
+    fn package(&self, name: &LibraryName) -> Option<&Arc<CheckedPackageV2>> {
+        self.staging
+            .as_ref()
+            .and_then(|staging| staging.0.get(name))
+            .or_else(|| self.admitted.0.get(name))
+    }
+
+    fn retain(&mut self, name: LibraryName, package: Arc<CheckedPackageV2>) {
+        self.staging
+            .as_mut()
+            .unwrap_or(&mut *self.admitted)
+            .0
+            .insert(name, package);
+    }
+
+    fn finish(self) {
+        if let Some(mut staging) = self.staging {
+            self.admitted.0.append(&mut staging.0);
+        }
+    }
+}
+
+fn read_import_closure(
+    package: &EmittedPackage,
+    artifact_identity: RawSourceRef,
+    identity: LibraryName,
+    domain_packages: &ModelPackageInput,
+    mut admissions: ClosureAdmissions<'_>,
+    limits: V2ReadLimits,
+    closure: &ClosureProvision,
+) -> Result<ImportView, ImportViewRefusal> {
+    let versioned = admissions.staging.is_some();
     let mut pending: Vec<(LibraryName, bool)> = package
         .identity()
         .lock
@@ -111,7 +192,7 @@ pub fn read_import_view(
                 identity: dependency,
             });
         }
-        if admitted.0.contains_key(&dependency) {
+        if admissions.package(&dependency).is_some() {
             continue;
         }
         let emission =
@@ -141,7 +222,7 @@ pub fn read_import_view(
                 if active.contains(&child) {
                     return Err(ImportViewRefusal::DependencyCycle { identity: child });
                 }
-                if !admitted.0.contains_key(&child) {
+                if admissions.package(&child).is_none() {
                     pending.push((child, false));
                 }
             }
@@ -158,15 +239,16 @@ pub fn read_import_view(
         add_dependency_evidence(
             &mut evidence,
             &emission.package().identity().lock.dependency_selections,
-            admitted,
+            &admissions,
             dependency.clone(),
         )?;
-        let read = read_checked_package_v2_at(
+        let read = read_checked_package_at(
             emission.package().bytes(),
             dependency.clone(),
             emission.artifact_identity().clone(),
             limits,
             &evidence,
+            versioned,
         )
         .map_err(|refusal| ImportViewRefusal::Read {
             package: dependency.clone(),
@@ -184,7 +266,7 @@ pub fn read_import_view(
             });
         }
         active.remove(&dependency);
-        admitted.0.insert(dependency, Arc::clone(&read.admitted));
+        admissions.retain(dependency, read.admitted);
     }
 
     // The checked producer carries extension definitions needed by admission;
@@ -195,18 +277,19 @@ pub fn read_import_view(
     add_dependency_evidence(
         &mut evidence,
         &package.identity().lock.dependency_selections,
-        admitted,
+        &admissions,
         identity.clone(),
     )?;
     for feature in &package.identity().lock.required_features {
         evidence.support_feature(feature.to_string());
     }
-    let read = read_checked_package_v2_at(
+    let read = read_checked_package_at(
         package.bytes(),
         identity.clone(),
         artifact_identity.clone(),
         limits,
         &evidence,
+        versioned,
     )
     .map_err(|refusal| ImportViewRefusal::Read {
         package: identity.clone(),
@@ -220,7 +303,8 @@ pub fn read_import_view(
         });
     }
     let view = read.package;
-    admitted.0.insert(identity, Arc::clone(&read.admitted));
+    admissions.retain(identity, read.admitted);
+    admissions.finish();
     Ok(view)
 }
 
@@ -243,7 +327,7 @@ fn add_domain_evidence(
 fn add_dependency_evidence(
     evidence: &mut CheckedPackageEvidence,
     selections: &[filament_contract_model::CheckedDependencySelection],
-    admitted: &AdmittedPackages,
+    admissions: &ClosureAdmissions<'_>,
     package: LibraryName,
 ) -> Result<(), ImportViewRefusal> {
     for selection in selections {
@@ -252,7 +336,7 @@ fn add_dependency_evidence(
                 identity: package.clone(),
             }
         })?;
-        let dependency = admitted.0.get(&identity).cloned().ok_or_else(|| {
+        let dependency = admissions.package(&identity).cloned().ok_or_else(|| {
             ImportViewRefusal::UnheldDependency {
                 identity: identity.clone(),
             }

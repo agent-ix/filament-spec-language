@@ -7,27 +7,103 @@ use ix_trace_rs::implements;
 // The concrete type stays private to the operations that perform emission.
 // A different writer, even of the same library name, has no access to this slot.
 #[derive(Default)]
-struct LatestEmission(RwLock<Option<Arc<Emission>>>);
+struct RememberedEmissions(RwLock<EmissionHistory>);
 
-#[implements("FR-640-AC-16")]
-fn remember_emission(package: &CheckedPackage, emission: &Emission) {
-    let cache = checked_data::writer_state::<LatestEmission>(package);
-    *cache.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(Arc::new(emission.clone()));
+#[derive(Default)]
+struct EmissionHistory {
+    by_policy: [Option<RememberedEmission>; 2],
+    latest: Option<AccountingPolicy>,
 }
 
-/// The last emission the writer recorded on this checked graph.
+struct RememberedEmission {
+    emission: Arc<Emission>,
+    selections: Option<Arc<[TemporalClockSelection]>>,
+}
+
+fn policy_index(policy: AccountingPolicy) -> usize {
+    match policy {
+        AccountingPolicy::V1 => 0,
+        AccountingPolicy::V2 => 1,
+    }
+}
+
+#[implements("FR-640-AC-16")]
+fn remember_emission(
+    package: &CheckedPackage,
+    emission: &Emission,
+    selections: Option<&[TemporalClockSelection]>,
+) {
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let mut history = cache
+        .0
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let policy = emission.package().accounting_policy();
+    history.by_policy[policy_index(policy)] = Some(RememberedEmission {
+        emission: Arc::new(emission.clone()),
+        selections: selections.map(Arc::from),
+    });
+    history.latest = Some(policy);
+}
+
+/// The last emission the writer recorded for this graph's bound or default policy.
 #[implements("FR-640-AC-16", "FR-640-AC-17")]
 pub fn remembered_emission(package: &CheckedPackage) -> Option<Arc<Emission>> {
-    let cache = checked_data::writer_state::<LatestEmission>(package);
-    let held = cache.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    held.clone()
+    let policy =
+        bound_accounting_policy(package).map_or(AccountingPolicy::V1, |(_, policy)| policy);
+    remembered_for_policy(package, policy)
+}
+
+fn remembered_for_policy(
+    package: &CheckedPackage,
+    policy: AccountingPolicy,
+) -> Option<Arc<Emission>> {
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let history = cache
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    history.by_policy[policy_index(policy)]
+        .as_ref()
+        .map(|saved| Arc::clone(&saved.emission))
+}
+
+pub(super) enum DependencyEmissionPlan {
+    Reuse(Arc<Emission>),
+    Emit(Option<Arc<[TemporalClockSelection]>>),
+}
+
+/// Use only the requested policy's artifact. A fresh emission can reuse
+/// independent source clock selections without reusing the other artifact.
+pub(super) fn dependency_emission_plan(
+    package: &CheckedPackage,
+    policy: AccountingPolicy,
+) -> DependencyEmissionPlan {
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let history = cache
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(saved) = &history.by_policy[policy_index(policy)] {
+        return DependencyEmissionPlan::Reuse(Arc::clone(&saved.emission));
+    }
+    let selections = history
+        .latest
+        .and_then(|latest| history.by_policy[policy_index(latest)].as_ref())
+        .and_then(|saved| saved.selections.as_ref())
+        .map(Arc::clone);
+    DependencyEmissionPlan::Emit(selections)
 }
 
 /// The declared package name when this graph has a remembered emission.
 #[implements("FR-640-AC-16")]
 pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
-    remembered_emission(package).map(|_| package.checked().package_name())
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let history = cache
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    history.latest.map(|_| package.checked().package_name())
 }
 
 // Constructed only by link_with after unifying the selected graphs. An
@@ -35,6 +111,28 @@ pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
 pub(super) struct LinkSnapshot {
     pub(super) emissions: BTreeMap<LibraryName, Arc<Emission>>,
     pub(super) accounting_policy: Option<AccountingPolicy>,
+}
+
+pub(super) fn bound_accounting_policy(
+    package: &CheckedPackage,
+) -> Option<(&str, AccountingPolicy)> {
+    checked_data::link_snapshot::<LinkSnapshot>(package).and_then(|snapshot| {
+        snapshot
+            .emissions
+            .values()
+            .next()
+            .map(|emission| {
+                (
+                    emission.package().name(),
+                    emission.package().accounting_policy(),
+                )
+            })
+            .or_else(|| {
+                snapshot
+                    .accounting_policy
+                    .map(|policy| (package.checked().package_name(), policy))
+            })
+    })
 }
 
 /// The exact emission selected by this importer, independent of later emits.
@@ -251,18 +349,7 @@ impl<'a, P> EmitRequest<'a, P> {
     where
         P: Copy,
     {
-        let bound = checked_data::link_snapshot::<LinkSnapshot>(package).and_then(|snapshot| {
-            snapshot
-                .emissions
-                .values()
-                .next()
-                .map(|emission| (emission.package().name(), emission.package().accounting_policy()))
-                .or_else(|| {
-                    snapshot
-                        .accounting_policy
-                        .map(|policy| (package.checked().package_name(), policy))
-                })
-        });
+        let bound = bound_accounting_policy(package);
         if let (Some((name, bound)), Some(requested)) = (bound, self.accounting_policy) {
             require_accounting_policy(name, bound, requested)?;
         }
@@ -488,9 +575,9 @@ impl purpose::Run for Package<'_> {
             None => {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
-                    if let Some(emission) = remembered_emission(package).filter(|emission| {
-                        emission.package().accounting_policy() == request.selected_policy()
-                    }) {
+                    if let Some(emission) =
+                        remembered_for_policy(package, request.selected_policy())
+                    {
                         return remembered_within(&emission, limits, package.checker_record());
                     }
                 }
@@ -501,7 +588,7 @@ impl purpose::Run for Package<'_> {
         require_protocol_results_for_refusals(package)?;
         let emission = emit_placed(package, request, regions, cancel, None)?;
         if remembers {
-            remember_emission(package, &emission);
+            remember_emission(package, &emission, None);
         }
         Ok(emission)
     }
@@ -519,7 +606,7 @@ impl purpose::Run for Package<'_> {
             && request.temporal_selections.is_none()
             && emission.omitted().is_empty()
         {
-            remember_emission(operation.package, &emission);
+            remember_emission(operation.package, &emission, None);
         }
         Ok(emission)
     }
@@ -537,7 +624,7 @@ impl purpose::Run for Dependency {
         let mut selected = request.for_purpose(Package::default());
         selected.temporal_selections = Some(request.temporal_selections.unwrap_or_default());
         let emission = <Package<'_> as purpose::Run>::over(&selected, package)?;
-        remember_emission(package, &emission);
+        remember_emission(package, &emission, request.temporal_selections);
         Ok(emission)
     }
 
@@ -549,7 +636,7 @@ impl purpose::Run for Dependency {
     ) -> Self::Output<'p> {
         let emission = operation.pass(request, None)?;
         if emission.omitted().is_empty() {
-            remember_emission(operation.package, &emission);
+            remember_emission(operation.package, &emission, request.temporal_selections);
         }
         Ok(emission)
     }
@@ -570,8 +657,12 @@ impl purpose::Run for Linked<'_> {
         let emission = dependency_emission(package, identity)?;
         let offered = emission.package();
         Some(
-            require_accounting_policy(offered.name(), offered.accounting_policy(), request.selected_policy())
-                .and_then(|()| remembered_within(emission, request.limits, graph)),
+            require_accounting_policy(
+                offered.name(),
+                offered.accounting_policy(),
+                request.selected_policy(),
+            )
+            .and_then(|()| remembered_within(emission, request.limits, graph)),
         )
     }
 
