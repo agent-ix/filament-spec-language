@@ -102,8 +102,10 @@ For `filament.value.accounting/v2`, keep the live-occurrence limit and
 pre-bind denial after the call grant. Each live frame SHALL account for its
 fixed header, its declared binding and operand slots including unused
 capacity, and its admitted continuation footprint. Count inline slot and
-operand storage using the shipped layouts on each supported target.
-Immutable admitted inputs are outside the evaluation-owned envelope.
+operand storage using the shipped layouts on each supported target. A slot
+covered by its frame's reservation is counted once. Include excess capacity
+and transient growth overlap in the declared heap bound. Immutable admitted
+inputs are outside the evaluation-owned envelope.
 
 Each shipped interpreted task and host body SHALL declare and demonstrate
 its worst-case continuation footprint per live frame, including its inline
@@ -115,12 +117,14 @@ generated bodies and the checked-package interpreter.
 
 Attribute all evaluation-owned pending payloads and scratch to their
 originating paid ordinary span or bulk capacity grant under the selected
-policy. The span envelope includes additional canonical capacity for each
-ordinary action and the physical allowance for pending entries. Sum all
-live payloads and their backing. Binding or suspending may transfer the
-ownership of an admitted payload, and any new owned copy needs its own
-applicable grant. Charge oversized capacity through the selected policy
-before allocation. Check paid span capacity, separately funded bulk
+policy. Per paid span, the canonical allowance is the maximum number of
+entries times the policy's ordinary capacity per action. Include a physical
+allowance of the maximum pending entries times the target's inline operand
+size. Sum all live payloads and their backing. Binding or suspending may
+transfer ownership of an admitted payload, and any new owned copy needs its
+own applicable grant. Charge oversized capacity through the selected
+policy before allocation, and account for its physical backing under the
+bulk grant's envelope. Check paid span capacity, separately funded bulk
 capacity and structural frame capacity independently. The v1
 bytes-per-work-unit measure and original qualification remain specific to
 v1.

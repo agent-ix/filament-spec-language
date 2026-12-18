@@ -37,8 +37,9 @@ For `filament.value.accounting/v1`:
   for one evaluation, without inferring offsets into the private `Meter`
   representation or storing a pointer beyond that evaluation.
 - The inline path SHALL admit the same amount at the same point as the
-  interpreter, with checked arithmetic. Overflow and limit exhaustion
-  SHALL enter the owner's slow path before any later semantic operation.
+  interpreter, with checked arithmetic.
+- When the addition overflows or would exceed the limit, the backend SHALL
+  enter the owner's slow path before any later semantic operation.
 - Active charge capture, accounting observation, injected denial or pending
   cancellation SHALL enter the owner's slow path at that charge. The slow
   path SHALL use FR-561's fixed shim symbols and the meter's cancellation
