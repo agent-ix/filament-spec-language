@@ -133,7 +133,7 @@ FSL and preserves the S4/E dependency boundary.
 | The supplied-value stop records: `SuppliedFailure`, `SuppliedStop`, `SuppliedContext`, `SuppliedCause`, `SuppliedPhase`, `SuppliedEvent`, `SuppliedLocus`, `SuppliedLimit`, `SuppliedLimitKind`, `AttemptedCount`, `SuppliedNumericOperand`, `SuppliedStorage`, `SuppliedStorageUnit`, `UnsupportedHelperStop`, and the limit-field name constants `SuppliedLimitKind::field` returns | SV, `filament_semantic_value::supplied_stop` | S0, from `fsl_semantics::value::supplied` |
 | `FamilyOutcome`, `FamilyResult`, `EvalOutcome` (the S6a result vocabulary) | E, `filament_eval` | S0, from `fsl_semantics::family` |
 | `Evaluation`, `CallFailure` | E, `filament_eval` | S0, from `fsl-eval`'s `value::expression`, public at `fsl_eval::value` |
-| `AbiMismatchSubject`, `PackageAbiValue` (`CallFailure::AbiMismatch` and `PrepareFailure::AbiMismatch` payloads) | E, `filament_eval` | new |
+| `PackageAbi`, `SelectedEntryIdentity`, `AbiMismatchSubject` (`CallFailure::AbiMismatch` and `PrepareFailure::AbiMismatch` payloads) | E, `filament_eval` | new |
 | `UnsupportedEntry`, `UnsupportedCause`, `UntranslatableConstruct` and `ExecutionBackendChoice` (`CallFailure::Unsupported`'s payload, FR-294 and FR-296) | E, `filament_eval` | S0, new |
 | The registry, its admission result (`Accepted`, `RegistrySealed`, `CallableNotAdmitted`, `SignatureMismatch`, `DuplicateBinding`), the admitted signature, the session, the step result, the body factory and invocation-state contract, and the child request | E, `filament_eval` | S0, new |
 | `PrepareLimitReached`, `PrepareSetting` (`CallFailure::Limit`'s payload, FR-279 and FR-294) | E, `filament_eval` | S0, new |
@@ -254,16 +254,20 @@ the leaf depends on no FSL crate for it. `CallFailure::category` returns
 does, from `fsl-eval`'s `PrepareFailure::Limit(LimitExceeded)`.
 
 The leaf owns visible types for the ABI refusal and depends on no FSL crate
-for them. `AbiMismatchSubject` has the variant `PackageAbi`; the
-equality-comparable, opaque `PackageAbiValue` carries an ABI identity without
-exposing its representation. `PrepareFailure::AbiMismatch` and
-`CallFailure::AbiMismatch` have exactly these fields:
-`{ subject: AbiMismatchSubject::PackageAbi, expected: PackageAbiValue,
-actual: PackageAbiValue }`. `expected` is the value from the same-run checked
-package; `actual` is the value from the built artifact. The mapping through
-`execute` preserves all three fields. The arm is propagated only when the
-built artifact does not retain the checked package's same-run `PackageAbi`
-(FR-294, FR-1059); it has no input path.
+for them. `PackageAbi` is one opaque, equality-comparable identity type
+defined in `filament_eval`; the checked-package owner supplies that exact
+type, and the built artifact returns that same type. FSL performs no wrapper
+conversion or re-encoding before equality comparison. `SelectedEntryIdentity`
+is the leaf-owned identity of one selected function, clause or expression.
+`AbiMismatchSubject { checked_package: PackageAbi, selected_entry:
+SelectedEntryIdentity }` identifies both the checked package and selected
+entry. `PrepareFailure::AbiMismatch` and `CallFailure::AbiMismatch` have
+exactly these fields: `{ subject: AbiMismatchSubject, expected: PackageAbi,
+actual: PackageAbi }`. `expected` is the identity from the same-run checked
+package; `actual` is the identity from the built artifact. The mapping through
+`execute` preserves all three typed values unchanged. The arm is propagated
+only when the built artifact does not retain the checked package's same-run
+`PackageAbi` (FR-294, FR-1059); it has no input path.
 
 It represents a rejected prepared artifact: `category()` is
 `Category::Refusal`, the catalog pair is `invalid_package`/`abi-mismatch`,
@@ -402,7 +406,7 @@ model index, which are not leaf vocabulary. No slice of this requirement moves
 | FR-401-AC-11 | `filament_eval::{UnsupportedEntry, UnsupportedCause, UntranslatableConstruct, ExecutionBackendChoice}` resolve; `filament_eval::CallFailure::Unsupported(UnsupportedEntry { backend: ExecutionBackendChoice::Jit, cause: UnsupportedCause::Untranslatable { construct: UntranslatableConstruct::ExpressionForm("let"), location } })` constructs from an SV `ExpressionLocation`, and with cause `NotSupplied`; for both, `category()` is `Category::Unsupported` and the catalog code is `unimplemented_capability`; `cargo tree -p filament-eval` lists no FSL crate; and the `no_std` evaluator's suite over FR-403's vectors returns no `CallFailure::Unsupported`. Serialized in an FR-286 document, the `Untranslatable` arm's diagnostic has code `unimplemented_capability`, cause `untranslatable-entry`, `backend` `jit`, `construct` `expression-form`, `construct_name` `let` and `location` the constructed `ExpressionLocation`; with `ValueType(Decimal)` and `Operation(k)`, `construct` is `value-type` with `construct_name` `Decimal`, and `operation` with `construct_name` the node key `k`; and the `NotSupplied` arm's has cause `backend-not-supplied`, `backend` `jit` and no `location`. | Test |
 | FR-401-AC-12 | A public `Body` returns each SV `EnvironmentFailure` variant through `BodyFailure::FsvEnvironment`, and the scheduler returns it as `CallFailure::Body` with the same variant and payload; `BodyFailure::Fault` remains a distinct internal fault. `Refused` is refusal, `Limit`/`Allocation`/`Capacity` are incomplete, and membership `Ok(false)` remains distinct from every error. For `Limit(WorkUnits)`, the exact supplied handle's `CancelCause` appears only when that handle is tripped; an ordinary work ceiling remains cause-free. No body-side SV failure creates an `Evaluation` or expression location; preceding meter charges remain admitted and the failure itself adds none. | Test |
 | FR-401-AC-13 | A public SV `TypeEnvironment` reservation-control entry point exercises the actual construction and membership reservation sites and produces typed `Allocation` and `Capacity` failures without a caller-constructed failure or fabricated declaration. An external FSL application consumer uses this entry point to drive both variants through `BodyFailure` and `CallFailure::Body`; production constructors continue to use their ordinary reservation policy. | Test |
-| FR-401-AC-14 | `AbiMismatchSubject::PackageAbi`, `PackageAbiValue`, and `CallFailure::AbiMismatch { subject, expected, actual }` are leaf-owned visible types. A `PrepareFailure::AbiMismatch` with `subject: PackageAbi`, `expected` from the same-run checked package, and `actual` from the built artifact maps to the identical `CallFailure` payload; it has no input path. `category()` is `Category::Refusal`; its FR-286 diagnostic uses `invalid_package`/`abi-mismatch` and carries exactly `subject`, `expected` and `actual`; outcome kind is `refused`, `last_stage` and `result` are null, and FR-285 maps it to exit 20. It is distinct from `Fault`, `Limit` and `Unsupported`. | Test (TC-760) |
+| FR-401-AC-14 | The leaf-owned `PackageAbi`, `SelectedEntryIdentity`, and `AbiMismatchSubject` are the only types used by `PrepareFailure::AbiMismatch` and `CallFailure::AbiMismatch { subject, expected, actual }`. A mismatch subject contains the same-run checked package identity and selected entry; `expected` is that same `PackageAbi` value and `actual` is the built artifact's value of the identical type. `execute` preserves those values unchanged and the payload has no input path. `category()` is `Category::Refusal`; its FR-286 diagnostic uses `invalid_package`/`abi-mismatch` and carries exactly `subject`, `expected` and `actual`; outcome kind is `refused`, `last_stage` and `result` are null, and FR-285 maps it to exit 20. It is distinct from `Fault`, `Limit` and `Unsupported`. | Test (TC-760) |
 
 ## Dependencies
 

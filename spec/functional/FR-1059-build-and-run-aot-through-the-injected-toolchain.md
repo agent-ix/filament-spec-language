@@ -110,7 +110,7 @@ CallFailure from the framed child response.
 | FR-1059-AC-6 | Cancellation after a fixed translated-node prefix returns `PrepareFailure::Cancelled` with no prepared artifact and no logical evaluation stop. | Test |
 | FR-1059-AC-7 | Cancellation during toolchain build returns `PrepareFailure::Cancelled`, leaves no prepared artifact and no live child. | Test |
 | FR-1059-AC-8 | A prepared entry retains the same-run package owner's `PackageAbi`. A built artifact carrying a different ABI returns `PrepareFailure::AbiMismatch` before child invocation; the matching ABI invokes the child. | Test |
-| FR-1059-AC-9 | A mismatching built artifact returns `PrepareFailure::AbiMismatch` with `subject: AbiMismatchSubject::PackageAbi`, `expected` equal to the typed ABI value from the same-run checked package, and `actual` equal to the typed ABI value returned with the built artifact. `execute` preserves all three payloads in `CallFailure::AbiMismatch` as specified by FR-401-AC-14. | Test (TC-760) |
+| FR-1059-AC-9 | A mismatching built artifact returns `PrepareFailure::AbiMismatch` with a `subject` identifying the same-run checked package and selected entry, `expected` equal to that package's `PackageAbi`, and `actual` equal to the built artifact's `PackageAbi` of the identical type. `execute` preserves the same typed values in `CallFailure::AbiMismatch` as specified by FR-401-AC-14. | Test (TC-760) |
 
 ## Dependencies
 
