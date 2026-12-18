@@ -237,9 +237,9 @@ pub fn check_task_product_under(
     if let Some(refutation) = preferred_refutation {
         return Ok(TaskProductSearchOutcome::Refuted(refutation));
     }
-    // Process concrete events by absolute time so the first refutation is the
-    // earliest deadline miss; within a timestamp, continue one path before
-    // branching across every same-time transition ordering.
+    // Keep simultaneous prefixes together. The successor cursor visits
+    // them in prefix order and then keeps each miss ahead of later ones
+    // while exploring its continuations.
     #[allow(
         clippy::mutable_key_type,
         reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
@@ -591,8 +591,9 @@ pub fn check_task_product_under(
                 .unwrap_or_else(one);
             let entry = pending.trace.steps.len();
             let mut trace = pending.trace;
+            let loop_delay = pending.delay_since_step.add(&positive_delay);
             trace.steps.push(TaskProductTraceStep {
-                delay: pending.delay_since_step.add(&positive_delay),
+                delay: loop_delay.clone(),
                 transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
             });
             trace.lasso_entry = Some(entry);
@@ -607,7 +608,7 @@ pub fn check_task_product_under(
                     pending.first_miss.as_ref(),
                     trace,
                     entry,
-                    positive_delay,
+                    loop_delay,
                 );
             }
         }

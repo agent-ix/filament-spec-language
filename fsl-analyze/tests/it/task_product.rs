@@ -403,10 +403,9 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
         ("alpha", 0, &exact(3, 2))
     );
     assert_eq!(states[position + 1].now(), &exact(3, 2));
-    assert!(matches!(
-        refutation.trace.steps.last().expect("loop").transition,
-        TaskProductTransition::TerminalStutter
-    ));
+    let loop_step = refutation.trace.steps.last().expect("loop");
+    assert!(matches!(loop_step.transition, TaskProductTransition::TerminalStutter));
+    assert_eq!(loop_step.delay, exact(2, 1));
 }
 
 #[trace("FR-239-AC-14")]
