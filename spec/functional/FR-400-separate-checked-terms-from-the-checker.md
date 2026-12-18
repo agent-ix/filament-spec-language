@@ -640,7 +640,7 @@ fields with no key.
 | FR-400-AC-69 | A `CheckedHyperClause` returns the subject models it was constructed with. | Test |
 | FR-400-AC-70 | For every hyper clause of the corpus, on the source route and on the package route, `CheckedHyperClause::fairness_preserving_copy_group` returns the group recorded from the checker's derivation on `origin/main`, and `filament-checked` has no public item that builds a `CopyGroup` without `construct`. | Test |
 | FR-400-AC-71 | A `CheckedModelRelation` returns the execution aliases it was constructed with. | Test |
-| FR-400-AC-72 | A `CheckedRefinement` returns the step spellings and the v2 emission identity, or the emission error, it was constructed with, for each of the three errors. | Test |
+| FR-400-AC-72 | A `CheckedRefinement` returns the step spellings and the v3 emission identity, or the emission error, it was constructed with, for each of the three errors. | Test |
 | FR-400-AC-73 | A checked probabilistic claim returns the claim occurrence and profile it was constructed with. | Test |
 | FR-400-AC-74 | A checked time source returns the model, unit, nodes, tick key and kind it was constructed with, and no source span. | Test |
 | FR-400-AC-75 | For each claim occurrence, the graph returns the population `DeclarationKey`s or the fault it was constructed with. | Test |

@@ -10,7 +10,7 @@ use fsl_foundation::Setting;
 
 /// Both readers admit the sole accounting-bound format under their own
 /// artifact-byte ceilings.
-#[trace("FR-096-AC-10", "FR-096-AC-26", "FR-096-AC-28")]
+#[trace("FR-096-AC-10", "FR-096-AC-26", "FR-096-AC-28", "FR-096-AC-33")]
 #[test]
 fn accounting_identity_round_trips_and_preserves_independent_limits() {
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
@@ -24,6 +24,7 @@ fn accounting_identity_round_trips_and_preserves_independent_limits() {
         serde_json::to_value(&emission.package().identity().lock).unwrap()
     );
     assert_eq!(wire["lock"]["profile_selections"], json!([]));
+    assert!(!wire["lock"].to_string().contains("filament.value.accounting/"));
     let bytes = emission.package().bytes();
     let exact = V2ReadLimits::fixture().with_artifact_bytes(bytes.len());
     let fsl_read = |limits| {
@@ -152,6 +153,42 @@ fn accounting_identity_refuses_a_lock_selection_even_when_the_root_agrees() {
         panic!("the invalid lock role has an artifact locus: {refusal:?}");
     };
     assert_eq!(pointer.as_str(), "/lock/profile_selections/0/role");
+}
+
+#[trace("FR-096-AC-34")]
+#[test]
+fn accounting_identity_refuses_generic_definition_selections() {
+    use filament_contract_model::CheckedPackageRefusalCode as Code;
+
+    let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
+    let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
+    let known_good = raw_wire(&emission);
+    for identity in ["filament.value.accounting/v1", ACCOUNTING_IDENTITY] {
+        let mut wire = known_good.clone();
+        let definitions = wire["lock"]["definition_selections"].as_array_mut().unwrap();
+        let expected_at = format!("/lock/definition_selections/{}", definitions.len());
+        definitions.push(json!({"authority": "agent-ix", "identity": identity}));
+        let bytes = wire_bytes(&wire).unwrap();
+        let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
+            &bytes,
+            library(),
+            emission.artifact_identity().clone(),
+            V2ReadLimits::fixture(),
+            emission.evidence(),
+        ) else {
+            panic!("the accounting definition row {identity} must refuse");
+        };
+        let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
+            panic!("retain the strict reader's refusal: {refusal:?}");
+        };
+        assert_eq!(ir.code, Code::MalformedWire);
+        assert_eq!(ir.cause, Some(CheckedPackageRefusalCause::InvalidValue));
+        let Some(fsl_foundation::diagnostic::Locus::Artifact { pointer, .. }) = refusal.locus()
+        else {
+            panic!("the invalid definition row has an artifact locus: {refusal:?}");
+        };
+        assert_eq!(pointer.as_str(), expected_at);
+    }
 }
 
 #[trace("FR-096-AC-29", "FR-096-AC-32")]

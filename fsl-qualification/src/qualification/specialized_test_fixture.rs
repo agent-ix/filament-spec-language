@@ -70,7 +70,7 @@ impl SpecializedFixture {
         };
         let expected_exit = u8::try_from(expected["expected_exit_code"].as_u64().unwrap()).unwrap();
         let document = json!({
-            "contract_version":"filament.conformance-corpus/v1",
+            "contract_version":"filament.conformance-corpus/v2",
             "vectors":[{"id":"V1-TOOL-004-specialized", "capability_id":"V1-TOOL-004",
                 "class":if refusal { "refusal" } else { "positive" },
                 "subject":{"consumer_type":"runtime","operation":"run"},

@@ -60,7 +60,7 @@ impl QualificationOption {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 enum CorpusVersion {
-    #[serde(rename = "filament.conformance-corpus/v1")]
+    #[serde(rename = "filament.conformance-corpus/v2")]
     CompleteV1,
 }
 
@@ -1214,7 +1214,7 @@ fn execute(operands: &[OsString]) -> Result<Execution> {
 fn validate_semantics(corpus: &Corpus) -> Result<()> {
     if corpus.contract_version != CorpusVersion::CompleteV1 {
         return Err(Error::QualificationRefusal(
-            "/contract_version: expected filament.conformance-corpus/v1".to_owned(),
+            "/contract_version: expected filament.conformance-corpus/v2".to_owned(),
         ));
     }
     let mut capabilities = BTreeSet::new();
@@ -1931,7 +1931,7 @@ mod tests {
             })
         };
         let corpus = json!({
-            "contract_version":"filament.conformance-corpus/v1",
+            "contract_version":"filament.conformance-corpus/v2",
             "vectors":[format("first"),format("last")], "results":[],
             "coverage":{"primary":[{"capability_id":"V1-TOOL-004",
                 "applicability":{"consumer_types":["tool"],
@@ -2379,7 +2379,7 @@ mod tests {
                         serde_json::json!({"disposition":"value", "value":null})
                     };
                     let mut corpus = Deep::new(serde_json::json!({
-                        "contract_version":"filament.conformance-corpus/v1",
+                        "contract_version":"filament.conformance-corpus/v2",
                         "vectors":[{"id":"V1-TOOL-004-depth", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":"tool", "operation":"format"}, "applicability":{"consumer_types":["tool"]}, "input":{"files":[{"kind":"source", "path":"unit.native"}]}, "expected":expected}],
                         "results":[],
                         "coverage":{"primary":[{"capability_id":"V1-TOOL-004", "applicability":{"consumer_types":["tool"], "semantic_profiles":["filament.value.complete/v1"]}}], "criteria_rollups":[], "consumer_rollups":[]}

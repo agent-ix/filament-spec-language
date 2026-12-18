@@ -57,7 +57,7 @@ impl Fixture {
             "input": {"files": files}, "expected": expected})
         };
         let value = json!({
-            "contract_version": "filament.conformance-corpus/v1",
+            "contract_version": "filament.conformance-corpus/v2",
             "vectors": [
                 vector("V1-EVID-007-operation", class, json!(files), expected),
                 vector("V1-EVID-007-companion", companion_class, json!([{"kind": "input", "path": "inputs/companion.json"}]), companion_expected),

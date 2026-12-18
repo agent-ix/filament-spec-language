@@ -3,7 +3,7 @@
 
 use ix_trace_rs::trace;
 
-#[trace("FR-093-CON-2", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
+#[trace("FR-093-CON-2", "FR-400-AC-14", "FSpec-FR-322-AC-553", "FR-096-AC-33")]
 #[test]
 fn correspondence_preserves_checked_owner_bytes() {
     mod fixture {

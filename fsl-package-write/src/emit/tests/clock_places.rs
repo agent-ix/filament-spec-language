@@ -1630,7 +1630,7 @@ fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGr
     .unwrap_or_else(|refusals| panic!("each unit times its own package: {refusals:?}"))
 }
 
-#[trace("FR-093-CON-2", "FR-480-AC-22")]
+#[trace("FR-093-CON-2", "FR-480-AC-22", "FR-096-AC-33")]
 #[test]
 fn shared_alias_preserves_checked_owner_bytes() {
     mod fixture {

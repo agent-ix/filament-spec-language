@@ -54,7 +54,7 @@ the runner SHALL execute every vector whose applicability names an FSL
 subject through the FSL public entry point for that subject, and SHALL
 compare the typed result with the vector's expected disposition.
 
-FSpec FR-336 owns the corpus schema, vector vocabulary, applicability,
+FSpec FR-336 owns the current `filament.conformance-corpus/v2` schema, vector vocabulary, applicability,
 expected-value encoding and input adapters. This requirement specifies how
 FSL selects its applicable vectors, invokes its public operations and settles
 their outcomes against the corpus oracle.

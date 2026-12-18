@@ -57,7 +57,7 @@ impl Fixture {
             })
         };
         let document = json!({
-            "contract_version":"filament.conformance-corpus/v1",
+            "contract_version":"filament.conformance-corpus/v2",
             "vectors":[
                 vector("a-positive",A,"positive","good.native",&completed),
                 vector("a-refusal",A,"refusal","bad.native",&refusal),

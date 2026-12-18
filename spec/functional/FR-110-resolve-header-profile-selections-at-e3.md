@@ -262,12 +262,15 @@ each once, in this order:
 1. the closed rows, in the lock's row order: the header-selected layers and every layer their
    `requires` closure names; the qualification-catalog rows FSpec FR-001
    selects for those layers (the `always` rows for a unit that selects no
-   layer), the edition excepted; and the complete-model and
+   layer), the edition and accounting definitions excepted; and the complete-model and
    complete-temporal lock rows when those layers are in the closure
    (FR-361-AC-8);
 2. the laws: each law definition the bodies name that is not already a row;
 3. the extensions: one row per extension definition the unit selects
    ("Extension selection"), ascending by `(authority, identity)`.
+
+The accounting definition is identified solely by the package's root
+`accounting_identity` (FR-096).
 
 An extension's row appears only in `definition_selections`: the emitter
 adds no `required_features` entry and no `profile_selections` row for it.

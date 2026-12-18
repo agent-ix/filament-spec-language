@@ -1122,7 +1122,7 @@ fn a_function_identity_survives_emission_and_the_i2_read() {
 /// `{agent-ix, filament.native.diagnostics/v1}` and no other member; each
 /// source row and each source-map region keep the caller's source reference;
 /// and IR's reader admits the package.
-#[trace("TC-416", "FR-093-AC-7", "FR-093-AC-17", "FR-093-AC-20")]
+#[trace("TC-416", "FR-093-AC-7", "FR-093-AC-17", "FR-093-AC-20", "FR-096-AC-33")]
 #[test]
 fn the_lock_selects_the_catalog_definitions() {
     let emission = emit(&package(vec![t()]));
@@ -1138,7 +1138,7 @@ fn the_lock_selects_the_catalog_definitions() {
     );
     let expected: Vec<Value> = always_roles()
         .iter()
-        .filter(|role| **role != DefinitionRole::Edition)
+        .filter(|role| !matches!(role, DefinitionRole::Edition | DefinitionRole::Accounting))
         .map(|role| row(*role))
         .collect();
     assert_eq!(wire["lock"]["definition_selections"], json!(expected));

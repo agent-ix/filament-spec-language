@@ -318,7 +318,7 @@ fn guards_resets_and_invariants_emit_clause_nodes() {
     assert_declared_order(&graph);
 }
 
-#[trace("FR-093-CON-2", "FR-230-AC-50", "FR-230-AC-54")]
+#[trace("FR-093-CON-2", "FR-230-AC-50", "FR-230-AC-54", "FR-096-AC-33")]
 #[test]
 fn timed_clauses_preserve_checked_owner_bytes() {
     mod fixture {

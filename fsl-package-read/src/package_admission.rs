@@ -341,6 +341,7 @@ fn checked_package_definition_catalog(
     }
     for role in fsl_semantics::value::always_roles()
         .into_iter()
+        .filter(|role| *role != DefinitionRole::Accounting)
         .chain([DefinitionRole::TextProfile, DefinitionRole::IeeeProfile])
     {
         catalog.insert_selection(CheckedArtifactRef {
@@ -375,7 +376,9 @@ fn checked_package_definition_catalog(
         });
     }
     for definition in extensions.iter() {
-        if !definition.is_extension() {
+        if !definition.is_extension()
+            || definition.exact().identity().starts_with("filament.value.accounting/")
+        {
             continue;
         }
         let reference = CheckedArtifactRef {
