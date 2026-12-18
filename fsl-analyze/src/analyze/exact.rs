@@ -3770,7 +3770,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             claim,
             document_limits,
             cancel,
-            IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &cx.work,
         ) {
             match error {
