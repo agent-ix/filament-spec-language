@@ -3414,6 +3414,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    fn pop_rational(&mut self) -> Result<Rational, Halt> {
+        match self.pop()? {
+            Value::Rational(value) => Ok(value),
+            _ => Err(invariant("rational-value-expected")),
+        }
+    }
+
     fn pop_decimal(&mut self) -> Result<Decimal, Halt> {
         match self.pop()? {
             Value::Decimal(value) => Ok(value),
