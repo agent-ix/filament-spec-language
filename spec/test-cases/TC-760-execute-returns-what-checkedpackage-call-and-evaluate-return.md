@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-279
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-401
+    type: verifies
 ---
 # TC-760: execute returns what CheckedPackage::call and evaluate return
 
@@ -12,7 +14,7 @@ relationships:
 
 Verify `execute` with the interpreter backend against S6a and FR-100's command.
 
-Scope: FR-279-AC-1 to FR-279-AC-5.
+Scope: FR-279-AC-1 to FR-279-AC-5 and FR-401-AC-14.
 
 ## Test Procedure
 

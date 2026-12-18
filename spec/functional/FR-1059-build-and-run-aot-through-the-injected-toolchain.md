@@ -38,7 +38,10 @@ obtain the opaque, equality-comparable `PackageAbi` from the crate that
 produced that same-run checked package and pass the same value with each
 selected entry to the injected generator. The ABI is not inferred from source
 text or reconstructed from a serialized artifact; its representation is
-owner-defined.
+owner-defined. Its owner SHALL provide a stable canonical JSON serialization
+of the value for the FR-306 package binding: equal values serialize
+identically across runs. Codegen SHALL transport and compare the serialized
+ABI without interpreting its bytes.
 
 ## Outputs
 
@@ -108,6 +111,7 @@ CallFailure from the framed child response.
 | FR-1059-AC-6 | Cancellation after a fixed translated-node prefix returns `PrepareFailure::Cancelled` with no prepared artifact and no logical evaluation stop. | Test |
 | FR-1059-AC-7 | Cancellation during toolchain build returns `PrepareFailure::Cancelled`, leaves no prepared artifact and no live child. | Test |
 | FR-1059-AC-8 | A prepared entry retains the same-run package owner's `PackageAbi`. A built artifact carrying a different ABI returns `PrepareFailure::AbiMismatch` before child invocation; the matching ABI invokes the child. | Test |
+| FR-1059-AC-9 | The package-ABI owner serializes an equal `PackageAbi` value to identical canonical JSON bytes across repeated and separate runs for the FR-306 binding; Codegen transports and compares those bytes without interpreting them. | Test |
 
 ## Dependencies
 

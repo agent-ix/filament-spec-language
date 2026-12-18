@@ -155,14 +155,11 @@ chosen backend is not supplied or did not prepare the entry.
 
 ## Behavior
 
-- The runtime `execute` path constructs one `PrepareMeter` from its explicit
-  `ExecuteLimits::prepare` and `Cancel`, then passes only that meter to the
-  chosen backend's `prepare`. The `fsl_replay::spine::run` entry with
-  `RunRequest::execution` supplies those inputs to this path; it does not
-  construct a second meter. Each parity-runner prepare constructs its own
-  meter for that prepare, and each direct backend test constructs its own
-  meter for its prepare. The backend and injected generator receive only the
-  meter in every path.
+- `fsl-eval::execute` SHALL construct exactly one `PrepareMeter` from its
+  request's explicit `ExecuteLimits::prepare` and `Cancel`, then pass only
+  that meter to the chosen backend's `prepare`. The `fsl_replay::spine::run`
+  entry with `RunRequest::execution` supplies those inputs to this path and
+  constructs no separate meter.
 - The `execute` operation shall prepare exactly the selected entry with the
   chosen execution backend under `limits.prepare`, the one `PrepareLimits`
   that applies to whichever backend is chosen.
