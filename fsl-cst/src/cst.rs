@@ -334,7 +334,7 @@ productions! {
     ValueView,
     #[doc = "`member to <string> [means <nested-view>] ;`: one recursive value member mapping."]
     ValueViewMember,
-    #[doc = "`result means <type-reference> ... ;`: an operation result's value view."]
+    #[doc = "`result means <type-reference> ...`: an operation result's value view."]
     ResultView,
     #[doc = "`guarantee <identifier> of <identifier> using <identifier> { <guarantee-initial> <guarantee-member>* }`: an implementation guarantee declaration (FSpec FR-490); `guarantee` is a keyword only as a declaration's first token."]
     GuaranteeDeclaration,
