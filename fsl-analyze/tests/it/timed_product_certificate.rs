@@ -1301,7 +1301,6 @@ fn every_scheduler_discrete_delay_refutes() {
     assert_eq!(mass, ratio(871, 160_000));
 }
 
-#[cfg(feature = "test-support")]
 fn settle_with_accounting_policy(
     request: ProductRequest<'_>,
     policy: fsl_foundation::budget::AccountingPolicy,
@@ -1334,7 +1333,12 @@ fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
     };
     use fsl_foundation::budget::AccountingPolicy;
 
-    let world = retx(GUARD, true, TWO_DELAYS, &every_deadlines());
+    let world = retx(
+        GUARD,
+        true,
+        &format!("{TWO_DELAYS}\nreward incidental on M::Call::send = 2 + 3;\n"),
+        &every_deadlines(),
+    );
     let run = |work_units, policy| {
         let mut request = request(&world, "Strict");
         request.subject.simulation.limits.meter.work_units = work_units;
@@ -1352,6 +1356,7 @@ fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
             .consumed
     };
     let product = phase(ExactWorkPhase::Product, true);
+    assert!(phase(ExactWorkPhase::Product, false) > 0, "reward admission is charged before product construction");
     let production = phase(ExactWorkPhase::WitnessProduction, true);
     assert!(product > 0 && production > product);
     assert_eq!(phase(ExactWorkPhase::WitnessReplay, false), production);
@@ -1431,6 +1436,19 @@ fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
     );
     assert!(iterations.exact_probabilistic.is_none());
     assert!(iterations.probabilistic_counterexample.is_none());
+}
+
+#[trace("FR-924-AC-4")]
+#[test]
+fn v2_leaking_zero_time_cycle_completes_the_full_proof() {
+    use fsl_foundation::budget::AccountingPolicy;
+
+    let world = retx("", false, "", &every_deadlines());
+    let record = settle_with_accounting_policy(request(&world, "Deadline"), AccountingPolicy::V2);
+    assert_eq!(proved_value(&record), ratio(1, 1));
+    let certificate = document(&record);
+    assert!(accepted(&world, "Deadline", &certificate));
+    assert_eq!(certificate, document(&settle(&world, "Deadline")));
 }
 
 /// FSpec FR-421-AC-2 / TC-374: two losses at 2 ms and 4 ms form the one

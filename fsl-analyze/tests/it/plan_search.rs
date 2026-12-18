@@ -1786,6 +1786,85 @@ fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
     assert!(!cut.certified);
 }
 
+#[test]
+#[trace("FR-1011-AC-1", "FSpec-FR-801-AC-2", "FSpec-FR-803-AC-3")]
+fn v2_native_plan_counts_rejected_and_duplicate_policy_updates() {
+    use filament_exact::{LimitKind, Meter};
+    use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+    use fsl_foundation::budget::AccountingPolicy;
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    let world = World::new(
+        model_world::counter(),
+        &format!("{CONTRACTS}\ntype Lengths = Int[0,2];\n\
+          synthesis Reach using t grammar M::Counter domain Lengths satisfies \
+          {{ forall(c in Reach.final.counters: c.value = 4) }};"),
+        model_world::INFINITE,
+        &[model_world::Clause {
+            activation: "on origin",
+            formula: "always holds(c.value != 3)",
+        }],
+        &[("c", json!({"value":{"integer":"1"}}))],
+    );
+    let run = |limits| {
+        let cancel = Cancel::new();
+        let system = world_system(&world).with_plan_ledger(
+            PlanLedger::from_original_meter(Meter::new(UNLIMITED))
+                .with_accounting_policy(AccountingPolicy::V2),
+        );
+        system.cancel_plan_with(&cancel);
+        let policy = &world.package.checked().temporal_clauses()[0];
+        let synthesis = &world.package.checker_record().syntheses()[0];
+        let mut rules = CheckedPlanReader::with_shared_meter(
+            &world.package, synthesis, &system, vec![policy], UNLIMITED,
+        )
+        .unwrap();
+        let result = search_source_with(
+            &world,
+            &system,
+            &mut rules,
+            vec![policy],
+            UNLIMITED,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 2).unwrap(),
+                limits,
+                cancel: &cancel,
+                fault: None,
+            },
+        )
+        .unwrap();
+        let plan = result.plan.as_ref().map(|plan| {
+            assert!(plan.scenarios.iter().all(|scenario| scenario.outcomes.iter().all(|outcome|
+                outcome.monitors.len() == 1 && !outcome.monitors[0].is_empty()
+            )));
+            plan.steps.iter().map(|step| rules.operation_name(step).unwrap().to_owned())
+                .collect::<Vec<_>>()
+        });
+        (result, plan, system.plan_ledger().meter().consumed(LimitKind::WorkUnits))
+    };
+
+    let (complete, plan, work) = run(PlanSearchLimits::default());
+    assert_eq!(complete.status, PlanStatus::Optimal);
+    assert_eq!((complete.explored.states, complete.explored.work), (3, 14));
+    assert_eq!(plan.unwrap(), ["inc", "double"]);
+    assert_eq!(complete.certificate.unwrap().outcome, CertificateOutcome::Accepted);
+    assert!(work > 0);
+
+    // Both first steps reach the same active monitor at value 2. The next
+    // applied inc reads the monitor and rejects value 3 without a new state.
+    for bound in [7, 10] {
+        let (stopped, plan, _) = run(limited(PlanLimit::MaxWork, bound));
+        assert_eq!(stopped.status, PlanStatus::Incomplete);
+        assert_eq!((stopped.explored.states, stopped.explored.work), (2, bound));
+        assert!(matches!(
+            stopped.cause,
+            Some(PlanStopCause::LimitReached { limit: "max_work", value, ref setting })
+                if value == bound && setting == "plan_search.max_work"
+        ));
+        assert!(plan.is_none() && stopped.certificate.is_none());
+    }
+}
+
 /// A meter on which the cube invariant below is undetermined from
 /// `value = 4` up: its product needs more than 5 integer bits there, while
 /// the counter's own operations (results of at most 20) stay within 5.

@@ -351,9 +351,19 @@ pub fn check_plan_certificate(
     let scalar_limits = ledger.limits();
     let mut input = subject_simulation(subject);
     input.limits.meter = scalar_limits;
-    let system = ModelSystem::over_model(input, model)
-        .map_err(|failure| invalid(&format!("checker model admission failed: {failure}")))?
-        .with_plan_ledger(ledger);
+    let system = match ledger.accounting_policy() {
+        fsl_foundation::budget::AccountingPolicy::V1 => ModelSystem::over_model(input, model)
+            .map_err(|failure| invalid(&format!("checker model admission failed: {failure}")))?
+            .with_plan_ledger(ledger),
+        fsl_foundation::budget::AccountingPolicy::V2 => ModelSystem::over_plan_model(
+            input, model, &ledger, cancel,
+        ).map_err(|original| match original {
+            FiniteReplayAdmissionError::Setup(original) => stop_cause(original.into()),
+            FiniteReplayAdmissionError::Admission(original) => {
+                invalid(&format!("checker model admission failed: {original}"))
+            }
+        })?,
+    };
     system.cancel_plan_with(cancel);
     let mut rules = super::reader::CheckedPlanReader::with_shared_meter(
         package,

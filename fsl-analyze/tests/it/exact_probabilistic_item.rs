@@ -15,6 +15,7 @@ use fsl_analyze::analyze::{
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::RequestIndex;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::InconclusiveCause;
@@ -152,6 +153,15 @@ fn settle_with_work(
     claim: &str,
     work_units: u64,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
+    settle_with_work_under(world, claim, work_units, AccountingPolicy::V1)
+}
+
+fn settle_with_work_under(
+    world: &World,
+    claim: &str,
+    work_units: u64,
+    policy: AccountingPolicy,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     let mut request = world.request(claim, ModelCheckLimits::default());
     request.subject.simulation.limits.meter.work_units = work_units;
     {
@@ -162,7 +172,9 @@ fn settle_with_work(
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![fsl_analyze::analyze::exact_probabilistic_item_with_policy(
+                RequestIndex::new(0), request, policy,
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -337,6 +349,43 @@ fn product_and_certificate_production_share_the_item_remainder() {
         ExactWorkPhase::CertificateCheck,
         combined,
     );
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-29")]
+#[test]
+fn v2_certificate_production_uses_the_product_remainder() {
+    let world = World::new(&prob_world::coin(WORK_PROOF));
+    let run = |bound| {
+        reset_exact_work_checkpoints();
+        let record = settle_with_work_under(&world, "WorkProof", bound, AccountingPolicy::V2);
+        (record, exact_work_checkpoints())
+    };
+    let (proved, checkpoints) = run(u64::MAX);
+    assert!(matches!(
+        proved.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Proved { .. })
+    ), "{proved:#?}");
+    let (_, product) = phase_span(&checkpoints, ExactWorkPhase::Product);
+    let (production_start, combined) =
+        phase_span(&checkpoints, ExactWorkPhase::CertificateProduction);
+    assert_eq!(production_start, product);
+    let production = combined - product;
+    assert!(product > 0 && production > 0);
+
+    let (short, checkpoints) = run(combined - 1);
+    assert_work_limit(&short, combined - 1);
+    assert!(short.exact_probabilistic.is_none());
+    assert!(short.terminal().unwrap().exact_certificate_document().is_none());
+    assert_phase_starts_without_completing(
+        &checkpoints, ExactWorkPhase::CertificateProduction, product,
+    );
+    assert!(!checkpoints.iter().any(|point| point.phase == ExactWorkPhase::CertificateCheck));
+
+    let (_, checkpoints) = run(combined);
+    assert_phase_work(&checkpoints, ExactWorkPhase::CertificateProduction, product, combined);
+    assert!(checkpoints.iter().any(|point| point.phase == ExactWorkPhase::CertificateCheck
+        && !point.completed && point.consumed == combined));
 }
 
 /// Certificate checking is the first unpaid phase after product and production.
