@@ -3202,7 +3202,7 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
 /// `Health` whose `tick` sets `healthy` to a fair coin, a long-run fraction
 /// is decided by the regenerative method, which keeps no witness
 /// (FR-193-AC-3's `LongRun` clause).
-#[trace("TC-624", "TC-625", "TC-627", "FR-192-AC-6")]
+#[trace("TC-624", "TC-625", "TC-627", "FR-191-AC-8", "FR-192-AC-6")]
 #[test]
 fn fractions_are_decided_over_the_models_behaviours() {
     let mean = "probabilistic Mean using ev on M over (s: M::Server) under Steady on origin \
@@ -3240,6 +3240,21 @@ fn fractions_are_decided_over_the_models_behaviours() {
     assert!(long_run.witnesses.is_empty());
     // FR-192-AC-6: a long-run fraction carries no `quantile`.
     assert_eq!(long_run.quantile, None);
+    for workers in [2, 4, 64] {
+        let parallel = completed(run_workers(
+            &world,
+            "Up",
+            StatisticalMethod::Regenerative { min_cycles: 10 },
+            StatisticalLimits::default(),
+            DEFAULT_MAX_WITNESSES,
+            workers,
+        ));
+        assert_eq!(
+            format!("{parallel:?}").as_bytes(),
+            format!("{long_run:?}").as_bytes(),
+            "workers={workers}"
+        );
+    }
 }
 
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.
