@@ -492,6 +492,8 @@ fn request<'a>(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter,
             emit: fsl_package::EmitLimits::fixture(),
         },
@@ -2041,6 +2043,8 @@ impl OrdersWorld {
                 expansion: ExpansionLimits {
                     max_candidates: 1000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },

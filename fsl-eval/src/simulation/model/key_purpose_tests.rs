@@ -149,6 +149,8 @@ pub(super) fn fixture_with_source(
             expansion: super::ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
             emit: EmitLimits::fixture(),
         },

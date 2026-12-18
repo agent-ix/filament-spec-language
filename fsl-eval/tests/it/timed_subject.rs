@@ -398,6 +398,8 @@ fn model_request<'w>(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates },
+            evaluation_live_occurrences: 1_048_576,
+        accounting_work_units: 1 << 30,
             meter,
             emit: fsl_package::EmitLimits::fixture(),
         },
@@ -1382,6 +1384,8 @@ fn clock_reference_enumeration_on_the_source_route() {
                 expansion: ExpansionLimits {
                     max_candidates: 100,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: METER,
                 emit: fsl_package::EmitLimits::fixture(),
             },
@@ -8607,6 +8611,8 @@ fn clock_reference_candidates_are_bounded_and_need_declaration_authority() {
             expansion: ExpansionLimits {
                 max_candidates: 100,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1 << 30,
             meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
@@ -8683,6 +8689,8 @@ fn clock_record_protocol<'w>(
             expansion: ExpansionLimits {
                 max_candidates: 1_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1 << 30,
             meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
@@ -8889,6 +8897,8 @@ fn clock_smt_refusal(world: &World) -> fsl_eval::smt::SmtEncodingRefusal {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1 << 30,
                 meter: METER,
                 emit: fsl_package::EmitLimits::fixture(),
             },

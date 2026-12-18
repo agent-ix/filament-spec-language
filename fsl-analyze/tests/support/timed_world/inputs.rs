@@ -785,6 +785,8 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1 << 30,
                 meter: METER,
                 emit: EmitLimits::fixture(),
             },
@@ -1158,6 +1160,8 @@ impl Refining {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1 << 30,
                 meter: METER,
                 emit: EmitLimits::fixture().with_read(V2ReadLimits::fixture()),
             },

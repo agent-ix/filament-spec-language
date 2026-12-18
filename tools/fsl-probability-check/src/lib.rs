@@ -498,6 +498,8 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             expansion: ExpansionLimits {
                 max_candidates: request.limits.expansion,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: caller.accounting.0.work_units,
             meter: scalar,
             emit: spine_limits.package.emit(),
         },
@@ -513,6 +515,8 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             expansion: ExpansionLimits {
                 max_candidates: request.limits.expansion,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: caller.accounting.0.work_units,
             meter: scalar,
             emit: spine_limits.package.emit(),
         },

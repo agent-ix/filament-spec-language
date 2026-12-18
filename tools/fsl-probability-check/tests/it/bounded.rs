@@ -387,6 +387,8 @@ fn requests_for(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: accounting,
             emit: limits.package.emit(),
         },
@@ -855,6 +857,8 @@ pub(super) fn check_request_document_with_accounting(
             expansion: ExpansionLimits {
                 max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: accounting,
             emit: stages.package.emit(),
         },
@@ -1801,6 +1805,8 @@ fn replace_source_and_rebind_with_mode(
                 expansion: ExpansionLimits {
                     max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: limits.accounting,
                 emit: SpineLimits::default().package.emit(),
             },

@@ -259,6 +259,8 @@ pub(super) fn run_model(
             expansion: ExpansionLimits {
                 max_candidates: *max_candidates,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: run.accounting.work_units,
             meter: run.accounting,
             emit: run.emit,
         },
@@ -473,6 +475,8 @@ pub(super) fn run_behaviours(
             expansion: ExpansionLimits {
                 max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: run.accounting.work_units,
             meter: run.accounting,
             emit: run.emit,
         },
@@ -584,6 +588,8 @@ pub fn run_package_behaviours(
             expansion: ExpansionLimits {
                 max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: accounting.work_units,
             meter: accounting,
             emit,
         },

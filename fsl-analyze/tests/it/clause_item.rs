@@ -1400,6 +1400,8 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: fsl_analyze::analyze::AnalyzeLimits::published(
                     fsl_analyze::analyze::DeadlineSupply::Unbounded,
                 )

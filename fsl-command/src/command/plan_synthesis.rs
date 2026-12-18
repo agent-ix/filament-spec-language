@@ -289,6 +289,8 @@ pub(super) fn run(
             normalization: effective.spine.model,
             observation: effective.observation,
             expansion: ExpansionLimits { max_candidates: 0 },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: limits.work_units,
             meter: limits,
             emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
                 effective.spine.package.use_location_work_units,
@@ -549,6 +551,8 @@ pub(super) fn run_package(
                 normalization: effective.spine.model,
                 observation: effective.observation,
                 expansion: ExpansionLimits { max_candidates: 0 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: limits.work_units,
                 meter: limits,
                 emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
                     effective.spine.package.use_location_work_units,

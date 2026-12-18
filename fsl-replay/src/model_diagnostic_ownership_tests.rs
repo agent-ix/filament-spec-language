@@ -57,6 +57,8 @@ fn settled() -> ModelCheckRecord {
                 normalization: Default::default(),
                 observation: Default::default(),
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 0 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: fsl_replay_base::limits::spine_limits::default_accounting(0),
                 emit: fsl_package::EmitLimits::fixture(),
             },

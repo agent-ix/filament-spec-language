@@ -149,6 +149,8 @@ pub(super) fn assert_tuple_evaluator_parity(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
@@ -438,6 +440,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
@@ -856,6 +860,8 @@ fn hp1_package_model_scope_preserves_original_document_refusals() {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
+                        evaluation_live_occurrences: 1_048_576,
+                        accounting_work_units: 1_000_000,
                         meter: UNLIMITED,
                         emit: fsl_package::EmitLimits::fixture(),
                     },

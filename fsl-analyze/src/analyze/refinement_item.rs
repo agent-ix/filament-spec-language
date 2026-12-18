@@ -93,6 +93,8 @@ pub(super) fn refinement_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
+            evaluation_live_occurrences: limits.subject.evaluation_live_occurrences,
+            accounting_work_units: limits.subject.accounting_work_units,
             meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
@@ -585,6 +587,8 @@ impl<'a> PackageRefinementSubject<'a> {
                         expansion: ExpansionLimits {
                             max_candidates: self.form.max_candidates,
                         },
+                        evaluation_live_occurrences: self.limits.subject.evaluation_live_occurrences,
+                        accounting_work_units: self.limits.subject.accounting_work_units,
                         meter: self.limits.subject.meter,
                         emit: self.limits.subject.emit,
                     },

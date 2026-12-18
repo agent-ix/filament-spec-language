@@ -171,6 +171,8 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
             expansion: ExpansionLimits {
                 max_candidates: fixture.max_candidates,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },

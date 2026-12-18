@@ -957,6 +957,8 @@ fn run_model_subject(
             normalization: request.normalization,
             observation: request.observation,
             expansion: request.expansion,
+            evaluation_live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            accounting_work_units: request.accounting.work_units,
             meter: request.accounting,
             emit: request.emit,
         },

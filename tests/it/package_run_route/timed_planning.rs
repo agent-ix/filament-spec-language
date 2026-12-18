@@ -522,6 +522,8 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: scalar,
             emit: EmitLimits::fixture(),
         },
@@ -1498,6 +1500,8 @@ fn directly_check_policy_admission(
         limits: SubjectRunLimits {
             normalization, observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates: 1_000_000 },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: scalar, emit: EmitLimits::fixture(),
         },
     };

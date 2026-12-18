@@ -137,6 +137,8 @@ fn simulation<'a>(
             normalization: limits.subject.normalization,
             observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
+            evaluation_live_occurrences: limits.subject.evaluation_live_occurrences,
+            accounting_work_units: limits.subject.accounting_work_units,
             meter: limits.subject.meter,
             emit: limits.subject.emit,
         },

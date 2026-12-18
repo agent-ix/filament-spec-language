@@ -46,6 +46,8 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },

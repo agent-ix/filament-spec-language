@@ -240,6 +240,8 @@ fn assert_exploration_charge_parity(
             expansion: ExpansionLimits {
                 max_candidates: u64::MAX,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: input.limits.subject.meter,
             emit: input.limits.subject.emit,
         },

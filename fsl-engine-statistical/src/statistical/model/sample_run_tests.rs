@@ -91,6 +91,8 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
                         normalization: Default::default(),
                         observation: Default::default(),
                         expansion: ExpansionLimits { max_candidates: 64 },
+                        evaluation_live_occurrences: 1_048_576,
+                        accounting_work_units: 1_000_000,
                         meter: spine::default_accounting(work_units),
                         emit: stages.package.emit(),
                     },

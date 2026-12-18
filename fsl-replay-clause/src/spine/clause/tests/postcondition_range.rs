@@ -1083,6 +1083,8 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1 << 30,
             meter: filament_exact::ScalarLimits {
                 integer_bits: 1 << 20,
                 decimal_digits: 1 << 20,

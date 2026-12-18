@@ -464,6 +464,8 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
                 expansion: ExpansionLimits {
                     max_candidates: 100_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: fsl_replay::AccountingLimits::default().0,
                 emit: spine.package.emit(),
             },

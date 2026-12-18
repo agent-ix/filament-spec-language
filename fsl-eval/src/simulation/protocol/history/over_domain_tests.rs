@@ -208,6 +208,8 @@ fn fixture_source_using_snapshot(
             expansion: ExpansionLimits {
                 max_candidates: 100,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: LIMITS,
             emit: fsl_package::EmitLimits::fixture(),
         },

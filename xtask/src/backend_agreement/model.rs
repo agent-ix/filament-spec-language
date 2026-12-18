@@ -121,6 +121,8 @@ pub(super) fn recheck_model(
             normalization: limits.spine.model,
             observation: limits.observation,
             expansion: subject.expansion,
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: limits.accounting.0.work_units,
             meter: limits.accounting.0,
             emit: limits.spine.package.emit(),
         },

@@ -615,6 +615,8 @@ fn run_model(
             expansion: ExpansionLimits {
                 max_candidates: *max_candidates,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: accounting.work_units,
             meter: accounting,
             emit,
         },

@@ -597,7 +597,7 @@ pub struct ExpansionLimits {
 
 /// The resolved limits a model subject's system runs under (FR-255
 /// "Resolved limit views"): FR-106's normalization and document limits, the
-/// per-expansion candidate bound, the evaluation meter and the emission
+/// per-expansion candidate bound, the resolved evaluator settings and the emission
 /// ceiling. Every request that runs a model subject carries this one view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubjectRunLimits {
@@ -607,7 +607,11 @@ pub struct SubjectRunLimits {
     pub observation: ObservationLimits,
     /// The per-expansion candidate bound.
     pub expansion: ExpansionLimits,
-    /// The evaluation meter budget; each clause evaluation gets a fresh meter.
+    /// The resolved request setting `evaluation.live_occurrences`.
+    pub evaluation_live_occurrences: u64,
+    /// The resolved request setting `accounting.work_units`.
+    pub accounting_work_units: u64,
+    /// Existing scalar limits retained for current model operations.
     pub meter: ScalarLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// subject's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).

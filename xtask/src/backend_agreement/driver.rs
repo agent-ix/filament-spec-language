@@ -1108,6 +1108,8 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: form.max_candidates,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: limits.accounting.0.work_units,
                 meter: limits.accounting.0,
                 emit: limits.spine.package.emit(),
             },

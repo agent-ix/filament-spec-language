@@ -176,6 +176,8 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
                 expansion: ExpansionLimits {
                     max_candidates: 10000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: crate::spine::default_accounting(1_000_000),
                 emit: EmitLimits::new(16_777_216),
             },
@@ -1076,6 +1078,8 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
                 expansion: ExpansionLimits {
                     max_candidates: 10000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: crate::spine::default_accounting(1_000_000),
                 emit: EmitLimits::new(16_777_216),
             },

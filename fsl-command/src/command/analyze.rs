@@ -3823,6 +3823,9 @@ pub(super) fn analyze_limits(
     let mut accounting = fsl_replay::AccountingLimits(limits.subject.meter);
     for (setting, bound) in request.accounting.entries() {
         accounting.set_bound(setting, bound);
+        if setting == fsl_foundation::AccountingSetting::WorkUnits {
+            limits.subject.accounting_work_units = bound;
+        }
     }
     limits.subject.meter = accounting.0;
     limits.subject.observation = request.observation.resolve();

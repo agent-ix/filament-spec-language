@@ -547,6 +547,13 @@ impl CommandLimits {
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
         limits.subject.meter = caller.accounting.0;
+        if let Some(work_units) = self
+            .accounting
+            .as_ref()
+            .and_then(|limits| limits.get(&fsl_foundation::AccountingSetting::WorkUnits))
+        {
+            limits.subject.accounting_work_units = *work_units;
+        }
         limits.subject.observation = caller.observation;
         limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
@@ -901,6 +908,10 @@ mod tests {
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
         assert_eq!(limits.subject.meter, published.subject.meter);
+        assert_eq!(
+            limits.subject.accounting_work_units,
+            published.subject.accounting_work_units
+        );
     }
 
     #[trace("FR-255-AC-49")]

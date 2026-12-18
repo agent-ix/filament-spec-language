@@ -108,6 +108,8 @@ pub fn protocol_subject(
                 normalization,
                 observation,
                 expansion,
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter,
                 emit,
             },
