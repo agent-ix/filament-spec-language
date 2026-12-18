@@ -65,7 +65,9 @@ The seam's types:
 | Clause input | `&AdmittedObservations`: the observations FR-106 admitted for the named clause (FR-109's `admit` stage), as `evaluate_clause` takes them. A clause reads its objects and values from them and takes no `ObjectEnvironment`. Observations admitted for another clause return the `CallFailure::Input(ObservationsMismatch)` `evaluate_clause` returns. |
 | `CallLimits` | `session: SessionLimits`, the live-occurrence bound of one application. The `PreparedCall` separately carries the caller's live `Meter` and cumulative `SuppliedRun` (FR-277), which retain accounting and helper spend across calls. `evaluate` takes the existing meter alone: its input is already admitted, so no supplied-value phase applies. |
 | `PrepareLimits` | `compile_work_units: u64` and `code_bytes: u64`: the translation work and the generated code size one `prepare` may use. Published defaults 16777216 units and 67108864 bytes; setting names `prepare.compile_work_units` and `prepare.code_bytes` (FR-277). The interpreter translates nothing and charges neither. The counters and charge points are in "Prepare charges" below. |
-| `PrepareFailure` | `Limit(LimitExceeded)`, naming the `PrepareLimits` field, its configured value and the counter reached; `Cancelled(CancelCause)`; `Fault(InternalFault)`. It fails the whole `prepare` and has no per-entry variant. |
+| `PrepareMeter` | One meter initialized at the backend's prepare boundary from the exact `PrepareLimits` and `Cancel` passed to `prepare`. It alone enforces `compile_work_units` and `code_bytes`; the injected generator uses that meter and creates no additional counter or independent bound check. |
+| `PackageAbi` | An opaque, equality-comparable identity returned by the checked-package owner for the admitted `CheckedPackage`. The same value is passed through AOT generation and retained with its prepared artifact. Its representation is owner-defined. |
+| `PrepareFailure` | `Limit(LimitExceeded)`, naming the `PrepareLimits` field, its configured value and the counter reached; `Cancelled(CancelCause)`; `AbiMismatch`, when the built artifact does not retain the checked package's same-run `PackageAbi`; `Fault(InternalFault)`. It fails the whole `prepare` and has no per-entry variant. |
 | `UnsupportedEntry` | `backend: ExecutionBackendChoice` (FR-296), the backend that did not run the entry, and `cause: UnsupportedCause`. |
 | `UnsupportedCause` | `NotSupplied`: the caller supplied no such backend (FR-296); `Untranslatable { construct: UntranslatableConstruct, location: Location }`: the first construct of the entry, in clause-node order, that the backend cannot translate, and its source location; or `EnvironmentRefused(EnvironmentRefusal)`: the host environment refused a resource every entry of that backend needs, so no entry is prepared (the JIT's only member is `ExecutableMemoryRefused`: the operating system denied executable memory, as a hardened Linux does for a `PROT_EXEC` `mmap` or `mprotect`, FR-560). |
 | `UntranslatableConstruct` | `ExpressionForm(name)`: a checked expression form the backend does not translate, by its ADR-012 form name (`literal`, `name`, `operator`, `let`, `if`, `call`, `record`, `collection`, or the owning family's form name); `ValueType(ValueType)`: a checked value type the backend has no representation for; or `Operation(NodeKey)`: the node key of a checked operation the backend does not implement. |
@@ -89,6 +91,9 @@ outcome (ADR-013 O-16), so it is a `CallFailure` arm and never an
 
 ### Prepare charges
 
+The backend initializes one `PrepareMeter` from the same `PrepareLimits` and
+`Cancel` passed to `prepare`; for AOT, the backend passes that meter to the
+injected generator, and the meter is the only enforcement of those bounds.
 `prepare` charges `compile_work_units` one unit for each checked node of a
 selected entry's body that the backend translates, before it translates that
 node. It charges `code_bytes` the byte length of each block of generated
