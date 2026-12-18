@@ -92,7 +92,7 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
                         observation: Default::default(),
                         expansion: ExpansionLimits { max_candidates: 64 },
                         meter: spine::default_accounting(work_units),
-                        emit: fsl_package::EmitLimits::fixture(),
+                        emit: stages.package.emit(),
                     },
                 },
                 proof_bounds: Vec::new(),

@@ -2180,7 +2180,6 @@ impl ModelWalk<'_, '_, '_> {
             timed_system,
             timed_sampling,
             bindings,
-            truths,
             cancel,
             ..
         } = &mut *shared;
@@ -2209,33 +2208,25 @@ impl ModelWalk<'_, '_, '_> {
                 }
             }
         };
-        let discrete = system
-            .state_key(
-                walk.state.discrete(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| broken())?;
-        let key = (walk.binding, discrete.0.to_vec());
-        let mut readings = match truths.get(&key) {
-            Some(known) => known.clone(),
-            None => {
-                let over = bindings
-                    .get(walk.binding)
-                    .and_then(|(_, over)| over.as_ref());
-                let readings = system
-                    .with_probability_admission(|| {
-                        system.state_predicates(walk.state.discrete(), &[(predicate, over)])
-                    })
-                    .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
-                    .map_err(SampleHalt::Expansion)?;
-                truths.insert(key, readings.clone());
-                readings
-            }
-        };
+        let over = bindings
+            .get(walk.binding)
+            .and_then(|(_, over)| over.as_ref());
+        let mut readings = system
+            .with_probability_admission(|| {
+                system.state_predicates(walk.state.discrete(), &[(predicate, over)])
+            })
+            .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
+            .map_err(SampleHalt::Expansion)?;
         let holds = match readings.first().ok_or_else(broken)? {
             PredicateReading::True => true,
             PredicateReading::False => false,
             PredicateReading::Undefined { cause, .. } => {
+                let discrete = system
+                    .state_key(
+                        walk.state.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .map_err(|_| broken())?;
                 return Ok(WalkStep::Undefined {
                     evaluation: UndefinedEvaluation {
                         site: UndefinedSite {
