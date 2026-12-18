@@ -228,15 +228,17 @@ fn accounting_identity_refuses_the_retired_root_member() {
         .as_object_mut()
         .unwrap()
         .remove("accounting_identity");
-    for (wire, cause, pointer) in [
+    for (wire, code, cause, pointer) in [
         (
             with_old_member,
-            CheckedPackageRefusalCause::InvalidValue,
+            Code::UnknownMember,
+            None,
             "/accounting_policy",
         ),
         (
             old_member_only,
-            CheckedPackageRefusalCause::MissingMember,
+            Code::MalformedWire,
+            Some(CheckedPackageRefusalCause::MissingMember),
             "/accounting_identity",
         ),
     ] {
@@ -253,8 +255,8 @@ fn accounting_identity_refuses_the_retired_root_member() {
         let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
             panic!("retain the strict reader's refusal: {refusal:?}");
         };
-        assert_eq!(ir.code, Code::MalformedWire);
-        assert_eq!(ir.cause, Some(cause));
+        assert_eq!(ir.code, code);
+        assert_eq!(ir.cause, cause);
         let Some(fsl_foundation::diagnostic::Locus::Artifact {
             pointer: actual, ..
         }) = refusal.locus()
