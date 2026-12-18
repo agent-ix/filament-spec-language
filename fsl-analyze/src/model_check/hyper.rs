@@ -30,15 +30,36 @@ pub fn check_hyper(
     )
 }
 
+/// Decide a hyper item under the caller's shared W/S admission owner.
+#[implements("FR-255-AC-43")]
+pub fn check_hyper_with_owner(
+    request: HyperCheckRequest<'_>,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
+    fsl_engine_explicit::model_check::check_hyper_capturing_reductions(
+        request,
+        cancel,
+        output_owner,
+        &Cell::new(false),
+        accounting,
+        combine_instances,
+        encode_product_key,
+    )
+}
+
 pub(crate) fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     used: &Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     fsl_engine_explicit::model_check::check_hyper_capturing_reductions(
         request,
         cancel,
+        output_owner,
         used,
         accounting,
         combine_instances,

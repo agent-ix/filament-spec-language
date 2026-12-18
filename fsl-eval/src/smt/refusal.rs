@@ -369,6 +369,9 @@ pub enum SmtEncodingRefusal {
     /// settles `failed`.
     #[error("encoding broke invariant {0:?}")]
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch.
+    #[error("runtime invariant: {0:?}")]
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
 }
 
 /// FR-315 rows 5 to 8: the refusal of each of FR-125's instancing outcomes,

@@ -1935,6 +1935,10 @@ impl Product<'_, '_> {
         run: &Run<'_, '_, '_>,
     ) -> Result<Judgement<S>, Halt> {
         Ok(match verdict {
+            StepVerdict::Cancelled(_) => Judgement::Ends(TimedSafetyOutcome::Stopped {
+                cause: TimedRefinementStop::Zone(ZoneStop::Cancelled),
+                stats: run.stats(),
+            }),
             StepVerdict::Passes { post, taken } => {
                 Judgement::Passes(self.intern(*post, run)?, *taken)
             }

@@ -2432,7 +2432,9 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
     "FR-163-AC-1",
     "FR-163-AC-2",
     "FR-163-AC-4",
-    "FR-163-AC-5"
+    "FR-163-AC-5",
+    "FR-184-AC-3",
+    "FR-255-AC-43"
 )]
 #[test]
 fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
@@ -2478,6 +2480,56 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
     };
     let proof = certificates.first().expect("one instance certificate");
     assert_eq!(product_members(proof).len(), 6);
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        },
+    );
+    assert!(matches!(
+        fsl_replay::check_product_closure_with_owner(
+            &request,
+            proof,
+            &ModelCheckLimits::default(),
+            &cancel,
+            &mut owner,
+        )
+        .expect("the certificate checker returns a work stop"),
+        fsl_replay::ProductClosureCheck::Stopped {
+            cause: fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value: 0,
+                ..
+            },
+            ..
+        }
+    ));
+    let mut retained_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: 0,
+        },
+    );
+    assert!(matches!(
+        fsl_replay::check_product_closure_with_owner(
+            &request,
+            proof,
+            &ModelCheckLimits::default(),
+            &cancel,
+            &mut retained_owner,
+        )
+        .expect("the certificate checker returns a retained-byte stop"),
+        fsl_replay::ProductClosureCheck::Stopped {
+            cause: fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
+                value: 0,
+                ..
+            },
+            ..
+        }
+    ));
     let repeated = world
         .run(ModelCheckLimits::default(), &cancel)
         .expect("repeat search");
@@ -2842,6 +2894,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
         meter: UNLIMITED,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel: &cancel,
     })
     .expect("projected product");

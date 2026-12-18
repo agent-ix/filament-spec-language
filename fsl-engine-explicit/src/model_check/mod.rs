@@ -91,6 +91,7 @@ pub use graph::{
 pub use hyper::check_hyper_capturing_reductions;
 #[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
+#[doc(hidden)]
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     SingleExistentialRequest, SingleExistentialRun,
@@ -113,7 +114,10 @@ pub use reduce::{
 pub use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 #[doc(hidden)]
-pub use relation::check_model_relation_input_with_accounting;
+pub use relation::{
+    check_model_relation_input_with_accounting,
+    check_model_relation_input_with_accounting_and_retained,
+};
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,

@@ -40,7 +40,7 @@ use filament_semantic_value::catalog::InternalFault;
 use crate::automaton::{
     translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
-use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
+use crate::hyper::joint::{cartesian_iter, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
@@ -211,6 +211,8 @@ pub struct WitnessInputs<'r, 's> {
     pub max_witness_set: u64,
     /// The budget of each atom or `μ` evaluation.
     pub meter: ScalarLimits,
+    /// The request owner charged once for each canonical tuple generated.
+    pub work_admission: &'r dyn super::joint::HyperWorkAdmission,
     /// The run's cancellation handle.
     pub cancel: &'r Cancel,
 }
@@ -311,6 +313,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 },
                 atoms,
                 inputs.meter,
+                inputs.work_admission,
                 inputs.cancel,
             ),
             universal: inputs.universal,
@@ -332,27 +335,15 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         let universal: Vec<Vec<ModelSimState>> = universal
             .iter()
             .enumerate()
-            .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
-                    self.joint
-                        .record(HyperProductHalt::Expansion { component, stop })
-                })
-            })
+            .map(|(component, system)| self.joint.initial_component_list(system, component))
             .collect::<Result<_, _>>()?;
         let mut numbered: Vec<Vec<(u32, ModelSimState)>> = Vec::with_capacity(existential.len());
         for (component, system) in existential.iter().enumerate() {
+            let initial_states = self
+                .joint
+                .initial_component_list(system, self.universal + component)?;
             let mut states = Vec::new();
-            for (index, state) in system
-                .try_initial()
-                .map_err(|stop| {
-                    self.joint.record(HyperProductHalt::Expansion {
-                        component: self.universal + component,
-                        stop,
-                    })
-                })?
-                .into_iter()
-                .enumerate()
-            {
+            for (index, state) in initial_states.into_iter().enumerate() {
                 let index = u32::try_from(index).map_err(|_| {
                     self.joint
                         .record(HyperProductHalt::Fault(InternalFault::new(
@@ -366,10 +357,18 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         }
         let existential = numbered;
         let mut initial = Vec::new();
-        for components in cartesian(&universal) {
+        let mut universal_tuples = cartesian_iter(&universal);
+        while let Some(components) = universal_tuples.try_next_with_retained(
+            || self.joint.admit_joint_tuple(),
+            || self.joint.admit_tuple_staging(universal.len()),
+        )? {
             let mut members = Collected::new();
             let mut undefined = None;
-            for tuple in cartesian(&existential) {
+            let mut existential_tuples = cartesian_iter(&existential);
+            while let Some(tuple) = existential_tuples.try_next_with_retained(
+                || self.joint.admit_joint_tuple(),
+                || self.joint.admit_tuple_staging(existential.len()),
+            )? {
                 let (indices, states): (Vec<u32>, Vec<ModelSimState>) = tuple.into_iter().unzip();
                 let mut joint = components.clone();
                 joint.extend(states.iter().cloned());
@@ -409,6 +408,19 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     members: members.into_ordered_members(),
                 }),
             };
+            let property_bytes = match &property {
+                Property::Witnesses(witnesses) => u64::try_from(
+                    witnesses.members().len().saturating_mul(
+                        usize::try_from(super::joint::LOGICAL_RECORD_METADATA_BYTES)
+                            .unwrap_or(usize::MAX),
+                    ),
+                )
+                .unwrap_or(u64::MAX)
+                .saturating_add(super::joint::LOGICAL_RECORD_METADATA_BYTES),
+                _ => super::joint::LOGICAL_RECORD_METADATA_BYTES,
+            };
+            self.joint
+                .admit_initial_candidate(&components, property_bytes)?;
             let state = HyperState::new(components, property);
             let key = HyperKey::property_key(&self.joint.systems, &state, &self.automaton());
             initial.push(state.with_property_key(key));
@@ -476,6 +488,15 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         if count > self.max_witness_set {
             return Err(self.joint.record(HyperProductHalt::WitnessSet(count)));
         }
+        let retained_bytes = member.partner.state_keys().iter().fold(
+            super::joint::LOGICAL_RECORD_METADATA_BYTES,
+            |total, key| {
+                total
+                    .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
+                    .saturating_add(super::joint::LOGICAL_RECORD_METADATA_BYTES)
+            },
+        );
+        self.joint.admit_candidate_retention(retained_bytes)?;
         collected.insert(member);
         Ok(())
     }

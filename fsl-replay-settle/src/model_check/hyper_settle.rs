@@ -38,7 +38,7 @@ use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::witness::FamilyPayload;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::model_check::hyper_replay::{
-    check_match_witness, replay_hyper_trace_tuple, HyperReplayRequest, MatchWitnessCheck,
+    check_match_witness, replay_hyper_trace_tuple_with_owner, HyperReplayRequest, MatchWitnessCheck,
 };
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceObservation, ModelTraceSettlement,
@@ -360,7 +360,9 @@ impl HyperSettleRefusal {
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(refusal) => match refusal.as_ref() {
                 SmtEncodingRefusal::Allocation { requested } => Some(*requested),
-                SmtEncodingRefusal::Refused(_) | SmtEncodingRefusal::Fault(_) => None,
+                SmtEncodingRefusal::Refused(_)
+                | SmtEncodingRefusal::Fault(_)
+                | SmtEncodingRefusal::RuntimeInvariant(_) => None,
             },
             Self::RequestBinding(_)
             | Self::CertificateRequestMissing
@@ -428,14 +430,15 @@ impl HyperSettlementRequest<'_, '_> {
         &self,
         payload: &HyperCounterexample,
         relation: bool,
+        output_owner: &mut OutputAdmission,
     ) -> Result<ModelTraceSettlement, ReplayRefusal> {
         use fsl_replay_certificate_check::model_check::hyper_replay::{
-            replay_hyper_trace_tuple, replay_model_relation_tuple,
+            replay_hyper_trace_tuple_with_owner, replay_model_relation_tuple_with_owner,
         };
         if relation {
-            replay_model_relation_tuple(&self.replay, payload)
+            replay_model_relation_tuple_with_owner(&self.replay, payload, output_owner)
         } else {
-            replay_hyper_trace_tuple(&self.replay, payload)
+            replay_hyper_trace_tuple_with_owner(&self.replay, payload, output_owner)
         }
     }
 }
@@ -480,8 +483,9 @@ pub fn settle_hyper_check_with_source(
         request.requested,
         Some(CertificateInputs::Product(&certificate)),
         output,
+        request.replay.retained,
         request.replay.cancel,
-        |payload, _| request.replay(payload, false),
+        |payload, owner| request.replay(payload, false, owner),
     )
 }
 
@@ -506,8 +510,9 @@ pub fn settle_model_relation_check(
         request.requested,
         Some(CertificateInputs::Relation(&certificate)),
         output,
+        request.replay.retained,
         request.replay.cancel,
-        |payload, _| request.replay(payload, true),
+        |payload, owner| request.replay(payload, true, owner),
     )
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
@@ -533,8 +538,9 @@ pub fn settle_package_hyper_check(
         request.requested,
         Some(CertificateInputs::PackageHyper(&certificate)),
         output,
+        request.replay.retained,
         request.replay.cancel,
-        |payload, _| request.replay(payload, false),
+        |payload, owner| request.replay(payload, false, owner),
     )
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
@@ -582,6 +588,7 @@ fn settle_hyper_check_with(
     requested: &[ModelCheckLimit],
     certificate: Option<CertificateInputs<'_, '_>>,
     output: &mut OutputAdmission,
+    retained: Option<&fsl_foundation::budget::Budget>,
     cancel: &Cancel,
     replay: impl FnOnce(
         &HyperCounterexample,
@@ -647,13 +654,25 @@ fn settle_hyper_check_with(
                 for proof in certificates {
                     let checked = match request {
                         CertificateInputs::PackageHyper(originals) => {
-                            fsl_replay_certificate_check::certificate::product::check_package_hyper_closure(originals, proof, limits, cancel)?
+                            if let Some(retained) = retained {
+                                fsl_replay_certificate_check::certificate::product::check_package_hyper_closure_with_owner_and_retained(originals, proof, limits, cancel, output, retained)?
+                            } else {
+                                fsl_replay_certificate_check::certificate::product::check_package_hyper_closure_with_owner(originals, proof, limits, cancel, output)?
+                            }
                         }
                         CertificateInputs::Product(originals) => {
-                            fsl_replay_certificate_check::certificate::product::check_product_closure(originals, proof, limits, cancel)?
+                            if let Some(retained) = retained {
+                                fsl_replay_certificate_check::certificate::product::check_product_closure_with_owner_and_retained(originals, proof, limits, cancel, output, retained)?
+                            } else {
+                                fsl_replay_certificate_check::certificate::product::check_product_closure_with_owner(originals, proof, limits, cancel, output)?
+                            }
                         }
                         CertificateInputs::Relation(originals) => {
-                            fsl_replay_certificate_check::certificate::product::check_model_relation_closure(originals, proof, limits, cancel)?
+                            if let Some(retained) = retained {
+                                fsl_replay_certificate_check::certificate::product::check_model_relation_closure_with_owner_and_retained(originals, proof, limits, cancel, output, retained)?
+                            } else {
+                                fsl_replay_certificate_check::certificate::product::check_model_relation_closure_with_owner(originals, proof, limits, cancel, output)?
+                            }
                         }
                     };
                     match checked {
@@ -963,8 +982,13 @@ pub fn settle_hyper_smt(
                             member: ProductMember::Instance,
                         });
                     }
-                    match replay_smt_counterexample(&request.replay, counterexample, replay_limits)
-                        .map(ModelTraceSettlement::into_observation)
+                    match replay_smt_counterexample(
+                        &request.replay,
+                        counterexample,
+                        replay_limits,
+                        output,
+                    )
+                    .map(ModelTraceSettlement::into_observation)
                     {
                         Ok(ModelTraceObservation::Reproduced { .. }) => {
                             row_counterexample = Some((**counterexample).clone());
@@ -1065,7 +1089,7 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
         SmtEncodingRefusal::Allocation { .. } => {
             Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
         }
-        SmtEncodingRefusal::Fault(_) => Ok(row_failed()),
+        SmtEncodingRefusal::Fault(_) | SmtEncodingRefusal::RuntimeInvariant(_) => Ok(row_failed()),
         SmtEncodingRefusal::Refused(SmtRefusal::MatchConjunct { .. }) => {
             Ok(row_inconclusive(InconclusiveCause::MatchUndetermined))
         }
@@ -1111,6 +1135,7 @@ fn replay_smt_counterexample(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
     replay_limits: ReplayLimits,
+    output_owner: &mut OutputAdmission,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     BoundExceeded::check(FamilyPayload::measured_bytes(counterexample), replay_limits).map_err(
         |bound| {
@@ -1119,7 +1144,7 @@ fn replay_smt_counterexample(
             )
         },
     )?;
-    replay_hyper_trace_tuple(request, counterexample)
+    replay_hyper_trace_tuple_with_owner(request, counterexample, output_owner)
 }
 
 #[cfg(test)]
@@ -1150,6 +1175,7 @@ mod replay_refusal_tests {
             &[],
             None,
             &mut output,
+            None,
             &Cancel::new(),
             |_, _| {
                 Err(ReplayRefusal::Fault(
@@ -1208,6 +1234,7 @@ mod replay_refusal_tests {
             &[],
             None,
             &mut output,
+            None,
             &Cancel::new(),
             |payload, loan| {
                 assert_eq!(std::ptr::from_mut(loan), original_owner);
@@ -1346,6 +1373,7 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
+            None,
             &Cancel::new(),
             |_, _| unreachable!("a closed proof has no counterexample"),
         )
@@ -1397,6 +1425,7 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
+            None,
             &Cancel::new(),
             |_, _| unreachable!("a closed proof has no counterexample"),
         )
@@ -1451,6 +1480,7 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
+            None,
             &Cancel::new(),
             |_, _| unreachable!("a holding source has no counterexample"),
         )

@@ -142,6 +142,7 @@ use fsl_eval::temporal::{
     TemporalPosition, TupleLetters,
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_foundation::Setting;
 use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -279,9 +280,14 @@ pub fn check_hyper(
         IdentityLimits,
     ) -> Result<ProductStateKey, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    });
     check_hyper_inner(
         request,
         cancel,
+        &mut output_owner,
         None,
         None,
         combine_instances,
@@ -296,6 +302,7 @@ pub fn check_hyper(
 pub fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
     used: &std::cell::Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     combine_instances: CombineHyperInstances,
@@ -307,6 +314,7 @@ pub fn check_hyper_capturing_reductions(
     check_hyper_inner(
         request,
         cancel,
+        output_owner,
         Some(used),
         Some(accounting),
         combine_instances,
@@ -318,6 +326,7 @@ pub fn check_hyper_capturing_reductions(
 fn check_hyper_inner(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
     used_reductions: Option<&std::cell::Cell<bool>>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineInstances,
@@ -424,10 +433,11 @@ fn check_hyper_inner(
         witness: matches!(clause.form(), Some(HyperForm::ForallExistsSafety)),
         projected,
         cancel,
-        retained: request
+        output_owner: RefCell::new(output_owner),
+        retained: RefCell::new(request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(request.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(request.meter, cancel))),
         retain_stop: std::cell::RefCell::new(None),
     };
     run.decide(&instances)
@@ -591,6 +601,8 @@ struct Totals {
     automaton_states: u64,
     depth: u64,
     fingerprint_key_inputs: u64,
+    #[cfg(feature = "test-support")]
+    generated_model_initial_states: u64,
     /// The product states the state constraint cut a successor at.
     boundary: u64,
 }
@@ -615,7 +627,7 @@ impl Totals {
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
-            generated_model_initial_states: 0,
+            generated_model_initial_states: self.generated_model_initial_states,
             #[cfg(feature = "test-support")]
             constructed_protocol_initial_states: 0,
             product_states: self.states,
@@ -1066,6 +1078,65 @@ type CombineInstances = fn(
 type EncodeProductKey =
     fn(&fsl_eval::hyper::HyperKey, IdentityLimits) -> Result<ProductStateKey, ModelCheckRefusal>;
 
+impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_> {
+    fn admit_tuple(
+        &self,
+    ) -> Result<(), fsl_eval::hyper::HyperAdmissionFailure> {
+        match self.output_owner.borrow_mut().admit_work(1) {
+            Ok(()) => Ok(()),
+            Err(OutputAdmissionFailure::Work { limit, .. }) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Work(limit))
+            }
+            Err(OutputAdmissionFailure::OutputBytes { .. }) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Fault(InternalFault::new(
+                    "hyper-admission",
+                    "tuple-work-cannot-fail-output-bytes",
+                )))
+            }
+        }
+    }
+
+    fn admit_retained(
+        &self,
+        bytes: u64,
+    ) -> Result<(), fsl_eval::hyper::HyperAdmissionFailure> {
+        match self
+            .retained
+            .borrow_mut()
+            .charge(Setting::AnalysisRetainedBytes, bytes)
+        {
+            Ok(()) => Ok(()),
+            Err(BudgetStop::Limit(limit)) => {
+                self.retain_stop.borrow_mut().get_or_insert_with(|| {
+                    Ending::Stopped(
+                        IncompleteCause::ResourceExhausted,
+                        Some(ReachedLimit {
+                            limit: ModelCheckLimit::AnalysisRetainedBytes,
+                            value: limit.configured_bound(),
+                        }),
+                        None,
+                    )
+                });
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(
+                    limit.configured_bound(),
+                ))
+            }
+            Err(BudgetStop::Cancelled(source)) => {
+                self.retain_stop.borrow_mut().get_or_insert_with(|| {
+                    Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
+                });
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source))
+            }
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Fault(InternalFault::new(
+                    "hyper-admission",
+                    "retained-accounting-failed",
+                )))
+            }
+        }
+    }
+}
+
 struct Run<'r, 'a> {
     spill: Option<super::graph::AdmittedSpill>,
     combine_instances: CombineInstances,
@@ -1098,13 +1169,23 @@ struct Run<'r, 'a> {
     /// Whether the clause is HP-6.
     projected: bool,
     cancel: &'r Cancel,
+    output_owner: RefCell<&'r mut OutputAdmission>,
     /// The item's `analysis.retained_bytes` allowance, one for every instance.
-    retained: Budget,
+    retained: RefCell<Budget>,
     /// Why a charge to `retained` stopped the run, for [`Self::explore`].
     retain_stop: std::cell::RefCell<Option<Ending>>,
 }
 
 impl<'a> Run<'_, 'a> {
+    #[cfg(feature = "test-support")]
+    fn sync_generated_initial_states(&self, totals: &mut Totals) {
+        totals.generated_model_initial_states = self
+            .systems
+            .iter()
+            .map(|system| system.generated_initial_count())
+            .fold(0, u64::saturating_add);
+    }
+
     fn decide(
         mut self,
         instances: &[Vec<ParameterBinding>],
@@ -1716,7 +1797,9 @@ impl<'a> Run<'_, 'a> {
                     }),
                 )
             }
-            None if stop.is_internal_failure() => return Err(fault("model-expansion-invariant")),
+            None if stop.is_internal_failure() => {
+                Ending::Stopped(IncompleteCause::RuntimeInvariant(stop.cause), None, None)
+            }
             None => Ending::Stopped(IncompleteCause::ResourceExhausted, None, None),
         })
     }
@@ -1735,6 +1818,21 @@ impl<'a> Run<'_, 'a> {
                 }),
                 None,
             ),
+            HyperProductHalt::Work(limit) => Ending::Stopped(
+                IncompleteCause::ResourceExhausted,
+                Some(ReachedLimit {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits,
+                    },
+                    value: limit,
+                }),
+                None,
+            ),
+            HyperProductHalt::Retained(_) => self
+                .retain_stop
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)),
             HyperProductHalt::WitnessSet(count) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1746,6 +1844,11 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
+            HyperProductHalt::RuntimeInvariant(cause) => Ending::Stopped(
+                IncompleteCause::RuntimeInvariant(cause),
+                None,
+                None,
+            ),
             HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
                 Ending::Stopped(IncompleteCause::FamilySemanticIncomplete(cause), None, None)
             }
@@ -1763,6 +1866,11 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::ConstraintUndefined(cause) => {
                 return Err(HyperRefusal::ConstraintUndefined { cause }.into());
             }
+            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
+                if stop.is_internal_failure() =>
+            {
+                Ending::Stopped(IncompleteCause::RuntimeInvariant(stop.cause), None, None)
+            }
             HyperProductHalt::Atom(stop) => return Err(atom_halt(stop)),
             HyperProductHalt::Encoding(refusal) => {
                 return Err(ModelCheckRefusal::Encoding(refusal))
@@ -1776,7 +1884,7 @@ impl<'a> Run<'_, 'a> {
     fn build<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
-        totals: &Totals,
+        totals: &mut Totals,
     ) -> Result<Result<Built<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
         let clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
@@ -1794,6 +1902,7 @@ impl<'a> Run<'_, 'a> {
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
+                work_admission: self,
                 cancel: self.cancel,
             })
             .map(Built::Projected)
@@ -1812,6 +1921,7 @@ impl<'a> Run<'_, 'a> {
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
                 meter: self.request.meter,
+                work_admission: self,
                 cancel: self.cancel,
             })
             .map(Built::Witness)
@@ -1822,6 +1932,7 @@ impl<'a> Run<'_, 'a> {
                 body: evaluator_clause.formula(),
                 profile: evaluator_clause.profile(),
                 sense: BodySense::Negated,
+                work_admission: self,
                 letters: self.request.letters,
                 matcher: fsl_semantics::source::has_universal_match(clause)
                     .then_some(self.request.matcher),
@@ -1877,6 +1988,8 @@ impl<'a> Run<'_, 'a> {
             Built::Witness(product) => product.start(),
             Built::Projected(product) => product.start(),
         };
+        #[cfg(feature = "test-support")]
+        self.sync_generated_initial_states(totals);
         if started.is_err() {
             return self.halted(&built, totals).map(Err);
         }
@@ -1941,7 +2054,7 @@ impl<'a> Run<'_, 'a> {
         let bytes = widen(key_len)
             .saturating_mul(2)
             .saturating_add(EN1_STATE_OVERHEAD_BYTES);
-        let ending = match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
+        let ending = match self.retained.borrow_mut().charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => return Ok(()),
             Err(BudgetStop::Limit(limit)) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
@@ -2046,6 +2159,8 @@ impl<'a> Run<'_, 'a> {
                 self.retained(product, &group, cap, totals, || product.take_halt())?
             }
         };
+        #[cfg(feature = "test-support")]
+        self.sync_generated_initial_states(totals);
         let transitions = match &exploration.outcome {
             Outcome::Exhaustive(stats) => stats.transitions,
             Outcome::BoundReached { stats, .. }

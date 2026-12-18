@@ -15,6 +15,7 @@ use fsl_replay_certificate_check::{
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
+use fsl_foundation::budget::OutputAdmission;
 
 /// Original model owners and graph evidence borrowed for preflight.
 struct GraphReplayEvidence<'a> {
@@ -145,4 +146,45 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
 fn check_graph(source: SourceResult<GraphInput<'_>>) -> Result<ReplayResult, ReplayRefusal> {
     let compiled = source.compiled?;
     graph_replay::check_graph(source.subject, &compiled)
+}
+
+/// Replay source graph evidence using the owning request's work and retention limits.
+pub fn replay_model_graph_with_owner(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    subject: &ModelTraceSubject,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    provision: &PackageProvision,
+    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    expected_over: Option<Option<&filament_exact::ObjectReference>>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let input = prepare_model_graph(
+        wire,
+        GraphReplayEvidence {
+            packages,
+            subject,
+            temporal_clock_selections: selections,
+            provision,
+            expected,
+            expected_over,
+        },
+        reference_budget,
+        identity,
+        replay_limits,
+        cancel,
+    )?;
+    let source = input.compile();
+    let compiled = source.compiled?;
+    graph_replay::check_graph_with_owner_and_retained(
+        source.subject,
+        &compiled,
+        output_owner,
+        retained,
+    )
 }

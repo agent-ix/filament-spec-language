@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::outcome::call_record::CallIncomplete;
-use crate::proof_result::{ProofBasis, TerminalValue};
+use crate::proof_result::{IncompleteCause, ProofBasis, TerminalValue};
 
 /// Why a value-validity evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -125,6 +125,12 @@ impl ItemLabel {
             TerminalValue::Refuted => Self::Refuted,
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
+            TerminalValue::Incomplete(IncompleteCause::RuntimeInvariant(_)) => Self::Failed,
+            TerminalValue::IncompleteShared(cause)
+                if matches!(cause.as_ref(), IncompleteCause::RuntimeInvariant(_)) =>
+            {
+                Self::Failed
+            }
             TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => Self::Incomplete,
             TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)

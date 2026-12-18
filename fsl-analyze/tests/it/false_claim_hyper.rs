@@ -70,6 +70,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         matcher: None,
         max_automaton_states: u64::MAX,
         meter: UNLIMITED,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel: &cancel,
         copy_swap: None,
         key_generators: Vec::new(),

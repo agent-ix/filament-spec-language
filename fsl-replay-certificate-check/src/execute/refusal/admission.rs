@@ -20,6 +20,9 @@ impl From<ReplayRefusal> for AdmittedRefusal {
                 Self::Resource(AdmittedResource::AboveReader(limit))
             }
             ReplayRefusal::Fault(fault) => Self::Fault(FaultEnvelope::new(fault)),
+            ReplayRefusal::RuntimeInvariant(code) => Self::Fault(FaultEnvelope::new(
+                InternalFault::new("replay", code.cause()),
+            )),
             // The compile path raises no replay-only refusal; one here is a
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.

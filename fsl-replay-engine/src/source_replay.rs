@@ -26,6 +26,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
 use fsl_package::UseEmissionBudget;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::{
     bounds::ReplayLimits,
@@ -414,6 +415,42 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             cancel,
         ),
         graph_replay::replay_model_graph_with_cancel_and_temporal_selections,
+    )
+}
+
+/// Replay source graph evidence through the request's shared output owner.
+pub fn replay_model_graph_with_cancel_and_temporal_selections_with_owner(
+    wire: ReplayRequestWire,
+    evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
+    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    expected_over: Option<Option<&filament_exact::ObjectReference>>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let GraphSourceReplayEvidence {
+        packages,
+        subject,
+        provision,
+        expected,
+    } = evidence;
+    graph_replay::replay_model_graph_with_owner(
+        wire,
+        packages,
+        subject,
+        temporal_clock_selections,
+        provision,
+        expected,
+        expected_over,
+        reference_budget,
+        identity,
+        replay_limits,
+        cancel,
+        output_owner,
+        retained,
     )
 }
 

@@ -66,7 +66,7 @@ impl ExistentialRecord {
 
 /// Settle one HP-5 object binding over the original checked subject.
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0061
 /// use fsl_foundation::budget::OutputAdmission;
 /// use fsl_replay_settle::model_check::existential_settle::settle_existential;
 /// use ix_trace_rs::trace;
@@ -87,14 +87,15 @@ pub fn settle_existential(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    settle_existential_from(request, instance, method, output_owner, cancel)
+    settle_existential_from(request, instance, method, output_owner, retained, cancel)
 }
 
 /// Settle an HP-5 binding from admitted package bytes and package model facts.
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0061
 /// use fsl_foundation::budget::OutputAdmission;
 /// use fsl_replay_settle::model_check::existential_settle::settle_package_existential;
 /// use ix_trace_rs::trace;
@@ -113,9 +114,10 @@ pub fn settle_package_existential(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    settle_existential_from(request, instance, method, output_owner, cancel)
+    settle_existential_from(request, instance, method, output_owner, retained, cancel)
 }
 
 #[derive(Clone, Copy)]
@@ -145,8 +147,10 @@ impl ExistentialRequest<'_, '_> {
         certificate: &fsl_replay_base::model_check::outcome::ProductClosureCertificate,
         limits: &fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
         cancel: &Cancel,
+        output_owner: &mut OutputAdmission,
+        retained: &fsl_foundation::budget::Budget,
     ) -> Result<fsl_replay_certificate_check::certificate::product::ProductClosureCheck, ProductClosureRefusal> {
-        fsl_replay_certificate_check::certificate::product::check_product_closure(self.original, certificate, limits, cancel)
+        fsl_replay_certificate_check::certificate::product::check_product_closure_with_owner_and_retained(self.original, certificate, limits, cancel, output_owner, retained)
     }
 
     fn contract_location(
@@ -168,6 +172,7 @@ fn settle_existential_from(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     // Closed finite outcomes use the existing finite evaluator. Graph evidence
@@ -208,7 +213,7 @@ fn settle_existential_from(
         original,
         clause: checked.clause(),
     };
-    settle_existential_read(request, &checked, instance, method, output_owner, cancel)
+    settle_existential_read(request, &checked, instance, method, output_owner, retained, cancel)
 }
 
 #[implements("FR-181-AC-8")]
@@ -298,6 +303,7 @@ fn settle_existential_read(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     let clause = request.clause()?;
@@ -318,7 +324,14 @@ fn settle_existential_read(
                       decided: Row,
                       contract_name: Option<&str>|
      -> Result<Row, ProductClosureRefusal> {
-        let replayed = checked.replay(contract_name, &candidate, &method.limits, cancel);
+        let replayed = checked.replay(
+            contract_name,
+            &candidate,
+            &method.limits,
+            cancel,
+            output_owner,
+            Some(retained),
+        );
         Ok(match replayed {
             Ok(result) => match result.settlement {
                 GraphReplaySettlement::Reproduced => {
@@ -343,7 +356,7 @@ fn settle_existential_read(
             if proof.instance != binding {
                 return Err(ProductClosureRefusal::Input("HP-5-certificate-instance").into());
             }
-            let row = match request.check_certificate(proof, &method.limits, cancel)? {
+            let row = match request.check_certificate(proof, &method.limits, cancel, output_owner, retained)? {
                 ProductClosureCheck::Accepted => replay(
                     GraphEvidence::Witness {
                         paths: lassos

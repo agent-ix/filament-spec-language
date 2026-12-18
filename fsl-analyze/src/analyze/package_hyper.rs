@@ -230,6 +230,7 @@ impl<'a> PackageHyperSubject<'a> {
                     retained: Some(&retained),
                 },
                 cancel,
+                output_admission,
                 &used_reductions,
                 &mut accounting,
             ) {
@@ -256,6 +257,7 @@ impl<'a> PackageHyperSubject<'a> {
                         max_states: u64::try_from(form.limits.limits.max_states)
                             .unwrap_or(u64::MAX),
                         cancel,
+                        retained: Some(&retained),
                     },
                 },
                 output_admission,
@@ -346,6 +348,7 @@ impl<'a> PackageHyperSubject<'a> {
             simulation: simulation.clone(),
             proof_bounds: form.proof_bounds.clone(),
         };
+        let retained = limits.engines.item_budget(limits.subject.meter, cancel);
         let letters = match CheckedHyperLetters::for_evaluator(
             self.input.evaluator,
             evaluator_clause,
@@ -368,6 +371,7 @@ impl<'a> PackageHyperSubject<'a> {
                 max_depth: form.max_depth,
                 seed: form.seed,
                 meter: limits.subject.meter,
+                retained: Some(&retained),
             },
             output_owner,
             cancel,
@@ -398,6 +402,7 @@ impl<'a> PackageHyperSubject<'a> {
                 instance,
                 &method,
                 output_owner,
+                &retained,
                 cancel,
             ) {
                 Ok(settled) => settled,
@@ -449,7 +454,10 @@ impl<'a> PackageHyperSubject<'a> {
             } else {
                 None
             };
-            let refuted = matches!(settled.record.value().native_value(), TerminalValue::Refuted);
+            let refuted = matches!(
+                settled.record.value().native_value(),
+                TerminalValue::Refuted
+            );
             let proved = matches!(
                 settled.record.value().native_value(),
                 TerminalValue::Proved { .. }

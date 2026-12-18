@@ -65,6 +65,33 @@ fn poll(cancel: &Cancel) -> Result<(), ProductClosureRefusal> {
     Ok(())
 }
 
+fn admission_refusal(failure: fsl_eval::hyper::HyperAdmissionFailure) -> ProductClosureRefusal {
+    match failure {
+        fsl_eval::hyper::HyperAdmissionFailure::Retained(value) => {
+            ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value,
+                required: None,
+            })
+        }
+        fsl_eval::hyper::HyperAdmissionFailure::Work(value) => {
+            ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+                required: None,
+            })
+        }
+        fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source) => {
+            ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
+        }
+        fsl_eval::hyper::HyperAdmissionFailure::Fault(_) => {
+            ProductClosureRefusal::Recompute("product-work-admission-fault")
+        }
+    }
+}
+
 #[derive(Default)]
 struct Counts {
     states: usize,
@@ -220,7 +247,9 @@ fn transition_identity_refusal(
     error: &filament_canonical::Error,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> ProductClosureRefusal {
-    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(error, identity))
+    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(
+        error, identity,
+    ))
 }
 
 pub(super) fn check(
@@ -229,6 +258,7 @@ pub(super) fn check(
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let ProductClosure::Relation(subjects) = &certificate.closure else {
         return Err(ProductClosureRefusal::Input("relation-closure"));
@@ -368,28 +398,57 @@ pub(super) fn check(
     let mut evaluated = 0_u64;
     loop {
         poll(cancel)?;
-        let transitions: Vec<_> = choices
-            .iter()
-            .zip(&positions)
-            .map(|(edges, position)| edges[*position].clone())
-            .collect();
-        let tuple = HyperTransitionTuple { transitions };
         let ordinal = evaluated
             .checked_add(1)
             .ok_or(ProductClosureRefusal::Recompute("tuple-count"))?;
         if evaluated >= limits.max_relation_tuples {
+            let bytes = selected_tuple_retained_bytes(&choices, &positions);
+            let evidence_admitted = match admission.admit_retained(bytes) {
+                Ok(()) => true,
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(_)) => false,
+                Err(other) => return Err(admission_refusal(other)),
+            };
+            let tuple = evidence_admitted.then(|| relation_tuple(&choices, &positions));
             return Ok(ProductClosureCheck::Stopped {
                 cause: IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::MaxRelationTuples,
                     value: limits.max_relation_tuples,
                     required: None,
                 },
-                tuple: Some(HyperTupleStop {
+                tuple: tuple.map(|first_unpaid| HyperTupleStop {
                     count: ordinal,
-                    first_unpaid: tuple,
+                    first_unpaid,
                 }),
             });
         }
+        if let Err(failure) = admission.admit_tuple() {
+            let work_limit = match failure {
+                fsl_eval::hyper::HyperAdmissionFailure::Work(value) => value,
+                other => return Err(admission_refusal(other)),
+            };
+            let evidence_admitted = match admission
+                .admit_retained(selected_tuple_retained_bytes(&choices, &positions))
+            {
+                Ok(()) => true,
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(_)) => false,
+                Err(other) => return Err(admission_refusal(other)),
+            };
+            let tuple = evidence_admitted.then(|| relation_tuple(&choices, &positions));
+            return Ok(ProductClosureCheck::Stopped {
+                cause: IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits,
+                    },
+                    value: work_limit,
+                    required: None,
+                },
+                tuple: tuple.map(|first_unpaid| HyperTupleStop {
+                    count: ordinal,
+                    first_unpaid,
+                }),
+            });
+        }
+        let tuple = relation_tuple(&choices, &positions);
         let observe = |post: bool| -> Result<Vec<_>, ProductClosureRefusal> {
             tuple
                 .transitions
@@ -475,6 +534,44 @@ pub(super) fn check(
     }
 }
 
+fn relation_tuple(
+    choices: &[Vec<HyperTransitionEdge>],
+    positions: &[usize],
+) -> HyperTransitionTuple {
+    HyperTransitionTuple {
+        transitions: choices
+            .iter()
+            .zip(positions)
+            .map(|(edges, position)| edges[*position].clone())
+            .collect(),
+    }
+}
+
+fn selected_tuple_retained_bytes(choices: &[Vec<HyperTransitionEdge>], positions: &[usize]) -> u64 {
+    choices
+        .iter()
+        .zip(positions)
+        .fold(0u64, |total, (edges, position)| {
+            let transition = &edges[*position];
+            total
+                .saturating_add(
+                    u64::try_from(transition.pre_state.as_bytes().len()).unwrap_or(u64::MAX),
+                )
+                .saturating_add(
+                    u64::try_from(transition.post_state.as_bytes().len()).unwrap_or(u64::MAX),
+                )
+                .saturating_add(
+                    u64::try_from(transition.transition.operation().len()).unwrap_or(u64::MAX),
+                )
+                .saturating_add(
+                    transition
+                        .result
+                        .as_ref()
+                        .map_or(0, |result| u64::try_from(result.len()).unwrap_or(u64::MAX)),
+                )
+        })
+}
+
 #[cfg(test)]
 mod written_edge_tests {
     use super::HyperTransitionEdge;
@@ -531,7 +628,8 @@ mod identity_conversion_tests {
         let error = filament_canonical::to_vec(
             &"abcdefgh",
             filament_canonical::Limits::new(identity.input_bytes),
-        ).expect_err("the transition spelling cannot fit seven bytes");
+        )
+        .expect_err("the transition spelling cannot fit seven bytes");
         let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
             transition_identity_refusal(&error, identity)
         else {
@@ -540,9 +638,8 @@ mod identity_conversion_tests {
         assert_eq!(carried.setting(), Setting::IdentityInputBytes);
         assert_eq!(carried.configured_bound(), 7);
         assert!(carried.actual() > 7);
-        assert!(filament_canonical::to_vec(
-            &"abcdefgh",
-            filament_canonical::Limits::new(10),
-        ).is_ok());
+        assert!(
+            filament_canonical::to_vec(&"abcdefgh", filament_canonical::Limits::new(10),).is_ok()
+        );
     }
 }

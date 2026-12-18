@@ -175,6 +175,7 @@ fn run(
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
         core.set_limit("max_candidates", concrete.limits.expansion.max_candidates)?;
+        core.set_limit("work_units", concrete.limits.meter.work_units)?;
         core.set_limit(
             "max_states",
             u64::try_from(form.limits.limits.max_states)
@@ -234,6 +235,7 @@ fn run(
                 retained: Some(&retained),
             },
             cancel,
+            output_owner,
             &mut accounting,
         );
         let outcome = match checked {

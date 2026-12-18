@@ -4030,6 +4030,7 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::RuntimeInvariant(_) => {}
                     IncompleteCause::FamilySemanticIncomplete(_)
                     | IncompleteCause::RetainedFamilySemanticIncomplete(_)
                     | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
@@ -4069,6 +4070,7 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::RuntimeInvariant(_) => {}
                     IncompleteCause::FamilySemanticIncomplete(_)
                     | IncompleteCause::RetainedFamilySemanticIncomplete(_)
                     | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
@@ -7270,6 +7272,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
         | ReplayRefusal::RefinementInternals { refusal, .. } => Some(refusal.stage().into()),
         ReplayRefusal::Fault(_)
+        | ReplayRefusal::RuntimeInvariant(_)
         | ReplayRefusal::HostAllocationFailed(_)
         | ReplayRefusal::CatalogUnavailable(_)
         | ReplayRefusal::InvalidPackageName(_)

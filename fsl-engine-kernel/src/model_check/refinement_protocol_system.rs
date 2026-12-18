@@ -7,8 +7,8 @@
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolInitialAdmissionError,
+    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::Budget;
@@ -189,6 +189,28 @@ impl<'a> AbstractProtocolSystem<'a> {
         }
     }
 
+    /// Number of initial model candidates materialized by this protocol
+    /// system during the current test-support run.
+    #[cfg(feature = "test-support")]
+    pub fn generated_model_initial_states(&self) -> u64 {
+        match &self.0.inner {
+            ProtocolSystemKind::Sc(system) => system.generated_model_initial_states(),
+            ProtocolSystemKind::Tso(system) => system.generated_model_initial_states(),
+            ProtocolSystemKind::Ra(system) => system.generated_model_initial_states(),
+        }
+    }
+
+    /// Number of protocol roots constructed by this system during the
+    /// current test-support run.
+    #[cfg(feature = "test-support")]
+    pub fn constructed_protocol_initial_states(&self) -> u64 {
+        match &self.0.inner {
+            ProtocolSystemKind::Sc(system) => system.constructed_protocol_initial_states(),
+            ProtocolSystemKind::Tso(system) => system.constructed_protocol_initial_states(),
+            ProtocolSystemKind::Ra(system) => system.constructed_protocol_initial_states(),
+        }
+    }
+
     /// Initial states of the abstract protocol, settled one at a time.
     pub fn initial(
         &self,
@@ -207,6 +229,32 @@ impl<'a> AbstractProtocolSystem<'a> {
             ProtocolSystemKind::Ra(system) => Box::new(
                 system
                     .initial_iter()
+                    .map(|state| state.map(ProtocolCandidate::Ra)),
+            ),
+        }
+    }
+
+    /// Initial protocol roots with request-owned work before model and root
+    /// construction.
+    pub fn initial_with_admission<'s, E: 's>(
+        &'s self,
+        admit: impl FnMut() -> Result<(), E> + 's,
+    ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolInitialAdmissionError<E>>> + 's>
+    {
+        match &self.0.inner {
+            ProtocolSystemKind::Sc(system) => Box::new(
+                system
+                    .initial_with_admission(admit)
+                    .map(|state| state.map(ProtocolCandidate::Sc)),
+            ),
+            ProtocolSystemKind::Tso(system) => Box::new(
+                system
+                    .initial_with_admission(admit)
+                    .map(|state| state.map(ProtocolCandidate::Tso)),
+            ),
+            ProtocolSystemKind::Ra(system) => Box::new(
+                system
+                    .initial_with_admission(admit)
                     .map(|state| state.map(ProtocolCandidate::Ra)),
             ),
         }

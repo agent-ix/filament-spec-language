@@ -20,8 +20,8 @@ use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    operation_identity_text, AbstractApplication, Judgement, ModelFinding,
-    ModelSystem, Rejection, ResolvedStep, RowReading,
+    operation_identity_text, AbstractApplication, Judgement, ModelFinding, ModelSystem, Rejection,
+    ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
@@ -32,10 +32,12 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::expression::read_expression;
-use super::history::{advance, has_update, history_environment, initial_history};
+use super::history::{
+    advance_with_admission, has_update, history_environment, initial_history, AdvanceAdmissionError,
+};
 use super::map::{
-    lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
-    MappingRowRef, MappingUndetermined, StepArgument,
+    lift_value, map_state_with_admission, object_of, EvalFailure, Lifting, MapAdmissionError,
+    MappedState, MappingFailure, MappingRowRef, MappingUndetermined, StepArgument,
 };
 use fsl_replay_base::certificate::simulation::vocabulary::{
     CandidateStep, ConcreteTransition, Taken,
@@ -229,33 +231,96 @@ pub fn check_initial(
     index: usize,
     concrete_initial: &ModelState,
 ) -> StepVerdict {
+    check_initial_with_admission(
+        refinement,
+        concrete_system,
+        abstract_system,
+        index,
+        concrete_initial,
+        &mut || Ok::<(), StepVerdict>(()),
+        &mut |_| Ok(()),
+    )
+}
+
+/// Initial refinement mapping with request-owned admission before each
+/// mapping row and each abstract initial candidate is examined.
+pub fn check_initial_with_admission(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    index: usize,
+    concrete_initial: &ModelState,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
+    admit_retained: &mut dyn FnMut(u64) -> Result<(), StepVerdict>,
+) -> StepVerdict {
     let history = initial_history(refinement, concrete_system, concrete_initial);
-    let mapped = match map_state(
+    let mapped = match map_state_with_admission(
         refinement,
         concrete_system,
         abstract_system,
         concrete_initial,
         &history,
+        admit_work,
     ) {
         Ok(mapped) => mapped,
-        Err(failure) => {
+        Err(MapAdmissionError::Mapping(failure)) => {
             return mapping_verdict(|| state_key(concrete_system, concrete_initial), 0, failure);
         }
+        Err(MapAdmissionError::Admission(verdict)) => return verdict,
     };
     let Ok((mapped_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
         return fault("mapped-state-encodes");
     };
+    if let Err(verdict) = admit_retained(
+        u64::try_from(mapped_key.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(2),
+    ) {
+        return verdict;
+    }
     let mut matching = Vec::new();
-    let initial_states = match abstract_system.initial_states() {
-        Ok(initial) => initial,
-        Err(stop) => return stop_verdict(abstract_system, stop),
-    };
-    for initial in initial_states {
+    let mut initial_states = abstract_system.initial_candidates_for_admission();
+    loop {
+        let Some(candidate) = initial_states.next() else {
+            break;
+        };
+        if let Err(verdict) = admit_work() {
+            return verdict;
+        }
+        let candidate = match candidate {
+            Ok(candidate) => candidate,
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Expansion(stop)) => {
+                return stop_verdict(abstract_system, stop)
+            }
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Encoding(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::OverBudget(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::Construction(_)) => {
+                return fault("initial-candidate-projects")
+            }
+        };
+        let initial = match candidate.materialize() {
+            Ok(initial) => initial,
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Expansion(stop)) => {
+                return stop_verdict(abstract_system, stop)
+            }
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Encoding(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::OverBudget(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::Construction(_)) => {
+                return fault("initial-candidate-materializes")
+            }
+        };
         let visible = visible_part(refinement, initial.state());
         let Ok((key, _)) = abstract_system.state_key_of(&visible) else {
             return fault("initial-state-encodes");
         };
         if key == mapped_key {
+            if let Err(verdict) = admit_retained(
+                u64::try_from(key.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(2),
+            ) {
+                return verdict;
+            }
             matching.push(initial.state().clone());
         }
     }
@@ -323,6 +388,28 @@ pub fn check_step_inner(
     step: &ConcreteStep<'_>,
     product: StepProduct,
 ) -> StepResult {
+    check_step_inner_with_admission(
+        refinement,
+        concrete_system,
+        abstract_system,
+        pre,
+        step,
+        product,
+        &mut || Ok(()),
+    )
+}
+
+/// Check one step while charging route-owned logical work at nested mapping
+/// and candidate-evaluation checkpoints.
+pub fn check_step_inner_with_admission(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    pre: &RefinementPosition,
+    step: &ConcreteStep<'_>,
+    product: StepProduct,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
+) -> StepResult {
     let mut abstract_successors = 0;
     let verdict = decide_step(
         refinement,
@@ -332,6 +419,7 @@ pub fn check_step_inner(
         step,
         &mut abstract_successors,
         product,
+        admit_work,
     );
     StepResult {
         verdict,
@@ -439,6 +527,7 @@ fn decide_step(
     step: &ConcreteStep<'_>,
     abstract_successors: &mut u64,
     product: StepProduct,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
 ) -> StepVerdict {
     let StepProduct {
         allow_protocol_node,
@@ -473,6 +562,9 @@ fn decide_step(
             return fault("an-operation-has-an-identity-text");
         };
         if applies || updates {
+            if let Err(verdict) = admit_work() {
+                return verdict;
+            }
             resolved = match concrete_system.resolve_step(&pre.concrete, transition, step.post) {
                 Ok(Some(found)) => Some(found),
                 Ok(None) => return fault("concrete-step-names-an-argument-vector"),
@@ -493,12 +585,13 @@ fn decide_step(
         let (Some(row), Some(resolved)) = (row, resolved.as_ref()) else {
             return fault("an-abstract-row-and-resolved-step-exist");
         };
-        match evaluate_arguments(
+        match evaluate_arguments_with_admission(
             refinement,
             (concrete_system, abstract_system),
             pre,
             step,
             (row, resolved),
+            admit_work,
         ) {
             Ok((evaluated, found)) => {
                 arguments = evaluated;
@@ -507,15 +600,17 @@ fn decide_step(
             Err(verdict) => return verdict,
         }
     }
-    let advanced = match advance(
+    let advanced = match advance_with_admission(
         refinement,
         concrete_system,
         &pre.history,
         (&pre.concrete, step.post),
         applied.zip(resolved.as_ref()),
+        admit_work,
     ) {
         Ok(advanced) => advanced,
-        Err(failure) => {
+        Err(AdvanceAdmissionError::Admission(verdict)) => return verdict,
+        Err(AdvanceAdmissionError::Mapping(failure)) => {
             return mapping_verdict(
                 || state_key(concrete_system, step.post.state()),
                 step.position,
@@ -537,15 +632,17 @@ fn decide_step(
     // A row that reads a field whose update failed finds no value there, so
     // it is undetermined and the update's own outcome decides in the read
     // order.
-    let mapped = match map_state(
+    let mapped = match map_state_with_admission(
         refinement,
         concrete_system,
         abstract_system,
         step.post.state(),
         &history,
+        admit_work,
     ) {
         Ok(mapped) => Some(mapped),
-        Err(failure) => {
+        Err(MapAdmissionError::Admission(verdict)) => return verdict,
+        Err(MapAdmissionError::Mapping(failure)) => {
             let verdict = mapping_verdict(
                 || state_key(concrete_system, step.post.state()),
                 step.position,
@@ -623,13 +720,15 @@ fn decide_step(
             stuttered,
             merge_candidate_states,
             abstract_successors,
+            admit_work,
             pass_with_states,
         ),
         StepTarget::Node { .. } => {
             if !allow_protocol_node {
                 return fault("a-protocol-node-row-needs-a-protocol-abstract-subject");
             }
-            let candidates = match completions(abstract_system, &mapped) {
+            let candidates = match completions_with_admission(abstract_system, &mapped, admit_work)
+            {
                 Ok(candidates) => candidates,
                 Err(verdict) => return verdict,
             };
@@ -652,6 +751,7 @@ fn decide_step(
                 step,
                 abstract_successors,
                 merge_candidate_states,
+                admit_work,
                 pass_with_states,
             )
         }
@@ -673,6 +773,7 @@ fn decide_any_step(
     stuttered: bool,
     merge_candidate_states: bool,
     abstract_successors: &mut u64,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
     pass_with_states: impl Fn(Taken, Vec<ModelState>) -> StepVerdict,
 ) -> StepVerdict {
     if stuttered && !hidden {
@@ -689,6 +790,11 @@ fn decide_any_step(
     let mut matched = Vec::new();
     let mut candidate_steps = Vec::new();
     if hidden && stuttered {
+        for _ in &pre.abstract_states {
+            if let Err(verdict) = admit_work() {
+                return verdict;
+            }
+        }
         candidate_steps = match candidate_stutters(abstract_system, &pre.abstract_states) {
             Ok(steps) => steps,
             Err(verdict) => return verdict,
@@ -696,7 +802,7 @@ fn decide_any_step(
     }
     let mut undecided = false;
     let mapped_keys: Vec<fsl_eval::simulation::StateKey> =
-        match completions(abstract_system, mapped) {
+        match completions_with_admission(abstract_system, mapped, admit_work) {
             Ok(states) => states
                 .iter()
                 .filter_map(|state| abstract_system.state_key_of(state).ok())
@@ -705,6 +811,9 @@ fn decide_any_step(
             Err(verdict) => return verdict,
         };
     for (pre_candidate, candidate) in pre.abstract_states.iter().enumerate() {
+        if let Err(verdict) = admit_work() {
+            return verdict;
+        }
         let expansion = match abstract_system.expand_state(candidate) {
             Ok(expansion) => expansion,
             Err(stop) => return stop_verdict(abstract_system, stop),
@@ -939,10 +1048,21 @@ struct AbstractCall<'a> {
 /// values the pre-state holds.
 pub fn evaluate_arguments(
     refinement: &dyn RefinementRead,
+    systems: (&ModelSystem<'_>, &ModelSystem<'_>),
+    pre: &RefinementPosition,
+    step: &ConcreteStep<'_>,
+    row_and_step: (&dyn StepMapping, &ResolvedStep),
+) -> Result<(Option<Arguments>, Soft), StepVerdict> {
+    evaluate_arguments_with_admission(refinement, systems, pre, step, row_and_step, &mut || Ok(()))
+}
+
+pub fn evaluate_arguments_with_admission(
+    refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
     (row, resolved): (&dyn StepMapping, &ResolvedStep),
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
 ) -> Result<(Option<Arguments>, Soft), StepVerdict> {
     let concrete_operation = &resolved.operation;
     let StepTarget::Abstract {
@@ -972,9 +1092,10 @@ pub fn evaluate_arguments(
         .and_then(|target| abstract_system.type_identity(target))
         .or_else(|| abstract_system.operation_declaring_type(operation))
         .map(filament_exact::ValueType::Reference);
-    let evaluate = |expression: &dyn MappingExpression,
-                    argument: StepArgument|
+    let mut evaluate = |expression: &dyn MappingExpression,
+                        argument: StepArgument|
      -> Result<Value, StepVerdict> {
+        admit_work()?;
         let declared = match argument {
             StepArgument::Parameter(index) => {
                 parameters.as_ref().and_then(|found| found.get(index))
@@ -1069,9 +1190,10 @@ pub fn evaluate_arguments(
 /// The abstract states a mapped post-state stands for once its hidden fields
 /// take each value of their finite domains (AX-2): the visible state itself
 /// when no field is hidden.
-fn completions(
+fn completions_with_admission(
     system: &ModelSystem<'_>,
     mapped: &MappedState,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
 ) -> Result<Vec<ModelState>, StepVerdict> {
     if mapped.hidden.is_empty() {
         return Ok(vec![mapped.visible.clone()]);
@@ -1086,6 +1208,7 @@ fn completions(
         .collect();
     let mut domains: Vec<Vec<Option<Value>>> = Vec::with_capacity(mapped.hidden.len());
     for slot in &mapped.hidden {
+        admit_work()?;
         let Some(object) = mapped
             .visible
             .populations
@@ -1126,6 +1249,7 @@ fn completions(
         if domains.iter().any(Vec::is_empty) {
             break;
         }
+        admit_work()?;
         let mut state = mapped.visible.clone();
         for ((slot, domain), digit) in mapped.hidden.iter().zip(&domains).zip(&digits) {
             let Some(Some(value)) = domain.get(*digit) else {
@@ -1165,13 +1289,14 @@ fn judge_operation(
     step: &ConcreteStep<'_>,
     abstract_successors: &mut u64,
     merge_candidate_states: bool,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
     passes: impl FnOnce(Taken, Vec<ModelState>) -> StepVerdict,
 ) -> StepVerdict {
     let AbstractCall {
         operation,
         arguments,
     } = call;
-    let completions = match completions(abstract_system, mapped) {
+    let completions = match completions_with_admission(abstract_system, mapped, admit_work) {
         Ok(completions) => completions,
         Err(verdict) => return verdict,
     };
@@ -1183,6 +1308,9 @@ fn judge_operation(
     let mut order = 0_usize;
     for (pre_candidate, before) in pre_states.iter().enumerate() {
         for post in &completions {
+            if let Err(verdict) = admit_work() {
+                return verdict;
+            }
             let judged = match abstract_system.judge_application(&AbstractApplication {
                 pre: before,
                 receiver: &arguments.receiver,

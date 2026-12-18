@@ -528,6 +528,8 @@ pub enum ClosedVerdict {
     FamilyIncompleteShared(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     /// An invariant of the evaluation broke.
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch.
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
 }
 
 /// What a tuple of closed executions is read against.
@@ -662,6 +664,9 @@ pub fn match_closed_step(
             ..
         }) => Err(ClosedVerdict::NativeConstruction(Box::new(outcome))),
         Ok(MatchReading::Fault(fault)) => Err(ClosedVerdict::Fault(fault)),
+        Ok(MatchReading::RuntimeInvariant(cause)) => {
+            Err(ClosedVerdict::RuntimeInvariant(cause))
+        }
         Ok(reading) => Ok(reading),
         Err(_) => Err(ClosedVerdict::MatchUndetermined {
             position: u64::try_from(joint).unwrap_or(u64::MAX),
@@ -1024,7 +1029,8 @@ pub fn search_partner(
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
             | ClosedVerdict::Incomplete { .. }
             | ClosedVerdict::FamilyIncomplete(_)
-            | ClosedVerdict::FamilyIncompleteShared(_)) => {
+            | ClosedVerdict::FamilyIncompleteShared(_)
+            | ClosedVerdict::RuntimeInvariant(_)) => {
                 let at = stop_position(&stopped);
                 if undecided
                     .as_ref()

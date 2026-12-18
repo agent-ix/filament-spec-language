@@ -82,7 +82,7 @@ use crate::simulation::model::encode::{
 };
 use crate::simulation::model::{
     verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelFinding,
-    ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
+    ModelInitialCandidate, ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
 };
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
 use crate::simulation::reduction::OfferedReductions;
@@ -2008,6 +2008,17 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     model_footprints: std::sync::Mutex<ModelFootprints>,
 }
 
+/// A failure while a request-owned work callback admits protocol roots.
+#[derive(Debug)]
+pub enum ProtocolInitialAdmissionError<E> {
+    /// The request owner refused work before a root was materialized.
+    Admission(E),
+    /// Projecting or materializing the model initial candidate failed.
+    Initial(crate::simulation::subject::InitialStateRefusal),
+    /// Settling the protocol root failed.
+    Protocol(ProtocolRefusal),
+}
+
 /// The part of a checked repeat's loop proof selected by an EN-1 item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProtocolLoopProofKind {
@@ -2974,6 +2985,68 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             over: over.clone(),
             initial_findings,
         })
+    }
+
+    /// Initial protocol roots with request-owned work before model/root
+    /// construction. The first root reuses its work grant for its model
+    /// candidate; additional `over` values each receive their own grant.
+    pub fn initial_with_admission<'s, E: 's>(
+        &'s self,
+        mut admit: impl FnMut() -> Result<(), E> + 's,
+    ) -> Box<dyn Iterator<Item = Result<ProtocolState<M>, ProtocolInitialAdmissionError<E>>> + 's>
+    {
+        let mut candidates = self.model.initial_candidates_for_admission();
+        let mut current = None;
+        let mut done = false;
+        Box::new(std::iter::from_fn(move || loop {
+            if done {
+                return None;
+            }
+            if let Some((candidate, model, over_values)) = &mut current {
+                let Some(over) = over_values.next() else {
+                    current = None;
+                    continue;
+                };
+                if let Err(error) = admit() {
+                    done = true;
+                    return Some(Err(ProtocolInitialAdmissionError::Admission(error)));
+                }
+                if model.is_none() {
+                    let Some(candidate) = candidate.take() else {
+                        done = true;
+                        return Some(Err(ProtocolInitialAdmissionError::Initial(
+                            InitialStateRefusal::Expansion(ExpansionStop {
+                                allocation_requested: None,
+                                cause: BROKEN,
+                                limit: None,
+                            }),
+                        )));
+                    };
+                    match candidate.materialize() {
+                        Ok(state) => *model = Some(state),
+                        Err(refusal) => {
+                            done = true;
+                            return Some(Err(ProtocolInitialAdmissionError::Initial(refusal)));
+                        }
+                    }
+                }
+                return Some(
+                    self.initial_state(
+                        model.as_ref().expect("model candidate was materialized"),
+                        &over,
+                    )
+                    .map_err(ProtocolInitialAdmissionError::Protocol),
+                );
+            }
+            let candidate = match candidates.next()? {
+                Ok(candidate) => candidate,
+                Err(refusal) => {
+                    done = true;
+                    return Some(Err(ProtocolInitialAdmissionError::Initial(refusal)));
+                }
+            };
+            current = Some((Some(candidate), None, Box::new(self.over_values.iter())));
+        }))
     }
 
     /// Select the immutable canonical identity allowance of this owned operation.

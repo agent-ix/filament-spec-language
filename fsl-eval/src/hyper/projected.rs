@@ -45,7 +45,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
 use crate::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
-use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
+use crate::hyper::joint::{cartesian_iter, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
@@ -75,6 +75,8 @@ pub struct ProjectedInputs<'r, 's> {
     pub max_automaton_states: u64,
     /// The budget of each atom or `μ_U` evaluation.
     pub meter: ScalarLimits,
+    /// The request owner charged once for each canonical tuple generated.
+    pub work_admission: &'r dyn super::joint::HyperWorkAdmission,
     /// The run's cancellation handle.
     pub cancel: &'r Cancel,
 }
@@ -146,6 +148,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
                 },
                 atoms,
                 inputs.meter,
+                inputs.work_admission,
                 inputs.cancel,
             ),
             monitor: RefCell::new(monitor),
@@ -167,17 +170,20 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             .systems
             .iter()
             .enumerate()
-            .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
-                    self.joint
-                        .record(HyperProductHalt::Expansion { component, stop })
-                })
-            })
+            .map(|(component, system)| self.joint.initial_component_list(system, component))
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
-        for components in cartesian(&lists) {
+        let mut tuples = cartesian_iter(&lists);
+        while let Some(components) = tuples.try_next_with_retained(
+            || self.joint.admit_joint_tuple(),
+            || self.joint.admit_tuple_staging(lists.len()),
+        )? {
             let reading = self.joint.reading(&components)?;
             let property = self.read(None, &reading)?;
+            self.joint.admit_initial_candidate(
+                &components,
+                super::joint::LOGICAL_RECORD_METADATA_BYTES,
+            )?;
             let state = HyperState::new(components, property);
             let key = HyperKey::property_key(&self.joint.systems, &state, &self.automaton());
             initial.push(state.with_property_key(key));

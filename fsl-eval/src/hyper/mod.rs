@@ -47,7 +47,11 @@ pub use finite::{
     FinitePopulationError, FiniteQuantifier, FiniteTrace, FiniteTraceClosure,
     FiniteTracePopulation, FiniteTupleOutcome,
 };
-pub use joint::cartesian;
+pub use joint::{
+    cartesian, HyperAdmissionFailure, HyperWorkAdmission, OutputHyperWorkAdmission,
+    UnlimitedHyperWorkAdmission,
+    UNLIMITED_HYPER_WORK_ADMISSION,
+};
 pub use product::{
     BodySense, ComponentStep, HyperFinding, HyperInputs, HyperKey, HyperProduct, HyperProductHalt,
     HyperReconstruction, HyperState, HyperTransition, Property,

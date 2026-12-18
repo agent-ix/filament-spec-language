@@ -18,8 +18,8 @@ use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_eval::hyper::{
     horizon, judge_closed_tuple, BodySense, CheckedHyperLetters, CheckedStepMatch, ClosedExecution,
     ClosedInputs, ClosedStep, ClosedVerdict, ComponentStep, HyperFinding, HyperInputs,
-    HyperLetters, HyperProduct, HyperProductHalt, HyperState, HyperTransition, ParameterBinding,
-    Property,
+    HyperLetters, HyperProduct, HyperProductHalt, HyperState, HyperTransition,
+    OutputHyperWorkAdmission, ParameterBinding, Property,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{
@@ -31,6 +31,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
+use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use crate::execute::refusal::ReplayRefusal;
@@ -120,6 +121,8 @@ impl<'a> ExistentialCheckSubject<'a> {
         evidence: &GraphEvidence,
         limits: &ModelCheckLimits,
         cancel: &Cancel,
+        output_owner: &mut OutputAdmission,
+        retained: Option<&fsl_foundation::budget::Budget>,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         // This typed entry bypasses the FR-393 wire reader.
         if self.clause.profile() == TemporalProfile::EventPositionFalseExtension
@@ -128,7 +131,7 @@ impl<'a> ExistentialCheckSubject<'a> {
         {
             return Err(closed_shape("a closed HP-5 witness must be explored"));
         }
-        replay_evidence(
+        replay_evidence_with_owner(
             &self.system,
             self.system.input().evaluator,
             self.package,
@@ -141,6 +144,8 @@ impl<'a> ExistentialCheckSubject<'a> {
             self.max_candidates,
             self.meter,
             cancel,
+            output_owner,
+            retained,
         )
     }
 }
@@ -161,6 +166,75 @@ pub(super) fn replay_evidence<S>(
     max_candidates: u64,
     accounting: ScalarLimits,
     cancel: &Cancel,
+) -> Result<GraphReplayResult, ReplayRefusal> {
+    replay_evidence_with_admission(
+        system,
+        evaluator,
+        checked_package,
+        contract_name,
+        clause,
+        evidence,
+        max_states,
+        max_transitions,
+        max_automaton_states,
+        max_candidates,
+        accounting,
+        cancel,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Replay HP-5 evidence with its originating settlement request's owner.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn replay_evidence_with_owner<S>(
+    system: &ModelSystem<'_>,
+    evaluator: &dyn ModelEvaluator,
+    checked_package: Option<&fsl_package_base::CheckedPackage>,
+    contract_name: Option<&str>,
+    clause: &CheckedHyperClause,
+    evidence: &GraphEvidence<S>,
+    max_states: usize,
+    max_transitions: usize,
+    max_automaton_states: u64,
+    max_candidates: u64,
+    accounting: ScalarLimits,
+    cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+    retained: Option<&fsl_foundation::budget::Budget>,
+) -> Result<GraphReplayResult, ReplayRefusal> {
+    let admission = OutputHyperWorkAdmission::with_optional_retained(output_owner, retained);
+    replay_evidence_with_admission(
+        system,
+        evaluator,
+        checked_package,
+        contract_name,
+        clause,
+        evidence,
+        max_states,
+        max_transitions,
+        max_automaton_states,
+        max_candidates,
+        accounting,
+        cancel,
+        &admission,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replay_evidence_with_admission<S>(
+    system: &ModelSystem<'_>,
+    evaluator: &dyn ModelEvaluator,
+    checked_package: Option<&fsl_package_base::CheckedPackage>,
+    contract_name: Option<&str>,
+    clause: &CheckedHyperClause,
+    evidence: &GraphEvidence<S>,
+    max_states: usize,
+    max_transitions: usize,
+    max_automaton_states: u64,
+    max_candidates: u64,
+    accounting: ScalarLimits,
+    cancel: &Cancel,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     if clause.form() != Some(HyperForm::SingleExistential) {
         return Err(refused(ModelTraceRefusal::HyperShape {
@@ -273,6 +347,7 @@ pub(super) fn replay_evidence<S>(
                 max_candidates,
                 accounting,
                 cancel,
+                admission,
             )
         }
         GraphEvidence::Trap { .. } => Err(refused(ModelTraceRefusal::HyperShape {
@@ -561,6 +636,9 @@ impl ClosedReplay<'_, '_> {
                         return Ok(disagreement(Category::Incomplete))
                     }
                     ClosedVerdict::Fault(error) => return Err(ReplayRefusal::Fault(error)),
+                    ClosedVerdict::RuntimeInvariant(cause) => {
+                        return Err(ReplayRefusal::RuntimeInvariant(cause))
+                    }
                 }
             } else if !trap {
                 return Err(closed_shape(
@@ -938,6 +1016,7 @@ fn replay_product_trap(
     max_candidates: u64,
     accounting: ScalarLimits,
     cancel: &Cancel,
+    work_admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     let evaluator_clause = clause;
     let built = HyperProduct::new(HyperInputs {
@@ -950,6 +1029,7 @@ fn replay_product_trap(
         matcher: None,
         max_automaton_states,
         meter: accounting,
+        work_admission,
         cancel,
         copy_swap: None,
         key_generators: Vec::new(),
@@ -1375,7 +1455,17 @@ fn graph_halt_result(
             ModelCheckLimit::EvaluationMeter { counter },
             accounting_value(accounting, counter),
         )),
+        HyperProductHalt::Work(limit) => Some((
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            limit,
+        )),
+        HyperProductHalt::Retained(limit) => Some((ModelCheckLimit::AnalysisRetainedBytes, limit)),
         HyperProductHalt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
+        HyperProductHalt::RuntimeInvariant(cause) => {
+            return Err(ReplayRefusal::RuntimeInvariant(cause));
+        }
         HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause))
         | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
             return Err(ReplayRefusal::FamilyIncomplete(cause));
@@ -1438,6 +1528,13 @@ mod identity_halt_tests {
     use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
     use fsl_foundation::{Code, Setting};
     use ix_trace_rs::trace;
+
+    fn unlimited_output() -> OutputAdmission {
+        OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        })
+    }
 
     /// The configured snapshot admits exactly the path 0 → 1 → 2.
     fn with_closed_subject(
@@ -1609,6 +1706,7 @@ mod identity_halt_tests {
                     .collect(),
             });
             let run = |source| {
+                let mut output = unlimited_output();
                 subject.replay(
                     None,
                     &GraphEvidence::Witness {
@@ -1617,6 +1715,7 @@ mod identity_halt_tests {
                     },
                     &ModelCheckLimits::default(),
                     &cancel,
+                    &mut output,
                 )
             };
             assert!(matches!(
@@ -1658,6 +1757,7 @@ mod identity_halt_tests {
                 over: vec![instance],
             };
             let run = |states, edges, cancel: &Cancel| {
+                let mut output = unlimited_output();
                 let limits = ModelCheckLimits {
                     limits: fsl_eval::simulation::ExplorationLimits {
                         max_states: states,
@@ -1666,7 +1766,7 @@ mod identity_halt_tests {
                     max_automaton_states: 0,
                     ..Default::default()
                 };
-                subject.replay(None, &evidence, &limits, cancel)
+                subject.replay(None, &evidence, &limits, cancel, &mut output, None)
             };
             let replayed = run(3, 2, &cancel).unwrap();
             assert!(
@@ -1674,6 +1774,30 @@ mod identity_halt_tests {
                 "{replayed:?}"
             );
             assert_eq!(replayed.closure_nodes, Some(3));
+            let mut denied_output =
+                OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: 0,
+                    output_bytes: u64::MAX,
+                });
+            let denied = subject
+                .replay(
+                    None,
+                    &evidence,
+                    &ModelCheckLimits::default(),
+                    &cancel,
+                    &mut denied_output,
+                    None,
+                )
+                .expect("work exhaustion is a stopped replay");
+            assert!(matches!(
+                denied.settlement,
+                GraphReplaySettlement::Stopped(ReachedLimit {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits,
+                    },
+                    value: 0,
+                })
+            ));
             for (states, edges, expected) in [
                 (1, 2, ModelCheckLimit::MaxStates),
                 (3, 1, ModelCheckLimit::MaxTransitions),

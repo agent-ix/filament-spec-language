@@ -118,7 +118,8 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
-use fsl_foundation::budget::Budget;
+use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::Setting;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
 use fsl_replay_base::model_check::spill::{
     Frontier, Resident, Scratch, SeenSet, SpillStorageError,
@@ -283,7 +284,11 @@ pub fn check_refinement(
     cancel: &Cancel,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes, None)
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    });
+    check_with(request, cancel, abstract_classes, &mut output_owner, None)
 }
 
 /// Preserve actual native search setup and key-input events through every refinement exit.
@@ -292,10 +297,17 @@ pub fn check_refinement(
 pub fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes, Some(accounting))
+    check_with(
+        request,
+        cancel,
+        abstract_classes,
+        output_owner,
+        Some(accounting),
+    )
 }
 
 /// How the second phase reads the classes of `F_A`: [`abstract_classes`] in
@@ -313,13 +325,23 @@ fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    output_owner: &mut OutputAdmission,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     with_source_abstract_world(
         request.refinement,
         &request.concrete.simulation,
         request.abstract_package,
-        |world| check_with_world(&request, world, cancel, classes_of, accounting),
+        |world| {
+            check_with_world(
+                &request,
+                world,
+                cancel,
+                classes_of,
+                output_owner,
+                accounting,
+            )
+        },
     )
     .map_err(open_refusal)?
 }
@@ -331,6 +353,7 @@ fn check_with_world(
     abstract_world: &dyn RefinementWorld,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    output_owner: &mut OutputAdmission,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
@@ -345,7 +368,16 @@ fn check_with_world(
             request.abstract_protocol_binding.as_ref(),
         ),
         (max_states, request.spill_memory_ceiling_bytes),
-        |systems| check_opened(request, systems, cancel, classes_of, accounting),
+        |systems| {
+            check_opened(
+                request,
+                systems,
+                cancel,
+                classes_of,
+                output_owner,
+                accounting,
+            )
+        },
     );
     match opened {
         Ok(outcome) => outcome,
@@ -426,6 +458,7 @@ fn check_opened(
     systems: RefinementSystems<'_>,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    output_owner: &mut OutputAdmission,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
@@ -465,6 +498,7 @@ fn check_opened(
     let mut run = Run {
         fairness,
         accounting,
+        output_owner,
         refinement,
         concrete: &concrete,
         concrete_protocol: systems.concrete_protocol.as_ref(),
@@ -628,7 +662,8 @@ fn check_opened(
 }
 
 /// An expansion stop: a named budget settles V-7 naming it, a broken
-/// invariant is a fault, any other stop settles V-7 with no limit.
+/// invariant remains a typed stopped cause, and any other stop settles V-7
+/// with no limit.
 fn expansion_end(
     stop: ExpansionStop,
     meter: &filament_exact::ScalarLimits,
@@ -647,9 +682,10 @@ fn expansion_end(
         Some(ExpansionLimit::MaxCandidates) => {
             Run::stopped(ModelCheckLimit::MaxCandidates, max_candidates)
         }
-        None if stop.is_internal_failure() => {
-            End::Fault(InternalFault::new("refinement-check", "model-expansion"))
-        }
+        None if stop.is_internal_failure() => End::Stopped(
+            Box::new(IncompleteCause::RuntimeInvariant(stop.cause)),
+            None,
+        ),
         None => End::Stopped(Box::new(IncompleteCause::ResourceExhausted), None),
     }
 }
@@ -722,6 +758,7 @@ impl ConcreteState {
 struct Run<'r, 'a> {
     fairness: Vec<ConcreteFairness>,
     accounting: Option<&'r mut Result<ItemAccounting, AccountingError>>,
+    output_owner: &'r mut OutputAdmission,
     refinement: &'r dyn RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
@@ -757,6 +794,48 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    fn admit_successor_work(&mut self) -> Result<(), End> {
+        self.poll()?;
+        self.output_owner
+            .admit_work(1)
+            .map_err(|failure| match failure {
+                fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. } => {
+                    Self::stopped(
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: filament_exact::LimitKind::WorkUnits,
+                        },
+                        limit,
+                    )
+                }
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => End::Fault(
+                    InternalFault::new("refinement-check", "work-admission-is-work"),
+                ),
+            })
+    }
+
+    fn retain_product_state(&mut self, key_bytes: usize) -> Result<(), End> {
+        // Charge the canonical product key and its independently retained
+        // identity copy; host struct layout is not part of logical R.
+        let bytes = key_bytes.saturating_mul(2);
+        match self
+            .retained
+            .charge(Setting::AnalysisRetainedBytes, widen(bytes))
+        {
+            Ok(()) => Ok(()),
+            Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
+                ModelCheckLimit::AnalysisRetainedBytes,
+                limit.configured_bound(),
+            )),
+            Err(BudgetStop::Cancelled(source)) => Err(End::Stopped(
+                Box::new(IncompleteCause::Cancelled { source }),
+                None,
+            )),
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(End::Fault(
+                InternalFault::new("refinement-check", "retained-budget-is-held"),
+            )),
+        }
+    }
+
     #[implements("FR-141-AC-18")]
     fn concrete_key(&self, state: &ConcreteState) -> Result<Vec<u8>, End> {
         let (key, _) = Self::encoding(match state {
@@ -2334,11 +2413,42 @@ impl Run<'_, '_> {
         reason = "fsl-replay may be built with its test-support counts while this crate is not"
     )]
     fn stats(&self) -> RunStats {
+        #[cfg(feature = "test-support")]
+        let (generated_model_initial_states, constructed_protocol_initial_states) = {
+            let mut models = vec![self.concrete, self.abstract_system];
+            if let Some(protocol) = self.concrete_protocol {
+                models.push(protocol.model());
+            }
+            if let Some(protocol) = self.abstract_protocol {
+                models.push(protocol.model());
+            }
+            let mut seen_models = BTreeSet::new();
+            let generated = models
+                .into_iter()
+                .filter(|model| seen_models.insert(std::ptr::from_ref(*model) as usize))
+                .map(|model| model.generated_initial_count())
+                .fold(0, u64::saturating_add);
+
+            let mut protocols = Vec::new();
+            if let Some(protocol) = self.concrete_protocol {
+                protocols.push(protocol);
+            }
+            if let Some(protocol) = self.abstract_protocol {
+                protocols.push(protocol);
+            }
+            let mut seen_protocols = BTreeSet::new();
+            let constructed = protocols
+                .into_iter()
+                .filter(|protocol| seen_protocols.insert(std::ptr::from_ref(*protocol) as usize))
+                .map(|protocol| protocol.constructed_protocol_initial_states())
+                .fold(0, u64::saturating_add);
+            (generated, constructed)
+        };
         RunStats {
             #[cfg(feature = "test-support")]
-            generated_model_initial_states: 0,
+            generated_model_initial_states,
             #[cfg(feature = "test-support")]
-            constructed_protocol_initial_states: 0,
+            constructed_protocol_initial_states,
             product_states: widen(self.nodes.len()),
             product_edges: widen(self.edges),
             stutter_edges: 0,
@@ -2384,7 +2494,8 @@ impl Run<'_, '_> {
     }
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
-    /// invariant is a fault, any other stop settles V-7 with no limit.
+    /// invariant remains a typed stopped cause, any other stop settles V-7
+    /// with no limit.
     fn expansion_stop(&self, stop: ExpansionStop) -> End {
         expansion_end(stop, &self.meter, self.max_candidates)
     }
@@ -2670,6 +2781,7 @@ impl Run<'_, '_> {
                     widen(self.limits.limits.max_transitions),
                 ));
             }
+            self.admit_successor_work()?;
             self.transitions += 1;
             self.edges += 1;
             let StepResult {
@@ -2810,6 +2922,10 @@ impl Run<'_, '_> {
             }))
         };
         match verdict {
+            StepVerdict::Cancelled(source) => Err(End::Stopped(
+                Box::new(IncompleteCause::Cancelled { source }),
+                None,
+            )),
             StepVerdict::Passes { post, taken } => Ok((*post, *taken)),
             StepVerdict::Fails(failure) => Err(failed(*failure, CounterexampleKind::Formula)),
             StepVerdict::Undefined(mut evaluation) => {
@@ -2902,6 +3018,7 @@ impl Run<'_, '_> {
                 "product-key-encodes",
             ))
         })?;
+        let encoded_len = encoded.len();
         let identity = if let Some(options) = self.fingerprint {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
             if let Some(accounting) = self.accounting.as_deref_mut() {
@@ -2913,6 +3030,20 @@ impl Run<'_, '_> {
         } else {
             encoded
         };
+        if self
+            .known
+            .get(&identity)
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
+            .is_none()
+        {
+            if self.nodes.len() >= self.limits.limits.max_states {
+                return Err(Self::stopped(
+                    ModelCheckLimit::MaxStates,
+                    widen(self.limits.limits.max_states),
+                ));
+            }
+            self.retain_product_state(encoded_len)?;
+        }
         let admission = admit_candidate(
             &mut self.known,
             &identity,

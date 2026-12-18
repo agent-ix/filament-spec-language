@@ -32,7 +32,7 @@ use super::ModelEvaluator;
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::hyper::{HyperLetters, HyperSlot, ParameterBinding};
 use crate::model_subject::{AtomStop, ModelInstance};
-use crate::simulation::StateKey;
+use crate::simulation::{ExpansionStop, StateKey};
 use crate::temporal::AtomReading;
 
 /// A component's observation of the state it was last read at.
@@ -64,6 +64,10 @@ pub struct CheckedHyperLetters<'s, 'a> {
 }
 
 impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
+    fn call_failure(&self, _failure: CallFailure) -> AtomStop {
+        call_failure_stop()
+    }
+
     /// The letters of `clause`, evaluated through `package`, over `systems`,
     /// one per trace variable in quantifier order (two variables of one alias
     /// may share a system).
@@ -248,6 +252,30 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
     }
 }
 
+fn call_failure_stop() -> AtomStop {
+    AtomStop::Unobservable(ExpansionStop {
+        allocation_requested: None,
+        cause: BROKEN,
+        limit: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::call_failure_stop;
+    use crate::model_subject::AtomStop;
+
+    #[test]
+    fn in_search_call_failure_is_a_stopped_internal_failure() {
+        let AtomStop::Unobservable(stop) = call_failure_stop() else {
+            panic!("successor search retains an in-search failure as a stop");
+        };
+        assert!(stop.is_internal_failure());
+        assert_eq!(stop.limit, None);
+        assert_eq!(stop.allocation_requested, None);
+    }
+}
+
 /// The reference literals whose subject binding affects this hyper clause.
 #[implements("FR-1000-AC-11")]
 pub(super) fn reference_literals(
@@ -364,10 +392,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 &reference_bindings,
                 meter,
             )
-            .map_err(|failure| match failure {
-                CallFailure::Fault(internal) => AtomStop::Fault(internal),
-                _ => crate::model_subject::atom_stop("hyper-letters", "the-evaluation-is-admitted"),
-            })?;
+            .map_err(|failure| self.call_failure(failure))?;
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::True => Ok(AtomReading::True),
             ClauseEvaluationVerdict::False => Ok(AtomReading::False),

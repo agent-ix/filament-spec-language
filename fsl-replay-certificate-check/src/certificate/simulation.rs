@@ -213,6 +213,7 @@ pub(crate) fn failed_step_of(
         }
         StepVerdict::Passes { .. }
         | StepVerdict::Stopped(_)
+        | StepVerdict::Cancelled(_)
         | StepVerdict::Fault(_)
         | StepVerdict::NativeConstruction(_) => {
             return None;

@@ -707,6 +707,7 @@ fn kept_cause(
                     IncompleteCause::Cancelled { source: *source }
                 }
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
+                IncompleteCause::RuntimeInvariant(code) => IncompleteCause::RuntimeInvariant(*code),
                 IncompleteCause::LimitReached {
                     limit,
                     value,

@@ -1332,7 +1332,7 @@ pub(super) fn protocol_analysis_item<'a>(
 }
 
 /// Retained request evidence used to build one negotiated work item.
-struct WorkEvidence<'a> {
+pub(super) struct WorkEvidence<'a> {
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
     provision: &'a SourceProvision,

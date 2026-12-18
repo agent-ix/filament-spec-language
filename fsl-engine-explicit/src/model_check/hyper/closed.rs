@@ -406,6 +406,11 @@ impl Run<'_, '_> {
                 Ok(MatchReading::Fault(internal)) => {
                     return Err(ModelCheckRefusal::Fault(internal))
                 }
+                Ok(MatchReading::RuntimeInvariant(cause)) => {
+                    return Ok(ConstraintReading::Stopped(ClosedVerdict::RuntimeInvariant(
+                        cause,
+                    )))
+                }
                 Err(verdict) => return Ok(ConstraintReading::Stopped(verdict)),
             }
         }
@@ -541,6 +546,12 @@ impl Run<'_, '_> {
             }
             ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
                 IncompleteCause::FamilySemanticIncomplete(cause),
+                None,
+                None,
+                totals,
+            ))),
+            ClosedVerdict::RuntimeInvariant(cause) => Ok(Reading::Ended(stopped(
+                IncompleteCause::RuntimeInvariant(cause),
                 None,
                 None,
                 totals,

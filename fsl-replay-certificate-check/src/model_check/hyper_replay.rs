@@ -61,7 +61,8 @@ use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
     ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep,
     HyperFinding, HyperLetters, HyperProductHalt, HyperState, HyperTransition, MatchReading,
-    ParameterBinding, PartnerSearch, Property, StepLabel, WitnessInputs, WitnessProduct,
+    OutputHyperWorkAdmission, ParameterBinding, PartnerSearch, Property, StepLabel, WitnessInputs,
+    WitnessProduct,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{
@@ -202,13 +203,39 @@ pub(crate) struct ModelRelationReplayInput<'a, 's> {
 /// Each trace establishes a reachable pre-state and ends in one transition of
 /// the execution's named operation. The relation body is then recomputed over
 /// those transitions.
+/// This direct API has no settlement owner. Production settlement uses
+/// [`replay_model_relation_tuple_with_owner`].
 #[implements("FR-1051-AC-4", "FR-179-AC-2", "FR-183-AC-2")]
 pub fn replay_model_relation_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    replay_model_relation_tuple_with_admission(
+        request,
+        counterexample,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Replay an HP-1 tuple through the same settlement owner that funded its
+/// producer and independent certificate checker.
+pub fn replay_model_relation_tuple_with_owner(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    let admission =
+        OutputHyperWorkAdmission::with_optional_retained(output_owner, request.retained);
+    replay_model_relation_tuple_with_admission(request, counterexample, &admission)
+}
+
+fn replay_model_relation_tuple_with_admission(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
     subject::with_relation(request, |replay| {
-        replay_model_relation_on(replay, counterexample)
+        replay_model_relation_on(replay, counterexample, admission)
     })
     .map(ModelTraceSettlement::new)
 }
@@ -222,6 +249,7 @@ pub fn replay_model_relation_tuple(
 fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let executions = replay.relation.executions();
     let aliases = replay.relation.execution_aliases();
@@ -241,6 +269,36 @@ fn replay_model_relation_on(
         || aliases.len() != executions.len()
     {
         return Err(shape_error("does not have the checked step-tuple shape"));
+    }
+    if let Err(failure) = admission.admit_tuple() {
+        return match failure {
+            fsl_eval::hyper::HyperAdmissionFailure::Work(value) => {
+                Ok(ModelTraceObservation::Stopped {
+                    reached: ReachedLimit {
+                        limit: ModelCheckLimit::EvaluationMeter {
+                            counter: filament_exact::LimitKind::WorkUnits,
+                        },
+                        value,
+                    },
+                    count: None,
+                })
+            }
+            fsl_eval::hyper::HyperAdmissionFailure::Retained(value) => {
+                Ok(ModelTraceObservation::Stopped {
+                    reached: ReachedLimit {
+                        limit: ModelCheckLimit::AnalysisRetainedBytes,
+                        value,
+                    },
+                    count: None,
+                })
+            }
+            fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source) => {
+                Err(ReplayRefusal::Cancelled(source))
+            }
+            fsl_eval::hyper::HyperAdmissionFailure::Fault(_) => Err(ReplayRefusal::Fault(
+                fault_of("relation-replay-admission-failed"),
+            )),
+        };
     }
 
     let mut pre_observations = Vec::with_capacity(executions.len());
@@ -389,13 +447,39 @@ fn replay_model_relation_on(
 /// # Errors
 ///
 /// [`ReplayRefusal`] as above.
+/// This direct API has no settlement owner. Production settlement uses
+/// [`replay_hyper_trace_tuple_with_owner`].
 #[implements("FR-1051-AC-4", "FR-183-AC-1")]
 pub fn replay_hyper_trace_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    replay_hyper_trace_tuple_with_admission(
+        request,
+        counterexample,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Replay a hyper trace through the settlement request's shared work and
+/// retained-byte owner.
+pub fn replay_hyper_trace_tuple_with_owner(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    let admission =
+        OutputHyperWorkAdmission::with_optional_retained(output_owner, request.retained);
+    replay_hyper_trace_tuple_with_admission(request, counterexample, &admission)
+}
+
+fn replay_hyper_trace_tuple_with_admission(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
     subject::with_replay(request, |replay| {
-        replay_hyper_trace_on(replay, counterexample)
+        replay_hyper_trace_on(replay, counterexample, admission)
     })
     .map(ModelTraceSettlement::new)
 }
@@ -404,6 +488,7 @@ pub fn replay_hyper_trace_tuple(
 fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     if counterexample.kind == HyperCounterexampleKind::StepTuple {
         return Err(shape_error(
@@ -965,6 +1050,10 @@ fn fault_of(invariant: &'static str) -> filament_semantic_value::catalog::Intern
     filament_semantic_value::catalog::InternalFault::new("replay-hyper-trace-tuple", invariant)
 }
 
+fn runtime_invariant(cause: filament_semantic_value::catalog::CatalogCode) -> ReplayRefusal {
+    ReplayRefusal::RuntimeInvariant(cause)
+}
+
 /// The checks `Lockstep` and `WitnessExhausted` share (FR-183 "Common"): the
 /// universal traces close at `loop_entry`, `μ_U` holds at every joint step, the
 /// loop's closing step included, and each trace is fair on its own loop.
@@ -995,6 +1084,9 @@ fn universal_lasso(
                 return Err(crate::model_check::replay::native_construction(
                     fsl_eval::simulation::ExpansionStop::allocation(requested),
                 ))
+            }
+            Some(MatchReading::RuntimeInvariant(cause)) => {
+                return Err(runtime_invariant(cause));
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
@@ -1101,6 +1193,7 @@ fn witness_exhausted(
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
+        work_admission: admission,
         cancel: replay.cancel,
     }) {
         Ok(product) => product,
@@ -1271,7 +1364,24 @@ fn witness_halt_result(
             },
             count: Some(count),
         }),
+        Some(HyperProductHalt::Work(value)) => Ok(ModelTraceObservation::Stopped {
+            reached: ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+            },
+            count: None,
+        }),
+        Some(HyperProductHalt::Retained(limit)) => Ok(ModelTraceObservation::Stopped {
+            reached: ReachedLimit {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value: limit,
+            },
+            count: None,
+        }),
         Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
+        Some(HyperProductHalt::RuntimeInvariant(cause)) => Err(runtime_invariant(cause)),
         Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => {
             Err(fault("the-witness-product-expands"))
         }
@@ -1383,6 +1493,9 @@ fn undefined(
                         fsl_eval::simulation::ExpansionStop::allocation(requested),
                     ))
                 }
+                Some(MatchReading::RuntimeInvariant(cause)) => {
+                    return Err(runtime_invariant(cause));
+                }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
             }
@@ -1413,6 +1526,9 @@ fn undefined(
                     return Err(crate::model_check::replay::native_construction(
                         fsl_eval::simulation::ExpansionStop::allocation(requested),
                     ))
+                }
+                Some(MatchReading::RuntimeInvariant(cause)) => {
+                    return Err(runtime_invariant(cause));
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
@@ -1680,6 +1796,7 @@ fn first_closed_undefined(
             return Ok(Some(ClosedFirst::Unmatched));
         }
         ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
+        ClosedVerdict::RuntimeInvariant(cause) => return Err(runtime_invariant(cause)),
         ClosedVerdict::MatchUndetermined { .. } => {
             return Ok(Some(ClosedFirst::NoValue));
         }
@@ -1892,6 +2009,9 @@ fn projected(
                 return Err(crate::model_check::replay::native_construction(
                     fsl_eval::simulation::ExpansionStop::allocation(requested),
                 ))
+            }
+            Some(MatchReading::RuntimeInvariant(cause)) => {
+                return Err(runtime_invariant(cause));
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
@@ -2192,6 +2312,7 @@ fn closed(
                 }));
             }
             ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
+            ClosedVerdict::RuntimeInvariant(cause) => return Err(runtime_invariant(cause)),
             ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Undefined(_) => no_value(),
             ClosedVerdict::Incomplete {
                 limit, cancelled, ..

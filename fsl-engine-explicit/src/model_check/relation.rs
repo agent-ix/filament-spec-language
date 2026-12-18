@@ -5,7 +5,7 @@
 
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::{Cancel, Meter, ScalarLimits};
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelSubject;
@@ -16,6 +16,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Outcome, StateKey, SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::budget::{
+    Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -25,16 +28,32 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::check::{not_simulated, BOUND_POSITIONS};
 use super::graph::{
-    retain_reduced_admitting_with_accounting, RetainConfig, RetainedEdge, RetainedGraph,
+    retain_reduced_admitting_with_edges_and_accounting, RetainConfig, RetainedEdge, RetainedGraph,
     RetainedTransitionSystem, StateRebuildError,
 };
 use crate::model_check::refusal::ModelCheckRefusal;
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
+const RELATION_RETAINED_STOP: CatalogCode =
+    CatalogCode::new("resource_exhausted", "relation-retained-bytes");
+
+fn retained_reached(stop: BudgetStop) -> Result<Option<ReachedLimit>, ModelRelationRefusal> {
+    match stop {
+        BudgetStop::Limit(limit) => Ok(Some(ReachedLimit {
+            limit: ModelCheckLimit::AnalysisRetainedBytes,
+            value: limit.configured_bound(),
+        })),
+        BudgetStop::Cancelled(_) => Ok(None),
+        BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => Err(ModelRelationRefusal::Fault(
+            InternalFault::new("EN-1", "relation-retained-accounting-owner"),
+        )),
+    }
+}
 
 #[implements("FR-621-AC-37")]
 fn operation_name(
@@ -52,6 +71,7 @@ fn operation_name(
 struct RelationSystem<'s, 'a> {
     system: &'s ModelSystem<'a>,
     cancel: &'s Cancel,
+    stop: RefCell<Option<ExpansionStop>>,
 }
 
 impl TransitionSystem for RelationSystem<'_, '_> {
@@ -67,7 +87,12 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     }
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.system.generated_initial()
+        self.system.generated_initial().map(|initial| {
+            initial.map_err(|stop| {
+                self.stop.replace(Some(stop));
+                stop
+            })
+        })
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -78,7 +103,19 @@ impl TransitionSystem for RelationSystem<'_, '_> {
         &self,
         state: &Self::State,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        self.system.relation_successors(state, self.cancel)
+        match self.system.relation_successors(state, self.cancel) {
+            Ok(expansion) => Ok(expansion),
+            Err(stop) => {
+                self.stop.replace(Some(stop));
+                Err(stop)
+            }
+        }
+    }
+}
+
+impl RelationSystem<'_, '_> {
+    fn take_stop(&self) -> Option<ExpansionStop> {
+        self.stop.borrow_mut().take()
     }
 }
 
@@ -200,6 +237,8 @@ pub enum ModelRelationOutcome {
     },
     /// A graph or tuple budget stopped the check.
     Stopped {
+        /// Original cause for a component expansion stop.
+        cause: Option<filament_semantic_value::catalog::CatalogCode>,
         /// The reached request limit, when applicable.
         limit: Option<ReachedLimit>,
         /// Number of tuples at the tuple budget, when applicable.
@@ -280,7 +319,11 @@ pub fn check_model_relation_input(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    check_model_relation_input_with_accounting(request, cancel, None)
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    });
+    check_model_relation_input_with_accounting(request, cancel, &mut output_owner, None)
 }
 
 /// Resolve and validate one alias before entering its graph. A rejected
@@ -323,6 +366,27 @@ fn relation_subject<'a>(
 pub fn check_model_relation_input_with_accounting(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
+    let retained =
+        fsl_engine_kernel::engine_kernel::subject::published_item_budget(request.meter, cancel);
+    check_model_relation_input_with_accounting_and_retained(
+        request,
+        cancel,
+        output_owner,
+        &retained,
+        accounting,
+    )
+}
+
+/// Decide a relation using the same request R ledger as product retention.
+#[doc(hidden)]
+pub fn check_model_relation_input_with_accounting_and_retained(
+    request: ModelRelationInput<'_>,
+    cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+    retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
@@ -345,7 +409,9 @@ pub fn check_model_relation_input_with_accounting(
         let relation_system = RelationSystem {
             system: &system,
             cancel,
+            stop: RefCell::new(None),
         };
+        let retained_stop = RefCell::new(None);
         let spill = match super::graph::admit_spill(
             request.spill_memory_ceiling_bytes,
             request.fingerprint,
@@ -354,6 +420,7 @@ pub fn check_model_relation_input_with_accounting(
             Ok(spill) => spill,
             Err(value) => {
                 return Ok(ModelRelationOutcome::Stopped {
+                    cause: None,
                     limit: Some(ReachedLimit {
                         limit: ModelCheckLimit::SpillMemoryBytes,
                         value,
@@ -364,7 +431,7 @@ pub fn check_model_relation_input_with_accounting(
             }
         };
         let graph =
-            retain_reduced_admitting_with_accounting(
+            retain_reduced_admitting_with_edges_and_accounting(
                 &relation_system,
                 &SymmetryGroup::default(),
                 None,
@@ -376,7 +443,32 @@ pub fn check_model_relation_input_with_accounting(
                     spill_memory_ceiling_bytes: spill,
                 },
                 || cancel.poll() && cancel.cause().is_some(),
-                |_: &ModelSimState, _: usize| Ok(()),
+                |_: &ModelSimState, key_bytes| {
+                    // Logical R is the canonical key retained for lookup and
+                    // the same bytes retained as the state identity. Avoid
+                    // host-dependent `size_of` accounting.
+                    let bytes = u64::try_from(key_bytes)
+                        .unwrap_or(u64::MAX)
+                        .saturating_mul(2);
+                    match retained.charge(fsl_foundation::Setting::AnalysisRetainedBytes, bytes) {
+                        Ok(()) => Ok(()),
+                        Err(stop) => {
+                            retained_stop.replace(Some(stop));
+                            Err(RELATION_RETAINED_STOP)
+                        }
+                    }
+                },
+                |_: &RelationTransition, key_bytes| {
+                    // An edge retains its canonical transition key once.
+                    let bytes = u64::try_from(key_bytes).unwrap_or(u64::MAX);
+                    match retained.charge(fsl_foundation::Setting::AnalysisRetainedBytes, bytes) {
+                        Ok(()) => Ok(()),
+                        Err(stop) => {
+                            retained_stop.replace(Some(stop));
+                            Err(RELATION_RETAINED_STOP)
+                        }
+                    }
+                },
                 accounting.as_deref_mut(),
             )
             .map_err(|error| {
@@ -390,6 +482,24 @@ pub fn check_model_relation_input_with_accounting(
         stats.transitions = stats
             .transitions
             .saturating_add(u64::try_from(graph.graph.edges().len()).unwrap_or(u64::MAX));
+        let component_stop = relation_system.take_stop();
+        if matches!(
+            &graph.outcome,
+            Outcome::Stopped { cause, .. } if *cause == RELATION_RETAINED_STOP
+        ) {
+            let stop = retained_stop.into_inner().ok_or_else(|| {
+                ModelRelationRefusal::Fault(InternalFault::new(
+                    "EN-1",
+                    "relation-retained-stop-has-owner-cause",
+                ))
+            })?;
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: retained_reached(stop)?,
+                count: None,
+                stats,
+            });
+        }
         match graph.outcome {
             Outcome::Exhaustive(_) => {}
             Outcome::BoundReached { depth, .. } => {
@@ -405,6 +515,7 @@ pub fn check_model_relation_input_with_accounting(
                     }
                 };
                 return Ok(ModelRelationOutcome::Stopped {
+                    cause: None,
                     limit: Some(ReachedLimit {
                         limit,
                         value: u64::try_from(value).unwrap_or(u64::MAX),
@@ -415,20 +526,54 @@ pub fn check_model_relation_input_with_accounting(
             }
             Outcome::Cancelled { .. } => {
                 return Ok(ModelRelationOutcome::Stopped {
+                    cause: None,
                     limit: None,
                     count: None,
                     stats,
                 });
             }
-            Outcome::Stopped { .. } => {
-                if cancel.cause().is_some() {
+            Outcome::Stopped { cause, .. } => {
+                if let Some(stop) = component_stop {
+                    if let Some(requested) = stop.allocation_requested {
+                        return Err(ModelRelationRefusal::Model(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
+                                .into(),
+                        ));
+                    }
+                    let limit = match stop.limit {
+                        Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => {
+                            Some(ReachedLimit {
+                                limit: ModelCheckLimit::EvaluationMeter { counter },
+                                value: fsl_replay_base::model_check::limits::meter_bound(
+                                    &subject.simulation.limits.meter,
+                                    counter,
+                                ),
+                            })
+                        }
+                        Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates) => {
+                            Some(ReachedLimit {
+                                limit: ModelCheckLimit::MaxCandidates,
+                                value: u64::try_from(
+                                    subject.simulation.limits.expansion.max_candidates,
+                                )
+                                .unwrap_or(u64::MAX),
+                            })
+                        }
+                        None => None,
+                    };
                     return Ok(ModelRelationOutcome::Stopped {
-                        limit: None,
+                        cause: Some(stop.cause),
+                        limit,
                         count: None,
                         stats,
                     });
                 }
-                return Ok(ModelRelationOutcome::Undecided { stats });
+                return Ok(ModelRelationOutcome::Stopped {
+                    cause: Some(cause),
+                    limit: None,
+                    count: None,
+                    stats,
+                });
             }
         }
         systems.push(system);
@@ -487,8 +632,17 @@ pub fn check_model_relation_input_with_accounting(
 
     let mut positions = vec![0usize; edges.len()];
     loop {
+        if cancel.poll() {
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: None,
+                count: None,
+                stats,
+            });
+        }
         if stats.relation_tuples >= request.limits.max_relation_tuples {
             return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
                 limit: Some(ReachedLimit {
                     limit: ModelCheckLimit::MaxRelationTuples,
                     value: request.limits.max_relation_tuples,
@@ -507,6 +661,19 @@ pub fn check_model_relation_input_with_accounting(
                 &graphs[execution_subjects[index]].edges()[choices[*position]]
             })
             .collect();
+        if let Err(OutputAdmissionFailure::Work { limit, .. }) = output_owner.admit_work(1) {
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits,
+                    },
+                    value: limit,
+                }),
+                count: Some(stats.relation_tuples.saturating_add(1)),
+                stats,
+            });
+        }
         let pre_observations: Vec<fsl_eval::simulation::model::StateObservation> = chosen
             .iter()
             .enumerate()
@@ -515,6 +682,7 @@ pub fn check_model_relation_input_with_accounting(
                 let system = RelationSystem {
                     system: &systems[subject_index],
                     cancel,
+                    stop: RefCell::new(None),
                 };
                 graphs[subject_index]
                     .state_at(&system, edge.source)
@@ -535,6 +703,7 @@ pub fn check_model_relation_input_with_accounting(
                 let system = RelationSystem {
                     system: &systems[subject_index],
                     cancel,
+                    stop: RefCell::new(None),
                 };
                 graphs[subject_index]
                     .state_at(&system, edge.target)
@@ -590,6 +759,7 @@ pub fn check_model_relation_input_with_accounting(
         stats.relation_tuples = stats.relation_tuples.checked_add(1).ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
         })?;
+        let mut evaluation_meter = Meter::new(request.meter);
         let evaluation = request
             .evaluator
             .evaluate_model_relation(
@@ -600,12 +770,24 @@ pub fn check_model_relation_input_with_accounting(
                     pre: &pre,
                     post: &post,
                 },
-                &mut Meter::new(request.meter),
+                &mut evaluation_meter,
             )
             .map_err(ModelRelationRefusal::Fault)?;
         match evaluation {
             fsl_eval::value::ModelRelationEvaluation::Holds => {}
             fsl_eval::value::ModelRelationEvaluation::Refuted => {
+                if let Err(stop) = retained.charge(
+                    fsl_foundation::Setting::AnalysisRetainedBytes,
+                    relation_evidence_bytes(&graphs, &execution_subjects, &chosen),
+                ) {
+                    let limit = retained_reached(stop)?;
+                    return Ok(ModelRelationOutcome::Stopped {
+                        cause: None,
+                        limit,
+                        count: None,
+                        stats,
+                    });
+                }
                 let traces = relation_traces(
                     &graphs,
                     &systems,
@@ -627,6 +809,18 @@ pub fn check_model_relation_input_with_accounting(
                 });
             }
             fsl_eval::value::ModelRelationEvaluation::Undefined(cause) => {
+                if let Err(stop) = retained.charge(
+                    fsl_foundation::Setting::AnalysisRetainedBytes,
+                    relation_evidence_bytes(&graphs, &execution_subjects, &chosen),
+                ) {
+                    let limit = retained_reached(stop)?;
+                    return Ok(ModelRelationOutcome::Stopped {
+                        cause: None,
+                        limit,
+                        count: None,
+                        stats,
+                    });
+                }
                 let traces = relation_traces(
                     &graphs,
                     &systems,
@@ -710,6 +904,47 @@ fn closed_outcome(
             stats,
         })
     }
+}
+
+fn relation_evidence_bytes(
+    graphs: &[RelationGraph],
+    execution_subjects: &[usize],
+    chosen: &[&RetainedEdge<RelationTransition>],
+) -> u64 {
+    chosen
+        .iter()
+        .enumerate()
+        .fold(0_u64, |total, (index, edge)| {
+            let Some(graph) = execution_subjects
+                .get(index)
+                .and_then(|subject| graphs.get(*subject))
+            else {
+                return u64::MAX;
+            };
+            let endpoint_bytes = [edge.source, edge.target].iter().fold(0_u64, |bytes, id| {
+                bytes.saturating_add(
+                    graph
+                        .identity(*id)
+                        .map_or(0, |key| u64::try_from(key.len()).unwrap_or(u64::MAX)),
+                )
+            });
+            let transition_bytes = graph
+                .transition(edge)
+                .and_then(|transition| {
+                    filament_canonical::to_vec(
+                        transition,
+                        filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
+                    )
+                    .ok()
+                })
+                .map_or(u64::MAX, |bytes| {
+                    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+                });
+            total
+                .saturating_add(64)
+                .saturating_add(endpoint_bytes)
+                .saturating_add(transition_bytes)
+        })
 }
 
 fn advance_tuple(positions: &mut [usize], choices: &[Vec<usize>]) -> bool {
@@ -824,7 +1059,11 @@ fn exact_state_key(
     cancel: &Cancel,
     id: super::ProductStateId,
 ) -> Result<StateKey, InternalFault> {
-    let retained_system = RelationSystem { system, cancel };
+    let retained_system = RelationSystem {
+        system,
+        cancel,
+        stop: RefCell::new(None),
+    };
     let state = graph
         .state_at(&retained_system, id)
         .map_err(|_| InternalFault::new("S6a", "relation-state-reconstructs"))?;

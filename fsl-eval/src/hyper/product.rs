@@ -48,18 +48,18 @@ use crate::automaton::{
     PropertyAutomaton, StateId,
 };
 use crate::hyper::copy_swap::{CopySwap, CopySwapInputs};
-use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
+use crate::hyper::joint::{cartesian_iter, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepLabel, StepMatch};
 use crate::hyper::witness::{Partner, WitnessMember, WitnessSet};
 use crate::simulation::model::{
     ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
 };
 use crate::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation,
-    StateKey, SymmetryGroup, TransitionSystem,
+    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation, StateKey,
+    SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::UndefinedCause;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The property component of a product state.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -646,6 +646,10 @@ pub enum HyperProductHalt {
     },
     /// An atom's evaluation exhausted the meter.
     Meter(filament_exact::LimitKind),
+    /// The request-owned coarse work allowance rejected a canonical tuple.
+    Work(u64),
+    /// The request-owned retained allowance rejected a staged candidate.
+    Retained(u64),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.
@@ -668,6 +672,8 @@ pub enum HyperProductHalt {
     Encoding(EncodingRefusal),
     /// An invariant of the product broke.
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch.
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
 }
 
 /// Which automaton of the body a [`HyperProduct`] follows.
@@ -702,6 +708,8 @@ pub struct HyperInputs<'r, 's> {
     pub max_automaton_states: u64,
     /// The budget of each atom or `μ_U` evaluation.
     pub meter: ScalarLimits,
+    /// The request owner charged once for each canonical tuple generated.
+    pub work_admission: &'r dyn super::joint::HyperWorkAdmission,
     /// The run's cancellation handle.
     pub cancel: &'r Cancel,
     /// The clause's copy group when the product canonicalises under it
@@ -816,6 +824,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 },
                 automaton.atoms().to_vec(),
                 inputs.meter,
+                inputs.work_admission,
                 inputs.cancel,
             ),
             automaton: RefCell::new(automaton),
@@ -847,21 +856,24 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .systems
             .iter()
             .enumerate()
-            .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
-                    self.joint
-                        .record(HyperProductHalt::Expansion { component, stop })
-                })
-            })
+            .map(|(component, system)| self.joint.initial_component_list(system, component))
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
-        for components in cartesian(&lists) {
+        let mut tuples = cartesian_iter(&lists);
+        while let Some(components) = tuples.try_next_with_retained(
+            || self.joint.admit_joint_tuple(),
+            || self.joint.admit_tuple_staging(lists.len()),
+        )? {
             if self.cut(&components)? {
                 self.boundary.set(self.boundary.get().saturating_add(1));
                 continue;
             }
             let reading = self.joint.reading(&components)?;
             for property in self.step(Before::Start, &reading)? {
+                self.joint.admit_initial_candidate(
+                    &components,
+                    super::joint::LOGICAL_RECORD_METADATA_BYTES,
+                )?;
                 initial.push(self.created(components.clone(), property)?);
             }
         }

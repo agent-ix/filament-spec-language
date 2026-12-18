@@ -25,8 +25,9 @@ use super::instance_records::{single_existential_item, undecided};
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::model_check::{
-    alias_provisions, alias_system, check_hyper_capturing_reductions, manifest, HyperCheckRequest,
-    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
+    alias_provisions, alias_system, check_hyper_capturing_reductions,
+    check_single_existential_capturing, manifest, HyperCheckRequest, ModelRelationOutcome,
+    ModelRelationRefusal, ModelRelationStats,
 };
 
 pub(super) type AccountingCapture = Result<ItemAccounting, AccountingError>;
@@ -38,6 +39,7 @@ pub(super) fn search_parameters(
 ) {
     super::accounting::update(accounting, |core| {
         core.set_limit("max_candidates", simulation.limits.expansion.max_candidates)?;
+        core.set_limit("work_units", simulation.limits.meter.work_units)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
             core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
@@ -175,7 +177,7 @@ pub(super) fn hyper_item<'a>(
                     );
                     let used_reductions = std::cell::Cell::new(false);
                     let search = limits.effective_model_check_search();
-                    let outcome = match check_hyper_capturing_reductions(
+                    let outcome = match crate::model_check::check_hyper_capturing_reductions(
                         HyperCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -199,6 +201,7 @@ pub(super) fn hyper_item<'a>(
                             retained: Some(&retained),
                         },
                         cancel,
+                        output_admission,
                         &used_reductions,
                         &mut accounting,
                     ) {
@@ -252,6 +255,7 @@ pub(super) fn hyper_item<'a>(
                                 max_states: u64::try_from(form.limits.limits.max_states)
                                     .unwrap_or(u64::MAX),
                                 cancel,
+                                retained: Some(&retained),
                             },
                         },
                         output_admission,
@@ -362,9 +366,10 @@ fn single(
         simulation: simulation.clone(),
         proof_bounds: form.proof_bounds.clone(),
     };
+    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     search_parameters(accounting, &simulation, None);
     let search = limits.effective_model_check_search();
-    let run = match crate::model_check::check_single_existential_capturing(
+    let run = match check_single_existential_capturing(
         crate::model_check::SingleExistentialRequest {
             fingerprint: search.fingerprint,
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -376,6 +381,7 @@ fn single(
             max_depth: form.max_depth,
             seed: form.seed,
             meter: limits.subject.meter,
+            retained: Some(&retained),
         },
         output_owner,
         cancel,
@@ -424,7 +430,14 @@ fn single(
             None
         };
         let settled =
-            match fsl_replay::settle_existential(&request, instance, &method, output_owner, cancel)
+            match fsl_replay::settle_existential(
+                &request,
+                instance,
+                &method,
+                output_owner,
+                &retained,
+                cancel,
+            )
             {
                 Ok(settled) => settled,
                 Err(refusal) => {
@@ -726,6 +739,7 @@ fn run_relation(
         .collect();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     search_parameters(&mut accounting, &simulation, None);
+    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
         // `Undecided(NoInitialState)` before any state is explored, so no
@@ -737,7 +751,7 @@ fn run_relation(
             }
         } else {
             let search = limits.effective_model_check_search();
-            let outcome = match crate::model_check::check_model_relation_input_with_accounting(
+            let outcome = match crate::model_check::check_model_relation_input_with_accounting_and_retained(
                 crate::model_check::ModelRelationInput {
                     fingerprint: search.fingerprint,
                     spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -755,6 +769,8 @@ fn run_relation(
                     meter: limits.subject.meter,
                 },
                 cancel,
+                output_admission,
+                &retained,
                 Some(&mut accounting),
             ) {
                 Ok(outcome) => outcome,
@@ -812,6 +828,14 @@ fn run_relation(
                         form.limits.max_relation_tuples,
                     )?;
                 }
+                if stopped.is_some_and(|stop| {
+                    stop.limit == fsl_replay::ModelCheckLimit::I2WorkUnits
+                }) {
+                    core.set_limit(
+                        fsl_replay::ModelCheckLimit::I2WorkUnits.as_str(),
+                        limits.subject.meter.work_units,
+                    )?;
+                }
                 super::accounting::reached(core, stopped)
             });
             let counts = |stats: ModelRelationStats| RunStats {
@@ -848,12 +872,24 @@ fn run_relation(
                     stats: counts(stats),
                 },
                 ModelRelationOutcome::Stopped {
+                    cause,
                     limit,
                     count,
                     stats,
                 } => HyperOutcome::Stopped {
-                    cause: match cancel.cause() {
-                        Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
+                    cause: match (cause, cancel.cause()) {
+                        (Some(cause), _)
+                            if cause
+                                == filament_semantic_value::catalog::CatalogCode::new(
+                                    "runtime_invariant",
+                                    "established-invariant-broken",
+                                ) =>
+                        {
+                            IncompleteCause::RuntimeInvariant(cause)
+                        }
+                        (None, Some(source)) if limit.is_none() => {
+                            IncompleteCause::Cancelled { source }
+                        }
                         _ => IncompleteCause::ResourceExhausted,
                     },
                     limit,
@@ -900,6 +936,7 @@ fn run_relation(
                     identity: form.limits.identity,
                     max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
                     cancel,
+                    retained: Some(&retained),
                 },
             },
             output_admission,
@@ -1155,7 +1192,8 @@ impl ReplayEnvelope<'_, '_> {
             },
             stutter_closure: false,
         };
-        match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections(
+        let retained = self.limits.engines.item_budget(self.limits.subject.meter, self.cancel);
+        match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections_with_owner(
             wire,
             fsl_replay::GraphSourceReplayEvidence {
                 packages: self.binding.packages,
@@ -1169,6 +1207,8 @@ impl ReplayEnvelope<'_, '_> {
             self.form.limits.identity,
             self.limits.replay,
             self.cancel,
+            output_owner,
+            &retained,
         )
         .inspect_err(|error| capture_replay_stop(accounting, error))
         .map_err(Box::new)?

@@ -7,7 +7,12 @@
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::model_check::ModelCheckRefusal;
+use fsl_eval::hyper::{HyperLetters, ParameterBinding};
+use fsl_eval::model_subject::AtomStop;
+use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::temporal::AtomReading;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
     AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
@@ -22,6 +27,26 @@ use crate::hyper_world::{key, non_interference, opaque, Vault, World, EQUAL_INPU
 
 /// The two vaults `v` and `w` of one initial state.
 const TWO_VAULTS: [(&str, (i64, i64)); 2] = [("v", (0, 0)), ("w", (1, 0))];
+
+struct RuntimeInvariantLetters;
+
+impl HyperLetters for RuntimeInvariantLetters {
+    fn atom(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+        _instance: &[ParameterBinding],
+        _states: &[&ModelSimState],
+        _meter: &mut filament_exact::Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        Err(AtomStop::Unobservable(
+            fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
+                cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                limit: None,
+            },
+        ))
+    }
+}
 
 /// The initial states of `keys`, each holding every vault with one secret:
 /// closed under every renaming of the keys.
@@ -685,6 +710,408 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
         "{result:?}"
     );
     assert_eq!(result.stats().product_edges, 0);
+}
+
+/// A runtime invariant raised by a checked atom is a typed stopped internal
+/// failure with the product's counts, not a refusal or resource exhaustion.
+#[trace("FR-101-AC-12", "FR-184-AC-3", "FSpec-FR-331-AC-74")]
+#[test]
+fn hyper_runtime_invariant_keeps_its_stop_cause_and_counts() {
+    let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], FINITE_PAIR);
+    let seams = world.seams();
+    let letters = RuntimeInvariantLetters;
+    let result = fsl_analyze::model_check::check_hyper(
+        fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            clause: &world.extra.clause,
+            evaluator_clause: &world.extra.evaluator_clause,
+            subjects: vec![world.subject()],
+            letters: &letters,
+            matcher: &seams,
+            limits: ModelCheckLimits::default(),
+            meter: UNLIMITED,
+            reductions: Reductions::default(),
+            retained: None,
+            max_depth: None,
+        },
+        &Cancel::new(),
+    )
+    .expect("the invariant stop is an outcome");
+    assert!(matches!(
+        &result,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::RuntimeInvariant(cause),
+            limit: None,
+            ..
+        } if *cause == CatalogCode::new("runtime_invariant", "established-invariant-broken")
+    ));
+    assert_eq!(result.stats().product_states, 0);
+    let mut owner = fixture_output_admission();
+    let cancel = Cancel::new();
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: world.replay_request(&cancel),
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let record = fsl_replay::settle_hyper_check(result, &settlement_request, &mut owner)
+        .expect("the checked-call failure settles as an internal failure");
+    assert!(matches!(
+        record.value(),
+        fsl_replay::TerminalValue::Incomplete(
+            fsl_replay::IncompleteCause::RuntimeInvariant(cause)
+        ) if *cause == CatalogCode::new("runtime_invariant", "established-invariant-broken")
+    ));
+    assert_eq!(record.label(), fsl_replay::ResultLabel::Failed);
+    assert_eq!(record.execution(), fsl_replay::Execution::Failed);
+    assert!(record.counterexample().is_none());
+    let published_stats = record.exploration().expect("published product stats");
+    assert_eq!(published_stats.product_states, 0);
+    assert_eq!(published_stats.product_edges, 0);
+}
+
+/// A checked match evaluator CallFailure on an admitted successor settles as
+/// a typed runtime invariant, retaining its cause and graph statistics.
+#[trace("FR-487-AC-4", "FR-101-AC-12", "FR-184-AC-3")]
+#[test]
+fn checked_match_call_failure_settles_as_runtime_invariant() {
+    let declaration_two = "hyper Bounded using ep over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V \
+        match { a.step.op = b.step.op } \
+        { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }";
+    let declaration_three = "hyper Bounded using ep over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V forall trace c of V \
+        match { a.step.op = b.step.op and b.step.op = c.step.op } \
+        { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1 and v.l @ c <= 1) }";
+    let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], declaration_two);
+    let mismatched = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], declaration_three);
+    let seams = world.seams();
+    let matcher = fsl_eval::hyper::CheckedStepMatch::new(
+        &mismatched.package,
+        &mismatched.extra.evaluator_clause,
+    );
+    let cancel = Cancel::new();
+    let result = fsl_analyze::model_check::check_hyper(
+        fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            clause: &world.extra.clause,
+            evaluator_clause: &world.extra.evaluator_clause,
+            subjects: vec![world.subject()],
+            letters: &seams,
+            matcher: &matcher,
+            limits: ModelCheckLimits::default(),
+            meter: UNLIMITED,
+            reductions: Reductions::default(),
+            retained: None,
+            max_depth: None,
+        },
+        &cancel,
+    )
+    .expect("the checked match call failure is a typed outcome");
+    assert!(matches!(
+        &result,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::RuntimeInvariant(cause),
+            limit: None,
+            ..
+        } if *cause == CatalogCode::new("runtime_invariant", "established-invariant-broken")
+    ));
+    assert_eq!(result.stats().product_edges, 0);
+
+    let mut owner = fixture_output_admission();
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: world.replay_request(&cancel),
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let record = fsl_replay::settle_hyper_check(result, &settlement_request, &mut owner)
+        .expect("runtime-invariant result settles");
+    let invariant = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+    assert!(matches!(
+        record.value(),
+        fsl_replay::TerminalValue::Incomplete(
+            fsl_replay::IncompleteCause::RuntimeInvariant(cause)
+        ) if *cause == invariant
+    ));
+    assert_eq!(record.label(), fsl_replay::ResultLabel::Failed);
+    assert_eq!(record.execution(), fsl_replay::Execution::Failed);
+    assert!(
+        record.counterexample().is_none(),
+        "a failed call publishes no proof"
+    );
+    let published = record.exploration().expect("published product stats");
+    assert_eq!(published.product_edges, 0);
+}
+
+/// The real hyper route uses its request retained-byte owner while staging
+/// canonical successor identities.
+#[trace("FR-184-AC-3", "FR-255-AC-43")]
+#[test]
+fn hyper_route_stops_before_retaining_an_unpaid_candidate_key() {
+    let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], FINITE_PAIR);
+    let seams = world.seams();
+    let cancel = Cancel::new();
+    let mut bounds = fsl_analyze::analyze::EngineBounds::default();
+    assert!(bounds.set(fsl_foundation::Setting::AnalysisRetainedBytes, 0));
+    let retained = bounds.item_budget(UNLIMITED, &cancel);
+    let result = fsl_analyze::model_check::check_hyper(
+        fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            clause: &world.extra.clause,
+            evaluator_clause: &world.extra.evaluator_clause,
+            subjects: vec![world.subject()],
+            letters: &seams,
+            matcher: &seams,
+            limits: ModelCheckLimits::default(),
+            meter: UNLIMITED,
+            reductions: Reductions::default(),
+            retained: Some(&retained),
+            max_depth: None,
+        },
+        &cancel,
+    )
+    .expect("retained-byte exhaustion is a stopped outcome");
+    assert!(matches!(
+        result,
+        HyperOutcome::Stopped {
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
+                value: 0,
+            }),
+            ..
+        }
+    ));
+    assert_eq!(result.stats().product_edges, 0);
+}
+
+/// The analyzer's self-composition route shares the real W owner across
+/// canonical tuples: N admits N tuples, and N-1 stops before tuple N.
+#[trace("TC-3011", "FR-255-AC-43")]
+#[test]
+fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], FINITE_PAIR);
+    let seams = world.seams();
+    let run = |work_units| {
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let mut accounting = Ok(ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        ));
+        let result = fsl_analyze::model_check::check_hyper_with_owner(
+            fsl_analyze::model_check::HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                clause: &world.extra.clause,
+                evaluator_clause: &world.extra.evaluator_clause,
+                subjects: vec![world.subject()],
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: None,
+            },
+            &Cancel::new(),
+            &mut output_owner,
+            &mut accounting,
+        )
+        .expect("the self-composition route returns a typed result");
+        (output_owner, result)
+    };
+    // The canonical prefix is independent of an unlimited run: one root per
+    // trace alias, followed by the initial tuple (three W grants total).
+    let (zero_owner, zero) = run(0);
+    assert_eq!(zero_owner.work_units(), 0);
+    assert!(matches!(
+        &zero,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 0,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 0,
+                product_states: 0,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
+    let (roots_short_owner, roots_short) = run(1);
+    assert_eq!(roots_short_owner.work_units(), 1);
+    assert!(matches!(
+        &roots_short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 1,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 1,
+                product_states: 0,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
+    let (tuple_short_owner, tuple_short) = run(2);
+    assert_eq!(tuple_short_owner.work_units(), 2);
+    assert!(matches!(
+        &tuple_short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 2,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 2,
+                product_states: 0,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
+    let (successor_short_owner, successor_short) = run(3);
+    assert_eq!(successor_short_owner.work_units(), 3);
+    assert!(matches!(
+        &successor_short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 3,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 2,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
+}
+
+/// The liveness monitor's `Dead` property is part of the product key and still
+/// expands. The canonical graph has three live-monitor tuples and all four
+/// dead-monitor tuples; each expands its four joint step tuples. Admission of a
+/// parent is atomic, so a one-short final expansion publishes none of its four
+/// edges or its lasso evidence.
+#[trace("TC-3011", "FR-255-AC-43")]
+#[test]
+fn hyper_self_composition_liveness_exact_fit_and_one_short() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::new(
+        SECURE_CONSTRAINED,
+        false,
+        &[(0, 0)],
+        "hyper L using inf over behaviours (v: V::Vault) \\
+         forall trace a of V fair weak each V::Vault::step; \\
+         forall trace b of V fair weak each V::Vault::step; \\
+         { eventually holds(v.l @ a = 1 and v.l @ b = 1) }",
+    );
+    let seams = world.seams();
+    let run = |work_units| {
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let mut accounting = Ok(ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        ));
+        let result = fsl_analyze::model_check::check_hyper_with_owner(
+            fsl_analyze::model_check::HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                clause: &world.extra.clause,
+                evaluator_clause: &world.extra.evaluator_clause,
+                subjects: vec![world.subject()],
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: None,
+            },
+            &Cancel::new(),
+            &mut output_owner,
+            &mut accounting,
+        )
+        .expect("the liveness product has a typed outcome");
+        (output_owner, result)
+    };
+
+    // Two root candidates, one initial joint tuple, then four successor
+    // tuples from each of seven (model tuple, property) product states.
+    const COMPLETE_WORK: u64 = 3 + 7 * 4;
+    let (exact_owner, exact) = run(COMPLETE_WORK);
+    assert_eq!(exact_owner.work_units(), COMPLETE_WORK);
+    let (counterexample, stats) = match exact {
+        HyperOutcome::Violated {
+            counterexample,
+            stats,
+        } => (counterexample, stats),
+        other => panic!("the complete liveness product finds a fair counterexample: {other:?}"),
+    };
+    let fsl_replay::HyperCounterexampleKind::Lockstep { loop_entry } = &counterexample.kind else {
+        panic!("the liveness result carries a lockstep loop");
+    };
+    let loop_entry = usize::try_from(*loop_entry).expect("the loop entry is small");
+    assert!(counterexample
+        .traces
+        .iter()
+        .all(|trace| trace.steps.len() > loop_entry));
+    assert_eq!(stats.product_states, 7);
+    assert_eq!(stats.product_edges, 28);
+
+    let (short_owner, short) = run(COMPLETE_WORK - 1);
+    assert_eq!(short_owner.work_units(), COMPLETE_WORK - 1);
+    assert!(matches!(
+        short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 30,
+            }),
+            count: None,
+            stats: RunStats {
+                product_states: 7,
+                product_edges: 24,
+                ..
+            },
+        }
+    ));
 }
 
 const FINITE_PAIR: &str = "hyper Bounded using ep over behaviours (v: V::Vault) \

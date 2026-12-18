@@ -53,8 +53,8 @@ use crate::certificate::subject::{
     own_item_clause, CheckedSubject, OwnClause, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
 use fsl_replay_base::model_check::item::CheckItem;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// The bases an SMT backend may report for a temporal proof (FR-127).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +79,9 @@ impl SmtProofBasis {
             Self::BoundedComplete { depth } => {
                 fsl_replay_base::proof_result::ProofBasis::BoundedComplete { depth }
             }
-            Self::Inductive { depth } => fsl_replay_base::proof_result::ProofBasis::Inductive { depth },
+            Self::Inductive { depth } => {
+                fsl_replay_base::proof_result::ProofBasis::Inductive { depth }
+            }
         }
     }
 }
@@ -505,6 +507,14 @@ fn check_temporal(
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }
+            Err(SmtEncodingRefusal::RuntimeInvariant(_)) => {
+                return Err(Halt::Check(SmtProofCheck::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "smt-certificate",
+                        "checked-call-runtime-invariant",
+                    ),
+                )));
+            }
         };
         budget.bytes(expected.len())?;
         budget.bytes(carried.query.len())?;
@@ -589,6 +599,14 @@ fn check(
             }
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
+            }
+            Err(SmtEncodingRefusal::RuntimeInvariant(_)) => {
+                return Err(Halt::Check(SmtProofCheck::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "smt-certificate",
+                        "checked-call-runtime-invariant",
+                    ),
+                )));
             }
         };
         parts.push(Part {

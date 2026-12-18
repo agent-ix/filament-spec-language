@@ -39,6 +39,21 @@ fn a_replay_refusal_settles_inconclusive_with_its_code_and_a_fault_failed() {
         TerminalValue::from(&admission_fault),
         TerminalValue::Failed
     ));
+
+    let runtime_invariant =
+        ReplayRefusal::RuntimeInvariant(filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ));
+    assert_eq!(runtime_invariant.code(), Code::RuntimeInvariant);
+    assert_eq!(
+        runtime_invariant.cause(),
+        Some("established-invariant-broken")
+    );
+    assert!(matches!(
+        TerminalValue::from(&runtime_invariant),
+        TerminalValue::Failed
+    ));
 }
 
 #[test]

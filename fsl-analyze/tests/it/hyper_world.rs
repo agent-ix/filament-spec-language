@@ -34,15 +34,17 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
-    BodySense, CheckedHyperLetters, CheckedStepMatch, HyperFinding, HyperInputs, HyperLetters,
-    HyperProduct, HyperReconstruction, HyperState, HyperTransition, MatchIncomplete, MatchReading,
-    ParameterBinding, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
+    BodySense, CheckedHyperLetters, CheckedStepMatch, HyperAdmissionFailure, HyperFinding,
+    HyperInputs, HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition,
+    HyperWorkAdmission, MatchIncomplete, MatchReading, ParameterBinding, Property, StepLabel,
+    StepMatch, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_eval::simulation::ExplorationLimits;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::CheckedPackage;
@@ -933,6 +935,7 @@ impl World {
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 meter: UNLIMITED,
+                retained: None,
                 reductions: Reductions::default(),
                 retained: None,
                 max_depth: self.extra.max_depth,
@@ -961,6 +964,7 @@ impl World {
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 meter: UNLIMITED,
+                retained: None,
                 reductions,
                 retained: None,
                 max_depth: self.extra.max_depth,
@@ -1006,6 +1010,7 @@ impl World {
                 max_depth: self.extra.max_depth,
                 seed,
                 meter,
+                retained: None,
             },
             &mut output_owner,
             cancel,
@@ -1049,6 +1054,7 @@ impl World {
                 max_depth: self.extra.max_depth,
                 seed,
                 meter: UNLIMITED,
+                retained: None,
             },
             &mut output_owner,
             &Cancel::new(),
@@ -1127,6 +1133,312 @@ impl World {
             .expect("a holds atom has a span");
         &self.extra.text[span.start..span.end]
     }
+}
+
+/// Deny the first canonical tuple through the same product transition route
+/// used by the explicit hyper engine.
+#[trace("FR-184-AC-3")]
+#[test]
+fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
+    struct OneTuple(std::cell::Cell<u64>);
+
+    impl HyperWorkAdmission for OneTuple {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
+            let admitted = self.0.get();
+            self.0.set(admitted + 1);
+            if admitted < 3 {
+                Ok(())
+            } else {
+                Err(HyperAdmissionFailure::Work(1))
+            }
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let seams = world.seams();
+    let cancel = Cancel::new();
+    let instance = instance();
+    let work = OneTuple(std::cell::Cell::new(0));
+    let mut product = HyperProduct::new(HyperInputs {
+        systems: vec![&system; world.extra.clause.quantifiers().len()],
+        instance: &instance,
+        body: world.extra.evaluator_clause.formula(),
+        profile: world.extra.evaluator_clause.profile(),
+        sense: BodySense::Negated,
+        letters: &seams,
+        matcher: None,
+        max_automaton_states: u64::MAX,
+        meter: UNLIMITED,
+        work_admission: &work,
+        cancel: &cancel,
+        copy_swap: None,
+        key_generators: Vec::new(),
+        constraint: None,
+    })
+    .expect("automaton admits");
+    product.start().expect("initial product admits");
+    assert_eq!(
+        work.0.get(),
+        3,
+        "two component roots plus one initial tuple"
+    );
+    assert_eq!(system.generated_initial_count(), 2);
+    let initial = product
+        .initial_iter()
+        .next()
+        .expect("one initial state")
+        .expect("initial state is infallible");
+    assert!(product.successors(&initial).is_err());
+    assert_eq!(
+        work.0.get(),
+        4,
+        "the next grant is the first successor tuple"
+    );
+    assert_eq!(system.generated_initial_count(), 2);
+    assert!(matches!(
+        product.take_halt(),
+        Some(fsl_eval::hyper::HyperProductHalt::Work(1))
+    ));
+}
+
+#[trace("FR-184-AC-3")]
+#[test]
+fn hyper_initial_candidates_are_not_materialized_before_work_admission() {
+    struct Work {
+        admitted: std::cell::Cell<u64>,
+        limit: u64,
+    }
+
+    impl HyperWorkAdmission for Work {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
+            let admitted = self.admitted.get();
+            if admitted == self.limit {
+                return Err(HyperAdmissionFailure::Work(1));
+            }
+            self.admitted.set(admitted + 1);
+            Ok(())
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    for (limit, expected_generated) in [(0, 0), (1, 1)] {
+        let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+        let seams = world.seams();
+        let cancel = Cancel::new();
+        let instance = instance();
+        let work = Work {
+            admitted: std::cell::Cell::new(0),
+            limit,
+        };
+        let mut product = HyperProduct::new(HyperInputs {
+            systems: vec![&system; world.extra.clause.quantifiers().len()],
+            instance: &instance,
+            body: world.extra.evaluator_clause.formula(),
+            profile: world.extra.evaluator_clause.profile(),
+            sense: BodySense::Negated,
+            letters: &seams,
+            matcher: None,
+            max_automaton_states: u64::MAX,
+            meter: UNLIMITED,
+            work_admission: &work,
+            cancel: &cancel,
+            copy_swap: None,
+            key_generators: Vec::new(),
+            constraint: None,
+        })
+        .expect("automaton admits");
+        assert!(
+            product.start().is_err(),
+            "limit {limit} cannot admit startup"
+        );
+        assert_eq!(system.generated_initial_count(), expected_generated);
+        assert_eq!(work.admitted.get(), limit);
+    }
+}
+
+/// Candidate keys are rejected by the request retention owner before staging.
+#[trace("FR-184-AC-3")]
+#[test]
+fn hyper_product_admits_candidate_retention_before_staging() {
+    struct NoRetention {
+        admitted: std::cell::Cell<u64>,
+        limit: std::cell::Cell<u64>,
+    }
+
+    impl HyperWorkAdmission for NoRetention {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
+            Ok(())
+        }
+
+        fn admit_retained(&self, _bytes: u64) -> Result<(), HyperAdmissionFailure> {
+            let admitted = self.admitted.get();
+            self.admitted.set(admitted + 1);
+            if admitted < self.limit.get() {
+                Ok(())
+            } else {
+                Err(HyperAdmissionFailure::Retained(0))
+            }
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let seams = world.seams();
+    let cancel = Cancel::new();
+    let instance = instance();
+    let owner = NoRetention {
+        admitted: std::cell::Cell::new(0),
+        limit: std::cell::Cell::new(u64::MAX),
+    };
+    let mut product = HyperProduct::new(HyperInputs {
+        systems: vec![&system; world.extra.clause.quantifiers().len()],
+        instance: &instance,
+        body: world.extra.evaluator_clause.formula(),
+        profile: world.extra.evaluator_clause.profile(),
+        sense: BodySense::Negated,
+        letters: &seams,
+        matcher: None,
+        max_automaton_states: u64::MAX,
+        meter: UNLIMITED,
+        work_admission: &owner,
+        cancel: &cancel,
+        copy_swap: None,
+        key_generators: Vec::new(),
+        constraint: None,
+    })
+    .expect("automaton admits");
+    product
+        .start()
+        .expect("initial tuple and candidate are admitted");
+    owner.limit.set(owner.admitted.get());
+    let initial = product
+        .initial_iter()
+        .next()
+        .expect("one initial state")
+        .expect("initial state is infallible");
+    assert!(product.successors(&initial).is_err());
+    assert!(matches!(
+        product.take_halt(),
+        Some(fsl_eval::hyper::HyperProductHalt::Retained(0))
+    ));
+}
+
+/// Initial component keys are streamed and charged before their component
+/// lists retain them; exact fit succeeds and one byte short stops the start.
+#[trace("FR-126-AC-26", "FR-184-AC-3")]
+#[test]
+fn hyper_initial_component_retention_exact_fit_and_one_short() {
+    struct RetainedBound {
+        used: std::cell::Cell<u64>,
+        bound: u64,
+    }
+
+    impl HyperWorkAdmission for RetainedBound {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
+            Ok(())
+        }
+
+        fn admit_retained(&self, bytes: u64) -> Result<(), HyperAdmissionFailure> {
+            let next = self.used.get().saturating_add(bytes);
+            if next > self.bound {
+                Err(HyperAdmissionFailure::Retained(self.bound))
+            } else {
+                self.used.set(next);
+                Ok(())
+            }
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\\n         forall trace a of V forall trace b of V \\\n         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let first_initial = system
+        .initial_iter()
+        .next()
+        .expect("one initial candidate")
+        .expect("initial candidate is valid");
+    let (initial_key, _) = system
+        .state_key(
+            &first_initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("initial key encodes");
+    let expected_retained = u64::try_from(initial_key.len())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(6)
+        .saturating_add(48);
+    let run = |bound| {
+        let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+        let seams = world.seams();
+        let cancel = Cancel::new();
+        let instance = instance();
+        let owner = RetainedBound {
+            used: std::cell::Cell::new(0),
+            bound,
+        };
+        let mut product = HyperProduct::new(HyperInputs {
+            systems: vec![&system; world.extra.clause.quantifiers().len()],
+            instance: &instance,
+            body: world.extra.evaluator_clause.formula(),
+            profile: world.extra.evaluator_clause.profile(),
+            sense: BodySense::Negated,
+            letters: &seams,
+            matcher: None,
+            max_automaton_states: u64::MAX,
+            meter: UNLIMITED,
+            work_admission: &owner,
+            cancel: &cancel,
+            copy_swap: None,
+            key_generators: Vec::new(),
+            constraint: None,
+        })
+        .expect("automaton admits");
+        let started = product.start().is_ok();
+        let halt = product.take_halt();
+        (started, owner.used.get(), halt)
+    };
+
+    let (started, exact, halt) = run(u64::MAX);
+    assert!(started, "unlimited initial component list: {halt:?}");
+    assert_eq!(exact, expected_retained, "fixed canonical R schedule");
+    let (fits, paid, halt) = run(exact);
+    assert!(fits, "exact R fit must start: {halt:?}");
+    assert_eq!(paid, exact);
+    let (short, paid, halt) = run(exact - 1);
+    assert!(
+        !short,
+        "one byte short stops before initial retention: {halt:?}"
+    );
+    assert_eq!(paid, exact - 1);
+    assert!(
+        matches!(halt, Some(fsl_eval::hyper::HyperProductHalt::Retained(limit)) if limit == exact - 1)
+    );
 }
 
 /// The seams to the vault world's atoms and `match` conjuncts: the clause's
@@ -1383,6 +1695,7 @@ impl World {
             max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
                 .unwrap_or(u64::MAX),
             cancel,
+            retained: None,
         }
     }
 
@@ -1404,6 +1717,7 @@ impl World {
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
             meter: UNLIMITED,
+            work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
             cancel: &cancel,
             copy_swap: None,
             key_generators: Vec::new(),
@@ -1489,6 +1803,7 @@ impl World {
             max_automaton_states: u64::MAX,
             max_witness_set: u64::MAX,
             meter: UNLIMITED,
+            work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
             cancel: &cancel,
         })
         .expect("the body translates to a safety automaton");

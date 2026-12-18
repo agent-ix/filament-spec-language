@@ -159,6 +159,7 @@ impl Fixture {
                 max_states: u64::try_from(limits.limits.max_states)
                     .expect("fixture state bound fits u64"),
                 cancel: &cancel,
+                retained: None,
             },
             limits,
             requested: &[ModelCheckLimit::MaxRelationTuples],
@@ -889,6 +890,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
                 .unwrap_or(u64::MAX),
             cancel: &cancel,
+            retained: None,
         },
         &counterexample,
     )

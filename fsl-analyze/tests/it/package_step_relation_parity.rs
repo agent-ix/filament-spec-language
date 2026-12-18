@@ -22,24 +22,33 @@ fn step_relation_package_preserves_whole_result_exit_and_tuple_charges() {
         ("holds", Vault::Secure, false, DETERMINISTIC, json!({}), "proved"),
         ("refuted", Vault::Custom("post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n"), false, DETERMINISTIC, json!({}), "refuted"),
         ("tuple-stop", Vault::Secure, false, DETERMINISTIC, json!({"limits": {"max_relation_tuples": 63}}), "incomplete"),
+        ("accounting-work-stop", Vault::Secure, false, DETERMINISTIC, json!({}), "incomplete"),
         ("tuple-paid", Vault::Secure, false, DETERMINISTIC, json!({"limits": {"max_relation_tuples": 64}}), "proved"),
         ("depth", Vault::Secure, false, DETERMINISTIC, json!({"max_depth": 1}), "inconclusive"),
         ("reset-holds", Vault::Custom(""), true, "relation Det using v over (x: V::Vault::reset, y: V::Vault::reset) { pre(x.self.h) = pre(y.self.h) implies x.self.h = y.self.h }", json!({}), "proved"),
+        ("reset-stop", Vault::Custom(""), true, "relation Det using v over (x: V::Vault::reset, y: V::Vault::reset) { pre(x.self.h) = pre(y.self.h) implies x.self.h = y.self.h }", json!({"limits": {"max_transitions": 1}}), "incomplete"),
         ("reset-refuted", Vault::Custom(""), true, "relation Det using v over (x: V::Vault::reset, y: V::Vault::reset) { x.self.l = y.self.l }", json!({}), "refuted"),
     ] {
         eprintln!("step-relation whole-result/exit/charge parity case: {case}");
         let ws = Workspace::new(&format!("step-relation-whole-parity-{case}"));
         let (unit, model, snapshots) =
             request_files_over_starts(vault, reset, &STARTS, relation);
+        let mut extra = json!({"items": [{"claim": "Det", "kind": "temporal-satisfaction", "temporal": temporal}]});
+        if case == "accounting-work-stop" {
+            extra["limits"] = json!({"accounting": {"work_units": 0}});
+        }
         let path = request_over(
             &ws,
             &unit,
             &model,
             &snapshots,
-            json!({"items": [{"claim": "Det", "kind": "temporal-satisfaction", "temporal": temporal}]}),
+            extra,
         );
         let source = analyze(&path);
         assert_eq!(label(&source.item(0)), expected, "{case}: {}", source.document());
+        if case == "accounting-work-stop" {
+            assert_eq!(source.item(0)["record"]["cause"]["setting"], "accounting.work_units");
+        }
         assert_eq!(source.item(0)["record"]["backend"], "en-1");
 
         let input = fsl_command::command::prepare_analyze(

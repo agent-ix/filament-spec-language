@@ -50,6 +50,57 @@ enum InitialRecipe<'s> {
     },
 }
 
+/// A projected initial recipe whose model state is not materialized until
+/// the caller grants work at the construction boundary.
+pub struct ModelInitialCandidate<'s, 'a> {
+    system: &'s ModelSystem<'a>,
+    key: Vec<u8>,
+    recipe: InitialRecipe<'s>,
+}
+
+impl ModelInitialCandidate<'_, '_> {
+    /// Materialize this candidate after its request-owned work grant.
+    pub fn materialize(self) -> Result<ModelSimState, InitialStateRefusal> {
+        let system = self.system;
+        let state = match self.recipe {
+            InitialRecipe::Domain(recipe) => recipe
+                .materialize()
+                .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))?,
+            InitialRecipe::Staged {
+                base,
+                factors,
+                values,
+            } => {
+                let mut generated = base.clone_without_effect();
+                for (factor, value) in factors.iter().zip(values) {
+                    generated.write_field(
+                        &factor.population,
+                        &factor.object,
+                        &system.initial_stages[factor.stage].field,
+                        Some(value),
+                    );
+                }
+                generated
+            }
+        };
+        #[cfg(feature = "test-support")]
+        let _ = system.generated_initial.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |count| Some(count.saturating_add(1)),
+        );
+        #[cfg(debug_assertions)]
+        {
+            let projected = system
+                .state_key(&state, identity_limits())
+                .map(|(key, _)| key)
+                .map_err(InitialStateRefusal::Encoding)?;
+            debug_assert_eq!(projected, self.key);
+        }
+        Ok(state)
+    }
+}
+
 enum RootIndex<'s> {
     Resident(std::collections::BTreeSet<Vec<u8>>),
     Search(&'s std::cell::Cell<usize>),
@@ -83,7 +134,7 @@ impl StateObservation {
     }
 }
 
-impl ModelSystem<'_> {
+impl<'a> ModelSystem<'a> {
     /// Borrow an observation's admitted environment only when this runtime
     /// produced it. Each system constructs its own evaluation-meter Arc;
     /// shared probability work and prepared model owners do not share it.
@@ -366,6 +417,24 @@ impl ModelSystem<'_> {
         {
             Box::new(super::generated(&self.initial_base, &self.initial_stages).map(Ok))
         }
+    }
+
+    /// Return projected initial recipes without constructing their states.
+    /// The caller admits W before calling `ModelInitialCandidate::materialize`.
+    pub fn initial_candidates_for_admission<'s>(
+        &'s self,
+    ) -> Box<dyn Iterator<Item = Result<ModelInitialCandidate<'s, 'a>, InitialStateRefusal>> + 's>
+    {
+        Box::new(
+            self.initial_projections(None, identity_limits())
+                .map(move |candidate| {
+                    candidate.map(|(key, recipe)| ModelInitialCandidate {
+                        system: self,
+                        key,
+                        recipe,
+                    })
+                }),
+        )
     }
 
     #[cfg(feature = "test-support")]
@@ -948,8 +1017,14 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when `value` has no encoding.
-    pub fn value_key(&self, value: &Value) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
-        key::canonical_bytes(&encode::value_enc(value, self.typing()), self.identity_limits())
+    pub fn value_key(
+        &self,
+        value: &Value,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        key::canonical_bytes(
+            &encode::value_enc(value, self.typing()),
+            self.identity_limits(),
+        )
     }
 
     /// Whether the object type `concrete` is `ancestor` or a subtype of it;
@@ -1019,7 +1094,8 @@ impl ModelSystem<'_> {
     pub fn state_key_of(
         &self,
         state: &ModelState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
+    {
         self.encode_state_key(state, identity_limits())
             .map(|key| (key.as_bytes().to_vec(), key))
     }

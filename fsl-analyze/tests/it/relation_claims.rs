@@ -9,6 +9,7 @@ use crate::relation_claims_support::{
     step_with_result_document, subjects, DETERMINISTIC,
 };
 use filament_exact::Cancel;
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::model_check::{
     check_model_relation, check_model_relation_input, inject_spill_failure_once, FingerprintBits,
     FingerprintOptions, FingerprintSeed, ModelCheckRefusal, ModelRelationCheckRequest,
@@ -52,6 +53,7 @@ fn replay_request<'p, 'r>(
         max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
             .unwrap_or(u64::MAX),
         cancel,
+        retained: None,
     }
 }
 
@@ -137,6 +139,187 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
     assert_eq!(depth, 1);
     assert_eq!(stats.transitions, 4);
     assert_eq!(stats.relation_tuples, 16);
+}
+
+/// The actual admitted relation route spends the shared request owner before
+/// evaluating each canonical tuple, retaining the first unpaid tuple count.
+#[trace("FR-179-AC-1", "FR-255-AC-43")]
+#[test]
+fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let (package, checked_relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
+    let (packages, snapshots, initial) = initial_world(&document);
+    let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
+        .expect("relation has a checked descriptor");
+    let run = |work_units| {
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let mut accounting = ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        );
+        let outcome = fsl_engine_explicit::model_check::check_model_relation_input_with_accounting(
+            ModelRelationInput {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                relation: &relation,
+                evaluator: &package,
+                subjects: subjects(&package, &packages, &snapshots, &initial),
+                limits: ModelCheckLimits::default(),
+                max_depth: None,
+                meter: UNLIMITED,
+            },
+            &Cancel::new(),
+            &mut output_owner,
+            Some(&mut accounting),
+        )
+        .expect("the relation components are admitted");
+        (output_owner, outcome)
+    };
+    let (unlimited_owner, unlimited) = run(u64::MAX);
+    let exact_work = unlimited_owner.work_units();
+    assert!(exact_work > 0);
+    assert!(!matches!(&unlimited, ModelRelationOutcome::Stopped { .. }));
+    let (_, exact) = run(exact_work);
+    assert!(!matches!(&exact, ModelRelationOutcome::Stopped { .. }));
+    for work_units in [0, exact_work - 1] {
+        let (output_owner, outcome) = run(work_units);
+        let ModelRelationOutcome::Stopped {
+            count,
+            limit,
+            stats,
+            ..
+        } = outcome
+        else {
+            panic!("shared work stops before an unpaid tuple: {outcome:?}");
+        };
+        assert_eq!(output_owner.work_units(), work_units);
+        assert_eq!(count, Some(stats.relation_tuples + 1));
+        let limit = limit.expect("shared work limit");
+        assert_eq!(
+            limit.limit,
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            }
+        );
+        assert_eq!(limit.value, work_units);
+    }
+}
+
+/// The relation request's owning R ledger admits its exact retained graph and
+/// refuses a one-byte-short settlement without publishing a partial result.
+#[trace("FR-179-AC-1", "FR-255-AC-43")]
+#[test]
+fn relation_retained_budget_exact_fit_and_one_short() {
+    use fsl_foundation::Setting;
+
+    let (package, checked_relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
+    let (packages, snapshots, initial) = initial_world(&document);
+    let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
+        .expect("relation has a checked descriptor");
+    let cancel = Cancel::new();
+    let run = |bound: Option<u64>| {
+        let mut bounds = fsl_analyze::analyze::EngineBounds::default();
+        if let Some(bound) = bound {
+            assert!(bounds.set(Setting::AnalysisRetainedBytes, bound));
+        }
+        let retained = bounds.item_budget(UNLIMITED, &cancel);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
+        let outcome = fsl_engine_explicit::model_check::check_model_relation_input_with_accounting_and_retained(
+            ModelRelationInput {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                relation: &relation,
+                evaluator: &package,
+                subjects: subjects(&package, &packages, &snapshots, &initial),
+                limits: ModelCheckLimits::default(),
+                max_depth: None,
+                meter: UNLIMITED,
+            },
+            &cancel,
+            &mut output_owner,
+            &retained,
+            None,
+        )
+        .expect("relation request has a typed result");
+        let charged = retained
+            .consumed(Setting::AnalysisRetainedBytes)
+            .expect("request R ledger owns this setting");
+        (outcome, charged)
+    };
+
+    let (_, exact) = run(None);
+    let (fits, charged) = run(Some(exact));
+    assert_eq!(charged, exact);
+    assert!(
+        !matches!(fits, ModelRelationOutcome::Stopped { .. }),
+        "{fits:?}"
+    );
+    let (short, _) = run(Some(exact.saturating_sub(1)));
+    assert!(
+        matches!(
+            short,
+            ModelRelationOutcome::Stopped {
+                limit: Some(fsl_replay::ReachedLimit {
+                    limit: ModelCheckLimit::AnalysisRetainedBytes,
+                    value,
+                }),
+                ..
+            } if value == exact.saturating_sub(1)
+        ),
+        "one byte short cannot publish a relation result: {short:?}"
+    );
+}
+
+/// Component graph stops retain the originating evaluator meter and its
+/// named bound through relation settlement.
+#[trace("FSpec-FR-179-AC-1", "FSpec-FR-126-AC-12")]
+#[test]
+fn relation_component_meter_stop_keeps_its_named_limit() {
+    let (package, checked_relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
+    let (packages, snapshots, initial) = initial_world(&document);
+    let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
+        .expect("relation has a checked descriptor");
+    let mut selected_subjects = subjects(&package, &packages, &snapshots, &initial);
+    selected_subjects[0].simulation.limits.meter.work_units = 0;
+    let outcome = check_model_relation_input(
+        ModelRelationInput {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            relation: &relation,
+            evaluator: &package,
+            subjects: selected_subjects,
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+            meter: UNLIMITED,
+        },
+        &Cancel::new(),
+    )
+    .expect("the component stop is an outcome");
+    assert!(matches!(
+        outcome,
+        ModelRelationOutcome::Stopped {
+            cause: Some(cause),
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits
+                },
+                value: 0
+            }),
+            stats: fsl_analyze::model_check::ModelRelationStats { states, .. },
+            ..
+        } if cause == CatalogCode::new("resource_exhausted", "insufficient-next-charge") && states > 0
+    ));
 }
 
 /// A graph budget stops relation exploration without settling an incomplete

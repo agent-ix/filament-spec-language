@@ -137,7 +137,9 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     assert!(matches!(honest.outcome, ExistentialOutcome::Trapped { .. }));
     let binding = honest.instance.clone();
     assert_eq!(
-        settle_instance(&world, honest, ModelCheckLimits::default()).record.label(),
+        settle_instance(&world, honest, ModelCheckLimits::default())
+            .record
+            .label(),
         ResultLabel::Refuted
     );
 
@@ -159,7 +161,9 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     let paths = paths.clone();
     assert_eq!(paths.len(), 2);
     assert_eq!(
-        settle_instance(&true_world, witness, ModelCheckLimits::default()).record.label(),
+        settle_instance(&true_world, witness, ModelCheckLimits::default())
+            .record
+            .label(),
         ResultLabel::Proved
     );
     let subjects = [world.subject()];
@@ -214,7 +218,8 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
             )) => {}
             Err(other) => panic!("unexpected witness refusal: {other}"),
             Ok(record) => assert_ne!(
-                record.record.label(), ResultLabel::Proved,
+                record.record.label(),
+                ResultLabel::Proved,
                 "duplicate or malformed witnesses proved a false claim"
             ),
         }
@@ -2344,6 +2349,7 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
         matcher: None,
         max_automaton_states: u64::MAX,
         meter: UNLIMITED,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel: &cancel,
         copy_swap: None,
         key_generators: Vec::new(),

@@ -12,8 +12,8 @@ use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::AdmissionFailure;
 
-use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::operator::ScalarOperator;
+use crate::spine::call_site::value_identity::IdentityEncodeError;
 
 use fsl_replay_base::execute::refusal::causes::vocabulary;
 

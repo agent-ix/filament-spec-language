@@ -6,6 +6,7 @@ mod worker_determinism_tests {
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+    use fsl_replay_base::limits::model_check_limits::ExplorationLimits;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use fsl_route::reductions::Reductions;
@@ -45,6 +46,53 @@ mod worker_determinism_tests {
         .expect_err("zero cannot start an EN-1 run");
 
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    }
+
+    /// A successor edge that fits the transition budget is charged even when
+    /// its target is the first state rejected by max_states.
+    #[test]
+    #[trace("FR-126-AC-26", "FR-167-AC-7")]
+    fn state_limit_keeps_the_admitted_edge_in_stopped_run_stats() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits {
+                    limits: ExplorationLimits {
+                        max_states: 1,
+                        ..ExplorationLimits::default()
+                    },
+                    ..ModelCheckLimits::default()
+                },
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("the bounded counter model admits");
+
+        let ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 1 }),
+            stats,
+        } = outcome
+        else {
+            panic!("the first target exceeds the one-state limit: {outcome:?}");
+        };
+        assert_eq!(stats.product_states, 1);
+        assert_eq!(stats.product_edges, 1);
     }
 
     #[test]
@@ -441,6 +489,7 @@ mod worker_determinism_tests {
                     bound_limited: 0,
                     message_bound_limited: 0,
                     instance_limited: 0,
+                    ..RunStats::default()
                 }
             );
             let frontier = counter_frontier(&evidence.frontier);
@@ -487,6 +536,7 @@ mod worker_determinism_tests {
                 bound_limited: 0,
                 message_bound_limited: 0,
                 instance_limited: 0,
+                ..RunStats::default()
             }
         );
         assert!(matches!(

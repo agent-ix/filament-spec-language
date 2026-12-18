@@ -6,7 +6,7 @@
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_eval::CallFailure;
 use filament_exact::Meter;
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_package_base::CheckedPackage;
 
 use crate::hyper::{
@@ -81,11 +81,16 @@ impl<'s> CheckedStepMatch<'s> {
                     .evaluate_hyper_match(self.clause, part, conjunct, labels, meter)
                 {
                     Ok(evaluation) => evaluation,
-                    Err(CallFailure::Fault(fault)) => return Ok(MatchReading::Fault(fault)),
+                    Err(CallFailure::Fault(_)) => {
+                        return Ok(MatchReading::RuntimeInvariant(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        )))
+                    }
                     Err(_) => {
-                        return Ok(MatchReading::Fault(InternalFault::new(
-                            "hyper-match",
-                            "a-conjunct-evaluates",
+                        return Ok(MatchReading::RuntimeInvariant(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
                         )))
                     }
                 };

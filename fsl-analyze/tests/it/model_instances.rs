@@ -2551,6 +2551,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             max_depth: None,
             seed: None,
             meter: UNLIMITED,
+            retained: None,
         },
         &mut graph_output_owner,
         &Cancel::new(),

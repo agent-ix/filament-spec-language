@@ -103,6 +103,17 @@ fn carried(
 
 type Advanced = (HistoryValues, Outcomes);
 
+pub(super) enum AdvanceAdmissionError {
+    Mapping(MappingFailure),
+    Admission(crate::model_check::refinement_kernel::step::StepVerdict),
+}
+
+impl From<MappingFailure> for AdvanceAdmissionError {
+    fn from(value: MappingFailure) -> Self {
+        Self::Mapping(value)
+    }
+}
+
 /// Whether some history row has an update for the operation `transition`
 /// applies, which is when a step must be resolved to its receiver and
 /// arguments.
@@ -129,16 +140,20 @@ pub(super) fn has_update(
 /// error: the step stays a step of the behaviour (AX-3).
 #[allow(
     clippy::result_large_err,
-    reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
+    reason = "FR-140 fixes mapping outcomes, and admission preserves their typed verdict"
 )]
 #[implements("FR-138-AC-8", "FR-138-AC-10")]
-pub(super) fn advance(
+pub(super) fn advance_with_admission(
     refinement: &dyn RefinementRead,
     system: &ModelSystem<'_>,
     history: &HistoryValues,
     (pre, post): (&ModelState, &ModelSimState),
     step: Option<(&ModelTransition, &ResolvedStep)>,
-) -> Result<Advanced, MappingFailure> {
+    admit_work: &mut dyn FnMut() -> Result<
+        (),
+        crate::model_check::refinement_kernel::step::StepVerdict,
+    >,
+) -> Result<Advanced, AdvanceAdmissionError> {
     let mut values = carried(refinement, system, history, post.state());
     let mut outcomes = Outcomes::default();
     let mut failed: BTreeSet<(ObjectKey, String)> = BTreeSet::new();
@@ -156,7 +171,7 @@ pub(super) fn advance(
         .and_then(|objects| objects.get(receiver.key.as_str()))
         .map(|object| object.type_identity.clone())
     else {
-        return Err(MappingFailure::Fault(BROKEN_INVARIANT));
+        return Err(MappingFailure::Fault(BROKEN_INVARIANT).into());
     };
     let fault = |stop: fsl_eval::simulation::ExpansionStop| MappingFailure::Fault(stop.cause);
     let observed_pre = system
@@ -186,6 +201,7 @@ pub(super) fn advance(
         else {
             continue;
         };
+        admit_work().map_err(AdvanceAdmissionError::Admission)?;
         let at = MappingRowRef::History {
             object_type: row.object_type().clone(),
             field: row.field().to_owned(),

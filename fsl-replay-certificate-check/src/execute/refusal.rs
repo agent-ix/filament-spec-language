@@ -681,6 +681,10 @@ pub enum ReplayRefusal {
     /// An executor or S6a invariant broke.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch; preserve the catalog
+    /// code and cause through replay settlement.
+    #[error("runtime invariant: {0:?}")]
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
 }
 
 // The envelopes carry a refusal's code and limit, not `ReplayRefusal`, so
@@ -774,17 +778,17 @@ impl From<&ReplayRefusal> for InconclusiveCause {
 /// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's E9
 /// replay (a refusal after a backend run): `Inconclusive` with `ReplayRefused`
 /// carrying the refusal's code, or [`TerminalValue::Failed`] when the refusal
-/// is a fault ([`ReplayRefusal::Fault`], or [`ReplayRefusal::Admission`] with
-/// [`AdmissionFailure::Fault`]), so a defect stays a tool failure. A refusal
+/// is a fault (`Fault`, `RuntimeInvariant`, or [`ReplayRefusal::Admission`]
+/// with [`AdmissionFailure::Fault`]), so a defect stays a tool failure. A refusal
 /// before any backend run is no replay refusal: it settles `declined`
 /// (FR-121).
 impl From<&ReplayRefusal> for TerminalValue {
     #[implements("FR-121-AC-16")]
     fn from(refusal: &ReplayRefusal) -> Self {
         match refusal {
-            ReplayRefusal::Fault(_) | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => {
-                Self::Failed
-            }
+            ReplayRefusal::Fault(_)
+            | ReplayRefusal::RuntimeInvariant(_)
+            | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => Self::Failed,
             _ => Self::Inconclusive(InconclusiveCause::from(refusal)),
         }
     }
