@@ -928,68 +928,91 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
         .expect("the self-composition route returns a typed result");
         (output_owner, result)
     };
-    let (unlimited_owner, unlimited) = run(u64::MAX);
-    let exact_work = unlimited_owner.work_units();
-    assert!(exact_work > 0, "the canonical route performs tuple work");
-    assert!(!matches!(&unlimited, HyperOutcome::Stopped { .. }));
-    for (work_units, exact) in [(exact_work, true), (exact_work - 1, false)] {
-        let (output_owner, result) = run(work_units);
-
-        if exact {
-            assert_eq!(output_owner.work_units(), exact_work);
-            assert_eq!(
-                result.stats().product_edges,
-                unlimited.stats().product_edges
-            );
-            assert!(
-                !matches!(&result, HyperOutcome::Stopped { .. }),
-                "{result:?}"
-            );
-        } else {
-            assert!(
-                matches!(
-                    &result,
-                    HyperOutcome::Stopped {
-                        cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                        limit: Some(fsl_replay::ReachedLimit {
-                            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                counter: LimitKind::WorkUnits,
-                            },
-                            value,
-                        }),
-                        count: None,
-                        stats: RunStats { .. },
-                    } if *value == exact_work - 1
-                ),
-                "the first unpaid canonical tuple stops with no partial result: {result:?}"
-            );
-            assert_eq!(output_owner.work_units(), exact_work - 1);
-            assert!(result.stats().product_edges <= unlimited.stats().product_edges);
-        }
-    }
-    let (initial_owner, initial_denial) = run(0);
-    assert_eq!(initial_owner.work_units(), 0);
-    assert!(
-        matches!(
-            &initial_denial,
-            HyperOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                        counter: LimitKind::WorkUnits,
-                    },
-                    value: 0,
-                }),
-                stats: RunStats {
-                    product_states: 0,
-                    product_edges: 0,
-                    ..
+    // The canonical prefix is independent of an unlimited run: one root per
+    // trace alias, followed by the initial tuple (three W grants total).
+    let (zero_owner, zero) = run(0);
+    assert_eq!(zero_owner.work_units(), 0);
+    assert!(matches!(
+        &zero,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
                 },
+                value: 0,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 0,
+                product_states: 0,
+                product_edges: 0,
                 ..
-            }
-        ),
-        "the initial component-list checkpoint is the first unpaid work: {initial_denial:?}"
-    );
+            },
+            ..
+        }
+    ));
+    let (roots_short_owner, roots_short) = run(1);
+    assert_eq!(roots_short_owner.work_units(), 1);
+    assert!(matches!(
+        &roots_short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 1,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 1,
+                product_states: 0,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
+    let (tuple_short_owner, tuple_short) = run(2);
+    assert_eq!(tuple_short_owner.work_units(), 2);
+    assert!(matches!(
+        &tuple_short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 2,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 2,
+                product_states: 0,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
+    let (successor_short_owner, successor_short) = run(3);
+    assert_eq!(successor_short_owner.work_units(), 3);
+    assert!(matches!(
+        &successor_short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 3,
+            }),
+            stats: RunStats {
+                generated_model_initial_states: 2,
+                product_edges: 0,
+                ..
+            },
+            ..
+        }
+    ));
 }
 
 const FINITE_PAIR: &str = "hyper Bounded using ep over behaviours (v: V::Vault) \

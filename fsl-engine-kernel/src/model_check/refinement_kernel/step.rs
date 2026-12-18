@@ -279,20 +279,35 @@ pub fn check_initial_with_admission(
         return verdict;
     }
     let mut matching = Vec::new();
-    let mut initial_states = abstract_system.generated_initial().peekable();
+    let mut initial_states = abstract_system.initial_candidates_for_admission();
     loop {
-        if initial_states.peek().is_none() {
+        let Some(candidate) = initial_states.next() else {
             break;
-        }
+        };
         if let Err(verdict) = admit_work() {
             return verdict;
         }
-        let Some(initial) = initial_states.next() else {
-            break;
+        let candidate = match candidate {
+            Ok(candidate) => candidate,
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Expansion(stop)) => {
+                return stop_verdict(abstract_system, stop)
+            }
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Encoding(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::OverBudget(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::Construction(_)) => {
+                return fault("initial-candidate-projects")
+            }
         };
-        let initial = match initial {
+        let initial = match candidate.materialize() {
             Ok(initial) => initial,
-            Err(stop) => return stop_verdict(abstract_system, stop),
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Expansion(stop)) => {
+                return stop_verdict(abstract_system, stop)
+            }
+            Err(fsl_eval::simulation::subject::InitialStateRefusal::Encoding(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::OverBudget(_))
+            | Err(fsl_eval::simulation::subject::InitialStateRefusal::Construction(_)) => {
+                return fault("initial-candidate-materializes")
+            }
         };
         let visible = visible_part(refinement, initial.state());
         let Ok((key, _)) = abstract_system.state_key_of(&visible) else {

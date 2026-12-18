@@ -680,17 +680,42 @@ impl<'r, 's> Joint<'r, 's> {
         component: usize,
     ) -> Result<Vec<ModelSimState>, ExpansionStop> {
         let mut list = Vec::new();
-        let mut initial = system.initial_iter().peekable();
+        let mut initial = system.initial_candidates_for_admission();
         loop {
-            if initial.peek().is_none() {
-                break;
-            }
-            self.admit_joint_tuple()?;
-            let Some(state) = initial.next() else {
+            let Some(candidate) = initial.next() else {
                 break;
             };
-            let state = state
-                .map_err(|stop| self.record(HyperProductHalt::Expansion { component, stop }))?;
+            self.admit_joint_tuple()?;
+            let candidate = candidate.map_err(|refusal| match refusal {
+                crate::simulation::subject::InitialStateRefusal::Encoding(refusal) => {
+                    self.record(HyperProductHalt::Encoding(refusal))
+                }
+                crate::simulation::subject::InitialStateRefusal::Expansion(stop) => {
+                    self.record(HyperProductHalt::Expansion { component, stop })
+                }
+                crate::simulation::subject::InitialStateRefusal::OverBudget(_)
+                | crate::simulation::subject::InitialStateRefusal::Construction(_) => {
+                    self.record(HyperProductHalt::Fault(InternalFault::new(
+                        "hyper-product",
+                        "model-initial-candidate-is-admitted",
+                    )))
+                }
+            })?;
+            let state = candidate.materialize().map_err(|refusal| match refusal {
+                crate::simulation::subject::InitialStateRefusal::Encoding(refusal) => {
+                    self.record(HyperProductHalt::Encoding(refusal))
+                }
+                crate::simulation::subject::InitialStateRefusal::Expansion(stop) => {
+                    self.record(HyperProductHalt::Expansion { component, stop })
+                }
+                crate::simulation::subject::InitialStateRefusal::OverBudget(_)
+                | crate::simulation::subject::InitialStateRefusal::Construction(_) => {
+                    self.record(HyperProductHalt::Fault(InternalFault::new(
+                        "hyper-product",
+                        "model-initial-candidate-materializes",
+                    )))
+                }
+            })?;
             self.admit_initial_component(system, &state)?;
             list.push(state);
         }

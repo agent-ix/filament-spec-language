@@ -21,7 +21,7 @@ use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocol
 use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
-use fsl_eval::simulation::protocol::StepKind;
+use fsl_eval::simulation::protocol::{ProtocolInitialAdmissionError, StepKind};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::{
@@ -108,21 +108,38 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             }
         };
     let mut roots = Vec::new();
-    let mut initial_candidates = protocol.initial().peekable();
+    let mut initial_candidates =
+        protocol.initial_with_admission(|| search.admit_work().map_err(|verdict| *verdict));
     loop {
-        if initial_candidates.peek().is_none() {
-            break;
-        }
-        if let Err(verdict) = search.admit_work() {
-            return Ok(StepResult {
-                verdict: *verdict,
-                abstract_successors: 0,
-            });
-        }
         let Some(candidate) = initial_candidates.next() else {
             break;
         };
-        let candidate = candidate.map_err(ModelCheckRefusal::Protocol)?;
+        let candidate = match candidate {
+            Ok(candidate) => candidate,
+            Err(ProtocolInitialAdmissionError::Admission(verdict)) => {
+                return Ok(StepResult {
+                    verdict,
+                    abstract_successors: 0,
+                });
+            }
+            Err(ProtocolInitialAdmissionError::Initial(
+                fsl_eval::simulation::subject::InitialStateRefusal::Expansion(stop),
+            )) => {
+                return Ok(StepResult {
+                    verdict: stop_verdict(abstract_system.model(), stop),
+                    abstract_successors: 0,
+                });
+            }
+            Err(ProtocolInitialAdmissionError::Initial(_)) => {
+                return Ok(StepResult {
+                    verdict: fault("protocol-initial-candidate-admits"),
+                    abstract_successors: 0,
+                });
+            }
+            Err(ProtocolInitialAdmissionError::Protocol(refusal)) => {
+                return Err(ModelCheckRefusal::Protocol(refusal));
+            }
+        };
         let Some(state) = protocol.model_state(&candidate) else {
             return Ok(StepResult {
                 verdict: fault("candidate-belongs-to-admitted-system"),
@@ -146,6 +163,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             roots.push(candidate);
         }
     }
+    drop(initial_candidates);
     let (candidates, abstract_successors) = match protocol_closure(
         refinement,
         protocol,

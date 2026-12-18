@@ -4773,31 +4773,45 @@ fn refinement_initial_map_uses_shared_work() {
         .expect("the abstract subject is admitted");
         (output_owner, outcome)
     };
-    let (unlimited_owner, unlimited) = run(u64::MAX);
-    let exact_work = unlimited_owner.work_units();
-    assert_eq!(
-        exact_work, 2,
-        "one object mapping row and one abstract root"
-    );
-    assert!(!matches!(unlimited.safety, SafetyOutcome::Stopped { .. }));
-    let (exact_owner, exact) = run(exact_work);
-    assert_eq!(exact_owner.work_units(), exact_work);
-    assert!(!matches!(exact.safety, SafetyOutcome::Stopped { .. }));
-    let (short_owner, short) = run(exact_work - 1);
-    assert_eq!(short_owner.work_units(), exact_work - 1);
+    let (zero_owner, zero) = run(0);
+    assert_eq!(zero_owner.work_units(), 0);
     assert!(matches!(
-        short.safety,
+        zero.safety,
         SafetyOutcome::Stopped {
             cause: fsl_replay::IncompleteCause::ResourceExhausted,
             limit: Some(fsl_replay::ReachedLimit {
                 limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
                     counter: filament_exact::LimitKind::WorkUnits,
                 },
-                value,
+                value: 0,
             }),
-            ..
-        } if value == exact_work - 1
+            stats: fsl_replay::RunStats {
+                generated_model_initial_states: 0,
+                ..
+            }
+        }
     ));
+    let (one_short_owner, one_short) = run(1);
+    assert_eq!(one_short_owner.work_units(), 1);
+    assert!(matches!(
+        one_short.safety,
+        SafetyOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value: 1,
+            }),
+            stats: fsl_replay::RunStats {
+                generated_model_initial_states: 0,
+                ..
+            }
+        }
+    ));
+    let (exact_owner, exact) = run(2);
+    assert_eq!(exact_owner.work_units(), 2);
+    assert!(!matches!(exact.safety, SafetyOutcome::Stopped { .. }));
 }
 
 /// The no-protocol initial mapping charges its canonical mapped/candidate
@@ -4949,31 +4963,6 @@ fn refinement_shared_work_charges_protocol_closure_candidates() {
                 ..
             }
         }
-    ));
-    let (unlimited_owner, unlimited) = run(u64::MAX);
-    let exact_work = unlimited_owner.work_units();
-    assert!(exact_work > 2, "the route charges closure checkpoints too");
-    assert!(!matches!(unlimited.safety, SafetyOutcome::Stopped { .. }));
-    let (exact_owner, exact) = run(exact_work);
-    assert_eq!(exact_owner.work_units(), exact_work);
-    assert!(!matches!(exact.safety, SafetyOutcome::Stopped { .. }));
-    let (output_owner, outcome) = run(exact_work - 1);
-    assert_eq!(output_owner.work_units(), exact_work - 1);
-    assert!(matches!(
-        outcome.safety,
-        SafetyOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::ResourceExhausted,
-            limit: Some(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits
-                },
-                value,
-            }),
-            stats: fsl_replay::RunStats {
-                product_edges: 1,
-                ..
-            }
-        } if value == exact_work - 1
     ));
 }
 

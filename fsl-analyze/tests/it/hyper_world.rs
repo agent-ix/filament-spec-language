@@ -1190,6 +1190,7 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
         3,
         "two component roots plus one initial tuple"
     );
+    assert_eq!(system.generated_initial_count(), 2);
     let initial = product
         .initial_iter()
         .next()
@@ -1201,10 +1202,73 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
         4,
         "the next grant is the first successor tuple"
     );
+    assert_eq!(system.generated_initial_count(), 2);
     assert!(matches!(
         product.take_halt(),
         Some(fsl_eval::hyper::HyperProductHalt::Work(1))
     ));
+}
+
+#[trace("FR-184-AC-3")]
+#[test]
+fn hyper_initial_candidates_are_not_materialized_before_work_admission() {
+    struct Work {
+        admitted: std::cell::Cell<u64>,
+        limit: u64,
+    }
+
+    impl HyperWorkAdmission for Work {
+        fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
+            let admitted = self.admitted.get();
+            if admitted == self.limit {
+                return Err(HyperAdmissionFailure::Work(1));
+            }
+            self.admitted.set(admitted + 1);
+            Ok(())
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    for (limit, expected_generated) in [(0, 0), (1, 1)] {
+        let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+        let seams = world.seams();
+        let cancel = Cancel::new();
+        let instance = instance();
+        let work = Work {
+            admitted: std::cell::Cell::new(0),
+            limit,
+        };
+        let mut product = HyperProduct::new(HyperInputs {
+            systems: vec![&system; world.extra.clause.quantifiers().len()],
+            instance: &instance,
+            body: world.extra.evaluator_clause.formula(),
+            profile: world.extra.evaluator_clause.profile(),
+            sense: BodySense::Negated,
+            letters: &seams,
+            matcher: None,
+            max_automaton_states: u64::MAX,
+            meter: UNLIMITED,
+            work_admission: &work,
+            cancel: &cancel,
+            copy_swap: None,
+            key_generators: Vec::new(),
+            constraint: None,
+        })
+        .expect("automaton admits");
+        assert!(
+            product.start().is_err(),
+            "limit {limit} cannot admit startup"
+        );
+        assert_eq!(system.generated_initial_count(), expected_generated);
+        assert_eq!(work.admitted.get(), limit);
+    }
 }
 
 /// Candidate keys are rejected by the request retention owner before staging.

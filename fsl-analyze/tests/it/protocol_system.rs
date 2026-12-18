@@ -1360,6 +1360,47 @@ fn direct_reachability_refuses_before_settling_the_first_initial_state() {
     assert_eq!(system.constructed_initial_count(), 0);
 }
 
+/// The protocol initial iterator admits work before constructing model
+/// candidates and protocol roots, including when the request is one short.
+#[test]
+#[trace("FR-126-AC-26")]
+fn protocol_initial_admission_precedes_candidate_and_root_construction() {
+    for (allowance, expected_model, expected_roots) in [(0, 0, 0), (1, 1, 1)] {
+        let case = Case::new(&fill_unit("self.v <= 1", ""), &[0, 1]);
+        let subject = case.subject("Fill");
+        let system = sc_system(&subject);
+        let mut admitted = 0;
+        let mut roots = system.initial_with_admission(|| {
+            if admitted < allowance {
+                admitted += 1;
+                Ok(())
+            } else {
+                Err(())
+            }
+        });
+        let result = roots.next().expect("the first root is available");
+        if allowance == 0 {
+            assert!(matches!(
+                result,
+                Err(fsl_eval::simulation::protocol::ProtocolInitialAdmissionError::Admission(()))
+            ));
+            assert!(roots.next().is_none());
+        } else {
+            assert!(result.is_ok());
+            assert!(matches!(
+                roots.next(),
+                Some(Err(
+                    fsl_eval::simulation::protocol::ProtocolInitialAdmissionError::Admission(())
+                ))
+            ));
+        }
+        drop(roots);
+        assert_eq!(system.generated_model_initial_states(), expected_model);
+        assert_eq!(system.constructed_initial_count(), expected_roots);
+        assert_eq!(admitted, allowance);
+    }
+}
+
 /// Part of FR-205-AC-4 (TC-650): two initial snapshots give two initial
 /// protocol states, each with the root at `fork Both`. Not covered: an `on
 /// each` protocol.
