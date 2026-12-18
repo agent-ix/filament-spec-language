@@ -1970,7 +1970,9 @@ mod composition;
 mod extension;
 mod guarantee;
 
-pub use abstraction::{AbstractionTerm, FrameEntry, ObjectEntry, PopulationEntry, ValueViewEntry};
+pub use abstraction::{
+    AbstractionTerm, FrameEntry, ObjectEntry, PopulationEntry, RelationshipEntry, ValueViewEntry,
+};
 pub(crate) use composition::CompositionEntries;
 pub use composition::{
     ClauseEntry, ComponentEntry, CompositionRule, CompositionTerm, PremiseEntry, SupplyEntry,

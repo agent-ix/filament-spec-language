@@ -326,6 +326,10 @@ productions! {
     FieldBinding,
     #[doc = "`population <model-name> to <string> ;`: one population's Rust collection."]
     PopulationBinding,
+    #[doc = "`relationship <model-name> to <string> { source field <string>; target field <string>; ... }`: one relationship extent's Rust collection and endpoint fields."]
+    RelationshipBinding,
+    #[doc = "`source | target | source_position | target_position field <string> ;`: one relationship extent field selector."]
+    RelationshipSelector,
     #[doc = "`operation <operation-name> to <string> receiver <string> ( <parameter-binding>,* ) ;`: one operation frame's Rust function."]
     FrameBinding,
     #[doc = "`<member> to <string>`: one operation parameter's Rust parameter."]

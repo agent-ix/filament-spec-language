@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The abstraction relation's S2 form (FSL FR-304, FSpec FR-450): an
 //! `abstraction Name using p { binding+ }` declaration, with `type`,
-//! `population` and `operation` bindings.
+//! `population`, `relationship` and `operation` bindings.
 //!
 //! This module reads the CST of one `AbstractionDeclaration` and builds its
 //! [`AbstractionDeclarationForm`]. It selects no meaning, the same contract
@@ -53,6 +53,8 @@ pub enum AbstractionBindingForm {
     Object(ObjectBindingForm),
     /// `population M::P to "path";`.
     Population(PopulationBindingForm),
+    /// `relationship M::R to "path" { source field "s"; target field "t"; ... }`.
+    Relationship(RelationshipBindingForm),
     /// `operation M::T::o to "path" receiver "r" (a to "x") ;`.
     Frame(FrameBindingForm),
 }
@@ -64,6 +66,8 @@ pub struct ObjectBindingForm {
     pub model_type: NameForm,
     /// The Rust type's path.
     pub rust_type: RustSpelling,
+    /// The direct Rust field that carries stable object identity, when authored.
+    pub identity: Option<RustSpelling>,
     /// The field bindings in source order; empty when no braces are written.
     pub fields: Vec<FieldBindingForm>,
     /// The span of the whole binding, `;` included.
@@ -92,6 +96,43 @@ pub struct PopulationBindingForm {
     pub collection: RustSpelling,
     /// The span of the whole binding, `;` included.
     pub span: Span,
+}
+
+/// `relationship M::R to "path" { ... }`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationshipBindingForm {
+    /// The relationship's name as written, `M::R`.
+    pub relationship: NameForm,
+    /// The Rust path from the implementation root to the extent collection.
+    pub collection: RustSpelling,
+    /// The field selectors in source order; checker validates required and duplicate selectors.
+    pub selectors: Vec<RelationshipSelectorForm>,
+    /// The complete binding span, including `;`.
+    pub span: Span,
+}
+
+/// One direct Rust field selector for a relationship extent.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationshipSelectorForm {
+    /// The selected endpoint or position field.
+    pub kind: RelationshipSelectorKind,
+    /// The Rust field spelling.
+    pub field: RustSpelling,
+    /// The selector span.
+    pub span: Span,
+}
+
+/// The kind of relationship extent field selector.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum RelationshipSelectorKind {
+    /// Source endpoint reference.
+    Source,
+    /// Target endpoint reference.
+    Target,
+    /// Source-end position for an ordered end.
+    SourcePosition,
+    /// Target-end position for an ordered end.
+    TargetPosition,
 }
 
 /// `operation M::T::o to "path" receiver "r" (a to "x", ...);`.
@@ -171,6 +212,9 @@ pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, F
             Production::PopulationBinding => {
                 AbstractionBindingForm::Population(population_binding(cst, child)?)
             }
+            Production::RelationshipBinding => {
+                AbstractionBindingForm::Relationship(relationship_binding(cst, child)?)
+            }
             Production::FrameBinding => AbstractionBindingForm::Frame(frame_binding(cst, child)?),
             _ => return Err(unexpected(child)),
         });
@@ -192,7 +236,8 @@ pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, F
 /// `type M::T to "path" [{ f to "x"; ... }] ;`.
 fn object_binding(cst: &LosslessCst, node: &CstNode) -> Result<ObjectBindingForm, FormsRefusal> {
     let binding_items = items(cst, node);
-    let [path] = tokens_of(&binding_items, TokenKind::Text)[..] else {
+    let texts = tokens_of(&binding_items, TokenKind::Text);
+    let Some(path) = texts.first().copied() else {
         return Err(unexpected(node));
     };
     let fields = nodes_of(&binding_items, Production::FieldBinding)
@@ -202,7 +247,68 @@ fn object_binding(cst: &LosslessCst, node: &CstNode) -> Result<ObjectBindingForm
     Ok(ObjectBindingForm {
         model_type: name_form(cst, only(&binding_items, Production::TypeName, node)?)?,
         rust_type: rust_spelling(path, node)?,
+        identity: texts
+            .get(1)
+            .map(|token| rust_spelling(token, node))
+            .transpose()?,
         fields,
+        span: node.span(),
+    })
+}
+
+/// `relationship M::R to "path" { ... }`.
+fn relationship_binding(
+    cst: &LosslessCst,
+    node: &CstNode,
+) -> Result<RelationshipBindingForm, FormsRefusal> {
+    let binding_items = items(cst, node);
+    let [path] = tokens_of(&binding_items, TokenKind::Text)[..] else {
+        return Err(unexpected(node));
+    };
+    let selectors = nodes_of(&binding_items, Production::RelationshipSelector)
+        .into_iter()
+        .map(|selector| relationship_selector(cst, selector))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RelationshipBindingForm {
+        relationship: name_form(cst, only(&binding_items, Production::ModelName, node)?)?,
+        collection: rust_spelling(path, node)?,
+        selectors,
+        span: node.span(),
+    })
+}
+
+fn relationship_selector(
+    cst: &LosslessCst,
+    node: &CstNode,
+) -> Result<RelationshipSelectorForm, FormsRefusal> {
+    let binding_items = items(cst, node);
+    let [field] = tokens_of(&binding_items, TokenKind::Text)[..] else {
+        return Err(unexpected(node));
+    };
+    let selector = binding_items
+        .iter()
+        .find_map(|item| match item {
+            Item::Token(token)
+                if matches!(
+                    token.spelling(),
+                    b"source" | b"target" | b"source_position" | b"target_position"
+                ) =>
+            {
+                Some(*token)
+            }
+            Item::Token(_) | Item::Node(_) => None,
+        })
+        .ok_or_else(|| unexpected(node))?;
+    let kind = match selector.spelling() {
+        b"source" => RelationshipSelectorKind::Source,
+        b"target" => RelationshipSelectorKind::Target,
+        b"source_position" => RelationshipSelectorKind::SourcePosition,
+        b"target_position" => RelationshipSelectorKind::TargetPosition,
+        _ => return Err(unexpected(node)),
+    };
+    Ok(RelationshipSelectorForm {
+        kind,
+        field: rust_spelling(field, node)?,
         span: node.span(),
     })
 }

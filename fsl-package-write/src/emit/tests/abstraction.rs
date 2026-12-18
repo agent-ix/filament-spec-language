@@ -12,9 +12,9 @@ use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AbstractionKey, AuthoredBinding, BindingValueViews, CheckCause, FrameBinding, ObjectBinding,
-    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver, ValueView,
-    SemanticCheckRefusal,
+    AbstractionKey, AbstractionRefusal, AuthoredBinding, BindingValueViews, CheckCause,
+    FrameBinding, MalformedEntry, ObjectBinding, PopulationBinding, RustField, RustParameter,
+    RustPath, RustReceiver, ValueView, SemanticCheckRefusal,
 };
 use filament_contract_model::CheckedNodeId;
 use fsl_package_read::PackageAbstractionBindings;
@@ -54,6 +54,7 @@ fn config_object(version_field: &str) -> AuthoredBinding {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([
                 (identifier("version"), RustField::new(version_field)),
                 (identifier("note"), RustField::new("note")),
@@ -108,6 +109,22 @@ fn linked_with_abstraction(abstraction: &str) -> (Vec<u8>, CheckedPackage) {
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
 
+fn single_abstraction_refusal(refusals: Vec<SemanticCheckRefusal>) -> AbstractionRefusal {
+    assert_eq!(refusals.len(), 1, "one binding refusal: {refusals:#?}");
+    let refusal = refusals.into_iter().next().unwrap();
+    assert_eq!(refusal.cause.code(), Code::InvalidModelBinding);
+    match *refusal.cause {
+        CheckCause::Abstraction(cause) => *cause,
+        other => panic!("an abstraction binding refusal: {other:#?}"),
+    }
+}
+
+fn relationship_source(name: &str, selectors: &str) -> String {
+    format!(
+        "abstraction Bad using v {{ type M::ConfigVersion to \"Version\" {{ version to \"version\"; }}; type M::Base to \"Base\" {{ f to \"f\"; }}; population M::configs to \"state::configs\"; relationship {name} to \"state::owns\" {{ {selectors} }}; }}"
+    )
+}
+
 fn checked_with_abstraction(
     abstraction: &str,
 ) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
@@ -117,6 +134,22 @@ fn checked_with_abstraction(
 fn checked_with_abstraction_result_type(
     abstraction: &str,
     result_type: Option<&str>,
+) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
+    checked_with_abstraction_options(abstraction, result_type, None)
+}
+
+fn checked_with_abstraction_relationship_order(
+    abstraction: &str,
+    source_ordered: bool,
+    target_ordered: bool,
+) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
+    checked_with_abstraction_options(abstraction, None, Some((source_ordered, target_ordered)))
+}
+
+fn checked_with_abstraction_options(
+    abstraction: &str,
+    result_type: Option<&str>,
+    relationship_order: Option<(bool, bool)>,
 ) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
     let mut document_value = fixture::document();
     if !abstraction.is_empty() {
@@ -135,6 +168,26 @@ fn checked_with_abstraction_result_type(
             .find(|field| field["name"] == "note")
             .expect("ConfigVersion.note is in the fixture");
         note["typeRef"] = fixture::id("Metadata").into();
+        if abstraction.contains("relationship M::owns") {
+            let (source_ordered, target_ordered) = relationship_order.unwrap_or((true, true));
+            config["relationships"] = json!([{
+                "identity": fixture::id("relationship/ConfigVersion-owns-Base"),
+                "category": "structural",
+                "composite": false,
+                "direction": "source-to-target",
+                "origin": fixture::base::origin("relationship/ConfigVersion-owns-Base"),
+                "sourceEnd": {
+                    "type": fixture::id("ConfigVersion"),
+                    "role": "owner",
+                    "multiplicity": {"lower": 0, "upper": 8, "ordered": source_ordered, "unique": false}
+                },
+                "targetEnd": {
+                    "type": fixture::id("Base"),
+                    "role": "base",
+                    "multiplicity": {"lower": 0, "upper": 8, "ordered": target_ordered, "unique": false}
+                }
+            }]);
+        }
         let link = fixture::base::field(
             "ConfigVersion",
             "link",
@@ -659,7 +712,7 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
             match key {
                 AbstractionKey::Object(_) => object_view = Some(views),
                 AbstractionKey::Frame(_) => frame_view = Some(views),
-                AbstractionKey::Population(_) => {}
+                AbstractionKey::Population(_) | AbstractionKey::Relationship(_) => {}
             }
         }
     }
@@ -709,6 +762,190 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
         .and_then(|views| views.result.as_ref())
         .expect("the frame result view is exported");
     assert_eq!(result.members["member"].rust_name.as_str(), "base_field");
+}
+
+/// Identity fields and relationship extents survive checking, package writing,
+/// strict reading, and the public abstraction binding view.
+#[trace("FSpec-FR-451-AC-11", "FSpec-FR-451-AC-12")]
+#[test]
+fn source_identity_and_relationship_extent_round_trip_through_checked_package() {
+    let emitted = emit_source_abstraction_text(
+        r#"abstraction RustLink using v {
+            type M::ConfigVersion to "Version" identity field "stable_id" {
+                version to "version";
+                note to "note" means M::Metadata { member to "member"; };
+            };
+            type M::Base to "Base" { f to "f"; };
+            population M::configs to "state::configs";
+            relationship M::owns to "state::owns" {
+                source field "owner";
+                target field "base";
+                source_position field "owner_index";
+                target_position field "base_index";
+            };
+            operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
+                n to "count" means Integer, m to "limit" means Integer
+            ) result means M::Metadata { member to "base_field"; };
+        }"#,
+    );
+    let relation = emitted.relation();
+    let objects = relation["body"]["objects"].as_array().unwrap();
+    let config = objects
+        .iter()
+        .find(|object| object["type"] == emitted.object_type("ConfigVersion")["node_id"])
+        .expect("ConfigVersion object binding");
+    assert_eq!(config["identity"]["field"], "stable_id");
+
+    let relationships = relation["body"]["relationships"].as_array().unwrap();
+    assert_eq!(relationships.len(), 1);
+    let relationship = &relationships[0];
+    assert_eq!(relationship["collection"], json!(["state", "owns"]));
+    assert_eq!(relationship["source"], "owner");
+    assert_eq!(relationship["target"], "base");
+    assert_eq!(relationship["source_position"], "owner_index");
+    assert_eq!(relationship["target_position"], "base_index");
+
+    let admitted = match emitted.read() {
+        Read::Verified { admitted, .. } => admitted,
+        other => panic!("the written package is strictly readable: {other:#?}"),
+    };
+    let bindings = PackageAbstractionBindings::read(&admitted).expect("abstraction bindings");
+    let object_id: CheckedNodeId = serde_json::from_value(config["type"].clone()).unwrap();
+    assert_eq!(
+        bindings.object_identity(&object_id).map(|identity| identity.field.as_ref()),
+        Some("stable_id")
+    );
+    let relationship_id: CheckedNodeId =
+        serde_json::from_value(relationship["relationship"].clone()).unwrap();
+    let binding = bindings
+        .relationship(&relationship_id)
+        .expect("relationship extent binding retained");
+    assert_eq!(
+        binding
+            .collection
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["state", "owns"]
+    );
+    assert_eq!(binding.source.as_ref(), "owner");
+    assert_eq!(binding.target.as_ref(), "base");
+    assert_eq!(binding.source_position.as_deref(), Some("owner_index"));
+    assert_eq!(binding.target_position.as_deref(), Some("base_index"));
+}
+
+/// Ordered relationship ends cannot omit their position selectors.
+#[trace("FSpec-FR-451-AC-12")]
+#[test]
+fn source_relationship_extent_requires_positions_for_ordered_ends() {
+    let refusals = checked_with_abstraction(
+        r#"abstraction RustLink using v {
+            type M::ConfigVersion to "Version" { version to "version"; };
+            type M::Base to "Base" { f to "f"; };
+            population M::configs to "state::configs";
+            relationship M::owns to "state::owns" {
+                source field "owner";
+                target field "base";
+            };
+        }"#,
+    )
+    .expect_err("ordered model ends require source and target positions");
+    assert!(
+        format!("{refusals:?}").contains("MissingRelationshipSelector(\"source_position\")"),
+        "{refusals:?}"
+    );
+}
+
+/// Relationship selector omissions and malformed combinations refuse at the
+/// authored binding, including positions that do not match end ordering.
+#[trace("FSpec-FR-450-AC-12")]
+#[test]
+fn source_relationship_selector_refusals_cover_ac12() {
+    enum Expected {
+        Malformed(MalformedEntry),
+        InvalidRustField(&'static str),
+    }
+
+    let cases = [
+        (
+            "missing source endpoint",
+            "target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::MissingRelationshipSelector("source")),
+        ),
+        (
+            "missing target endpoint",
+            "source field \"owner\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::MissingRelationshipSelector("target")),
+        ),
+        (
+            "repeated source endpoint",
+            "source field \"owner\"; source field \"owner_again\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::DuplicateRelationshipSelector("source")),
+        ),
+        (
+            "repeated target endpoint",
+            "source field \"owner\"; target field \"base\"; target field \"base_again\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::DuplicateRelationshipSelector("target")),
+        ),
+        (
+            "duplicate position selector",
+            "source field \"owner\"; target field \"base\"; source_position field \"owner_index\"; source_position field \"owner_index_again\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::DuplicateRelationshipSelector("source_position")),
+        ),
+        (
+            "position on unordered source end",
+            "source field \"owner\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            Some((false, true)),
+            "M::owns",
+            Expected::Malformed(MalformedEntry::UnexpectedRelationshipPosition("source_position")),
+        ),
+        (
+            "malformed Rust field spelling",
+            "source field \"bad-name\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::InvalidRustField("bad-name"),
+        ),
+        (
+            "wrong-kind relationship target",
+            "source field \"owner\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::ConfigVersion",
+            Expected::Malformed(MalformedEntry::NotARelationship),
+        ),
+    ];
+
+    for (label, selectors, order, name, expected) in cases {
+        let source = relationship_source(name, selectors);
+        let result = match order {
+            Some((source_ordered, target_ordered)) => {
+                checked_with_abstraction_relationship_order(&source, source_ordered, target_ordered)
+            }
+            None => checked_with_abstraction(&source),
+        };
+        let cause =
+            single_abstraction_refusal(result.expect_err("the selector shape is inadmissible"));
+        match expected {
+            Expected::Malformed(expected) => assert!(
+                matches!(&cause, AbstractionRefusal::MalformedDeclaration { entry, .. } if entry == &expected),
+                "{label}: {cause:#?}"
+            ),
+            Expected::InvalidRustField(expected) => assert!(
+                matches!(&cause, AbstractionRefusal::InvalidRustSpelling { segment, .. } if segment.as_str() == expected),
+                "{label}: {cause:#?}"
+            ),
+        }
+    }
 }
 
 /// FSpec FR-353/FR-450: absent required views and incompatible or unstable pointer
@@ -950,6 +1187,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
         },
         views: BTreeMap::from([(
@@ -982,6 +1220,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
         },
         views: BTreeMap::from([(
@@ -1042,6 +1281,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([
                 (identifier("version"), RustField::new("version_field")),
                 (identifier("note"), RustField::new("note")),
@@ -1059,6 +1299,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([
                 (identifier("version"), RustField::new("version_field")),
                 (identifier("note"), RustField::new("note")),
@@ -1091,6 +1332,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([(identifier("status"), RustField::new("status"))]),
         },
         views: BTreeMap::from([(identifier("status"), status)]),

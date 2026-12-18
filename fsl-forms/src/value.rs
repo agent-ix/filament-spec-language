@@ -1659,6 +1659,8 @@ impl<'c> Mapping<'c> {
             | Production::PortDeclaration
             | Production::ConnectionDeclaration
             | Production::AllocationDeclaration
+            | Production::RelationshipBinding
+            | Production::RelationshipSelector
             | Production::ValueView
             | Production::ValueViewMember
             | Production::ResultView
@@ -2598,6 +2600,8 @@ impl<'c> Mapping<'c> {
             | Production::PortDeclaration
             | Production::ConnectionDeclaration
             | Production::AllocationDeclaration
+            | Production::RelationshipBinding
+            | Production::RelationshipSelector
             | Production::MapEntry
             | Production::ValueView
             | Production::ValueViewMember

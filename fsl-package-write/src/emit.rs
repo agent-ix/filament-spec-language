@@ -20,8 +20,9 @@ use std::{
 
 use filament_contract_model::{
     encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
-    CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
+    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
+    CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
+    CheckedAbstractionRelationship, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
     CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
     CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
@@ -2062,6 +2063,9 @@ fn abstraction_term(
                     .iter()
                     .map(|part| part.as_str().into())
                     .collect(),
+                identity: object.identity().map(|field| CheckedAbstractionIdentity {
+                    field: field.into(),
+                }),
                 fields: object
                     .fields()
                     .map(|(name, rust_field)| {
@@ -2096,6 +2100,24 @@ fn abstraction_term(
                     .iter()
                     .map(|part| part.as_str().into())
                     .collect(),
+            })
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    let relationships = abstraction
+        .relationships()
+        .iter()
+        .map(|relationship| {
+            Ok(CheckedAbstractionRelationship {
+                relationship: admitted_id(ids, relationship.relationship())?,
+                collection: relationship
+                    .collection()
+                    .iter()
+                    .map(|part| part.as_str().into())
+                    .collect(),
+                source: relationship.source().into(),
+                target: relationship.target().into(),
+                source_position: relationship.source_position().map(Into::into),
+                target_position: relationship.target_position().map(Into::into),
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -2151,6 +2173,7 @@ fn abstraction_term(
     let mut term = CheckedTerm::AbstractionRelation {
         objects,
         populations,
+        relationships,
         frames,
     };
     term.map_node_ids(|id| {

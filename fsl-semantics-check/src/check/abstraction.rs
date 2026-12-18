@@ -32,7 +32,7 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{AbstractionBindingForm, NameForm, ValueViewForm};
+use fsl_forms::{AbstractionBindingForm, NameForm, RelationshipSelectorKind, ValueViewForm};
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::string_edge;
 
@@ -40,12 +40,13 @@ use super::lowering::{
     generated_location, model_node_content, population_node_content, AdmittedModel, SemanticNode,
 };
 use super::node_key::{
-    AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry, ValueViewEntry,
+    AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry, RelationshipEntry,
+    ValueViewEntry,
 };
 use super::node_key::{ModelOwner, NodeTag};
 use super::SourceCheckedGraph;
 use crate::model::domain_package::DomainPackageRecord;
-use crate::model::key::{object_type_node_key, population_node_key};
+use crate::model::key::{object_type_node_key, population_node_key, record_node_key};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationLookup;
 
@@ -118,6 +119,8 @@ pub enum RustReceiver {
 pub struct ObjectBinding {
     /// The Rust type representing the object.
     pub rust_type: RustPath,
+    /// The direct Rust field carrying stable model identity, when authored.
+    pub identity: Option<RustField>,
     /// Each bound field's Rust field.
     pub fields: BTreeMap<Identifier, RustField>,
 }
@@ -127,6 +130,21 @@ pub struct ObjectBinding {
 pub struct PopulationBinding {
     /// The path from the implementation state root to the collection.
     pub collection: RustPath,
+}
+
+/// A relationship extent's direct fields and collection path.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct RelationshipBinding {
+    /// The path from the implementation state root to the extent collection.
+    pub collection: RustPath,
+    /// Field holding the source endpoint reference.
+    pub source: RustField,
+    /// Field holding the target endpoint reference.
+    pub target: RustField,
+    /// Source-end position when the model end is ordered.
+    pub source_position: Option<RustField>,
+    /// Target-end position when the model end is ordered.
+    pub target_position: Option<RustField>,
 }
 
 /// An operation frame's binding (ADR-017 AR-2).
@@ -199,6 +217,8 @@ pub enum AbstractionKey {
     Object(DeclarationKey),
     /// A population.
     Population(DeclarationKey),
+    /// A relationship extent.
+    Relationship(DeclarationKey),
     /// An operation frame.
     Frame(OperationKey),
 }
@@ -207,7 +227,7 @@ impl AbstractionKey {
     /// The identity of the domain package that owns the element.
     pub fn package(&self) -> &str {
         match self {
-            Self::Object(key) | Self::Population(key) => &key.package,
+            Self::Object(key) | Self::Population(key) | Self::Relationship(key) => &key.package,
             Self::Frame(key) => &key.declaring.package,
         }
     }
@@ -239,6 +259,13 @@ pub enum AuthoredBinding {
         /// The binding.
         value: PopulationBinding,
     },
+    /// A relationship extent and its Rust fields.
+    Relationship {
+        /// The relationship declaration key.
+        key: DeclarationKey,
+        /// The binding.
+        value: RelationshipBinding,
+    },
     /// An operation frame and its binding.
     Frame {
         /// The operation key.
@@ -264,6 +291,7 @@ impl AuthoredBinding {
             Self::Object { key, .. } => AbstractionKey::Object(key.clone()),
             Self::ObjectWithViews { key, .. } => AbstractionKey::Object(key.clone()),
             Self::Population { key, .. } => AbstractionKey::Population(key.clone()),
+            Self::Relationship { key, .. } => AbstractionKey::Relationship(key.clone()),
             Self::Frame { key, .. } => AbstractionKey::Frame(key.clone()),
             Self::FrameWithViews { key, .. } => AbstractionKey::Frame(key.clone()),
         }
@@ -336,6 +364,8 @@ pub enum CheckedBinding {
     Object(ObjectBinding),
     /// A population's binding.
     Population(PopulationBinding),
+    /// A relationship extent binding.
+    Relationship(RelationshipBinding),
     /// An operation frame's binding.
     Frame(CheckedFrameBinding),
 }
@@ -345,6 +375,9 @@ impl DebugWith for CheckedBinding {
         match self {
             Self::Object(binding) => f.debug_tuple("Object").field(binding).finish(),
             Self::Population(binding) => f.debug_tuple("Population").field(binding).finish(),
+            Self::Relationship(binding) => {
+                f.debug_tuple("Relationship").field(binding).finish()
+            }
             Self::Frame(binding) => f.debug_tuple("Frame").field(&With(binding, table)).finish(),
         }
     }
@@ -423,6 +456,14 @@ pub enum MalformedEntry {
     NotAnObjectType,
     /// The key names a declaration that is not a population.
     NotAPopulation,
+    /// The key names a declaration that is not a relationship.
+    NotARelationship,
+    /// A relationship binding omits a required endpoint selector.
+    MissingRelationshipSelector(&'static str),
+    /// A relationship binding repeats a selector.
+    DuplicateRelationshipSelector(&'static str),
+    /// A relationship binding supplies a position selector for an unordered end.
+    UnexpectedRelationshipPosition(&'static str),
     /// An object binding names a field the type does not declare.
     UnknownField(Identifier),
     /// A frame binding names a parameter the operation does not declare.
@@ -607,9 +648,7 @@ impl AbstractionRefusal {
             Self::MissingDeclaration { .. } | Self::UnresolvedName { .. } => "missing-name",
             Self::ConflictingBinding { .. }
             | Self::ConflictingField { .. }
-            | Self::ConflictingValueMember { .. } => {
-                "conflicting-binding"
-            }
+            | Self::ConflictingValueMember { .. } => "conflicting-binding",
             Self::MalformedDeclaration { .. }
             | Self::InvalidRustSpelling { .. }
             | Self::ValueViewTypeMismatch { .. }
@@ -671,12 +710,8 @@ pub(super) fn model_names(models: &[AdmittedModel]) -> PackageTable<ModelNames> 
             continue;
         };
         let exports = model
-            .record_keys()
-            .filter_map(|key| {
-                let artifact =
-                    crate::model::intake::type_identity_segment(&key.package, &key.node)?;
-                Some((Identifier::new(artifact).ok()?, key.clone()))
-            })
+            .exported_records()
+            .filter_map(|(artifact, key)| Some((Identifier::new(artifact).ok()?, key.clone())))
             .collect();
         let package = model.selection().identity.clone();
         table.insert(alias, &package.clone(), ModelNames { package, exports });
@@ -756,23 +791,27 @@ impl SourceCheckedGraph {
         }
         if let ValueType::Reference(identity) = value_type {
             let original = identity.original();
-            if let Some(name) = self.selected_model_views().iter().find_map(|(model_alias, view)| {
-                view.domain_package().records.iter().find_map(|record| {
-                    let DomainPackageRecord::ObjectType(object) = record else {
-                        return None;
-                    };
-                    (object.key.package == original.package()
-                        && object.key.node == original.node())
-                    .then(|| {
-                        crate::model::intake::type_identity_segment(
-                            &object.key.package,
-                            &object.key.node,
-                        )
-                        .map(|member| format!("{model_alias}::{member}"))
+            if let Some(name) =
+                self.selected_model_views()
+                    .iter()
+                    .find_map(|(model_alias, view)| {
+                        view.domain_package().records.iter().find_map(|record| {
+                            let DomainPackageRecord::ObjectType(object) = record else {
+                                return None;
+                            };
+                            (object.key.package == original.package()
+                                && object.key.node == original.node())
+                            .then(|| {
+                                crate::model::intake::type_identity_segment(
+                                    &object.key.package,
+                                    &object.key.node,
+                                )
+                                .map(|member| format!("{model_alias}::{member}"))
+                            })
+                            .flatten()
+                        })
                     })
-                    .flatten()
-                })
-            }) {
+            {
                 return format!("Reference<{name}>");
             }
         }
@@ -1005,9 +1044,11 @@ impl SourceCheckedGraph {
         };
         match binding {
             AuthoredBinding::ObjectWithViews { key, views, .. } => {
-                let object = self.checked.object_nodes().get(key).ok_or_else(|| {
-                    internal("value-view-object-has-checked-model-node")
-                })?;
+                let object = self
+                    .checked
+                    .object_nodes()
+                    .get(key)
+                    .ok_or_else(|| internal("value-view-object-has-checked-model-node"))?;
                 for (field, view) in views {
                     let expected = type_node(object, field.as_str()).ok_or_else(|| {
                         Box::new(AbstractionRefusal::MalformedDeclaration {
@@ -1231,8 +1272,11 @@ impl SourceCheckedGraph {
                 ))));
             }
             consumed.insert(name.clone());
-            let explicit = form
-                .and_then(|form| form.members.iter().find(|member| member.member.name == name));
+            let explicit = form.and_then(|form| {
+                form.members
+                    .iter()
+                    .find(|member| member.member.name == name)
+            });
             let rust_spelling = explicit
                 .map(|member| member.rust_name.text.as_str())
                 .unwrap_or(name.as_str());
@@ -1245,10 +1289,9 @@ impl SourceCheckedGraph {
                 .map(|member| member.span)
                 .or_else(|| form.map(|form| form.span))
                 .unwrap_or(Span { start: 0, end: 0 });
-            if let Some((first, first_span)) = rust_targets.insert(
-                rust_name.as_str().to_owned(),
-                (name.clone(), source_span),
-            ) {
+            if let Some((first, first_span)) =
+                rust_targets.insert(rust_name.as_str().to_owned(), (name.clone(), source_span))
+            {
                 return Err(Box::new(AbstractionRefusal::ConflictingValueMember {
                     key: key.clone(),
                     first,
@@ -1259,19 +1302,16 @@ impl SourceCheckedGraph {
                 }));
             }
             let nested_form = explicit.and_then(|member| member.view.as_ref());
-            let child_value_type = self.composite_member_type(expected_type, &name).ok_or_else(|| {
-                Box::new(AbstractionRefusal::Internal(InternalFault::new(
-                    "check.abstraction",
-                    "recursive-value-member-has-checked-type",
-                )))
-            })?;
-            let nested = self.authored_value_view(
-                &child_type,
-                &child_value_type,
-                nested_form,
-                key,
-                seen,
-            )?;
+            let child_value_type = self
+                .composite_member_type(expected_type, &name)
+                .ok_or_else(|| {
+                    Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                        "check.abstraction",
+                        "recursive-value-member-has-checked-type",
+                    )))
+                })?;
+            let nested =
+                self.authored_value_view(&child_type, &child_value_type, nested_form, key, seen)?;
             members.insert(
                 name,
                 ValueViewMember {
@@ -1423,12 +1463,31 @@ impl SourceCheckedGraph {
                     written.insert(name.clone(), (rust.clone(), field.span));
                     fields.insert(name, rust);
                 }
-                let object_node = self.checked.object_nodes().get(&key).cloned().ok_or_else(|| {
-                    Box::new(AbstractionRefusal::MissingDeclaration {
-                        key: abstraction_key.clone(),
-                        package: key.package.clone(),
+                let identity = form
+                    .identity
+                    .as_ref()
+                    .map(|identity| {
+                        if let Some(defect) = super::field_defect(&identity.text) {
+                            return Err(invalid_rust_spelling(
+                                abstraction_key.clone(),
+                                identity,
+                                defect,
+                            ));
+                        }
+                        Ok(RustField::new(&identity.text))
                     })
-                })?;
+                    .transpose()?;
+                let object_node =
+                    self.checked
+                        .object_nodes()
+                        .get(&key)
+                        .cloned()
+                        .ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MissingDeclaration {
+                                key: abstraction_key.clone(),
+                                package: key.package.clone(),
+                            })
+                        })?;
                 let member_types = self
                     .source_value_members(&object_node)
                     .or_else(|| {
@@ -1438,9 +1497,7 @@ impl SourceCheckedGraph {
                             .map(|members| {
                                 members
                                     .into_iter()
-                                    .map(|(field, type_node, _)| {
-                                        (field.to_owned(), type_node)
-                                    })
+                                    .map(|(field, type_node, _)| (field.to_owned(), type_node))
                                     .collect()
                             })
                     })
@@ -1525,6 +1582,7 @@ impl SourceCheckedGraph {
                     key,
                     value: ObjectBinding {
                         rust_type: RustPath::new(&form.rust_type.text),
+                        identity,
                         fields,
                     },
                     views,
@@ -1545,6 +1603,122 @@ impl SourceCheckedGraph {
                     key,
                     value: PopulationBinding {
                         collection: RustPath::new(&form.collection.text),
+                    },
+                })
+            }
+            AbstractionBindingForm::Relationship(form) => {
+                let key = name_parts(&form.relationship, 2)
+                    .and_then(|parts| export(&parts[0], &parts[1]))
+                    .ok_or_else(|| unresolved(&form.relationship))?;
+                let abstraction_key = AbstractionKey::Relationship(key.clone());
+                let record = self
+                    .selected_model_views()
+                    .values()
+                    .flat_map(|view| view.domain_package().records.iter())
+                    .find(|record| record.key() == &key)
+                    .ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MissingDeclaration {
+                            key: abstraction_key.clone(),
+                            package: key.package.clone(),
+                        })
+                    })?;
+                let DomainPackageRecord::Relationship(record) = record else {
+                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: abstraction_key,
+                        entry: MalformedEntry::NotARelationship,
+                    }));
+                };
+                if let Some(defect) = super::path_defect(&form.collection.text) {
+                    return Err(invalid_rust_spelling(
+                        AbstractionKey::Relationship(key.clone()),
+                        &form.collection,
+                        defect,
+                    ));
+                }
+                let mut selectors = BTreeMap::new();
+                for selector in &form.selectors {
+                    let label = match selector.kind {
+                        RelationshipSelectorKind::Source => "source",
+                        RelationshipSelectorKind::Target => "target",
+                        RelationshipSelectorKind::SourcePosition => "source_position",
+                        RelationshipSelectorKind::TargetPosition => "target_position",
+                    };
+                    if let Some(defect) = super::field_defect(&selector.field.text) {
+                        return Err(invalid_rust_spelling(
+                            abstraction_key.clone(),
+                            &selector.field,
+                            defect,
+                        ));
+                    }
+                    if selectors
+                        .insert(selector.kind, RustField::new(&selector.field.text))
+                        .is_some()
+                    {
+                        return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                            key: abstraction_key,
+                            entry: MalformedEntry::DuplicateRelationshipSelector(label),
+                        }));
+                    }
+                }
+                let source = selectors
+                    .remove(&RelationshipSelectorKind::Source)
+                    .ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MalformedDeclaration {
+                            key: abstraction_key.clone(),
+                            entry: MalformedEntry::MissingRelationshipSelector("source"),
+                        })
+                    })?;
+                let target = selectors
+                    .remove(&RelationshipSelectorKind::Target)
+                    .ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MalformedDeclaration {
+                            key: abstraction_key.clone(),
+                            entry: MalformedEntry::MissingRelationshipSelector("target"),
+                        })
+                    })?;
+                let ordered = |end: &crate::model::domain_package::RelationshipEnd| {
+                    end.multiplicity
+                        .as_ref()
+                        .is_some_and(|multiplicity| multiplicity.ordered)
+                };
+                let source_position = selectors.remove(&RelationshipSelectorKind::SourcePosition);
+                let target_position = selectors.remove(&RelationshipSelectorKind::TargetPosition);
+                if ordered(&record.source) != source_position.is_some() {
+                    let entry = if ordered(&record.source) {
+                        MalformedEntry::MissingRelationshipSelector("source_position")
+                    } else {
+                        MalformedEntry::UnexpectedRelationshipPosition("source_position")
+                    };
+                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: abstraction_key,
+                        entry,
+                    }));
+                }
+                if ordered(&record.target) != target_position.is_some() {
+                    let entry = if ordered(&record.target) {
+                        MalformedEntry::MissingRelationshipSelector("target_position")
+                    } else {
+                        MalformedEntry::UnexpectedRelationshipPosition("target_position")
+                    };
+                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: abstraction_key,
+                        entry,
+                    }));
+                }
+                if !selectors.is_empty() {
+                    return Err(Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                        "check.abstraction",
+                        "relationship-selector-set-is-closed",
+                    ))));
+                }
+                Ok(AuthoredBinding::Relationship {
+                    key,
+                    value: RelationshipBinding {
+                        collection: RustPath::new(&form.collection.text),
+                        source,
+                        target,
+                        source_position,
+                        target_position,
                     },
                 })
             }
@@ -1596,24 +1770,36 @@ impl SourceCheckedGraph {
                         }));
                     }
                 }
-                let context_id = self.checked.object_types().get(&key.declaring).cloned().ok_or_else(|| {
-                    Box::new(AbstractionRefusal::MissingDeclaration {
-                        key: abstraction_key.clone(),
-                        package: key.declaring.package.clone(),
-                    })
-                })?;
-                let context_node = self.checked.object_nodes().get(&key.declaring).cloned().ok_or_else(|| {
-                    Box::new(AbstractionRefusal::MissingDeclaration {
-                        key: abstraction_key.clone(),
-                        package: key.declaring.package.clone(),
-                    })
-                })?;
-                let OperationLookup::Declared { operation: operation_decl, .. } =
-                    self.scope.operations().resolve(
-                        self.scope.types(),
-                        context_id,
-                        key.operation.as_str(),
-                    )
+                let context_id = self
+                    .checked
+                    .object_types()
+                    .get(&key.declaring)
+                    .cloned()
+                    .ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MissingDeclaration {
+                            key: abstraction_key.clone(),
+                            package: key.declaring.package.clone(),
+                        })
+                    })?;
+                let context_node = self
+                    .checked
+                    .object_nodes()
+                    .get(&key.declaring)
+                    .cloned()
+                    .ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MissingDeclaration {
+                            key: abstraction_key.clone(),
+                            package: key.declaring.package.clone(),
+                        })
+                    })?;
+                let OperationLookup::Declared {
+                    operation: operation_decl,
+                    ..
+                } = self.scope.operations().resolve(
+                    self.scope.types(),
+                    context_id,
+                    key.operation.as_str(),
+                )
                 else {
                     return Err(Box::new(AbstractionRefusal::MissingDeclaration {
                         key: abstraction_key.clone(),
@@ -1822,6 +2008,9 @@ impl SourceCheckedGraph {
                         CheckedBinding::Object(value)
                     }
                     AuthoredBinding::Population { value, .. } => CheckedBinding::Population(value),
+                    AuthoredBinding::Relationship { value, .. } => {
+                        CheckedBinding::Relationship(value)
+                    }
                     AuthoredBinding::Frame { key, value }
                     | AuthoredBinding::FrameWithViews { key, value, .. } => {
                         CheckedBinding::Frame(CheckedFrameBinding {
@@ -1897,6 +2086,23 @@ impl SourceCheckedGraph {
                     Ok(())
                 } else {
                     Err(unresolved(key, MalformedEntry::NotAPopulation))
+                }
+            }
+            AuthoredBinding::Relationship { key, .. } => {
+                let record = self
+                    .selected_model_views()
+                    .values()
+                    .flat_map(|view| view.domain_package().records.iter())
+                    .find(|record| record.key() == key);
+                if matches!(record, Some(DomainPackageRecord::Relationship(_))) {
+                    Ok(())
+                } else if record.is_some() {
+                    Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: binding.key(),
+                        entry: MalformedEntry::NotARelationship,
+                    }))
+                } else {
+                    Err(missing(binding.key()))
                 }
             }
             AuthoredBinding::Frame { key, value }
@@ -2287,6 +2493,12 @@ pub enum AbstractionNodeRefusal {
         /// The declaration.
         key: DeclarationKey,
     },
+    /// A relationship binding's declaration has no relationship model node.
+    #[error("{key:?} names no `relation`/`relationship` node")]
+    NotARelationshipNode {
+        /// The declaration.
+        key: DeclarationKey,
+    },
     /// A Rust path has an empty segment, so it has no array of segments.
     #[error("the Rust path {spelling:?} has an empty segment")]
     EmptyRustSegment {
@@ -2329,13 +2541,17 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
     let path = |spelling: &RustPath| super::path_defect(spelling.as_str());
     let identifier = |spelling: &str| super::identifier_defect(spelling);
     match binding {
-        AuthoredBinding::Object { value, .. }
-        | AuthoredBinding::ObjectWithViews { value, .. } => {
+        AuthoredBinding::Object { value, .. } | AuthoredBinding::ObjectWithViews { value, .. } => {
             if let Some(defect) = path(&value.rust_type) {
                 return Err(invalid(defect));
             }
             for field in value.fields.values() {
                 if let Some(defect) = super::field_defect(field.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+            if let Some(identity) = &value.identity {
+                if let Some(defect) = super::field_defect(identity.as_str()) {
                     return Err(invalid(defect));
                 }
             }
@@ -2345,8 +2561,21 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
                 return Err(invalid(defect));
             }
         }
-        AuthoredBinding::Frame { value, .. }
-        | AuthoredBinding::FrameWithViews { value, .. } => {
+        AuthoredBinding::Relationship { value, .. } => {
+            if let Some(defect) = path(&value.collection) {
+                return Err(invalid(defect));
+            }
+            for field in std::iter::once(&value.source)
+                .chain(std::iter::once(&value.target))
+                .chain(value.source_position.iter())
+                .chain(value.target_position.iter())
+            {
+                if let Some(defect) = super::field_defect(field.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+        }
+        AuthoredBinding::Frame { value, .. } | AuthoredBinding::FrameWithViews { value, .. } => {
             if let Some(defect) = path(&value.function) {
                 return Err(invalid(defect));
             }
@@ -2388,6 +2617,7 @@ mod syntax_tests {
                 key: model.clone(),
                 value: ObjectBinding {
                     rust_type: RustPath::new("9lives"),
+                    identity: None,
                     fields: BTreeMap::new(),
                 },
             },
@@ -2395,6 +2625,7 @@ mod syntax_tests {
                 key: model.clone(),
                 value: ObjectBinding {
                     rust_type: RustPath::new("Order"),
+                    identity: None,
                     fields: BTreeMap::from([(field, RustField::new("01"))]),
                 },
             },
@@ -2469,6 +2700,7 @@ impl SourceCheckedGraph {
         let mut support = Support::default();
         let mut objects = Vec::new();
         let mut populations = Vec::new();
+        let mut relationships = Vec::new();
         let mut frames = Vec::new();
         for (key, binding) in relation.iter() {
             match (key, binding) {
@@ -2483,9 +2715,7 @@ impl SourceCheckedGraph {
                                 .map(|members| {
                                     members
                                         .into_iter()
-                                        .map(|(name, type_node, _)| {
-                                            (name.to_owned(), type_node)
-                                        })
+                                        .map(|(name, type_node, _)| (name.to_owned(), type_node))
                                         .collect()
                                 })
                         })
@@ -2505,15 +2735,22 @@ impl SourceCheckedGraph {
                         target,
                         rust_path(&value.rust_type)?,
                         value
+                            .identity
+                            .as_ref()
+                            .map(|field| field.as_str().to_owned()),
+                        value
                             .fields
                             .iter()
                             .map(|(field, rust)| {
-                                let type_node = value_types.get(field.as_str()).cloned().ok_or_else(|| {
-                                    AbstractionNodeRefusal::Internal(Box::new(InternalFault::new(
-                                        "check.abstraction",
-                                        "bound-field-has-model-value-type",
-                                    )))
-                                })?;
+                                let type_node =
+                                    value_types.get(field.as_str()).cloned().ok_or_else(|| {
+                                        AbstractionNodeRefusal::Internal(Box::new(
+                                            InternalFault::new(
+                                                "check.abstraction",
+                                                "bound-field-has-model-value-type",
+                                            ),
+                                        ))
+                                    })?;
                                 let authored = authored_views.and_then(|views| views.get(field));
                                 let view = self.value_view_entry(
                                     &type_node,
@@ -2531,20 +2768,37 @@ impl SourceCheckedGraph {
                         rust_path(&value.collection)?,
                     ));
                 }
+                (
+                    AbstractionKey::Relationship(declaration),
+                    CheckedBinding::Relationship(value),
+                ) => {
+                    relationships.push(RelationshipEntry::new(
+                        self.relationship_target(declaration, &mut support)?,
+                        rust_path(&value.collection)?,
+                        value.source.as_str().to_owned(),
+                        value.target.as_str().to_owned(),
+                        value
+                            .source_position
+                            .as_ref()
+                            .map(|field| field.as_str().to_owned()),
+                        value
+                            .target_position
+                            .as_ref()
+                            .map(|field| field.as_str().to_owned()),
+                    ));
+                }
                 (AbstractionKey::Frame(operation), CheckedBinding::Frame(checked)) => {
                     let value = checked.binding();
                     let context = self.object_target(&operation.declaring, &mut support)?;
-                    let authored_views = relation
-                        .value_views(&AbstractionKey::Frame(operation.clone()));
+                    let authored_views =
+                        relation.value_views(&AbstractionKey::Frame(operation.clone()));
                     let result_type_node =
                         self.source_result_node(&context, operation.operation.as_str());
                     let result_authored = authored_views.and_then(|views| views.result.as_ref());
                     let result_view = match (result_type_node, result_authored) {
-                        (Some(type_node), authored) => Some(self.value_view_entry(
-                            type_node,
-                            authored,
-                            &mut BTreeSet::new(),
-                        )),
+                        (Some(type_node), authored) => {
+                            Some(self.value_view_entry(type_node, authored, &mut BTreeSet::new()))
+                        }
                         (None, None) => None,
                         (None, Some(_)) => {
                             return Err(AbstractionNodeRefusal::Internal(Box::new(
@@ -2586,7 +2840,11 @@ impl SourceCheckedGraph {
                                     authored,
                                     &mut BTreeSet::new(),
                                 );
-                                Ok((parameter.as_str().to_owned(), rust.as_str().to_owned(), view))
+                                Ok((
+                                    parameter.as_str().to_owned(),
+                                    rust.as_str().to_owned(),
+                                    view,
+                                ))
                             })
                             .collect::<Result<_, AbstractionNodeRefusal>>()?,
                         result_view,
@@ -2595,9 +2853,11 @@ impl SourceCheckedGraph {
                 (
                     AbstractionKey::Object(_)
                     | AbstractionKey::Population(_)
+                    | AbstractionKey::Relationship(_)
                     | AbstractionKey::Frame(_),
                     CheckedBinding::Object(_)
                     | CheckedBinding::Population(_)
+                    | CheckedBinding::Relationship(_)
                     | CheckedBinding::Frame(_),
                 ) => {
                     return Err(AbstractionNodeRefusal::Internal(Box::new(
@@ -2606,7 +2866,7 @@ impl SourceCheckedGraph {
                 }
             }
         }
-        let term = AbstractionTerm::new(objects, populations, frames);
+        let term = AbstractionTerm::new(objects, populations, relationships, frames);
         let operands = term
             .targets()?
             .into_iter()
@@ -2683,6 +2943,44 @@ impl SourceCheckedGraph {
         let owner = ModelOwner::new(declaration.package.clone(), declaration.node.clone())
             .map_err(|_| refused())?;
         let node = SemanticNode::declared(key.clone(), population_node_content(owner));
+        support.nodes.insert(key.clone(), node);
+        Ok(key)
+    }
+
+    /// The selected relationship declaration node, adding its model node to
+    /// support when this checked graph does not already retain it.
+    fn relationship_target(
+        &self,
+        declaration: &DeclarationKey,
+        support: &mut Support,
+    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        let record = self
+            .selected_model_views()
+            .values()
+            .flat_map(|view| view.domain_package().records.iter())
+            .find(|record| record.key() == declaration)
+            .filter(|record| matches!(record, DomainPackageRecord::Relationship(_)))
+            .ok_or_else(|| AbstractionNodeRefusal::NotARelationshipNode {
+                key: declaration.clone(),
+            })?;
+        let key = record_node_key(record)
+            .map_err(|_| AbstractionNodeRefusal::NotARelationshipNode {
+                key: declaration.clone(),
+            })?
+            .ok_or_else(|| AbstractionNodeRefusal::NotARelationshipNode {
+                key: declaration.clone(),
+            })?;
+        if self.semantic_graph.node(key.clone()).is_some() || support.nodes.contains_key(&key) {
+            return Ok(key);
+        }
+        let owner = ModelOwner::new(declaration.package.clone(), declaration.node.clone())
+            .map_err(|_| AbstractionNodeRefusal::NotARelationshipNode {
+                key: declaration.clone(),
+            })?;
+        let node = SemanticNode::declared(
+            key.clone(),
+            model_node_content(owner, NodeTag::Relation, "relationship"),
+        );
         support.nodes.insert(key.clone(), node);
         Ok(key)
     }

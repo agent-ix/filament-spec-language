@@ -147,6 +147,7 @@ fn public_abstraction_check_refuses_synthetic_bad_spellings_without_a_fake_span(
         },
         value: ObjectBinding {
             rust_type: RustPath::new("9lives"),
+            identity: None,
             fields: std::collections::BTreeMap::new(),
         },
     };
