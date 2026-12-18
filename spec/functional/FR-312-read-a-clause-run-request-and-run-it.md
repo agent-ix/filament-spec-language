@@ -99,7 +99,7 @@ place of `call`. `clause` is a closed object:
   `filament.state.snapshot/v1` or `filament.state.invocation/v1` document
   (FR-106);
 - `accounting`: optional, a closed object whose members are any subset of
-  the ten `filament.value.accounting/v1` counter names, each a JSON integer
+  the ten `filament.value.accounting/v2` counter names, each a JSON integer
   from 0 to `u64::MAX`, with the same defaults as FR-100's
   `call.accounting`; a counter supplied here overrides only that counter's
   default. A direct `work_units` member of `clause` is not accepted;

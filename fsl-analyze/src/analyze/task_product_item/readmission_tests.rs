@@ -16,7 +16,7 @@ fn output_owner() -> OutputAdmission {
 fn scalar_fields(stop: &filament_exact::Incomplete) -> serde_json::Value {
     serde_json::json!({
         "stage": "value-evaluation",
-        "accounting_contract": "filament.value.accounting/v1",
+        "accounting_contract": "filament.value.accounting/v2",
         "limit_kind": stop.limit_kind.as_str(),
         "limit": stop.limit,
         "consumed": stop.consumed,

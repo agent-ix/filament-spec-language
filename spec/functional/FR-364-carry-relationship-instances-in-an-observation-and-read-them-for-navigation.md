@@ -440,7 +440,7 @@ FR-363; a navigation site reaches the evaluator already resolved.
   [FR-082](FR-082-resolve-conformance-subsetting-and-redefinition.md) supplies
   conformance. filament-specification FR-152 owns the navigation result types,
   the traversal rule, the refusals and the `model.navigate` schedule of
-  `filament.value.accounting/v1`; AD-006 owns the decision to keep populations in
+  `filament.value.accounting/v2`; AD-006 owns the decision to keep populations in
   the model view.
 - **Downstream:** [FR-106](FR-106-admit-snapshots-and-invocations.md) binds
   extent admission to the snapshot document and decides the dangling and

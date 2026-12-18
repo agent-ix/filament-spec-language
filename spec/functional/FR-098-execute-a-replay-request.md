@@ -351,9 +351,9 @@ list.
   does not admit. Union arguments follow FR-321's admission.
 - The conversion SHALL stop at the request's limits, never at a depth. Before
   the call, it SHALL count the occurrences of each converted argument
-  (`filament.value.accounting/v1` `occ`) against the request's accounting
+  (`filament.value.accounting/v2` `occ`) against the request's accounting
   limit `value_occurrences`, and the nodes it converts against
-  `work_units`. These are `filament.value.accounting/v1` accounting limits
+  `work_units`. These are `filament.value.accounting/v2` accounting limits
   (ADR-014 B-2), not stage limits. FR-255 names each by its setting,
   `accounting.` and its counter name (`accounting.value_occurrences`,
   `accounting.work_units`), and a `stage_limits` entry of that setting name

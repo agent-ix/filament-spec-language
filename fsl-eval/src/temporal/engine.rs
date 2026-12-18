@@ -47,7 +47,7 @@ use super::steps::{LoopShape, ReadStop, Steps};
 use super::window::{WindowLimitReached, WindowRefusal};
 
 /// The named point every visit charges, one work unit each: `temporal.visit`
-/// (`filament.value.accounting/v1`), charged once per visit this evaluator makes.
+/// (`filament.value.accounting/v2`), charged once per visit this evaluator makes.
 /// `graph.expand` is reserved for `reaches` and is never charged here.
 const VISIT: ChargePoint = ChargePoint::TemporalVisit;
 

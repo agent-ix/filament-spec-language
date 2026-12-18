@@ -58,7 +58,7 @@ pub(in super::super) fn readmission_diagnostic(
         _ => CauseCodecError::PathAdmissionSizeOverflow,
     })?;
     const STAGE: &str = "value-evaluation";
-    const CONTRACT: &str = "filament.value.accounting/v1";
+    const CONTRACT: &str = "filament.value.accounting/v2";
     // Map storage, owned field names/scalars and the diagnostic's fixed
     // strings. Decimal scratch/output was admitted above by the same owner.
     let bytes = 8 * (size_of::<(String, serde_json::Value)>() + 32)

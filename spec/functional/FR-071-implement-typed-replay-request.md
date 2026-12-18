@@ -27,7 +27,7 @@ relationships:
 FSL SHALL implement a typed replay request, defined in the layer-6 `replay`
 module and part of its public API (ADR-011 §2.1 E9, §6.1; ADR-013 O-26),
 that is the ADR-013 O-25 counterexample packet plus the FR-070
-envelope's members — the state environment, the `filament.value.accounting/v1`
+envelope's members — the state environment, the `filament.value.accounting/v2`
 limits, the S1-to-S4 stage limits copied from the proving run, and the
 optional object environment below — and nothing else. For observed temporal
 replay, the request SHALL additionally carry the typed common

@@ -105,7 +105,7 @@ filament-exact = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 # The analyze request stubs (FR-620 to FR-636) read `native-analyze/1`
 # documents through the in-process command adapter.
-fsl-command = { path = "../fsl-command", features = ["test-support"] }
+fsl-command = { path = "../fsl-command", default-features = false, features = ["filament-extraction", "test-support"] }
 # `V2ReadLimits::fixture`, the explicit finite fixture limits (FR-358).
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 # ADR-011 §6.1 and the QSL-4845 FR-100-AC-8 owner-import ruling: tests import

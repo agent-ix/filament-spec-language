@@ -344,7 +344,7 @@ pub struct RequestParameters {
     pub source_identity: &'static str,
     /// The package name the unit is checked under.
     pub package_name: &'static str,
-    /// The `filament.value.accounting/v1` limits the operation charges under;
+    /// The `filament.value.accounting/v2` limits the operation charges under;
     /// `work_units` is the call's limit for `execute`.
     pub accounting: ScalarLimits,
     /// `monitor`'s `max_window_values`.

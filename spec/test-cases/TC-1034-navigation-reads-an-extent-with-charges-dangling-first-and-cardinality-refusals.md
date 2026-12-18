@@ -29,7 +29,7 @@ resolved: direction is the checker's, so a row that traverses an inverse role
 sets the relationship `undirected` or `target-to-source` or
 `bidirectional`. Every `ScalarLimitsV1` counter is unlimited unless a
 row sets one. Charges are the `model.navigate` schedule of
-`filament.value.accounting/v1`, listed in order with the `value_occurrences` of
+`filament.value.accounting/v2`, listed in order with the `value_occurrences` of
 the charge when it is not the default; the work and result units are the sums
 of the charges listed. Extents are complete unless a row says otherwise.
 Tag the tests `#[trace("TC-1034", "FR-364-AC-n")]`.

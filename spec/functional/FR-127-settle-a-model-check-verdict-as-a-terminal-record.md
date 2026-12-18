@@ -217,7 +217,7 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
   | `{MaxStates, v}` | `max_states` | `v` | `model_check.max_states` |
   | `{MaxTransitions, v}` | `max_transitions` | `v` | `model_check.max_transitions` |
   | `{MaxAutomatonStates, v}` | `max_automaton_states` | `v` | `model_check.max_automaton_states` |
-  | `{EvaluationMeter { counter }, v}` | the counter's `filament.value.accounting/v1` member name | `v`, that counter's configured bound in the subject's meter budget | `accounting.<counter>` |
+  | `{EvaluationMeter { counter }, v}` | the counter's `filament.value.accounting/v2` member name | `v`, that counter's configured bound in the subject's meter budget | `accounting.<counter>` |
   | `{MaxCandidates, v}` | `max_candidates` | `v` | `expansion.max_candidates` |
 
 - When a V-7 stop is an evaluation-meter stop, the settlement map SHALL

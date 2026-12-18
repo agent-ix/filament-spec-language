@@ -585,7 +585,7 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     pub fn profile_selections(&self) -> &[ProfileSelection] {
         &self.profile_selections
     }
-    /// The proving run's `filament.value.accounting/v1` limits (ADR-014 B-2).
+    /// The proving run's `filament.value.accounting/v2` limits (ADR-014 B-2).
     /// They are resource limits, not proof bounds: the finite domains the
     /// run was requested over are [`Self::declared_domains`].
     pub fn run_limits(&self) -> ScalarLimits {
@@ -912,7 +912,7 @@ pub struct WitnessPacket<P: FamilyPayload> {
     pub replay_target: ReplayTargetMembers,
     /// The semantic profile selections in effect for the proving run.
     pub profile_selections: Option<Vec<ProfileSelection>>,
-    /// The proving run's `filament.value.accounting/v1` limits (ADR-014 B-2).
+    /// The proving run's `filament.value.accounting/v2` limits (ADR-014 B-2).
     pub run_limits: Option<ScalarLimits>,
     /// The parameter domains declared for the proving run.
     pub declared_domains: Option<Vec<DeclaredDomain>>,

@@ -41,12 +41,12 @@
 //!    [`evaluate_boolean`](filament_exact::evaluate_boolean) evaluates the FSL
 //!    connectives `and`/`or`/`implies`/`not` over
 //!    [`BooleanConnective`](filament_exact::BooleanConnective) operands — all
-//!    under `filament.value.accounting/v1` (FSL #119);
+//!    under `filament.value.accounting/v2` (FSL #119);
 //! 5. the distinct evaluator [`Outcome`](filament_exact::Outcome) with typed
 //!    [`Undefined`](filament_exact::Undefined), [`Refusal`](filament_exact::Refusal)
 //!    and [`Incomplete`](filament_exact::Incomplete) reasons -- the kernel's own
 //!    types (this module's byte-identical copy is deleted);
-//! 6. `filament.value.accounting/v1` metering through
+//! 6. `filament.value.accounting/v2` metering through
 //!    [`Meter`](filament_exact::Meter).
 //!
 //! FR-148 IEEE binary32/binary64 profiles
@@ -139,7 +139,7 @@ pub mod unit;
 // duplicated `filament_exact`'s accounting types byte-for-byte and is deleted;
 // every former consumer (`crate::model::population` included, which reused
 // this crate-wide re-export the same way FR-153 reuses this crate's own
-// `filament.value.accounting/v1` meter for `lookup.*`/`population.visit`/
+// `filament.value.accounting/v2` meter for `lookup.*`/`population.visit`/
 // `collection.*` charges) now imports `filament_exact::{..}` directly. One
 // definition, one import path -- no re-export shim stands in for the
 // deleted module.

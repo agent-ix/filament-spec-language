@@ -45,7 +45,7 @@ pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits}
 pub enum BudgetStop {
     /// A setting's bound cannot cover the charge.
     Limit(LimitExceeded),
-    /// A `filament.value.accounting/v1` counter cannot cover a kernel charge.
+    /// A `filament.value.accounting/v2` counter cannot cover a kernel charge.
     Accounting(Incomplete),
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),

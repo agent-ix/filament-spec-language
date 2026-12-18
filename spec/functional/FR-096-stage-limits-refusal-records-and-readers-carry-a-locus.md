@@ -60,7 +60,7 @@ no record.
 - FSpec FR-044 (a bounded integer or `Rational[..]` arithmetic result's
   membership at evaluation), FR-140, FR-141, FR-142 (an integer-target unit
   conversion), FR-145 (`sum` as a fold whose every running total lies in
-  `N`'s domain), FR-147, FR-148 and `filament.value.accounting/v1`.
+  `N`'s domain), FR-147, FR-148 and `filament.value.accounting/v2`.
 - [FR-001](FR-001-read-exact-source.md): the unit's `RawSourceRef`.
 - [FR-091](FR-091-produce-value-forms-and-assemble-package-declarations.md)
   AC-1 and AC-10: every `Value` parsed form carries its declaration's span,
@@ -313,7 +313,7 @@ A `sum<N>` seed or running total outside `N`'s domain is none of the ten
 refusals. FSpec FR-145 defines `sum` as a fold whose every running total
 lies in `N`'s domain, so a running total outside it leaves the fold with no
 value in `N`, even when a later summand would bring the total back inside
-(FSpec FR-044, FR-140, FR-145 and `filament.value.accounting/v1`).
+(FSpec FR-044, FR-140, FR-145 and `filament.value.accounting/v2`).
 
 When S6a evaluates a `sum<N>` whose seed or running total is not a member
 of `N`'s domain, it SHALL return `Outcome::Undefined` with the kernel reason

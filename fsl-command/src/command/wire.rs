@@ -492,7 +492,7 @@ pub(super) struct Call {
 }
 
 /// The `accounting` member of a [`Call`] (FR-100): any subset of the eleven
-/// `filament.value.accounting/v1` counters, each a JSON integer from 0 to
+/// `filament.value.accounting/v2` counters, each a JSON integer from 0 to
 /// `u64::MAX`. A member that names no counter, or is named twice, refuses at
 /// decode (serde's derive rejects both).
 #[derive(Default, Deserialize)]

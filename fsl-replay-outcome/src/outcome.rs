@@ -519,7 +519,7 @@ pub struct ItemCause {
     /// member (FSpec FR-439, FR-428).
     #[serde(skip_serializing_if = "Option::is_none")]
     bound: Option<String>,
-    /// An accounting limit's `filament.value.accounting/v1` field.
+    /// An accounting limit's `filament.value.accounting/v2` field.
     #[serde(skip_serializing_if = "Option::is_none")]
     field: Option<&'static str>,
     /// A `memory-bound-reached` or `instance-bound-reached` cause's count of

@@ -24,7 +24,7 @@ use filament_contract_model::CheckedRefinementInternal;
 pub use package::FunctionRecord;
 pub use package::{ReplayPackage, ReplayPackageAdmissionRefusal};
 
-/// The `filament.value.accounting/v1` scalar environment a replay starts from
+/// The `filament.value.accounting/v2` scalar environment a replay starts from
 /// (FR-071's "state environment"). Opaque to #231: only the executor (#243)
 /// interprets individual entries; this type only stores and round-trips
 /// them.
@@ -32,7 +32,7 @@ pub use package::{ReplayPackage, ReplayPackageAdmissionRefusal};
 pub struct StateEnvironment(Vec<(String, String)>);
 
 impl StateEnvironment {
-    /// Wrap an already-read `filament.value.accounting/v1` entry list.
+    /// Wrap an already-read `filament.value.accounting/v2` entry list.
     pub fn new(entries: Vec<(String, String)>) -> Self {
         Self(entries)
     }

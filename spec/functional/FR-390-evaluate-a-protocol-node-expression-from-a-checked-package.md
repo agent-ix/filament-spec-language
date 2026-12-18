@@ -95,7 +95,7 @@ registration capture at registration, its activation capture at activation, and
 then its trigger guard, retry relation and recovery predicate as the protocol
 reaches them, each as its own call. The calls that the caller gives one
 `Meter` accumulate their charges in it, so a compensation's work is accounted
-once across them (FR-255's ten `filament.value.accounting/v1` counters). A call
+once across them (FR-255's ten `filament.value.accounting/v2` counters). A call
 that passes a fresh meter is accounted alone.
 
 ## Use case

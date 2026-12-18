@@ -37,7 +37,7 @@ use model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use statistical_limits::{StatisticalLimits, TimedSampling};
 
-/// The call's accounting limits (`filament.value.accounting/v1`): each of the
+/// The call's accounting limits (`filament.value.accounting/v2`): each of the
 /// eleven counters is an [`AccountingSetting`] named `accounting.<counter>` (FR-255's
 /// accounting table). A newtype over the foreign [`ScalarLimits`]. The
 /// default is FR-100's: `work_units` 1,000,000 and every other counter
@@ -615,7 +615,7 @@ pub struct CallerLimits {
     pub temporal_evidence: TemporalEvidenceLimits,
     /// The typed-view entry limit consumed by `fsl-inspect`.
     pub inspect_max_view_entries: u64,
-    /// The call's accounting budgets (`filament.value.accounting/v1`).
+    /// The call's accounting budgets (`filament.value.accounting/v2`).
     pub accounting: AccountingLimits,
     /// Caller-selected worker counts, separate from resource limits.
     pub workers: WorkerCounts,

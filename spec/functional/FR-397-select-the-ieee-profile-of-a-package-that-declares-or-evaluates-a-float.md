@@ -312,7 +312,7 @@ into a float. A float model member of a selected domain package (a field, an ope
   standalone `numeric_equal`, `total_order` or `bit_identical` node through
   `compare_ieee`. The node's charges are FSpec FR-148's: the `ieee.operands`,
   `ieee.exact-intermediate`, `ieee.round` and `ieee.result-retain` points of
-  `filament.value.accounting/v1`, at the sizes FR-148 states, in its order, and no
+  `filament.value.accounting/v2`, at the sizes FR-148 states, in its order, and no
   other charge. The one stated exception is an ordering composition (`<`,
   `<=`, `>`, `>=`) under "Evaluate once" (FR-397-AC-26): its `numericEqual`
   parts `N(a)`, `N(b)` and `numericEqual(a, b)` take their decision from the

@@ -264,7 +264,7 @@ refused before exploration.
   `spill_memory_ceiling_bytes`, or
   `EvaluationMeter { counter }` or `MaxCandidates` (the subject's FR-120
   meter budget and `ExpansionLimits`). `counter` is the
-  `filament.value.accounting/v1` counter whose next charge the evaluation
+  `filament.value.accounting/v2` counter whose next charge the evaluation
   denied (one of the ten of FR-255's accounting table), and `value` is that
   counter's configured bound in the subject's meter budget, whichever
   counter ran out. Each limit has exactly one FR-255 setting that raises it,

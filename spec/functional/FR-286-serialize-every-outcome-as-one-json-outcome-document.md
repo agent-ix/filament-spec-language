@@ -146,7 +146,7 @@ the same document (FSpec FR-300-AC-3). The document's members are:
     `precondition-false`.
   - `{"kind": "incomplete", "limit": {"kind": K, "bound": B, "counter": C,
     "field": F, "setting": S}}`, the exhausted limit as FR-277 names one: `K` the limit
-    kind, the exhausted counter's `filament.value.accounting/v1` member name
+    kind, the exhausted counter's `filament.value.accounting/v2` member name
     (such as `work_units`); `B` the configured value; `C` the counter at the failed
     charge as FR-277 defines it (the consumed value plus the denied amount for
     a cumulative counter, the denied size for a high-water counter); `F` the name of the `execute`

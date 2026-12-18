@@ -15,7 +15,7 @@ ConfigVersion compatibility.
 ## Test Procedure
 
 Measure successful true and false depth-first traversals under
-`filament.value.accounting/v1`, then rerun each with zero, exact and one-step-
+`filament.value.accounting/v2`, then rerun each with zero, exact and one-step-
 insufficient `accounting.value_occurrences` (graph expansion),
 `accounting.work_units` (edge inspection) and `accounting.result_units` (result)
 while keeping other counters sufficient. Raise each setting above its FR-255

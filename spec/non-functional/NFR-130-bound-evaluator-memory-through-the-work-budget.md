@@ -41,7 +41,7 @@ work charge. Admission/model limits keep their separate scope below.
 pure-function call (the `function.call` charge point, after that charge is
 granted), the evaluator SHALL count the call's live occurrences: over every
 call frame in progress, the new callee's frame included, one for the frame
-plus `occ(v)` (`filament.value.accounting/v1`'s occurrence count) of each
+plus `occ(v)` (`filament.value.accounting/v2`'s occurrence count) of each
 argument value bound in it. When that count exceeds the
 `evaluation.live_occurrences` setting (FR-255, default 1048576), the
 evaluation SHALL stop `incomplete` with `stage_limit_exceeded` naming
@@ -74,7 +74,7 @@ refusal or a false result, and each names the setting that raises it.
 ## Scope
 
 One checked-term call, family evaluation or protocol-slot operation on the
-`filament.value.accounting/v1` meter (NFR-009). Input documents, the checked
+`filament.value.accounting/v2` meter (NFR-009). Input documents, the checked
 package and immutable environments are inputs, not evaluation memory.
 Intake and model normalization keep their own limits (FR-056, FR-106).
 

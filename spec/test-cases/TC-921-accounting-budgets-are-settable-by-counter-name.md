@@ -13,7 +13,7 @@ relationships:
 ## Description
 
 Verify that the settings operation sets each of the eleven
-`filament.value.accounting/v1` counters by their bare counter names
+`filament.value.accounting/v2` counters by their bare counter names
 under the same operand grammar as the stage settings, that a reached budget
 settles `Incomplete` naming its setting, that a replay request's
 `stage_limits` accepts accounting counter settings, and that a native-run/1

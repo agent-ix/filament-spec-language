@@ -60,7 +60,7 @@ declarations come from one lowering of the same artifacts.
   bytes.
 - The selected `filament.model.complete/v1` definition and the Quire meaning ids
   of Quire specification FR-208.
-- `ModelNormalizationLimitsV1` of `filament.value.accounting/v1`.
+- `ModelNormalizationLimitsV1` of `filament.value.accounting/v2`.
 - For the bundle entry point: the explicit artifact inventory (paths and bytes)
   and the exact module manifests that type it, selected by module identity.
   No filesystem discovery, network retrieval or installed module

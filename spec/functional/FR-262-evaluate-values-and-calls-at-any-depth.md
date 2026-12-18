@@ -30,7 +30,7 @@ relationships:
 
 The S6a evaluator and simulation SHALL evaluate calls of any depth and
 handle values and value types of any depth, bounded by the execution budget
-under `filament.value.accounting/v1` (ADR-030 D-4.7). FSpec FR-146 defines
+under `filament.value.accounting/v2` (ADR-030 D-4.7). FSpec FR-146 defines
 execution fuel as the `work_units` limit, with one `function.call` charge per
 call and no call-depth counter; this requirement carries it through FSL's
 evaluator. Beside the work budget, the evaluator's live memory is bounded by
@@ -49,7 +49,7 @@ leaf extraction and host registration are not claimed to be implemented.
    explicit heap task stack, so no evaluation step uses native recursion
    whose depth grows with the input.
 2. **Fuel.** Each call SHALL charge `function.call` under
-   `filament.value.accounting/v1`. When a charge would exceed `work_units`, the
+   `filament.value.accounting/v2`. When a charge would exceed `work_units`, the
    evaluator SHALL return `incomplete { limit_kind: work_units, ... }` at the
    denied charge, naming the counter, which is its setting.
 3. **Iterative value types.** `filament_exact::ValueType` SHALL clone, compare,
@@ -255,7 +255,7 @@ latency guarantee is allocated here.
 
 ### Fuel and terminal boundaries
 
-All frames and bodies SHALL use the same existing `filament.value.accounting/v1`
+All frames and bodies SHALL use the same existing `filament.value.accounting/v2`
 meter, including its non-work counters. Fuel is its `work_units` limit, not a
 second budget or scheduler-step count. Source arguments SHALL evaluate left to
 right before completed-input validation. Validation SHALL precede

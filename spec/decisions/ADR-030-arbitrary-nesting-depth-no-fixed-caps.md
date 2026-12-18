@@ -351,7 +351,7 @@ fixed-depth path or the event API as D-4.4 states.
     the canonical writer from an explicit stack. `filament_exact::Value`
     implements it iteratively, and a fixed-shape key implements it through
     the fixed-depth serde path.
-- **Limit.** `work_units` fuel under `filament.value.accounting/v1`: one
+- **Limit.** `work_units` fuel under `filament.value.accounting/v2`: one
   `function.call` charge per call, with no call-depth counter (FR-146). A
   denied charge is `incomplete { limit_kind: work_units, ... }`. Simulation
   keeps its explicit exploration limits.

@@ -101,7 +101,10 @@ pub fn preflight_execution(
         backend,
         implementations: SuppliedBackends {
             aot: None,
+            #[cfg(feature = "jit-backend")]
             jit: Some(&fsl_jit::Jit),
+            #[cfg(not(feature = "jit-backend"))]
+            jit: None,
         },
         input: None,
     };

@@ -384,7 +384,7 @@ impl core::fmt::Display for Setting {
     }
 }
 
-/// The eleven accounting budgets of a call (`filament.value.accounting/v1`
+/// The eleven accounting budgets of a call (`filament.value.accounting/v2`
 /// counters), each named `accounting.<counter>` (FR-255's accounting
 /// table, Behavior 9). They are settings but not stage limits: a reached budget settles
 /// `Incomplete`, so they have no [`LimitKind`] and are not [`Setting`]s,
@@ -449,7 +449,7 @@ impl AccountingSetting {
         }
     }
 
-    /// The counter's bare `filament.value.accounting/v1` member name, such as
+    /// The counter's bare `filament.value.accounting/v2` member name, such as
     /// `work_units`: the key a call's `accounting` object uses, which is no
     /// setting name.
     #[must_use]

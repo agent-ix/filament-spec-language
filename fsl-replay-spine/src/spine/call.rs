@@ -133,7 +133,7 @@ pub struct Call {
     /// Reference or Population argument resolves against; `None` for a call
     /// with an empty object world.
     pub snapshot: Option<CallSnapshot>,
-    /// The S6a `filament.value.accounting/v1` limits the call charges under.
+    /// The S6a `filament.value.accounting/v2` limits the call charges under.
     pub accounting: ScalarLimits,
     /// FR-277: the caller's supplied-value helper ceilings. An omitted
     /// ceiling is its published default.

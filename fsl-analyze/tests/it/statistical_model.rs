@@ -1226,12 +1226,11 @@ fn sampled_positions_are_independent_of_physical_batch_width() {
     compare_widths(&World::new(&prob_world::process(terminal)), "Terminal");
 }
 
-/// FR-191-AC-8: a real cold model sample populates the predicate memo; the
-/// later warm sample can publish its completed result while the earlier
-/// worker is held before sending its result to the ordered merger.
+/// FR-191-AC-8: a later model sample can finish while the earlier worker is
+/// held before sending its result to the ordered merger.
 #[trace("FR-191-AC-8", "TC-1417")]
 #[test]
-fn warm_model_sample_finishes_while_earlier_result_is_held() {
+fn later_model_sample_finishes_while_earlier_result_is_held() {
     if std::thread::available_parallelism().map_or(1, |count| count.get()) < 2 {
         // The host-independent reversed-batch test covers trace-order merging
         // when this physical worker lane cannot be exercised.

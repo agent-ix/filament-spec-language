@@ -552,7 +552,7 @@ graph LR
 | filament.checked-semantic-node/v1 | identity domain tag | `FSL:value/node.rs:18` |
 | filament.model.effective-declaration/v1 | identity domain tag | `FSL:model/key.rs:26` |
 | filament.native.diagnostics/v1 | catalog; revisions "1-draft.3" and "1-draft.1" both claimed | `FSL:complete/diagnostic.rs:13` · `FSL:linking/composed/definition_source.rs:240` |
-| filament.value.accounting/v1 | budget | `FSL:value/accounting.rs:2` |
+| filament.value.accounting/v2 | budget | `FSL:value/accounting.rs:2` |
 
 ## 4. Inventory
 

@@ -189,7 +189,7 @@ and neither is a truth value.
 ### Work
 
 - The evaluator SHALL charge `filament_exact::LimitKind::WorkUnits` once, at
-  the `temporal.visit` charge point (`filament.value.accounting/v1`; never
+  the `temporal.visit` charge point (`filament.value.accounting/v2`; never
   `graph.expand`), for each visit of a temporal node at a position
   (ADR-014 TR-5). A temporal
   node is a temporal operator or a `holds` atom of the clause's formula,

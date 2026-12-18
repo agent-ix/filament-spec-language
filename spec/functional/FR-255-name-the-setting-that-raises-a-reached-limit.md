@@ -73,7 +73,7 @@ consumes, see "Lifecycle caller-limit coverage") and from the driver CLI
 settings operation, wherever that entry point takes the setting. Every
 `stage_limit_exceeded` outcome names the
 limit, its value and its setting. Each execution budget under
-`filament.value.accounting/v1` also has a setting name, `accounting.` and its
+`filament.value.accounting/v2` also has a setting name, `accounting.` and its
 counter name (see Accounting setting names), and a reached budget names it.
 
 The ecosystem rule that depth is never a limit kind, and that a reached
@@ -689,9 +689,9 @@ registers it.
 ## Accounting setting names
 
 The S6a evaluation of a call charges the eleven counters of
-`filament.value.accounting/v1` (FSpec FR-323 `limits`), which the call's
+`filament.value.accounting/v2` (FSpec FR-323 `limits`), which the call's
 accounting limits (`filament_exact::ScalarLimits`) bound. Each counter's
-setting name is `accounting`, a dot and its `filament.value.accounting/v1`
+setting name is `accounting`, a dot and its `filament.value.accounting/v2`
 member name, which is also the `ScalarLimits` field of the same name, for
 example `accounting.work_units` (FSpec FR-461 Behavior 6, FR-461-AC-5). That
 one name raises it in the library, in a replay request's `stage_limits` and on

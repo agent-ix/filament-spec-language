@@ -128,7 +128,7 @@ depends on evaluator internals.
 The evaluator uses an explicit heap task/frame stack and does not recurse on
 the native stack in proportion to expression or call depth. There is no
 `MAX_*DEPTH`, call-depth setting, compiler ceiling, or depth refusal. Work
-fuel is the existing `work_units` counter in `filament.value.accounting/v1`, not a
+fuel is the existing `work_units` counter in `filament.value.accounting/v2`, not a
 second scheduler budget. Each function application charges the existing
 `function.call` point exactly once. Source arguments are evaluated
 left-to-right before completed-input validation; validation precedes the call

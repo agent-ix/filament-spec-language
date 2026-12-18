@@ -101,7 +101,7 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
 | Admission helper work | FSV supplied-membership events, including runtime value visits and iterative type comparison, under the reviewed FSV FR-109 event contract | `supplied.admission_work_units` | One caller-owned cumulative traversal budget across all supplied arguments and admission helpers |
 | Conversion helper work | FSL witness preflight, descriptor inspection, runtime type resolution and witness materialization events defined by FR-098 | `supplied.conversion_work_units` | One caller-owned cumulative budget across all supplied arguments and conversion helpers |
 | Converted semantic nodes | FR-098 nodes converted, one unit per node | `work_units` | Each argument separately; neither helper traversal nor evaluation spend seeds this count |
-| Semantic value occurrences | `filament.value.accounting/v1` `occ` | `value_occurrences` | Each supplied argument separately |
+| Semantic value occurrences | `filament.value.accounting/v2` `occ` | `value_occurrences` | Each supplied argument separately |
 | Evaluation | Actual semantic charges at their existing charge points | `work_units` and other existing accounting fields | The existing evaluation Meter; pre-call counters contribute zero |
 
 - FSL SHALL expose a typed supplied-value limits value with independent
@@ -187,12 +187,12 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
 ### Applicability of existing validation accounting
 
 NFR-009 governs checked-term evaluation under the caller's
-`filament.value.accounting/v1` meter. The applicable counters, units, defaults and
+`filament.value.accounting/v2` meter. The applicable counters, units, defaults and
 settings are FR-255's shared accounting table; FR-046/047/107/390 own their
 charge points. Snapshot/invocation document bytes, objects and values remain
 FR-106 admission limits, and model normalization remains FR-056's limits; these
 are not evaluation-meter charges. The retired `filament.state.evaluation-work/1` identity is not
-reinterpreted as `filament.value.accounting/v1` or as FSV membership.
+reinterpreted as `filament.value.accounting/v2` or as FSV membership.
 
 The present settlement governs supplied-value admission to the S6a Value
 checked-call seam and replay witness conversion (FR-090/098/321/322). It

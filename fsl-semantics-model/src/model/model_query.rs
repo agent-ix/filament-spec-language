@@ -20,7 +20,7 @@
 //! `crate::model::population::all_instances`/`lookup` already perform every
 //! FR-153 charge (`lookup.key`, `lookup.result-retain`, `population.visit`,
 //! `collection.bound`, `collection.result-retain`) against this crate's own
-//! `filament.value.accounting/v1` [`Meter`] before returning their typed
+//! `filament.value.accounting/v2` [`Meter`] before returning their typed
 //! outcome, so this module never charges again for a well-formed reference:
 //! it only bridges identities and materializes the already-charged,
 //! already-ordered result as a [`Value`].

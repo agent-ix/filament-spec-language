@@ -128,7 +128,7 @@ A case record SHALL be a JSON object with exactly these members:
 | `function` | the declared name of a function of the unit that is callable by name |
 | `arguments` | an array of FR-071 `WitnessValue`s in their wire shape, one per declared parameter, in declared parameter order |
 | `object_environment` | `null` or a JSON object |
-| `limits` | an object mapping `filament.value.accounting/v1` counter names to canonical decimal strings; a counter with no entry runs at its published default |
+| `limits` | an object mapping `filament.value.accounting/v2` counter names to canonical decimal strings; a counter with no entry runs at its published default |
 | `generated_bodies` | an array of declared function names of the unit, strictly ascending and unique: the callables whose generated bodies were registered when `expected` was recorded; empty when none were |
 | `expected` | `null`, or a compared record |
 
@@ -271,7 +271,7 @@ snake case>}` (`decimal`, `ieee_exact` or `ieee_flags`). Version 1 compares a
 loss's kind and location, not its payload, because no encoding of the loss
 payloads exists.
 
-`consumed` SHALL map each of the ten `filament.value.accounting/v1` counter
+`consumed` SHALL map each of the ten `filament.value.accounting/v2` counter
 names (`integer_bits`, `decimal_digits`, `scale_expansion`,
 `text_input_bytes`, `text_scalars`, `normalized_scalars`, `unit_edges`,
 `value_occurrences`, `work_units`, `result_units`) to `Meter::consumed` for

@@ -29,7 +29,7 @@ node machine of the enclosing `Value` function or clause, the evaluator SHALL
 construct the union value, or select the arm whose member identity equals
 the scrutinee value's active member, bind its payload positionally and
 evaluate its body (FSpec FR-146-AC-11); and SHALL charge union construction
-at the charge point `filament.value.accounting/v1` defines for it (FSpec
+at the charge point `filament.value.accounting/v2` defines for it (FSpec
 FR-143), while a `case` charges exactly its scrutinee's charges and then its
 selected arm body's charges (FSpec FR-146-AC-13; ADR-012 §16.4 S6a row).
 
@@ -65,7 +65,7 @@ selected arm body's charges (FSpec FR-146-AC-13; ADR-012 §16.4 S6a row).
   refusal or an undefined outcome: admission (FR-321) and exhaustiveness
   (FR-318) make that an FSL defect.
 - The evaluator SHALL charge union construction at exactly the charge
-  point, size and order FSpec FR-143 and `filament.value.accounting/v1` define
+  point, size and order FSpec FR-143 and `filament.value.accounting/v2` define
   for it (one `composite.result-retain` after the payload arguments), before
   the corresponding work.
 - Selecting a `case` arm and binding its payload SHALL charge nothing: a

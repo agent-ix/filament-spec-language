@@ -318,7 +318,7 @@ law, mode, member or leaves: FSpec FR-322's operand contract for the operation
   owned quantity core's integer power (`filament_semantic_value`'s
   `QuantityOperation::Power`) with the call's meter, and keeps no FSL copy of
   it. Its charges are therefore FSpec FR-142's unit schedule of
-  `filament.value.accounting/v1`, in that order: the operand identity reads, the
+  `filament.value.accounting/v2`, in that order: the operand identity reads, the
   undefined condition, the rational events, whose `integer_bits` amount is
   `abs(n)` times the operand's retained parts and is charged before the power
   is computed (U13), then the target domain and result retention. A denied

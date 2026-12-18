@@ -87,7 +87,7 @@ It has `compose`, `inverse` and `identity`.
   With an empty group it makes no comparison and no re-encoding and charges
   nothing.
 - **The run's meter.** A model-check run SHALL hold one
-  `filament.value.accounting/v1` meter from its start to its end, whose
+  `filament.value.accounting/v2` meter from its start to its end, whose
   `work_units` limit is the subject's evaluation meter budget (FR-120) and
   which every charge of the run adds to; it is distinct from the fresh meter
   each clause evaluation is given (FR-120). FR-153, FR-158 and FR-161 charge

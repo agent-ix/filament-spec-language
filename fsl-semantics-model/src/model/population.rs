@@ -19,7 +19,7 @@
 //! [`PopulationAdmissionLimits`]/[`AdmissionMeter`], independent of
 //! `ScalarLimitsV1` and `ModelNormalizationLimitsV1`
 //! (`value-accounting.md`, "Population admission limits"). Once admitted,
-//! [`all_instances`] and [`lookup`] evaluate against `filament.value.accounting/v1`
+//! [`all_instances`] and [`lookup`] evaluate against `filament.value.accounting/v2`
 //! (`crate::value`'s `Meter`/`ChargePoint`), charging the `lookup.*`,
 //! `population.visit` and `collection.*` schedules that module already owns.
 //!

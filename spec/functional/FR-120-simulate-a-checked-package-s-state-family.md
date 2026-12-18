@@ -723,7 +723,7 @@ ascending name order (UTF-8 bytes):
   `insufficient-next-charge` at once: the successor set is not known. The stop
   names the limit `EvaluationMeter` whichever counter of the evaluation ran out,
   the counter limits of the exact kernel included (FR-149 relies on this
-  label), and carries that counter: the `filament.value.accounting/v1` counter
+  label), and carries that counter: the `filament.value.accounting/v2` counter
   the `Incomplete` names as exhausted
   (`ExpansionLimit::EvaluationMeter { counter }`). A settlement reads it to
   name the counter's FR-255 accounting setting and the counter's configured

@@ -46,7 +46,7 @@ it.
   declaration carries as an inline property (never a second producer record).
 - The selected `filament.model.complete/v1` definition and its rule manifest
   `filament.model.complete.rules/v1`.
-- `ModelNormalizationLimitsV1` of `filament.value.accounting/v1`.
+- `ModelNormalizationLimitsV1` of `filament.value.accounting/v2`.
 
 The selection identities above stay as they are: no consumer's selection
 changes, so FR-056 and every requirement or test that selects them keep their
@@ -54,7 +54,7 @@ text. Only the identity domains `filament.model.effective-declaration/v2`,
 `filament.model.effective-view/v2` and `filament.model.object-universe/v2` and the
 rule identities `filament.model.normalize.inherit/v2`, `.subset/v2` and
 `.redefine/v2` are new. `filament.model.complete/v1`,
-`filament.model.complete.rules/v1`, `filament.value.accounting/v1` and the
+`filament.model.complete.rules/v1`, `filament.value.accounting/v2` and the
 selection identities of `complete/v1` stay at `/v1` and are edited in place in
 filament-specification to carry them.
 

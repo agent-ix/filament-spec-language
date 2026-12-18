@@ -369,7 +369,7 @@ impl DefinitionRole {
         match self {
             Self::Edition => "ix:native",
             Self::Root => "filament.value.complete/v1",
-            Self::Accounting => "filament.value.accounting/v1",
+            Self::Accounting => "filament.value.accounting/v2",
             Self::CompoundUnit => "filament.value.compound-unit/v1",
             Self::CompoundUnitSchema => "filament.value.compound-unit.schema/v1",
             Self::CompoundUnitVectors => "filament.value.compound-unit.vectors/v1",

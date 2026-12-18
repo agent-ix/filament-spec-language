@@ -39,7 +39,7 @@ end of the operands' object type, the `StateModel` family's `check` hook SHALL
 type it as a Boolean reachability over the links of that relationship, S4 SHALL
 lower it to one `filament.op.model.reaches` application, and the evaluator SHALL
 decide it from the observation's extent of the relationship alone, under the
-`graph` charges of `filament.value.accounting/v1`.
+`graph` charges of `filament.value.accounting/v2`.
 
 Reachability is one or more edges: an object does not reach itself without a
 cycle or a self-loop. The form is the one FR-104 gives a field edge, with the
@@ -254,7 +254,7 @@ imposes no path-length bound and no population bound of its own.
 
 ### Bounds and budgets
 
-The charges are the `graph` rows of `filament.value.accounting/v1`: the kth
+The charges are the `graph` rows of `filament.value.accounting/v2`: the kth
 `graph.expand` charges `value_occurrences = k` (the number of distinct objects
 this evaluation has discovered, `a` included) and `work_units += 1`; each
 `graph.edge` charges `work_units += 1`; `graph.result-retain` charges
