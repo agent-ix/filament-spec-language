@@ -40,6 +40,18 @@ pub use diagnostic::{
 pub use diagnostic::{DiagnosticBudget, DiagnosticMeter};
 pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 
+/// Internal engine behavior for the admitted search accounting contract.
+///
+/// This type is shared by workspace engines. The request layer selects the
+/// contract and owns its wire identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SearchPolicy {
+    /// Preserve v1 work and settlement.
+    V1,
+    /// Execute the successor contract's logical visits and merge rules.
+    Successor,
+}
+
 /// Why a `Budget` refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BudgetStop {

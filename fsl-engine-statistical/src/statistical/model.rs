@@ -50,6 +50,7 @@ use fsl_eval::simulation::{
     SymmetryGroup, TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::budget::SearchPolicy;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES;
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimits, TimedSampling};
@@ -340,7 +341,7 @@ fn check_statistical_inner(
     if !form.admits(method) {
         return Err(StatisticalRefusal::NotStatistical { method, form });
     }
-    let package = subject.simulation.source_package().ok_or_else(|| {
+    subject.simulation.source_package().ok_or_else(|| {
         crate::statistical::internal_refusal("the-statistical-check-reads-source-forms")
     })?;
     let scope = filament_exact::WorkScope::new(scalar_limits);
@@ -376,7 +377,7 @@ fn check_statistical_inner(
     };
     let (shared, mut tests) = open(
         &system,
-        package,
+        SearchPolicy::V1,
         claim,
         reading,
         &sampler,
@@ -548,7 +549,7 @@ fn check_statistical_inner(
 #[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    _package: &'s CheckedPackage,
+    policy: SearchPolicy,
     claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -609,7 +610,8 @@ fn open<'s, 'a, 'c>(
         initial,
         bindings,
         truths: BTreeMap::new(),
-        sample_truths: Some(Arc::new(Mutex::new(BTreeMap::new()))),
+        sample_truths: (policy == SearchPolicy::V1)
+            .then(|| Arc::new(Mutex::new(BTreeMap::new()))),
         cancel,
     };
     Ok((shared, tests))
@@ -2579,7 +2581,7 @@ pub fn witness_reader<'s, 'a, 'c>(
 /// budget differs from the published defaults (FR-254).
 pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -2590,7 +2592,7 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     let bound = statistical.bound().clone();
     let (shared, _) = open(
         system,
-        package,
+        SearchPolicy::V1,
         claim,
         reading,
         sampler,
