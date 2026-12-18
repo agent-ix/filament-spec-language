@@ -348,7 +348,7 @@ pub(super) fn prepared_item<'a>(
 }
 
 /// Borrow only the original premises already selected by the shared frontend.
-#[implements("FR-940-AC-76", "FR-940-AC-67")]
+#[implements("FR-940-AC-76", "FR-940-AC-67", "FR-239-AC-6")]
 pub(super) fn prepared_item_selected<'a>(
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
     limits: super::AnalyzeLimits,
