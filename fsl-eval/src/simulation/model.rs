@@ -2819,6 +2819,23 @@ impl<'a> ModelSystem<'a> {
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
+        Self::new_with_work_scope_and_policy(request, scope, cancel, SearchPolicy::V1)
+    }
+
+    /// Admit a probability product with the search policy selected by its caller.
+    ///
+    /// # Errors
+    ///
+    /// The same structural admission and scalar evaluation failures as
+    /// [`Self::new_with_work_scope`].
+    #[doc(hidden)]
+    #[implements("FR-921-AC-29")]
+    pub fn new_with_work_scope_and_policy(
+        request: ModelSimulationRequest<'a>,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+        search_policy: SearchPolicy,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
         Self::with_work_scope_over(
             request,
@@ -2827,6 +2844,7 @@ impl<'a> ModelSystem<'a> {
             InitialSet::Snapshots,
             scope,
             cancel,
+            search_policy,
         )
     }
 
@@ -2838,8 +2856,9 @@ impl<'a> ModelSystem<'a> {
         initial_set: InitialSet,
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
+        search_policy: SearchPolicy,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
-        let system = Self::over_without_replay(
+        let mut system = Self::over_without_replay(
             request,
             selections,
             Some(cancel),
@@ -2847,6 +2866,7 @@ impl<'a> ModelSystem<'a> {
             Some(scope),
             initial_set,
         )?;
+        system.search_policy = search_policy;
         system.check_rewards_metered(Some(cancel))?;
         Ok(system)
     }
@@ -2890,6 +2910,7 @@ impl<'a> ModelSystem<'a> {
             self.worker_initial_set,
             scope,
             cancel,
+            self.search_policy,
         )
     }
 
