@@ -791,6 +791,56 @@ pub struct Executed {
     pub evaluation: Evaluation,
 }
 
+/// Prepare one selected entry with access only to the preparation budget.
+struct PreparedSelection<'p> {
+    backend: ExecutionBackendChoice,
+    entries: Box<dyn PreparedEntries + 'p>,
+}
+
+impl ExecuteSelection {
+    fn entry(&self, package: &CheckedPackage) -> EntrySelection {
+        match self {
+            Self::Function { name, .. } => EntrySelection::function(name.clone()),
+            Self::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
+            Self::Expression { expression, .. } => EntrySelection::expression(
+                package
+                    .checked()
+                    .node_key(expression.term().body().root())
+                    .cloned(),
+            ),
+        }
+    }
+}
+
+#[implements("FR-255-AC-73")]
+fn prepare_selection<'p>(
+    package: &'p CheckedPackage,
+    selection: &ExecuteSelection,
+    choice: ExecutionBackendChoice,
+    backends: &SuppliedBackends<'_>,
+    limits: &PrepareLimits,
+    cancel: &Cancel,
+) -> Result<PreparedSelection<'p>, CallFailure> {
+    let entry = selection.entry(package);
+    let interpreter = Interpreter;
+    let chosen: &dyn SuppliedBackend = backends
+        .member(choice)
+        .map_err(CallFailure::Unsupported)?
+        .unwrap_or(&interpreter);
+    let backend = chosen.backend_kind();
+    let entries = chosen
+        .prepare_entries(package, std::slice::from_ref(&entry), limits, cancel)
+        .map_err(call_failure)?;
+    if let Some((_, unsupported)) = entries
+        .unsupported()
+        .iter()
+        .find(|(listed, _)| *listed == entry)
+    {
+        return Err(CallFailure::Unsupported(unsupported.clone()));
+    }
+    Ok(PreparedSelection { backend, entries })
+}
+
 /// FR-279: run a checked function or clause through the chosen backend:
 /// prepare exactly the selected entry under `limits.prepare`, then call or
 /// evaluate it.
@@ -810,37 +860,17 @@ pub fn execute(
     run: &mut SuppliedRun,
     cancel: &Cancel,
 ) -> Result<Executed, CallFailure> {
-    let entry = match &request.selection {
-        ExecuteSelection::Function { name, .. } => EntrySelection::function(name.clone()),
-        ExecuteSelection::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
-        ExecuteSelection::Expression { expression, .. } => EntrySelection::expression(
-            package
-                .checked()
-                .node_key(expression.term().body().root())
-                .cloned(),
-        ),
-    };
-    let interpreter = Interpreter;
-    let chosen: &dyn SuppliedBackend = backends
-        .member(request.backend)
-        .map_err(CallFailure::Unsupported)?
-        .unwrap_or(&interpreter);
-    let backend = chosen.backend_kind();
-    let prepared = chosen
-        .prepare_entries(
-            package,
-            std::slice::from_ref(&entry),
-            &limits.prepare,
-            cancel,
-        )
-        .map_err(call_failure)?;
-    if let Some((_, unsupported)) = prepared
-        .unsupported()
-        .iter()
-        .find(|(listed, _)| *listed == entry)
-    {
-        return Err(CallFailure::Unsupported(unsupported.clone()));
-    }
+    let PreparedSelection {
+        backend,
+        entries: prepared,
+    } = prepare_selection(
+        package,
+        &request.selection,
+        request.backend,
+        backends,
+        &limits.prepare,
+        cancel,
+    )?;
     let evaluation = match &request.selection {
         ExecuteSelection::Function {
             name,
