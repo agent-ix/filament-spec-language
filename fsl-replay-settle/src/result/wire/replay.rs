@@ -9,6 +9,10 @@ use filament_semantic_value::supplied_membership::{
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedCause, SuppliedLocus, SuppliedStop, SuppliedStorageUnit,
 };
+use fsl_foundation::budget::AccountingPolicy;
+use fsl_foundation::wire_format::WireFormat;
+use ix_trace_rs::implements;
+use serde::ser::SerializeStruct;
 use serde::Serialize;
 use serde_json::value::RawValue;
 
@@ -18,6 +22,68 @@ use fsl_replay_base::result::wire::witness_record::RecordWire;
 use fsl_replay_base::result::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;
+
+/// The only output envelope that can carry serialized v2 replay rows.
+pub const REPLAY_REPORT_V2_FORMAT: &str = WireFormat::ReplayReportV2.as_str();
+
+/// An ordered set of replay rows projected by an admitted v2 route.
+///
+/// The rows are inline. The report supplies their format and policy, including
+/// for completed rows that have no stop.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReplayReportV2 {
+    results: Vec<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl ReplayReportV2 {
+    /// Wrap rows already projected under v2. Keep legacy projections in their
+    /// original carrier; this does not convert accounting fields of a row.
+    #[must_use]
+    pub fn from_v2_rows(results: Vec<serde_json::Map<String, serde_json::Value>>) -> Self {
+        Self { results }
+    }
+}
+
+impl Serialize for ReplayReportV2 {
+    #[implements("FR-862-AC-16")]
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut report = serializer.serialize_struct("ReplayReportV2", 3)?;
+        report.serialize_field("format", REPLAY_REPORT_V2_FORMAT)?;
+        report.serialize_field("accounting_policy", AccountingPolicy::V2.identity())?;
+        report.serialize_field("results", &self.results)?;
+        report.end()
+    }
+}
+
+#[cfg(test)]
+mod accounting_policy_tests {
+    use super::ReplayReportV2;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Map, Value};
+
+    #[test]
+    #[trace("FR-862-AC-16")]
+    fn accounting_policy_is_bound_on_completed_and_stopped_replay_reports() {
+        let completed = json!({"category": "violation", "value": false});
+        let stopped = json!({"category": "incomplete", "value": null});
+        for expected in [completed, stopped] {
+            let row: Map<String, Value> =
+                serde_json::from_value(expected.clone()).expect("fixture row is an object");
+            let report = ReplayReportV2::from_v2_rows(vec![row]);
+            assert_eq!(
+                serde_json::to_value(report).expect("report serializes"),
+                json!({
+                    "format": "native-replay-report/2",
+                    "accounting_policy": "filament.value.accounting/v2",
+                    "results": [expected]
+                })
+            );
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct ReplayWire {

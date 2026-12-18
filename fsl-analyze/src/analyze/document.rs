@@ -5509,6 +5509,9 @@ fn with_settlement<'a, R>(
         source_observation,
     } = run;
     limits
+        .admit_accounting_policy()
+        .map_err(AnalyzeDocumentError::from)?;
+    limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::from)?;

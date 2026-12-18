@@ -16,6 +16,7 @@ use std::{
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value as semantic_value;
+use fsl_foundation::{budget::AccountingPolicy, wire_format::WireFormat};
 use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -26,7 +27,7 @@ use super::RunLimits;
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
 
-const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
+const FORMAT: &str = WireFormat::GenerateRequest.as_str();
 const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
 static NEXT_OUTPUT_STAGE: AtomicU64 = AtomicU64::new(0);
@@ -78,6 +79,7 @@ pub struct GenerateRequest {
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
+    accounting_policy: AccountingPolicy,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2285,19 +2287,29 @@ impl GenerateRequest {
         let Some(object) = document.as_object() else {
             return Err(invalid("", "document must be an object"));
         };
-        if object
-            .keys()
-            .any(|key| !matches!(key.as_str(), "format" | "request"))
-        {
-            if let Some(key) = object
-                .keys()
-                .find(|key| !matches!(key.as_str(), "format" | "request"))
-            {
+        let successor = object.get("format").and_then(Value::as_str)
+            == Some(WireFormat::GenerateRequestV2.as_str());
+        if object.keys().any(|key| {
+            !matches!(key.as_str(), "format" | "request")
+                && !(successor && key == "accounting_policy")
+        }) {
+            if let Some(key) = object.keys().find(|key| {
+                !matches!(key.as_str(), "format" | "request")
+                    && !(successor && *key == "accounting_policy")
+            }) {
                 return Err(invalid(&format!("/{key}"), "unknown outer member"));
             }
         }
-        if object.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        if !successor && object.get("format").and_then(Value::as_str) != Some(FORMAT) {
             return Err(invalid("/format", "format must be `native-generate/1`"));
+        }
+        if successor {
+            let identity = object
+                .get("accounting_policy")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("/accounting_policy", "expected a required string"))?;
+            super::accounting_policy::require_v2_identity(identity, "/accounting_policy")
+                .map_err(|error| invalid("/accounting_policy", &error.to_string()))?;
         }
         let Some(request) = object.get("request").and_then(Value::as_object) else {
             return Err(invalid("/request", "request must be an object"));
@@ -2420,6 +2432,11 @@ impl GenerateRequest {
             document,
             items: admitted,
             request_limits,
+            accounting_policy: if successor {
+                AccountingPolicy::V2
+            } else {
+                AccountingPolicy::V1
+            },
         })
     }
 
@@ -3118,6 +3135,13 @@ fn generate_admitted<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    if request.accounting_policy == AccountingPolicy::V2 {
+        return Err(GenerateRunFailure::InputAdmission(Box::new(
+            super::accounting_policy::unsupported_route(
+                "the generation route cannot bind its prepared package and artifacts to successor accounting",
+            ),
+        )));
+    }
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -3362,6 +3386,21 @@ pub fn generate_bytes<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    super::accounting_policy::refuse_unimplemented(
+        bytes,
+        WireFormat::GenerateRequest,
+        caller_limits.has_explicit_work(),
+        "the generation route cannot bind its prepared package and artifacts to successor accounting",
+    )
+    .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
+    if let Some(explicit) = caller_limits.accounting_policy() {
+        super::accounting_policy::check_association(
+            AccountingPolicy::V1,
+            explicit,
+            "--accounting-policy",
+        )
+        .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
+    }
     let request = GenerateRequest::read(bytes)?;
     let limits = request.effective_limits(caller_limits)?;
     let inputs = match super::analyze::admit_generate_inputs(

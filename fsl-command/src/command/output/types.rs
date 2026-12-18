@@ -317,6 +317,8 @@ pub(super) struct SpineRunReport<'a> {
 #[derive(Serialize)]
 pub(super) struct Failure<'a> {
     pub format: Format,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounting_policy: Option<&'static str>,
     pub stage: Stage,
     pub code: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1608,6 +1608,7 @@ pub use object_environment::{
 pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
 pub use request::decoder::{
     decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
+    decode_with_accounting_policy as decode_replay_request_with_policy,
     to_wire as replay_request_to_wire, ReplayRequestWire,
 };
 pub use request::{
@@ -1616,6 +1617,7 @@ pub use request::{
     ReplayRequestRefusal, StateEnvironment,
 };
 
+pub use result::accounting_v2::AccountingStopV2;
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
     CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, FailureEvidence,

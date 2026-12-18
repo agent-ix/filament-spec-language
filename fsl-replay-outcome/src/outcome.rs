@@ -31,7 +31,7 @@ use self::label::{OUTCOME_FORMAT, OUTCOME_SCHEMA_1};
 use self::locus::{OutcomeLocus, WireLocus, WireNode};
 use self::statistical_wire::statistical_verdict_wire;
 use self::wire_values::StateGraphInstance;
-use fsl_foundation::budget::DiagnosticReadContext;
+use fsl_foundation::budget::{AccountingPolicy, DiagnosticReadContext};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
@@ -65,6 +65,7 @@ use fsl_replay_certificate_check::execute::refusal::ReplayAllocation;
 use fsl_replay_certificate_check::model_check::replay::native_wire::clone_recording_read_json;
 use fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output;
 use fsl_replay_settle::recording_accounting;
+use fsl_replay_settle::result::wire::replay::ReplayReportV2;
 use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 pub(crate) use locus::snapshot_admission_locus;
@@ -5242,6 +5243,7 @@ enum OutcomeResult {
     Exported(ExportedOutcome),
     Packaged(PackagedOutcome),
     Replayed(ReplayedOutcome),
+    ReplayedV2(ReplayReportV2),
     #[cfg(feature = "test-support")]
     Raw(serde_json::Value),
 }
@@ -5347,6 +5349,7 @@ pub struct OutcomeDocument {
     #[cfg(feature = "filament-extraction")]
     filament_fences: Option<fsl_replay_spine::spine::FenceReport>,
     operation: Operation,
+    accounting_policy: AccountingPolicy,
     last_stage: Option<OutcomeStage>,
     category: Category,
     items: Vec<OutcomeItem>,
@@ -6060,6 +6063,26 @@ struct RequirementItems {
 }
 
 impl OutcomeDocument {
+    /// The policy selected by operation admission.
+    #[must_use]
+    pub const fn accounting_policy(&self) -> AccountingPolicy {
+        if let Some(OutcomeResult::ReplayedV2(_)) = self.result.as_ref() {
+            return AccountingPolicy::V2;
+        }
+        if let Some(OutcomeResult::Replayed(_)) = self.result.as_ref() {
+            return AccountingPolicy::V1;
+        }
+        self.accounting_policy
+    }
+
+    /// Preserve the selected request policy on an outcome. A replay result's
+    /// report binds its own policy, independently of the request.
+    #[must_use]
+    pub fn with_accounting_policy(mut self, policy: AccountingPolicy) -> Self {
+        self.accounting_policy = policy;
+        self
+    }
+
     /// The operation that produced this document.
     pub fn operation(&self) -> Operation {
         self.operation
@@ -6309,6 +6332,7 @@ impl OutcomeDocument {
             #[cfg(feature = "filament-extraction")]
             filament_fences: None,
             operation,
+            accounting_policy: AccountingPolicy::V1,
             last_stage,
             category,
             items: Vec::new(),
@@ -6727,6 +6751,13 @@ impl OutcomeDocument {
         Self::from_replay_row(result, 0, Ok(row))
     }
 
+    /// A settled v2 replay outcome. Embed the entire report, keeping its
+    /// version and policy even when the evaluation completed without a stop.
+    #[implements("FR-862-AC-16")]
+    pub fn from_successor_replay_report(result: &ReplayResult, report: ReplayReportV2) -> Self {
+        Self::replay_result_document(result, OutcomeResult::ReplayedV2(report))
+    }
+
     /// An FR-286 outcome when one FR-323 result row failed to serialize.
     /// Original owner and native failures retain their classification; the
     /// row position identifies the failed row, without a partial result.
@@ -6796,7 +6827,10 @@ impl OutcomeDocument {
             }
         }
         let locus = match refusal {
-            ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
+            ReplayRefusal::Request(
+                ReplayRequestRefusal::PackageMember { .. }
+                | ReplayRequestRefusal::UnsupportedAccountingPolicy { .. },
+            )
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::DependencySources { .. }
             | ReplayRefusal::DependencySelections(_)
@@ -6865,6 +6899,13 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::Request(ReplayRequestRefusal::UnsupportedAccountingPolicy {
+                identity,
+                supported,
+            }) => Some(serde_json::Map::from_iter([
+                ("accounting_policy".to_owned(), serde_json::json!(identity)),
+                ("supported_accounting_policies".to_owned(), serde_json::json!(supported)),
+            ])),
             ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::PopulationRefused { at, refusal },
             ) => fsl_foundation::diagnostic::kernel_refusal_record(refusal, None).map(|record| {
@@ -6937,25 +6978,30 @@ impl OutcomeDocument {
         row: Result<serde_json::Value, CauseCodecError>,
     ) -> Self {
         match row {
-            Ok(row) => {
-                let category = match arm {
-                    ReplayResult::Input(input)
-                        if input.settlement()
-                            == fsl_replay_base::result::InputSettlement::ReproducedWithoutWitness =>
-                    {
-                        Category::Success
-                    }
-                    _ => arm.category(),
-                };
-                let mut document = Self::new(Operation::Replay, Some(OutcomeStage::S8), category);
-                document.result = Some(OutcomeResult::Replayed(ReplayedOutcome {
+            Ok(row) => Self::replay_result_document(
+                arm,
+                OutcomeResult::Replayed(ReplayedOutcome {
                     kind: "replayed",
                     results: vec![row],
-                }));
-                document
-            }
+                }),
+            ),
             Err(error) => replay_row_output_failure(row_position, &error),
         }
+    }
+
+    fn replay_result_document(arm: &ReplayResult, result: OutcomeResult) -> Self {
+        let category = match arm {
+            ReplayResult::Input(input)
+                if input.settlement()
+                    == fsl_replay_base::result::InputSettlement::ReproducedWithoutWitness =>
+            {
+                Category::Success
+            }
+            _ => arm.category(),
+        };
+        let mut document = Self::new(Operation::Replay, Some(OutcomeStage::S8), category);
+        document.result = Some(result);
+        document
     }
 
     /// The document of an `execute` outcome, last reaching S6a. A refused

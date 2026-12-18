@@ -1608,6 +1608,8 @@ impl EngineBounds {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AnalyzeLimits {
+    /// The accounting policy selected at request admission.
+    pub accounting_policy: fsl_foundation::budget::AccountingPolicy,
     /// Exercise selection independently of item execution settings.
     #[cfg(feature = "test-support")]
     pub protocol_selection_bound: Option<u64>,
@@ -1654,6 +1656,28 @@ pub struct ModelCheckSearchOptions {
 }
 
 impl AnalyzeLimits {
+    /// Carry the request's already selected policy into analysis admission.
+    #[must_use]
+    pub const fn with_accounting_policy(
+        mut self,
+        policy: fsl_foundation::budget::AccountingPolicy,
+    ) -> Self {
+        self.accounting_policy = policy;
+        self
+    }
+
+    /// Refuse a policy the current analysis engine cannot execute.
+    pub(crate) fn admit_accounting_policy(&self) -> Result<(), AnalyzeRefusal> {
+        use fsl_foundation::budget::AccountingPolicy;
+
+        match self.accounting_policy {
+            AccountingPolicy::V1 => Ok(()),
+            policy @ AccountingPolicy::V2 => {
+                Err(AnalyzeRefusal::UnsupportedAccountingPolicy(policy))
+            }
+        }
+    }
+
     /// Search options shared by request identity and EN-1 execution.
     /// An explicit caller ceiling overrides the typed search option.
     #[must_use]
@@ -1714,6 +1738,7 @@ impl AnalyzeLimits {
             fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
         );
         Self {
+            accounting_policy: fsl_foundation::budget::AccountingPolicy::V1,
             #[cfg(feature = "test-support")]
             protocol_selection_bound: None,
             diagnostics: None,
@@ -2240,6 +2265,9 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The selected policy has no admitted analysis implementation.
+    #[error("unsupported accounting policy {:?}", .0.identity())]
+    UnsupportedAccountingPolicy(fsl_foundation::budget::AccountingPolicy),
     /// The default protocol obligation scan stopped before negotiation.
     #[error("protocol obligation selection stopped: {stop:?}, bound: {bound:?}")]
     ProtocolSelection {
@@ -2789,6 +2817,24 @@ impl AnalyzeRefusal {
     #[implements("FR-224-AC-9")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::UnsupportedAccountingPolicy(policy) => {
+                let code = fsl_foundation::Code::UnsupportedProjection;
+                OutcomeDocument::new(operation, None, code.category())
+                    .with_accounting_policy(*policy)
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some("unsupported-requested-capability"),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )
+                    .with_details(Some(serde_json::Map::from_iter([
+                        ("pointer".to_owned(), serde_json::json!("/accounting_policy")),
+                        ("accounting_policy".to_owned(), serde_json::json!(policy.identity())),
+                        ("supported_accounting_policies".to_owned(), serde_json::json!([
+                            fsl_foundation::budget::AccountingPolicy::V1.identity()
+                        ])),
+                    ])))])
+            }
             Self::InterfaceMismatchPackage { denial, .. } => {
                 let code = if denial.is_some() {
                     fsl_foundation::Code::StageLimitExceeded
@@ -7681,6 +7727,36 @@ fn settle(
 }
 
 include!("analyze_tests.rs");
+
+#[cfg(test)]
+mod accounting_policy_tests {
+    use super::{AnalyzeLimits, AnalyzeRefusal, DeadlineSupply};
+    use fsl_foundation::budget::AccountingPolicy;
+    use fsl_replay::Operation;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-71")]
+    fn accounting_policy_admission_preserves_the_unavailable_selection() {
+        let legacy = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        assert!(legacy.admit_accounting_policy().is_ok());
+        let denial = legacy
+            .with_accounting_policy(AccountingPolicy::V2)
+            .admit_accounting_policy()
+            .expect_err("v2 cannot dispatch through the v1 analysis engine");
+        assert!(matches!(
+            denial,
+            AnalyzeRefusal::UnsupportedAccountingPolicy(AccountingPolicy::V2)
+        ));
+        for operation in [Operation::Analyze, Operation::Prove] {
+            let document = denial.document_for(operation);
+            assert_eq!(document.operation(), operation);
+            assert_eq!(document.accounting_policy(), AccountingPolicy::V2);
+            assert!(document.items().is_empty());
+            assert_eq!(document.diagnostics().len(), 1);
+        }
+    }
+}
 
 #[cfg(test)]
 mod operation_contract_bound_detail_tests {

@@ -189,6 +189,11 @@ impl RunCause {
             }
             Self::TransferSelection { code, .. } => *code,
             Self::MissingMembers { .. } | Self::FormatNotRead { .. } => Code::InvalidRequest,
+            Self::AccountingRequest {
+                kind: super::AccountingRequestRefusal::Unsupported,
+                ..
+            } => Code::UnsupportedProjection,
+            Self::AccountingRequest { .. } => Code::InvalidRequest,
             Self::Limit(_) => Code::ResourceExhausted,
             Self::Identifier { .. } => Code::InvalidIdentifier,
             Self::Native(error) => error.code,
@@ -342,13 +347,12 @@ impl RunError {
         let operation = self.operation;
         match &self.cause {
             RunCause::PlanTimedPredicate(_) => {
-                let code = self
-                    .cause
-                    .plan_timed_predicate_catalog()
-                    .unwrap_or(filament_semantic_value::catalog::CatalogCode::new(
+                let code = self.cause.plan_timed_predicate_catalog().unwrap_or(
+                    filament_semantic_value::catalog::CatalogCode::new(
                         "runtime_invariant",
                         "established-invariant-broken",
-                    ));
+                    ),
+                );
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),

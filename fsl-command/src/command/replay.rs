@@ -7,14 +7,14 @@
 use fsl_replay::settle::replay_result_function_json;
 use std::path::Path;
 
-use fsl_foundation::serde_object::Object;
+use fsl_foundation::{budget::AccountingPolicy, wire_format::WireFormat};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::limits::CommandLimits;
 use super::{
-    check_file_count, intake_with_bytes, wire, FileCounts, NativeResult, Result, RunCause,
-    RunError, RunLimits, RunResult,
+    accounting_policy, check_file_count, intake_with_bytes, FileCounts, NativeResult, Result,
+    RunCause, RunError, RunLimits, RunResult,
 };
 use crate::replay_request::RequestDefect;
 
@@ -72,13 +72,10 @@ impl ReplayFailure {
 
 /// Whether `bytes` is an envelope of the `native-replay/1` format.
 pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
-    #[derive(serde::Deserialize)]
-    struct Peek {
-        format: String,
-    }
-    serde_json::from_slice::<Peek>(bytes).is_ok_and(|peek| {
-        peek.format == fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str()
-    })
+    matches!(
+        accounting_policy::format(bytes),
+        Some(WireFormat::ReplayRequest | WireFormat::ReplayRequestV2)
+    )
 }
 
 /// FR-862: replay the `native-replay/1` request at `path` under the caller's
@@ -112,7 +109,9 @@ pub fn replay_with_limits(
     let operation = fsl_replay::Operation::Replay;
     super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         if let Some(format) = request_format(bytes) {
-            if format != fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str() {
+            if WireFormat::ReplayRequest.admit(&format).is_err()
+                && WireFormat::ReplayRequestV2.admit(&format).is_err()
+            {
                 return Err(RunCause::FormatNotRead {
                     message: format!(
                         "invalid request: format {format} is not read by replay; replay reads native-replay/1"
@@ -161,11 +160,27 @@ pub(super) fn run_bytes(
     dependent_bytes: usize,
     caller: &CommandLimits,
 ) -> Result<RunResult> {
-    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+    let envelope = accounting_policy::read(bytes)?;
+    let policy = envelope.policy;
+    if policy == AccountingPolicy::V2 {
+        let raw = fsl_foundation::unique_json::read(envelope.request.get().as_bytes())
+            .map_err(|error| accounting_policy::malformed("/request", error.to_string()))?;
+        let member = "/request/accounting_policy";
+        let identity = raw
+            .get("accounting_policy")
+            .and_then(Value::as_str)
+            .ok_or_else(|| accounting_policy::malformed(member, "expected a required string"))?;
+        accounting_policy::require_v2_identity(identity, member)?;
+        accounting_policy::explicit_work(
+            envelope.request,
+            WireFormat::ReplayRequest,
+            caller.has_explicit_work(),
+        )?;
+    }
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
     let mut intake = intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?;
     let mut files = 0_usize;
-    let mut request = crate::replay_request::read(
+    let mut request = crate::replay_request::read_with_accounting_policy(
         envelope.request.get().as_bytes(),
         limits.input_bytes,
         |path, _| {
@@ -184,7 +199,11 @@ pub(super) fn run_bytes(
             })
         },
         Vec::new(),
+        policy,
     )?;
+    if let Some(explicit) = caller.accounting_policy() {
+        accounting_policy::check_association(policy, explicit, "--accounting-policy")?;
+    }
     caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
     let work_units = request.accounting_limits.work_units;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
@@ -193,7 +212,7 @@ pub(super) fn run_bytes(
             output_bytes: caller.emit_output_bytes(),
         },
     );
-    let request = fsl_replay::decode_replay_request(request, limits);
+    let request = fsl_replay::decode_replay_request_with_policy(request, limits, policy);
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -202,6 +221,11 @@ pub(super) fn run_bytes(
     ));
     match result {
         Ok(result) => {
+            if policy == AccountingPolicy::V2 {
+                return Err(accounting_policy::unsupported_route(
+                    "the replay route cannot project a successor settlement",
+                ));
+            }
             let row =
                 replay_result_function_json(&result, Some(&mut output_owner)).map_err(|error| {
                     RunCause::ReplayOutput {
@@ -221,7 +245,8 @@ pub(super) fn run_bytes(
         }
         Err(refusal) => {
             let outcome =
-                fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
+                fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path)
+                    .with_accounting_policy(policy);
             Err(RunCause::Replay(Box::new(ReplayFailure {
                 refusal,
                 outcome,

@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::node_wire::{node_key_to_json, node_key_to_text};
 use fsl_foundation::SettingName;
 use fsl_replay::{
@@ -239,10 +240,53 @@ pub fn read<E: From<RequestDefect>>(
     provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
     documents: Vec<Vec<u8>>,
 ) -> Result<ReplayRequestWire, E> {
+    read_with_accounting_policy(
+        request,
+        input_bytes,
+        provide,
+        documents,
+        AccountingPolicy::V1,
+    )
+}
+
+/// Read FR-336 request members using the policy established by their carrier.
+///
+/// # Errors
+///
+/// Returns the same structural, provision and byte-bound refusals as
+/// [`read`]. A successor request must declare its own matching identity.
+#[implements("FR-862-AC-4", "FSpec-FR-336-AC-7")]
+pub fn read_with_accounting_policy<E: From<RequestDefect>>(
+    request: &[u8],
+    input_bytes: u64,
+    provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
+    documents: Vec<Vec<u8>>,
+    policy: AccountingPolicy,
+) -> Result<ReplayRequestWire, E> {
     let members: BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_slice(request)
             .map_err(|error| RequestDefect::new("", format!("expected a JSON object: {error}")))?;
-    closed_members(members.keys().map(String::as_str))?;
+    closed_members(
+        members
+            .keys()
+            .map(String::as_str)
+            .filter(|name| policy == AccountingPolicy::V1 || *name != "accounting_policy"),
+    )?;
+    if policy == AccountingPolicy::V2 {
+        let identity = members
+            .get("accounting_policy")
+            .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok())
+            .ok_or_else(|| {
+                RequestDefect::new("/accounting_policy", "missing or invalid identity")
+            })?;
+        if identity != policy.identity() {
+            return Err(RequestDefect::new(
+                "/accounting_policy",
+                format!("expected {}, found {identity}", policy.identity()),
+            )
+            .into());
+        }
+    }
     let raw_package = members
         .get("package")
         .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;

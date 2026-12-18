@@ -57,7 +57,13 @@ fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
                 RunLimits::default().dependent_bytes,
             )
             .unwrap();
-            let members = read_run_members(&read, &mut intake, &CommandLimits::analyze()).unwrap();
+            let members = read_run_members(
+                &read,
+                &mut intake,
+                &CommandLimits::analyze(),
+                fsl_foundation::budget::AccountingPolicy::V1,
+            )
+            .unwrap();
             assert_eq!(members.limits.diagnostics, Some(grant));
         }
     }

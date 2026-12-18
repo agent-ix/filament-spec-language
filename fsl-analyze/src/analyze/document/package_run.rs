@@ -757,6 +757,9 @@ fn with_package_settlement<R>(
         invocation,
         source_observation,
     } = run;
+    limits
+        .admit_accounting_policy()
+        .map_err(AnalyzeDocumentError::from)?;
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()

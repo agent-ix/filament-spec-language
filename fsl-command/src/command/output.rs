@@ -291,10 +291,16 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 }
 
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
-pub(super) fn request_member_details(cause: &RunCause, path: &str) -> serde_json::Map<String, Value> {
+pub(super) fn request_member_details(
+    cause: &RunCause,
+    path: &str,
+) -> serde_json::Map<String, Value> {
     let mut details =
         serde_json::Map::from_iter([("path".to_owned(), Value::String(path.to_owned()))]);
-    if let RunCause::ModelBasedTestRequest { root: Some(root), .. } = cause {
+    if let RunCause::ModelBasedTestRequest {
+        root: Some(root), ..
+    } = cause
+    {
         details.insert("root".to_owned(), serde_json::json!(root));
     }
     details
@@ -442,6 +448,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 .cause
                 .request_details()
                 .map_or(types::Details::Empty {}, types::Details::Object),
+        ),
+        RunCause::AccountingRequest { member, .. } => (
+            types::Stage::Request,
+            types::Details::Object(serde_json::Map::from_iter([(
+                "path".to_owned(),
+                Value::String(member.clone()),
+            )])),
         ),
         RunCause::Limit(kind) => (
             types::Stage::Intake,
@@ -796,8 +809,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         }
         (_, details) => details,
     };
+    use fsl_foundation::budget::AccountingPolicy;
+    let policy = match &error.cause {
+        RunCause::AccountingRequest { policy, .. } => *policy,
+        RunCause::Replay(failure) => Some(failure.outcome.accounting_policy()),
+        _ => None,
+    };
+    let successor = policy == Some(AccountingPolicy::V2);
     let mut failure = types::Failure {
-        format: types::Format::RunResult,
+        format: if successor {
+            types::Format::RunResultV3
+        } else {
+            types::Format::RunResult
+        },
+        accounting_policy: successor.then(|| AccountingPolicy::V2.identity()),
         stage,
         code: plan::original_code(&error.cause).unwrap_or_else(|| error.cause.code().as_str()),
         cause: match &error.cause {
@@ -809,6 +834,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::AccountingRequest { kind, .. } => Some(kind.cause()),
             RunCause::PlanTimedPredicate(_)
             | RunCause::PlanTransition(_)
             | RunCause::PlanTransitionIdentity(_)
@@ -949,7 +975,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
 /// item can carry (an evaluator fault fails the whole request, FR-283)
 /// settles internal-failure with no stage (FR-286 `last_stage`).
 pub(super) fn monitor_outcome<'a>(
-    runs: impl IntoIterator<Item = (&'a str, &'a fsl_replay_clause::spine::clause::ClauseRunReport)>,
+    runs: impl IntoIterator<
+        Item = (
+            &'a str,
+            &'a fsl_replay_clause::spine::clause::ClauseRunReport,
+        ),
+    >,
 ) -> fsl_replay::OutcomeDocument {
     use filament_semantic_value::catalog::Category;
     fsl_replay::OutcomeDocument::from_clause_runs(Some(fsl_replay::OutcomeStage::S6a), runs)

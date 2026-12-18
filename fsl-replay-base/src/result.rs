@@ -43,6 +43,7 @@ use crate::witness::{
     fmt_input_source, CanonicalAssignment, EnvelopeSource, Witness, WitnessEnvelope,
 };
 
+pub mod accounting_v2;
 mod cause_codec;
 pub mod identity_admission;
 pub mod replay_values;

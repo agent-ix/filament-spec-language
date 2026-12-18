@@ -704,17 +704,21 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
     let Ok(format) = serde_json::from_str::<String>(format.get()) else {
         return Ok(entry);
     };
-    let Some(format) = family
-        .formats()
-        .iter()
-        .copied()
-        .find(|known| known.as_str() == format)
-    else {
+    let Some(wire_format) = WireFormat::from_label(&format).filter(|known| {
+        family
+            .formats()
+            .contains(&known.legacy_request().unwrap_or(*known))
+    }) else {
         return Err(RunCause::FormatNotRead {
             message: not_read_message(family, &format),
             accepted: accepted(family),
         });
     };
+    if wire_format.legacy_request().is_some() {
+        super::accounting_policy::read(bytes)?;
+    }
+    let format = wire_format.legacy_request().unwrap_or(wire_format);
+    debug_assert!(family.formats().contains(&format));
     let whole_document = matches!(
         format,
         WireFormat::RunRequest | WireFormat::ReplayRequest | WireFormat::GenerateRequest

@@ -574,6 +574,9 @@ pub fn analyze(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    limits
+        .admit_accounting_policy()
+        .map_err(fsl_foundation::diagnostic::StageFailure::Refused)?;
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = request.invocation.clone();
     limits
@@ -667,6 +670,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
+    limits.admit_accounting_policy().map_err(StageFailure::Refused)?;
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),

@@ -42,8 +42,30 @@ formats! {
     MonitorRequest => "native-monitor/1",
     /// FR-862: a replay request in FSpec FR-336's replay request mapping.
     ReplayRequest => "native-replay/1",
+    /// Retained frame replay request under legacy accounting.
+    FrameReplayRequest => "native-frame-replay/1",
+    /// Native execution request under successor accounting.
+    RunRequestV2 => "native-run/2",
+    /// Native compilation request bound to successor accounting.
+    CompileRequestV2 => "native-compile/2",
+    /// Analyze request under successor accounting.
+    AnalyzeRequestV2 => "native-analyze/2",
+    /// Prove request under successor accounting.
+    ProveRequestV2 => "native-prove/2",
+    /// Generate request bound to successor accounting.
+    GenerateRequestV2 => "native-generate/2",
+    /// Monitor request under successor accounting.
+    MonitorRequestV2 => "native-monitor/2",
+    /// Replay request under successor accounting.
+    ReplayRequestV2 => "native-replay/2",
+    /// Retained frame request under successor accounting.
+    FrameReplayRequestV2 => "native-frame-replay/2",
+    /// Closed replay report under successor accounting.
+    ReplayReportV2 => "native-replay-report/2",
     /// Native clause-run result or command-error envelope.
     RunResult => "native-run-result/2",
+    /// Native clause-run result or command-error envelope under successor accounting.
+    RunResultV3 => "native-run-result/3",
     /// FR-752: the direct model-based test result document.
     ModelBasedTestResult => "native-model-based-test-result/1",
     /// FR-931: the temporal-lowering result document.
@@ -115,6 +137,20 @@ impl core::fmt::Display for UnsupportedLabel {
 }
 
 impl WireFormat {
+    /// The legacy request whose members a successor envelope selects.
+    pub const fn legacy_request(self) -> Option<Self> {
+        Some(match self {
+            Self::RunRequestV2 => Self::RunRequest,
+            Self::CompileRequestV2 => Self::CompileRequest,
+            Self::AnalyzeRequestV2 => Self::AnalyzeRequest,
+            Self::ProveRequestV2 => Self::ProveRequest,
+            Self::GenerateRequestV2 => Self::GenerateRequest,
+            Self::MonitorRequestV2 => Self::MonitorRequest,
+            Self::ReplayRequestV2 => Self::ReplayRequest,
+            _ => return None,
+        })
+    }
+
     /// The one label rule: `found` is exactly this format's label.
     ///
     /// # Errors

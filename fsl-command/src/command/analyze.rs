@@ -1139,6 +1139,9 @@ fn read<'d>(
     caller: &CommandLimits,
     family: super::request_shape::Family,
 ) -> Result<Readout<'d>> {
+    use fsl_foundation::budget::AccountingPolicy;
+    use wire::RequestKind;
+
     let dependent_bytes = limits.dependent_bytes;
     let format = match family {
         super::request_shape::Family::Prove => {
@@ -1147,15 +1150,40 @@ fn read<'d>(
         _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     };
     super::request_shape::admit(family, bytes)?;
+    let policy = if super::accounting_policy::format(bytes)
+        .and_then(|format| format.legacy_request())
+        .is_some()
+    {
+        let envelope = super::accounting_policy::read(bytes)?;
+        super::accounting_policy::explicit_work(
+            envelope.request,
+            format,
+            caller.has_explicit_work(),
+        )?;
+        envelope.policy
+    } else {
+        AccountingPolicy::V1
+    };
+    if let Some(explicit) = caller.accounting_policy() {
+        super::accounting_policy::check_association(policy, explicit, "--accounting-policy")?;
+    }
     validate_protocol_options(bytes).map_err(|cause| match cause {
         RunCause::Json(error) => invalid("request", error.to_string()),
         cause => cause,
     })?;
-    let mut request: wire::AnalyzeRequest =
+    let mut request: wire::AnalyzeRequest = if policy == AccountingPolicy::V2 {
+        let envelope = super::accounting_policy::read(bytes)?;
+        let Object(request): Object<wire::AnalyzeRequest> =
+            serde_json::from_str(envelope.request.get())
+                .map_err(|error| invalid("request", error.to_string()))?;
+        request.validate()?;
+        request
+    } else {
         super::request_with_format(bytes, format).map_err(|cause| match cause {
             RunCause::Json(error) => invalid("request", error.to_string()),
             cause => cause,
-        })?;
+        })?
+    };
     validate_items(request.items.as_deref())?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
         return Err(invalid(
@@ -1169,7 +1197,14 @@ fn read<'d>(
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller)?;
         let memory = read_memory(&request.memory)?;
-        let members = Box::new(read_run_members(&request, &mut intake, caller)?);
+        // The admitted checked-package/v2 format is intrinsically accounting
+        // v1. Its checked authority cannot be lent to a successor run.
+        super::accounting_policy::check_association(
+            policy,
+            AccountingPolicy::V1,
+            "/request/package",
+        )?;
+        let members = Box::new(read_run_members(&request, &mut intake, caller, policy)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
             engine_set,
             admitted,
@@ -1207,7 +1242,7 @@ fn read<'d>(
         limits,
         invocation,
         source_observation,
-    } = read_run_members(&request, &mut intake, caller)?;
+    } = read_run_members(&request, &mut intake, caller, policy)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
         models: Some(request.models),
@@ -1479,7 +1514,7 @@ pub(super) fn admit_generate_inputs(
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
 fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
-    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+    let envelope = super::accounting_policy::read(bytes)?;
     let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_str(envelope.request.get())?;
     let Some(items) = request.get("items") else {
@@ -3353,11 +3388,13 @@ fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
     caller: &CommandLimits,
+    policy: fsl_foundation::budget::AccountingPolicy,
 ) -> Result<RunMembers> {
     let (documents, population_paths) =
         read_documents(intake, &request.documents, request.items.as_deref())?;
     let mut limits = analyze_limits(&request.limits, request.deadline_ms);
     caller.apply_to_analyze(&mut limits);
+    let mut limits = limits.with_accounting_policy(policy);
     limits.diagnostics = request
         .diagnostics
         .map(|diagnostics| diagnostics.load_buffering);

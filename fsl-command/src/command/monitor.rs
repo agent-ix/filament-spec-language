@@ -884,6 +884,20 @@ fn drive(
         caller,
         overrides,
     } = request_input;
+    use fsl_foundation::{budget::AccountingPolicy, wire_format::WireFormat};
+    super::accounting_policy::refuse_unimplemented(
+        bytes,
+        WireFormat::MonitorRequest,
+        caller.has_explicit_work(),
+        "the monitor route cannot bind observations and evidence to successor accounting",
+    )?;
+    if let Some(explicit) = caller.accounting_policy() {
+        super::accounting_policy::check_association(
+            AccountingPolicy::V1,
+            explicit,
+            "--accounting-policy",
+        )?;
+    }
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
     let integer_division = request_integer_division(request.integer_division.take())?;
     let records_file = request.records.clone();
@@ -1540,13 +1554,11 @@ pub(super) fn run_bytes(
 
 /// Whether `bytes` is an envelope of the `native-monitor/1` format.
 pub(super) fn is_monitor_request(bytes: &[u8]) -> bool {
-    #[derive(serde::Deserialize)]
-    struct Peek {
-        format: String,
-    }
-    serde_json::from_slice::<Peek>(bytes).is_ok_and(|peek| {
-        peek.format == fsl_foundation::wire_format::WireFormat::MonitorRequest.as_str()
-    })
+    use fsl_foundation::wire_format::WireFormat;
+    matches!(
+        super::accounting_policy::format(bytes),
+        Some(WireFormat::MonitorRequest | WireFormat::MonitorRequestV2)
+    )
 }
 
 /// Run `work` under a fresh handle that `outer`'s cancellation reaches, with

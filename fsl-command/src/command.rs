@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Local orchestration for the `1-draft` spine compiler and runner.
 
+mod accounting_policy;
 mod analyze;
 mod cause;
 mod clause;
@@ -38,6 +39,7 @@ mod tl;
 mod transfer;
 mod wire;
 
+pub use accounting_policy::{request_accounting_policy, AccountingRequestRefusal};
 pub use analyze::{
     analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
     prepare_analyze, with_analyze_execution, AnalyzeCompute, AnalyzeExecution, AnalyzeFacts,
@@ -1290,6 +1292,18 @@ pub enum RunCause {
         /// The formats the entry reads, in FR-1047's order.
         accepted: Vec<&'static str>,
     },
+    /// An accounting policy declaration or association prevents execution.
+    #[error("{reason} at {member}")]
+    AccountingRequest {
+        /// The typed refusal class.
+        kind: AccountingRequestRefusal,
+        /// The failed binding's member.
+        member: String,
+        /// The refused or conflicting identity and supporting details.
+        reason: String,
+        /// The recognized bound request policy, when one was established.
+        policy: Option<fsl_foundation::budget::AccountingPolicy>,
+    },
     /// A command intake ceiling stopped the request.
     #[error("{0} limit exceeded")]
     Limit(IntakeLimitKind),
@@ -1724,7 +1738,6 @@ impl From<ir::Diagnostic> for RunCause {
         }
     }
 }
-
 
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
@@ -2357,6 +2370,28 @@ impl RunError {
                     )
                     .with_details(self.cause.request_details()),
                 ])
+            }
+            RunCause::AccountingRequest {
+                kind,
+                member,
+                policy,
+                ..
+            } => {
+                let document = OutcomeDocument::new(operation, None, self.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(kind.cause()),
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(serde_json::Map::from_iter([(
+                        "path".to_owned(),
+                        serde_json::Value::String(member.clone()),
+                    )])))]);
+                match policy {
+                    Some(policy) => document.with_accounting_policy(*policy),
+                    None => document,
+                }
             }
             RunCause::ExportProtocolRequest { path, .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
@@ -3024,7 +3059,15 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
             entry,
             path,
             limits.request_bytes,
-            |bytes| export::check_selected(bytes, selection),
+            |bytes| {
+                accounting_policy::refuse_unimplemented(
+                    bytes,
+                    WireFormat::RunRequest,
+                    false,
+                    "the export route cannot bind its output to successor accounting",
+                )?;
+                export::check_selected(bytes, selection)
+            },
             |directory, bytes| {
                 export::run_selected_bytes(directory, bytes, selection, limits, overrides)
             },
@@ -3090,6 +3133,14 @@ fn run_configured(
     let maximum = limits.request_bytes;
     let special_request_outcome =
         execution::with_input(execution, path, maximum, |directory, bytes, operation| {
+            accounting_policy::refuse_unimplemented(
+                bytes,
+                WireFormat::RunRequest,
+                overrides.accounting.is_some_and(|entries| {
+                    entries.contains_key(&fsl_foundation::AccountingSetting::WorkUnits)
+                }),
+                "the native run route does not supply successor accounting execution",
+            )?;
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
                 negotiate,
@@ -3942,6 +3993,14 @@ fn prepare_selected(
         limits.request_bytes,
         request_shape::Family::RunReader,
         |directory, bytes, _| {
+            accounting_policy::refuse_unimplemented(
+                bytes,
+                WireFormat::RunRequest,
+                overrides.accounting.is_some_and(|entries| {
+                    entries.contains_key(&fsl_foundation::AccountingSetting::WorkUnits)
+                }),
+                "the prepared run route does not supply successor accounting execution",
+            )?;
             prepare_run_bytes_with_sources(
                 directory,
                 bytes,
@@ -3969,6 +4028,12 @@ pub fn read_clause_run_request(
 ) -> std::result::Result<fsl_replay::spine::ClauseRunRequest, ClauseRunRequestRefusal> {
     with_request(path, |directory, bytes| {
         request_shape::admit(request_shape::Family::RunReader, bytes)?;
+        accounting_policy::refuse_unimplemented(
+            bytes,
+            WireFormat::RunRequest,
+            false,
+            "the clause request route does not supply successor accounting execution",
+        )?;
         read_clause_run_request_bytes(directory, bytes, None, &RequestOverrides::default())
     })
 }
@@ -4340,6 +4405,12 @@ fn compile_outcome_inner(
     let maximum = run_limits.request_bytes;
     let result = with_request_limits(operation, path, maximum, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
+        accounting_policy::refuse_unimplemented(
+            bytes,
+            WireFormat::CompileRequest,
+            false,
+            "the compiler cannot emit a package bound to successor accounting",
+        )?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
         // FR-767: a malformed or unknown law refuses before any file is read.
