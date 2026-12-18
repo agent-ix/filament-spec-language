@@ -33,7 +33,9 @@ pub(super) fn state_clauses(
             form: "model-state-clause-declarations",
         },
     );
-    package.state_clause_declarations_in_model(model, keys, &mut preparation).map_err(package_form)
+    package
+        .state_clause_declarations_in_model(model, keys, &mut preparation)
+        .map_err(package_form)
 }
 
 #[implements("FR-940-AC-85")]

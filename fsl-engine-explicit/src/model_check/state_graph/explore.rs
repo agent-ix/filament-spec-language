@@ -39,12 +39,10 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
 use fsl_eval::simulation::model::{
-    guard_stop, ExecutionModelSystem, GuardSite, GuardStop, ModelSimState, ModelSystem,
-    TerminalClass, UndefinedContract,
+    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
     ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
-    TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -501,7 +499,7 @@ impl Walk {
 
 impl<'r, 'a, 'v, System> Exploration<'r, 'a, 'v, System>
 where
-    System: ExecutionModelSystem<'a>,
+    System: super::super::check::ModelRunSystem<'a>,
 {
     /// Explore the subject.
     #[implements("FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-34")]
@@ -577,7 +575,7 @@ where
                     }
                     let node = walk
                         .insert(
-                            RetainedModelState::retain(self.system, state),
+                            RetainedModelState::retain(self.system.model_system(), state),
                             key.clone(),
                             digest.clone(),
                             0,
@@ -666,7 +664,7 @@ where
         let state = walk.states[at]
             .take()
             .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
-        let state = match state.restore(self.system) {
+        let state = match state.restore(self.system.model_system()) {
             Ok(state) => state,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -680,7 +678,7 @@ where
             return Ok(Err(halt));
         }
         if let Some(name) = self.constraint {
-            match self.system.constraint_value(&state, name) {
+            match super::super::check::Reducer::constraint_value(self.system, &state, name) {
                 Ok(ConstraintValue::Holds) => {}
                 // FR-158 "Boundary states": stored and labelled, never
                 // expanded, and never a deadlock.
@@ -697,7 +695,7 @@ where
                     walk.subject_undefined(
                         at,
                         state_key.clone(),
-                        self.system.state_clause_locus(name),
+                        self.system.model_system().state_clause_locus(name),
                         None,
                         cause.clone(),
                     );
@@ -723,9 +721,8 @@ where
             }
         }
         let expanded = self
-            .expansion_workers
-            .expand_enforced(vec![state.clone()], &self.system)
-            .map_err(|_| ModelCheckRefusal::Workers)?;
+            .system
+            .enforced_batch(vec![state.clone()], self.workers, Some(self.expansion_workers))?;
         let expansion = match expanded.into_iter().next().ok_or(ModelCheckRefusal::Workers)? {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
@@ -747,7 +744,7 @@ where
         // An undefined conjunction, a guard or a postcondition, is no
         // disabled transition: it refutes (ADR-018 UE-6).
         if let Some(contract) = &undefined {
-            let locus = self.system.state_clause_locus(&contract.clause);
+            let locus = self.system.model_system().state_clause_locus(&contract.clause);
             walk.subject_undefined(
                 at,
                 state_key.clone(),
@@ -760,7 +757,12 @@ where
         // FR-124: `terminal when` is read only where no transition is
         // enabled, which an undecided contract leaves unknown.
         let terminal = if expansion.successors.is_empty() && undefined.is_none() && !undecided {
-            match self.system.terminal_class(&state, false) {
+            match self.system.terminal_class_for_execution(
+                &state,
+                false,
+                self.call_limits,
+                self.cancel,
+            ) {
                 Ok(class) => Some(class),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
@@ -776,7 +778,7 @@ where
                     .insert(StateGraphNodeIndex(at), OpenCause::UndecidedSuccessor);
             }
             Some(TerminalClass::Undefined { model, cause }) => {
-                let locus = self.system.terminal_locus(model);
+                let locus = self.system.model_system().terminal_locus(model);
                 walk.subject_undefined(at, state_key.clone(), locus, None, cause.clone());
             }
             _ => {}
@@ -920,7 +922,7 @@ where
                     };
                     let node = walk
                         .insert(
-                            RetainedModelState::retain(self.system, state),
+                            RetainedModelState::retain(self.system.model_system(), state),
                             key.clone(),
                             self.fingerprint.map(|_| identity.clone()),
                             depth.saturating_add(1),
@@ -1034,7 +1036,7 @@ where
     fn finish(&self, mut walk: Walk) -> Result<Explored, ModelCheckRefusal> {
         walk.graph.stats = GraphStats {
             #[cfg(feature = "test-support")]
-            generated_model_initial_states: self.system.generated_initial_count(),
+            generated_model_initial_states: self.system.model_system().generated_initial_count(),
             nodes: widen(walk.graph.nodes.len()),
             edges: widen(walk.transitions),
             depth: walk
@@ -1130,7 +1132,7 @@ where
                     initial_state: graph.root[*at],
                     prefix: graph.path_to_with(StateGraphNodeIndex(*at), |node| {
                         if let Some(replay) = replay {
-                            replay.key_at(self.system, graph, node)
+                            replay.key_at(self.system.model_system(), graph, node)
                         } else {
                             Ok(graph.nodes[node.0].represented_key())
                         }

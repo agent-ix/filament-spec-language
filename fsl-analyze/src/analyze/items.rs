@@ -19,10 +19,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
-    ProofRefusalCause, ReplayRefusal,
-    SubjectRefusal, TerminalValue, UnavailabilityCause,
-    ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ProofRefusalCause,
+    ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -293,7 +291,7 @@ fn settle_model_item_inner(
                             planned.selected.actual,
                             planned.selected.attempts,
                         );
-                        planned.outcome.map(|run| (run.outcome, Some(run.system)))
+                        planned.outcome.map(|run| (run.outcome, run.system))
                     }
                     Err(failure) => {
                         preflight_report =
@@ -2327,11 +2325,13 @@ fn symmetry() -> Refusal {
 pub(super) fn plan_selection_refusal(
     failure: &fsl_engine_kernel::execution_plan::PlanSelectionFailure<
         filament_eval::ExecutionBackendChoice,
-        fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
-        fsl_eval::execution::PrepareFailure,
+        fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+            fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+        >,
+        fsl_engine_kernel::execution_plan::WorkerPlanStop<fsl_eval::execution::PrepareFailure>,
     >,
 ) -> Refusal {
-    use fsl_engine_kernel::execution_plan::PlanSelectionFailure;
+    use fsl_engine_kernel::execution_plan::{PlanSelectionFailure, WorkerPlanStop};
     use fsl_eval::execution::PrepareFailure;
     match failure {
         PlanSelectionFailure::InvalidAlternate { .. } => Refusal::InvalidRequest(CatalogCode::new(
@@ -2347,13 +2347,16 @@ pub(super) fn plan_selection_refusal(
             "execution-plan-terminal-refusal",
         )),
         PlanSelectionFailure::PreparationStopped { stop, .. } => match stop {
-            PrepareFailure::Limit(_) => {
+            WorkerPlanStop::Stopped(PrepareFailure::Limit(_)) => {
                 Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
             }
-            PrepareFailure::Cancelled(source) => {
+            WorkerPlanStop::Stopped(PrepareFailure::Cancelled(source)) => {
                 Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
             }
-            PrepareFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+            WorkerPlanStop::Stopped(PrepareFailure::Fault(fault)) => {
+                Refusal::Failed(fault.catalog_code())
+            }
+            WorkerPlanStop::Panicked => Refusal::Failed(BROKEN),
         },
     }
 }
@@ -2658,8 +2661,10 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     };
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-            PendingPackageForm::InvalidBinding => Refusal::Failed(
-                CatalogCode::new("invalid_model_binding", "malformed-declaration")),
+            PendingPackageForm::InvalidBinding => Refusal::Failed(CatalogCode::new(
+                "invalid_model_binding",
+                "malformed-declaration",
+            )),
             PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(failure) => match failure.as_ref() {

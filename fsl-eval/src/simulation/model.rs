@@ -231,14 +231,16 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, Sta
 use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder};
+use crate::simulation::order::{
+    expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder,
+};
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request_observed_using, ObservedSample,
-    ObserverDecision, SampleObservation, SampleRequest,
+    sample_request_observed_using, ObservedSample, ObserverDecision, SampleObservation,
+    SampleRequest,
 };
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
@@ -1355,9 +1357,7 @@ fn replay_model_trace(
 
 impl ModelSystem<'_> {
     fn successor_order(&self) -> SuccessorOrder<ModelSimState> {
-        SuccessorOrder::checking(|left, right| {
-            left.provenance() == right.provenance()
-        })
+        SuccessorOrder::checking(|left, right| left.provenance() == right.provenance())
     }
 }
 
@@ -1666,6 +1666,7 @@ pub struct ModelEvaluatorBinding<'a> {
     backend: filament_eval::ExecutionBackendChoice,
     prepared: Box<dyn crate::execution::PreparedEntries + 'a>,
     cancel: filament_exact::Cancel,
+    call_limits: crate::execution::CallLimits,
 }
 
 /// Shared version of a prepared evaluator for backends that explicitly
@@ -1675,17 +1676,20 @@ pub struct SharedModelEvaluatorBinding<'a> {
     backend: filament_eval::ExecutionBackendChoice,
     prepared: std::sync::Arc<dyn crate::execution::PreparedEntries + Send + Sync + 'a>,
     cancel: filament_exact::Cancel,
+    call_limits: crate::execution::CallLimits,
 }
 
-/// Scalar operations available to checked model walks through either a local
-/// or explicitly shareable prepared binding.
-/// A prepared scalar evaluator that a checked model run can bind to.
+/// Prepared scalar operations available to checked model walks through a
+/// worker-local or explicitly shareable binding.
 pub trait BoundScalarEvaluator {
     /// The checked package owning the prepared entries.
     fn package(&self) -> &CheckedPackage;
 
     /// The selected evaluator implementation.
     fn backend(&self) -> filament_eval::ExecutionBackendChoice;
+
+    /// The request-owned session limits used for every selected clause call.
+    fn call_limits(&self) -> &crate::execution::CallLimits;
 
     /// Evaluate one prepared state clause under the supplied accounting meter.
     fn evaluate_clause(
@@ -1717,7 +1721,14 @@ pub trait BoundScalarEvaluator {
         _limits: &crate::execution::CallLimits,
         meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        let _ = (predicate, environment, over, reference_bindings, _limits, meter);
+        let _ = (
+            predicate,
+            environment,
+            over,
+            reference_bindings,
+            _limits,
+            meter,
+        );
         Err(filament_eval::CallFailure::Unsupported(
             filament_eval::UnsupportedEntry {
                 backend: self.backend(),
@@ -1736,9 +1747,7 @@ pub trait BoundScalarEvaluator {
         meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.evaluate_expression_root_bound(
-            root, arguments, environment, limits, meter, cancel,
-        )
+        self.evaluate_expression_root_bound(root, arguments, environment, limits, meter, cancel)
     }
 
     /// Binding-specific dispatch for root-keyed checked expressions.
@@ -1800,17 +1809,13 @@ impl<'a> ModelEvaluatorBinding<'a> {
         entries: &[crate::execution::EntrySelection],
         backends: &crate::execution::SuppliedBackends<'_>,
         limits: &crate::execution::PrepareLimits,
+        call_limits: &crate::execution::CallLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ModelEvaluatorBindingFailure> {
         match source {
-            ModelEvaluationSource::Checked(package) => Self::prepare(
-                package,
-                backend,
-                entries,
-                backends,
-                limits,
-                cancel,
-            ),
+            ModelEvaluationSource::Checked(package) => {
+                Self::prepare(package, backend, entries, backends, limits, call_limits, cancel)
+            }
             ModelEvaluationSource::Bare(_) => Err(ModelEvaluatorBindingFailure::Refused(
                 ModelEvaluatorBindingRefusal::BarePackageInput,
             )),
@@ -1829,6 +1834,7 @@ impl<'a> ModelEvaluatorBinding<'a> {
         entries: &[crate::execution::EntrySelection],
         backends: &crate::execution::SuppliedBackends<'_>,
         limits: &crate::execution::PrepareLimits,
+        call_limits: &crate::execution::CallLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ModelEvaluatorBindingFailure> {
         use crate::execution::{ExecutionBackend, Interpreter};
@@ -1857,26 +1863,25 @@ impl<'a> ModelEvaluatorBinding<'a> {
             ));
         }
 
-        let prepared: Box<dyn crate::execution::PreparedEntries + 'a> = if backend
-            == filament_eval::ExecutionBackendChoice::Interpreter
-        {
-            Interpreter
-                .prepare(package, entries, limits, cancel)
-                .map(Box::new)
-                .map_err(map_binding_preparation_failure)?
-        } else {
-            let implementation = backends
-                .member(backend)
-                .map_err(|unsupported| {
-                    ModelEvaluatorBindingFailure::Refused(
-                        ModelEvaluatorBindingRefusal::BackendNotSupplied(unsupported),
-                    )
-                })?
-                .expect("non-interpreter choice has a supplied backend");
-            implementation
-                .prepare_entries(package, entries, limits, cancel)
-                .map_err(map_binding_preparation_failure)?
-        };
+        let prepared: Box<dyn crate::execution::PreparedEntries + 'a> =
+            if backend == filament_eval::ExecutionBackendChoice::Interpreter {
+                Interpreter
+                    .prepare(package, entries, limits, cancel)
+                    .map(Box::new)
+                    .map_err(map_binding_preparation_failure)?
+            } else {
+                let implementation = backends
+                    .member(backend)
+                    .map_err(|unsupported| {
+                        ModelEvaluatorBindingFailure::Refused(
+                            ModelEvaluatorBindingRefusal::BackendNotSupplied(unsupported),
+                        )
+                    })?
+                    .expect("non-interpreter choice has a supplied backend");
+                implementation
+                    .prepare_entries(package, entries, limits, cancel)
+                    .map_err(map_binding_preparation_failure)?
+            };
 
         if let Some((entry, unsupported)) = prepared
             .unsupported()
@@ -1911,6 +1916,7 @@ impl<'a> ModelEvaluatorBinding<'a> {
             backend,
             prepared,
             cancel: cancel.clone(),
+            call_limits: *call_limits,
         })
     }
 
@@ -1934,7 +1940,8 @@ impl<'a> ModelEvaluatorBinding<'a> {
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.prepared.evaluate(clause, observations, meter, &self.cancel)
+        self.prepared
+            .evaluate(clause, observations, &self.call_limits, meter, &self.cancel)
     }
 
     /// Invoke a prepared function through the selected backend.
@@ -1958,14 +1965,8 @@ impl<'a> ModelEvaluatorBinding<'a> {
         meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.prepared.evaluate_expression(
-            expression,
-            arguments,
-            environment,
-            limits,
-            meter,
-            cancel,
-        )
+        self.prepared
+            .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
     }
 }
 
@@ -1979,6 +1980,7 @@ impl<'a> SharedModelEvaluatorBinding<'a> {
         entries: &[crate::execution::EntrySelection],
         backends: &crate::execution::SuppliedBackends<'_>,
         limits: &crate::execution::PrepareLimits,
+        call_limits: &crate::execution::CallLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<Option<Self>, ModelEvaluatorBindingFailure> {
         use crate::execution::{ExecutionBackend, Interpreter};
@@ -2023,12 +2025,7 @@ impl<'a> SharedModelEvaluatorBinding<'a> {
                 return Ok(None);
             }
             implementation
-                .prepare_entries_shared(
-                    package,
-                    entries,
-                    limits,
-                    cancel,
-                )
+                .prepare_entries_shared(package, entries, limits, cancel)
                 .map_err(map_binding_preparation_failure)?
         };
         let Some(prepared) = prepared else {
@@ -2043,11 +2040,29 @@ impl<'a> SharedModelEvaluatorBinding<'a> {
                 ModelEvaluatorBindingRefusal::UnsupportedEntry(entry.clone(), unsupported.clone()),
             ));
         }
+        if backend != filament_eval::ExecutionBackendChoice::Interpreter {
+            if let Some(entry @ crate::execution::EntrySelection::Expression { root: Some(_) }) =
+                entries.iter().find(|entry| {
+                    matches!(entry, crate::execution::EntrySelection::Expression { root: Some(root) } if !prepared.supports_expression_root(root))
+                })
+            {
+                return Err(ModelEvaluatorBindingFailure::Refused(
+                    ModelEvaluatorBindingRefusal::UnsupportedEntry(
+                        entry.clone(),
+                        filament_eval::UnsupportedEntry {
+                            backend,
+                            cause: filament_eval::UnsupportedCause::NotSupplied,
+                        },
+                    ),
+                ));
+            }
+        }
         Ok(Some(Self {
             package,
             backend,
             prepared,
             cancel: cancel.clone(),
+            call_limits: *call_limits,
         }))
     }
 
@@ -2065,7 +2080,8 @@ impl<'a> SharedModelEvaluatorBinding<'a> {
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.prepared.evaluate(clause, observations, meter, &self.cancel)
+        self.prepared
+            .evaluate(clause, observations, &self.call_limits, meter, &self.cancel)
     }
 }
 
@@ -2076,6 +2092,10 @@ impl BoundScalarEvaluator for ModelEvaluatorBinding<'_> {
 
     fn backend(&self) -> filament_eval::ExecutionBackendChoice {
         ModelEvaluatorBinding::backend(self)
+    }
+
+    fn call_limits(&self) -> &crate::execution::CallLimits {
+        &self.call_limits
     }
 
     fn evaluate_clause(
@@ -2097,7 +2117,13 @@ impl BoundScalarEvaluator for ModelEvaluatorBinding<'_> {
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         ModelEvaluatorBinding::evaluate_expression(
-            self, expression, arguments, environment, limits, meter, cancel,
+            self,
+            expression,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
         )
     }
 
@@ -2132,7 +2158,13 @@ impl BoundScalarEvaluator for ModelEvaluatorBinding<'_> {
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         self.prepared.evaluate_expression_root(
-            self.backend, root, arguments, environment, limits, meter, cancel,
+            self.backend,
+            root,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
         )
     }
 }
@@ -2144,6 +2176,10 @@ impl BoundScalarEvaluator for SharedModelEvaluatorBinding<'_> {
 
     fn backend(&self) -> filament_eval::ExecutionBackendChoice {
         self.backend
+    }
+
+    fn call_limits(&self) -> &crate::execution::CallLimits {
+        &self.call_limits
     }
 
     fn evaluate_clause(
@@ -2164,9 +2200,8 @@ impl BoundScalarEvaluator for SharedModelEvaluatorBinding<'_> {
         meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.prepared.evaluate_expression(
-            expression, arguments, environment, limits, meter, cancel,
-        )
+        self.prepared
+            .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
     }
 
     fn evaluate_state_predicate(
@@ -2200,7 +2235,13 @@ impl BoundScalarEvaluator for SharedModelEvaluatorBinding<'_> {
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         self.prepared.evaluate_expression_root(
-            self.backend, root, arguments, environment, limits, meter, cancel,
+            self.backend,
+            root,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
         )
     }
 }
@@ -2214,6 +2255,10 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::rc::Rc<T> {
         self.as_ref().backend()
     }
 
+    fn call_limits(&self) -> &crate::execution::CallLimits {
+        self.as_ref().call_limits()
+    }
+
     fn evaluate_clause(
         &self,
         clause: &fsl_foundation::QualifiedName,
@@ -2232,7 +2277,8 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::rc::Rc<T> {
         meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.as_ref().evaluate_expression(expression, arguments, environment, limits, meter, cancel)
+        self.as_ref()
+            .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
     }
 
     fn evaluate_state_predicate(
@@ -2245,7 +2291,12 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::rc::Rc<T> {
         meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         self.as_ref().evaluate_state_predicate(
-            predicate, environment, over, reference_bindings, limits, meter,
+            predicate,
+            environment,
+            over,
+            reference_bindings,
+            limits,
+            meter,
         )
     }
 
@@ -2259,7 +2310,12 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::rc::Rc<T> {
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         self.as_ref().evaluate_expression_root_bound(
-            root, arguments, environment, limits, meter, cancel,
+            root,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
         )
     }
 }
@@ -2273,6 +2329,10 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::sync::Arc<T
         self.as_ref().backend()
     }
 
+    fn call_limits(&self) -> &crate::execution::CallLimits {
+        self.as_ref().call_limits()
+    }
+
     fn evaluate_clause(
         &self,
         clause: &fsl_foundation::QualifiedName,
@@ -2291,7 +2351,8 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::sync::Arc<T
         meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        self.as_ref().evaluate_expression(expression, arguments, environment, limits, meter, cancel)
+        self.as_ref()
+            .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
     }
 
     fn evaluate_state_predicate(
@@ -2304,7 +2365,12 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::sync::Arc<T
         meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         self.as_ref().evaluate_state_predicate(
-            predicate, environment, over, reference_bindings, limits, meter,
+            predicate,
+            environment,
+            over,
+            reference_bindings,
+            limits,
+            meter,
         )
     }
 
@@ -2318,7 +2384,12 @@ impl<T: BoundScalarEvaluator + ?Sized> BoundScalarEvaluator for std::sync::Arc<T
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
         self.as_ref().evaluate_expression_root_bound(
-            root, arguments, environment, limits, meter, cancel,
+            root,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
         )
     }
 }
@@ -2475,6 +2546,9 @@ pub struct ModelSystem<'a> {
     bounded: std::sync::OnceLock<bool>,
 }
 
+/// One model transition expansion, shared with the model-probability layer.
+pub(super) type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
+
 /// A worker-local model system whose checked scalar calls use one prepared
 /// whole-run evaluator binding. The underlying [`ModelSystem`] remains
 /// thread-safe for the legacy interpreter routes.
@@ -2489,13 +2563,19 @@ pub struct BoundModelSystem<'a, Binding = std::rc::Rc<ModelEvaluatorBinding<'a>>
 /// the ordinary `ModelSystem` remains the metadata and admission source.
 pub trait ExecutionModelSystem<'a>:
     crate::simulation::TransitionSystem<
-        State = ModelSimState,
-        TransitionId = ModelTransition,
-        Finding = ModelFinding,
-    >
+    State = ModelSimState,
+    TransitionId = ModelTransition,
+    Finding = ModelFinding,
+>
 {
     /// The admitted model metadata shared by the execution view.
     fn model_system(&self) -> &ModelSystem<'a>;
+
+    /// Consume this execution view and retain its structural model metadata
+    /// after the run has finished using any worker-local evaluator binding.
+    fn into_shared_model_system(self) -> std::sync::Arc<ModelSystem<'a>>
+    where
+        Self: Sized;
 
     /// Expand one state using this run's selected checked evaluator.
     fn successors_for_execution(
@@ -2503,14 +2583,47 @@ pub trait ExecutionModelSystem<'a>:
         state: &ModelSimState,
     ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>;
 
+    /// Expand with the caller's live cancellation handle, preserving the
+    /// ordinary model-walk expansion semantics through the selected binding.
+    fn successors_for_execution_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>;
+
     /// Read state-graph predicates through this run's selected evaluator.
     fn state_graph_predicates_for_execution(
         &self,
         state: &ModelSimState,
-        predicates: &[(&filament_checked::model::state_graph::CheckedStateGraphClaim, filament_checked::model::state_graph::PredicateRole, Option<&ObjectReference>)],
+        predicates: &[(
+            &filament_checked::model::state_graph::CheckedStateGraphClaim,
+            filament_checked::model::state_graph::PredicateRole,
+            Option<&ObjectReference>,
+        )],
         cancel: &filament_exact::Cancel,
         limits: &crate::execution::CallLimits,
     ) -> Result<Vec<PredicateReading>, ExpansionStop>;
+
+    /// Classify a terminal state through this run's selected evaluator.
+    fn terminal_class_for_execution(
+        &self,
+        state: &ModelSimState,
+        has_successor: bool,
+        limits: &crate::execution::CallLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<crate::simulation::model::TerminalClass, ExpansionStop>;
+
+    /// Bind a model-check letter reader to this run's prepared evaluator.
+    /// `None` leaves the caller's existing interpreter reader in place.
+    fn bind_letters<'s>(
+        &'s self,
+        letters: &'s dyn crate::model_subject::ModelLetters,
+        limits: crate::execution::CallLimits,
+        cancel: &'s filament_exact::Cancel,
+    ) -> Result<
+        Option<Box<dyn crate::model_subject::ModelLetters + 's>>,
+        filament_eval::UnsupportedEntry,
+    >;
 }
 
 impl<'a> BoundModelSystem<'a> {
@@ -5824,6 +5937,11 @@ impl<'a> ModelSystem<'a> {
             .map(|application| application.text.as_str())
     }
 
+    /// Clear retained expansion data for this model run. The admitted
+    /// application table contains immutable declarations only; successors
+    /// and their per-state application results are never memoized here.
+    pub(crate) fn forget_applications(&self) {}
+
     /// Borrow an operation's existing declaration text under the original
     /// caller's work and cancellation prefix. No declaration is cloned.
     ///
@@ -7774,11 +7892,13 @@ impl<Binding: BoundScalarEvaluator> TransitionSystem for BoundModelSystem<'_, Bi
     }
 }
 
-impl<'a, Binding: BoundScalarEvaluator> ExecutionModelSystem<'a>
-    for BoundModelSystem<'a, Binding>
-{
+impl<'a, Binding: BoundScalarEvaluator> ExecutionModelSystem<'a> for BoundModelSystem<'a, Binding> {
     fn model_system(&self) -> &ModelSystem<'a> {
         BoundModelSystem::model_system(self)
+    }
+
+    fn into_shared_model_system(self) -> std::sync::Arc<ModelSystem<'a>> {
+        self.into_shared_unbound()
     }
 
     fn successors_for_execution(
@@ -7788,10 +7908,28 @@ impl<'a, Binding: BoundScalarEvaluator> ExecutionModelSystem<'a>
         self.successors_enforced(state)
     }
 
+    fn successors_for_execution_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+        walk::expand_state_with_binding_and_cancel(
+            self.model_system(),
+            state,
+            None,
+            Some(cancel),
+            Some(&self.binding),
+        )
+    }
+
     fn state_graph_predicates_for_execution(
         &self,
         state: &ModelSimState,
-        predicates: &[(&filament_checked::model::state_graph::CheckedStateGraphClaim, filament_checked::model::state_graph::PredicateRole, Option<&ObjectReference>)],
+        predicates: &[(
+            &filament_checked::model::state_graph::CheckedStateGraphClaim,
+            filament_checked::model::state_graph::PredicateRole,
+            Option<&ObjectReference>,
+        )],
         cancel: &filament_exact::Cancel,
         limits: &crate::execution::CallLimits,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
@@ -7803,11 +7941,39 @@ impl<'a, Binding: BoundScalarEvaluator> ExecutionModelSystem<'a>
             limits,
         )
     }
+
+    fn terminal_class_for_execution(
+        &self,
+        state: &ModelSimState,
+        has_successor: bool,
+        limits: &crate::execution::CallLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<crate::simulation::model::TerminalClass, ExpansionStop> {
+        self.terminal_class_with_binding(state, has_successor, limits, cancel)
+    }
+
+    fn bind_letters<'s>(
+        &'s self,
+        letters: &'s dyn crate::model_subject::ModelLetters,
+        limits: crate::execution::CallLimits,
+        cancel: &'s filament_exact::Cancel,
+    ) -> Result<
+        Option<Box<dyn crate::model_subject::ModelLetters + 's>>,
+        filament_eval::UnsupportedEntry,
+    > {
+        letters
+            .with_execution_binding(&self.binding, limits, cancel)
+            .map(Some)
+    }
 }
 
 impl<'a> ExecutionModelSystem<'a> for ModelSystem<'a> {
     fn model_system(&self) -> &ModelSystem<'a> {
         self
+    }
+
+    fn into_shared_model_system(self) -> std::sync::Arc<ModelSystem<'a>> {
+        std::sync::Arc::new(self)
     }
 
     fn successors_for_execution(
@@ -7817,14 +7983,48 @@ impl<'a> ExecutionModelSystem<'a> for ModelSystem<'a> {
         self.successors(state)
     }
 
+    fn successors_for_execution_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+        walk::expand_state_with_cancel(self, state, None, Some(cancel))
+    }
+
     fn state_graph_predicates_for_execution(
         &self,
         state: &ModelSimState,
-        predicates: &[(&filament_checked::model::state_graph::CheckedStateGraphClaim, filament_checked::model::state_graph::PredicateRole, Option<&ObjectReference>)],
+        predicates: &[(
+            &filament_checked::model::state_graph::CheckedStateGraphClaim,
+            filament_checked::model::state_graph::PredicateRole,
+            Option<&ObjectReference>,
+        )],
         cancel: &filament_exact::Cancel,
         _limits: &crate::execution::CallLimits,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
         self.state_graph_predicates_with_cancel(state, predicates, cancel)
+    }
+
+    fn terminal_class_for_execution(
+        &self,
+        state: &ModelSimState,
+        has_successor: bool,
+        _limits: &crate::execution::CallLimits,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<crate::simulation::model::TerminalClass, ExpansionStop> {
+        self.terminal_class(state, has_successor)
+    }
+
+    fn bind_letters<'s>(
+        &'s self,
+        _letters: &'s dyn crate::model_subject::ModelLetters,
+        _limits: crate::execution::CallLimits,
+        _cancel: &'s filament_exact::Cancel,
+    ) -> Result<
+        Option<Box<dyn crate::model_subject::ModelLetters + 's>>,
+        filament_eval::UnsupportedEntry,
+    > {
+        Ok(None)
     }
 }
 
@@ -8129,11 +8329,7 @@ pub fn explore_model(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
-    crate::simulation::not_simulated::check_requires_bound(
-        &roots,
-        system.types,
-        position_limit,
-    )?;
+    crate::simulation::not_simulated::check_requires_bound(&roots, system.types, position_limit)?;
     explore(
         system,
         limits,
@@ -8390,7 +8586,9 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 identity_limits(),
                 system.successor_order(),
             )
-            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?;
+            .map_err(|refusal| {
+                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+            })?;
             let Expanded::Successors { successors, .. } = expansion else {
                 continue;
             };
@@ -8489,40 +8687,40 @@ fn rebuild_model_trace(
 
     for index in 0..=requested.len() {
         let (successors, at_state) =
-            match expand_under(&view, &current, identity_limits(), system.successor_order()).map_err(
-                |refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)),
-            )?
-        {
-            Expanded::Successors {
-                successors,
-                findings,
-            } => (successors, findings),
-            Expanded::Stopped(stop) => {
-                if index < requested.len() {
-                    return Ok(None);
+            match expand_under(&view, &current, identity_limits(), system.successor_order())
+                .map_err(|refusal| {
+                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                })? {
+                Expanded::Successors {
+                    successors,
+                    findings,
+                } => (successors, findings),
+                Expanded::Stopped(stop) => {
+                    if index < requested.len() {
+                        return Ok(None);
+                    }
+                    let state_findings = view.findings_at_stop(&current);
+                    if let Ok(state_findings) =
+                        fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                    {
+                        let (_, state_key) = system
+                            .state_key(
+                                &current,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .map_err(|refusal| {
+                                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                            })?;
+                        findings.push(StateFindings {
+                            state: state_key,
+                            depth: index,
+                            findings: state_findings,
+                        });
+                    }
+                    stopped = Some(StopReason::Stopped(stop.cause));
+                    break;
                 }
-                let state_findings = view.findings_at_stop(&current);
-                if let Ok(state_findings) =
-                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                {
-                    let (_, state_key) = system
-                        .state_key(
-                            &current,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .map_err(|refusal| {
-                            ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                        })?;
-                    findings.push(StateFindings {
-                        state: state_key,
-                        depth: index,
-                        findings: state_findings,
-                    });
-                }
-                stopped = Some(StopReason::Stopped(stop.cause));
-                break;
-            }
-        };
+            };
         if let Ok(at_state) = fsl_foundation::NonEmptyVec::try_from_vec(at_state) {
             let (_, state_key) = system
                 .state_key(
@@ -8873,6 +9071,58 @@ pub fn sample_model_walk_observed_keyed(
             identity: identity_limits(),
         },
         |state, _| ordered_model_expansion(system, state, settings.cancel),
+        observer,
+    )
+}
+
+/// The keyed observed model walk for a selected execution system. Structural
+/// metadata supplies domains, keys, limits and ordering; each expansion is
+/// evaluated through that worker's prepared execution binding.
+pub fn sample_model_walk_observed_keyed_for_execution<'a, System>(
+    system: &System,
+    initial: &ModelSimState,
+    settings: ModelWalkSettings<'_>,
+    observer: impl FnMut(
+        &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>,
+    ) -> ObserverDecision,
+) -> Result<ObservedSample<ModelTransition, ModelFinding>, NotSimulated>
+where
+    System: ExecutionModelSystem<'a>,
+{
+    let structural = system.model_system();
+    let view = OneInitial {
+        system: structural,
+        start: initial.clone(),
+    };
+    check_model_bounds(structural, settings.position_limit)?;
+    let domains = structural.rooted_domains();
+    let roots: Vec<(NodeKey, Vec<u32>, &ValueType)> = domains
+        .iter()
+        .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
+        .collect();
+    sample_request_observed_using(
+        &view,
+        SampleRequest {
+            domains: &roots,
+            types: structural.types,
+            position_limit: settings.position_limit,
+            sampler: settings.sampler,
+            seed: settings.seed,
+            trace: settings.trace,
+            max_steps: settings.max_steps,
+            identity: identity_limits(),
+        },
+        |state, _| {
+            order_expansion(
+                structural,
+                settings.cancel.map_or_else(
+                    || system.successors_for_execution(state),
+                    |cancel| system.successors_for_execution_with_cancel(state, cancel),
+                ),
+                identity_limits(),
+                structural.successor_order(),
+            )
+        },
         observer,
     )
 }

@@ -27,12 +27,12 @@ mod refinement_history;
 mod source_models;
 mod task_selection;
 mod value_worlds;
-pub use prepared_facts::PreparedTimedSource;
-use source_models::UnavailableSourceModels;
 use filament_checked::model::probabilistic::{
     CheckedProbabilisticModel, CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
+pub use prepared_facts::PreparedTimedSource;
+use source_models::UnavailableSourceModels;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::domain_package::DomainPackageRef;
@@ -634,10 +634,18 @@ impl<'a> ModelCheckInput<'a> {
         if let Some(package) = self.source_package() {
             let Some((package, frame)) = std::iter::once(package)
                 .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
-                .find_map(|package| package.checked().operation_frames().iter().find(|frame| {
-                frame.operation().declaring() == declaring
-                    && frame.operation().declaration().name() == name
-                }).map(|frame| (package, frame))) else {
+                .find_map(|package| {
+                    package
+                        .checked()
+                        .operation_frames()
+                        .iter()
+                        .find(|frame| {
+                            frame.operation().declaring() == declaring
+                                && frame.operation().declaration().name() == name
+                        })
+                        .map(|frame| (package, frame))
+                })
+            else {
                 return Ok(None);
             };
             let checked = package.checked();
@@ -1225,8 +1233,15 @@ pub struct PackageModelInput<'p> {
     imported_clauses: Vec<fsl_package_read::BareImportedOperationClause>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
-    value_parameters: std::sync::Mutex<Vec<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>>,
-    pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
+    value_parameters: std::sync::Mutex<
+        Vec<(
+            usize,
+            OccurrenceKey,
+            std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>,
+        )>,
+    >,
+    pub(in crate::simulation::model) model_test_preparation:
+        std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
@@ -1292,8 +1307,15 @@ impl<'p> PackageModelInput<'p> {
         };
         match &self.reference_budget {
             Some((original, _)) => {
-                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(Box::new(
-                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into())))?;
+                let mut budget = original.lock().map_err(|original| {
+                    PendingPackageForm::World(Box::new(
+                        fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock(
+                            "reference-budget",
+                            original,
+                        ))
+                        .into(),
+                    ))
+                })?;
                 run(Some(&mut *budget)).map_err(PendingPackageForm::from)
             }
             None => run(None).map_err(PendingPackageForm::from),
@@ -1432,8 +1454,8 @@ impl<'p> PackageModelInput<'p> {
         let binding = (budget, identity);
         match &self.original_reference_budget {
             None => self.original_reference_budget = Some(binding.clone()),
-            Some(original) if std::sync::Arc::ptr_eq(&original.0, &binding.0)
-                && original.1 == binding.1 => {}
+            Some(original)
+                if std::sync::Arc::ptr_eq(&original.0, &binding.0) && original.1 == binding.1 => {}
             Some(_) => self.reference_rebound = true,
         }
         self.reference_budget = Some(binding);
@@ -1442,10 +1464,14 @@ impl<'p> PackageModelInput<'p> {
 
     #[implements("FR-752-AC-26")]
     pub(in crate::simulation::model) fn original_binding_valid(&self) -> bool {
-        !self.reference_rebound && self.original_reference_budget.as_ref()
-            .zip(self.reference_budget.as_ref()).is_some_and(|(original, actual)| {
-                std::sync::Arc::ptr_eq(&original.0, &actual.0) && original.1 == actual.1
-            })
+        !self.reference_rebound
+            && self
+                .original_reference_budget
+                .as_ref()
+                .zip(self.reference_budget.as_ref())
+                .is_some_and(|(original, actual)| {
+                    std::sync::Arc::ptr_eq(&original.0, &actual.0) && original.1 == actual.1
+                })
     }
 
     /// The cancellation handle retained from the original package admission.
@@ -1455,10 +1481,14 @@ impl<'p> PackageModelInput<'p> {
 
     /// Borrow the actual preparation allowance after checking its original binding.
     pub fn original_preparation_budget(&self) -> Option<&ReferenceBudget> {
-        self.reference_budget.as_ref().filter(|_| self.original_binding_valid())
+        self.reference_budget
+            .as_ref()
+            .filter(|_| self.original_binding_valid())
     }
 
-    pub(in crate::simulation::model) fn model_test_reference_budget(&self) -> Option<&ReferenceBudget> {
+    pub(in crate::simulation::model) fn model_test_reference_budget(
+        &self,
+    ) -> Option<&ReferenceBudget> {
         self.reference_budget.as_ref()
     }
     /// Borrow the world constructed by this input's original admission.
@@ -1616,8 +1646,15 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
-            None, true,
+            package,
+            refinements,
+            selected_tasks,
+            packages,
+            normalization,
+            cancel,
+            native_budget,
+            None,
+            true,
         )
     }
 
@@ -1625,7 +1662,10 @@ impl<'p> PackageModelInput<'p> {
     /// invocation's hybrid selection, when it has one. Whole-package
     /// observations still require the complete package input form.
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The shared constructor receives the original item and graph owners."
+    )]
     pub fn of_item_inputs_with_hybrid_graph(
         package: &'p BarePackage<'p>,
         refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
@@ -1638,12 +1678,22 @@ impl<'p> PackageModelInput<'p> {
         whole_package_observation: bool,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
-            hybrid.wire_for(package), !whole_package_observation,
+            package,
+            refinements,
+            selected_tasks,
+            packages,
+            normalization,
+            cancel,
+            native_budget,
+            hybrid.wire_for(package),
+            !whole_package_observation,
         )
     }
 
-    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The shared constructor receives the original item and graph owners."
+    )]
     fn item_inputs_with_keys(
         package: &'p BarePackage<'p>,
         refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
@@ -1838,7 +1888,11 @@ impl<'p> PackageModelInput<'p> {
             })?;
             package
                 .first_unread_protocol_refinement_form(
-                    refinements, None, budget, cancel, ordinary_item_scope,
+                    refinements,
+                    None,
+                    budget,
+                    cancel,
+                    ordinary_item_scope,
                 )
                 .map_err(imported::package_form)?
         } else if ordinary_item_scope {
@@ -1857,7 +1911,9 @@ impl<'p> PackageModelInput<'p> {
         let timed_keys = match held_keys {
             Some(keys) => std::borrow::Cow::Borrowed(keys),
             None => std::borrow::Cow::Owned(package_preparation::timed_keys(
-                package, native_budget.as_deref_mut(), cancel,
+                package,
+                native_budget.as_deref_mut(),
+                cancel,
             )?),
         };
         let ProbabilisticParts {
@@ -1890,9 +1946,14 @@ impl<'p> PackageModelInput<'p> {
             })?;
             if let Some((form, node)) = package
                 .first_unread_protocol_refinement_form(
-                    refinements, Some((&model, &world, &timed_keys)), budget, cancel, ordinary_item_scope,
+                    refinements,
+                    Some((&model, &world, &timed_keys)),
+                    budget,
+                    cancel,
+                    ordinary_item_scope,
                 )
-                .map_err(imported::package_form)? {
+                .map_err(imported::package_form)?
+            {
                 return Err(PendingPackageForm::Form {
                     form,
                     node: node.clone(),
@@ -2041,21 +2102,25 @@ impl<'p> PackageModelInput<'p> {
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
         let state_clauses = imported::state_clauses(
-            package, &model, &timed_keys, native_budget.as_deref_mut(), cancel,
+            package,
+            &model,
+            &timed_keys,
+            native_budget.as_deref_mut(),
+            cancel,
         )?
-            .into_iter()
-            .map(|declaration| StateClauseEntry {
-                name: declaration.name,
-                identity: declaration.identity,
-                claim: declaration.claim,
-                context: declaration.context,
-                operation: declaration
-                    .operation
-                    .map(|operation| (operation.declaring, operation.operation)),
-                observation: declaration.observation,
-                invariant: declaration.invariant,
-            })
-            .collect();
+        .into_iter()
+        .map(|declaration| StateClauseEntry {
+            name: declaration.name,
+            identity: declaration.identity,
+            claim: declaration.claim,
+            context: declaration.context,
+            operation: declaration
+                .operation
+                .map(|operation| (operation.declaring, operation.operation)),
+            observation: declaration.observation,
+            invariant: declaration.invariant,
+        })
+        .collect();
         // FR-411, FR-940: the `terminal` declarations by their admitted rows.
         let terminals = package
             .terminal_declarations_in(&world)
@@ -2519,7 +2584,10 @@ impl<'p> PackageModelInput<'p> {
                 .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
             && input.source_packages.is_empty()
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
-            && std::ptr::eq(input.package_clock_size_places, self.clock_size_places.as_slice())
+            && std::ptr::eq(
+                input.package_clock_size_places,
+                self.clock_size_places.as_slice(),
+            )
             && std::ptr::eq(input.task_sets, self.task_sets.as_slice())
             && input.clock_declarations.map(std::ptr::from_ref)
                 == self.clock_declarations.as_ref().map(std::ptr::from_ref)
@@ -3729,10 +3797,7 @@ impl ModelEvaluator for CheckedPackage {
             .and_then(|claim| self.temporal_clause_populations(key, claim.origin()))
             .into_iter()
             .flatten();
-        crate::value::temporal_population_refusal(
-            domains,
-            count_for,
-        )
+        crate::value::temporal_population_refusal(domains, count_for)
     }
 
     #[implements("FR-531-AC-76")]
@@ -4674,20 +4739,37 @@ impl ModelEvaluator for BarePackage<'_> {
         let declaration = self.temporal_clause_node(key).map_err(|_| {
             InternalFault::new("temporal.population", "clause-has-an-admitted-node")
         })?;
-        let Some(row) = self.package().temporal_clause_names().into_iter().flatten().find(|row| {
-            &row.declaration == declaration && row.name.as_ref() == clause.name()
-                && claim.is_none_or(|claim| {
-                    claim.node() == key && claim.origin().role().as_str() == "claim"
-                        && claim.origin().ordinal() == row.occurrence
-                })
-        }) else {
+        let Some(row) = self
+            .package()
+            .temporal_clause_names()
+            .into_iter()
+            .flatten()
+            .find(|row| {
+                &row.declaration == declaration
+                    && row.name.as_ref() == clause.name()
+                    && claim.is_none_or(|claim| {
+                        claim.node() == key
+                            && claim.origin().role().as_str() == "claim"
+                            && claim.origin().ordinal() == row.occurrence
+                    })
+            })
+        else {
             // FR-402 temporal wrappers have no standalone claim in this table.
             return Ok(None);
         };
-        let occurrence = CheckedOccurrence { role: CheckedOccurrenceRole::Claim, ordinal: row.occurrence };
-        let bounds = self.package().clause_population_bounds(declaration, &occurrence).ok_or_else(|| {
-            InternalFault::new("temporal.population", "clause-has-an-admitted-bound-inventory")
-        })?;
+        let occurrence = CheckedOccurrence {
+            role: CheckedOccurrenceRole::Claim,
+            ordinal: row.occurrence,
+        };
+        let bounds = self
+            .package()
+            .clause_population_bounds(declaration, &occurrence)
+            .ok_or_else(|| {
+                InternalFault::new(
+                    "temporal.population",
+                    "clause-has-an-admitted-bound-inventory",
+                )
+            })?;
         crate::value::temporal_population_refusal(
             bounds.map(|bound| (bound.model, bound.population, bound.maximum)),
             count_for,

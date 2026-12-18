@@ -154,12 +154,22 @@ impl ModelSystem<'_> {
     pub(super) fn state_graph_predicates_with_evaluator(
         &self,
         state: &ModelSimState,
-        predicates: &[(&CheckedStateGraphClaim, PredicateRole, Option<&ObjectReference>)],
+        predicates: &[(
+            &CheckedStateGraphClaim,
+            PredicateRole,
+            Option<&ObjectReference>,
+        )],
         cancel: &filament_exact::Cancel,
         evaluator: &dyn super::BoundScalarEvaluator,
         limits: &crate::execution::CallLimits,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_graph_predicates_impl(state, predicates, Some(cancel), Some(evaluator), Some(limits))
+        self.state_graph_predicates_impl(
+            state,
+            predicates,
+            Some(cancel),
+            Some(evaluator),
+            Some(limits),
+        )
     }
 
     #[implements("FR-940-AC-11")]
@@ -231,16 +241,19 @@ impl ModelSystem<'_> {
                 }
                 (None, Some(occurrence)) => {
                     if let Some(evaluator) = evaluator {
-                        if evaluator.backend() == filament_eval::ExecutionBackendChoice::Interpreter {
-                            self.evaluator().evaluate_state_graph_predicate(
-                                occurrence,
-                                *role,
-                                self.input().types,
-                                &walk.observation.environment,
-                                bound,
-                                Vec::new(),
-                                &mut meter,
-                            ).map_err(|_| stop(BROKEN))
+                        if evaluator.backend() == filament_eval::ExecutionBackendChoice::Interpreter
+                        {
+                            self.evaluator()
+                                .evaluate_state_graph_predicate(
+                                    occurrence,
+                                    *role,
+                                    self.input().types,
+                                    &walk.observation.environment,
+                                    bound,
+                                    Vec::new(),
+                                    &mut meter,
+                                )
+                                .map_err(|_| stop(BROKEN))
                         } else {
                             let (from, target) = claim.form().node_predicates();
                             let predicate = match role {
@@ -251,27 +264,33 @@ impl ModelSystem<'_> {
                             .ok_or_else(|| stop(BROKEN))?;
                             let arguments = bound
                                 .as_ref()
-                                .map(|reference| vec![filament_exact::Value::Reference(reference.clone())])
+                                .map(|reference| {
+                                    vec![filament_exact::Value::Reference(reference.clone())]
+                                })
                                 .unwrap_or_default();
-                            evaluator.evaluate_expression_root(
-                                predicate.node(),
-                                &arguments,
-                                &walk.observation.environment,
-                                call_limits.ok_or_else(|| stop(BROKEN))?,
-                                &mut meter,
-                                cancel.ok_or_else(|| stop(BROKEN))?,
-                            ).map_err(|_| stop(BROKEN))
+                            evaluator
+                                .evaluate_expression_root(
+                                    predicate.node(),
+                                    &arguments,
+                                    &walk.observation.environment,
+                                    call_limits.ok_or_else(|| stop(BROKEN))?,
+                                    &mut meter,
+                                    cancel.ok_or_else(|| stop(BROKEN))?,
+                                )
+                                .map_err(|_| stop(BROKEN))
                         }
                     } else {
-                        self.evaluator().evaluate_state_graph_predicate(
-                            occurrence,
-                            *role,
-                            self.input().types,
-                            &walk.observation.environment,
-                            bound,
-                            Vec::new(),
-                            &mut meter,
-                        ).map_err(|_| stop(BROKEN))
+                        self.evaluator()
+                            .evaluate_state_graph_predicate(
+                                occurrence,
+                                *role,
+                                self.input().types,
+                                &walk.observation.environment,
+                                bound,
+                                Vec::new(),
+                                &mut meter,
+                            )
+                            .map_err(|_| stop(BROKEN))
                     }
                 }
                 (None, None) => return Err(stop(BROKEN)),

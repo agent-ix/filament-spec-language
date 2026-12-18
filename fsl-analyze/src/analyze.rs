@@ -806,7 +806,9 @@ impl<'a> ExecutionOptions<'a> {
         attempts: impl IntoIterator<
             Item = fsl_engine_kernel::execution_plan::PlanAttempt<
                 filament_eval::ExecutionBackendChoice,
-                fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+                fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+                    fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+                >,
             >,
         >,
     ) {
@@ -855,8 +857,12 @@ impl<'a> ExecutionOptions<'a> {
         index: RequestIndex,
         failure: fsl_engine_kernel::execution_plan::PlanSelectionFailure<
             filament_eval::ExecutionBackendChoice,
-            fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
-            fsl_eval::execution::PrepareFailure,
+            fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+                fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+            >,
+            fsl_engine_kernel::execution_plan::WorkerPlanStop<
+                fsl_eval::execution::PrepareFailure,
+            >,
         >,
     ) {
         use fsl_engine_kernel::execution_plan::{PlanAttemptOutcome, PlanSelectionFailure};
@@ -2129,13 +2135,17 @@ pub struct ExecutionProvenance {
 }
 
 /// Outcome class for one plan preflight attempt.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecutionAttempt {
     /// The exact plan attempted.
     pub plan:
         fsl_engine_kernel::execution_plan::ExecutionPlan<filament_eval::ExecutionBackendChoice>,
     /// Typed eligible or terminal refusal for this attempt, when present.
-    pub refusal: Option<fsl_engine_kernel::execution_plan::PlanSelectionRefusal>,
+    pub refusal: Option<
+        fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+            fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+        >,
+    >,
     /// Whether this attempt selected the run or ended preflight.
     pub outcome: ExecutionAttemptOutcome,
 }
@@ -2170,7 +2180,9 @@ pub enum ExecutionSelectionFailure {
         plan:
             fsl_engine_kernel::execution_plan::ExecutionPlan<filament_eval::ExecutionBackendChoice>,
         /// The original typed prepare stop.
-        stop: fsl_eval::execution::PrepareFailure,
+        stop: fsl_engine_kernel::execution_plan::WorkerPlanStop<
+            fsl_eval::execution::PrepareFailure,
+        >,
     },
 }
 
@@ -4666,7 +4678,7 @@ impl<'a> AnalyzeItem<'a> {
             family,
             mode,
             backend,
-            move |cancel, _, _, _, _, _| work(cancel),
+            move |cancel, _, _| work(cancel),
         )
     }
 
@@ -4686,7 +4698,7 @@ impl<'a> AnalyzeItem<'a> {
             family,
             mode,
             backend,
-            move |cancel, engine, _claim, _diagnostic, _output_owner, _execution| {
+            move |cancel, engine, _claim, _diagnostic, _output_owner| {
                 Ok(work(cancel, engine))
             },
         )

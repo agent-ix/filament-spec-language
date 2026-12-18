@@ -260,12 +260,10 @@ fn run_with_accounting(
         seed: form.seed,
         retained: Some(&retained),
     };
-    let Some(max_depth) = request
+    let Ok(max_depth) = request
         .max_depth
         .map(u64::try_from)
         .transpose()
-        .ok()
-        .flatten()
     else {
         return Ok(EngineReport::Refused(Refusal::Declined(
             fsl_replay::ProofRefusalCause::InvalidInput,
@@ -315,9 +313,27 @@ fn run_with_accounting(
             planned.selected.actual,
             planned.selected.attempts,
         );
-        let retained = match planned.outcome {
-            Ok(retained) => retained,
-            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+        use fsl_engine_kernel::execution_plan::WorkerRunFailure;
+        let mut retained = None;
+        for worker in planned.outcome.results {
+            match worker.result {
+                Ok(Some(output)) if worker.worker == 0 => retained = Some(output),
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)))
+                }
+                Err(WorkerRunFailure::Failed(refusal)) => {
+                    return Ok(EngineReport::Refused(model_refusal(refusal)))
+                }
+                Err(WorkerRunFailure::Panicked) => {
+                    return Ok(EngineReport::Refused(model_refusal(
+                        crate::model_check::ModelCheckRefusal::Workers,
+                    )))
+                }
+            }
+        }
+        let Some(retained) = retained else {
+            return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
         };
         (retained.run, retained.system)
     } else {
@@ -333,7 +349,7 @@ fn run_with_accounting(
             Ok(run) => run,
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
-        (run, system)
+        (run, std::sync::Arc::new(system))
     };
     accounting::update(accounting, |record| {
         if let Some(constraint) = resolved_constraint(read, &system) {
@@ -1614,7 +1630,7 @@ impl<'a> PackageStateGraphSubject<'a> {
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let key = self.occurrence.clone();
         let timed = !self.input.time_sources.is_empty();
-        AnalyzeItem::new_with_output_admission(
+        AnalyzeItem::new_with_execution(
             index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::TemporalTrace),
@@ -1624,7 +1640,7 @@ impl<'a> PackageStateGraphSubject<'a> {
             } else {
                 en1::BACKEND_ID
             },
-            move |cancel, _engine, _claim, _diagnostic, owner| {
+            move |cancel, _engine, _claim, _diagnostic, owner, execution| {
                 run(
                     &Run {
                         index,
@@ -1645,6 +1661,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                     },
                     owner,
                     cancel,
+                    execution,
                 )
             },
         )

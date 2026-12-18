@@ -84,9 +84,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-#[cfg(test)]
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 
 use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use filament_checked::model::temporal::Activation;
@@ -100,9 +98,9 @@ use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::execution_plan::{
-    select_model_evaluators, ExecutionBackendChoice, ExecutionPlan, ExplorationMode,
-    ModelEvaluationRequirement, PlanExecutionContext, PlanSelectionFailure, PlanSelectionRefusal,
-    PlannedRunOutcome,
+    select_model_evaluators_on_caller, ExecutionBackendChoice, ExecutionPlan, ExplorationMode,
+    ModelEvaluationRequirement, PlanExecutionContext, PlanPreflight, PlanSelectionFailure,
+    PlanSelectionRefusal, PlannedRunOutcome, WorkerPlanRefusal, WorkerPlanStop, WorkerRunFailure,
 };
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_eval::automaton::{
@@ -111,15 +109,15 @@ use fsl_eval::automaton::{
     BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard, Letter,
     Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
 };
-use fsl_eval::execution::PrepareFailure;
+use fsl_eval::execution::{CallLimits, PrepareFailure};
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop,
-    ModelEvaluatorBinding, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition,
-    TerminalClass,
+    check_model_bounds, guard_stop, BoundModelSystem, ClaimBindings, EmptyClaim,
+    ExecutionModelSystem, GuardSite, GuardStop, ModelEvaluatorBinding, ModelFinding, ModelSimState,
+    ModelSystem, ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -175,7 +173,7 @@ use smallvec::SmallVec;
 mod lanes;
 mod product;
 use super::ample::{Atoms, Por};
-use super::concretise::{Lift, LiftStop};
+use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
@@ -320,22 +318,11 @@ impl<'a> ModelCheckRequest<'a> {
 /// (FR-124-AC-12); every other item reads every selection.
 #[implements("FR-281-AC-22")]
 fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, AdmissionFailure> {
-    read_system_with_binding(request, None)
-}
-
-fn read_system_with_binding<'a>(
-    request: &ModelCheckRequest<'a>,
-    binding: Option<ModelEvaluatorBinding<'a>>,
-) -> Result<ModelSystem<'a>, AdmissionFailure> {
     let simulation = request.subject.simulation.clone();
-    let read_identities = matches!(request.item, ModelCheckItem::DeadlockFreedom);
-    let system = match (binding, read_identities) {
-        (Some(binding), true) => {
-            ModelSystem::new_over_read_identities_with_evaluator_binding(simulation, binding)
-        }
-        (Some(binding), false) => ModelSystem::new_with_evaluator_binding(simulation, binding),
-        (None, true) => ModelSystem::new_over_read_identities(simulation),
-        (None, false) => ModelSystem::new(simulation),
+    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
+        ModelSystem::new_over_read_identities(simulation)
+    } else {
+        ModelSystem::new(simulation)
     }?;
     Ok(system
         .with_identity_limits(request.limits.identity)
@@ -866,6 +853,8 @@ pub fn check_model(
         None,
         None,
         None,
+        None,
+        admit_read_system,
     )
     .map(|run| run.outcome)
 }
@@ -881,8 +870,17 @@ pub fn check_model_with_execution<'a>(
     context: PlanExecutionContext<'a, ExecutionBackendChoice>,
     requirements: &[ModelEvaluationRequirement<'a>],
 ) -> Result<
-    PlannedRunOutcome<'a, ExecutionBackendChoice, Result<ModelCheckOutcome, ModelCheckRefusal>>,
-    PlanSelectionFailure<ExecutionBackendChoice, PlanSelectionRefusal, PrepareFailure>,
+    PlannedRunOutcome<
+        'a,
+        ExecutionBackendChoice,
+        Result<ModelCheckOutcome, ModelCheckRefusal>,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+    >,
+    PlanSelectionFailure<
+        ExecutionBackendChoice,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+        WorkerPlanStop<PrepareFailure>,
+    >,
 > {
     let retained = published_budget(&request.subject, context.cancel);
     check_model_retaining_system_with_execution(
@@ -908,38 +906,208 @@ pub fn check_model_retaining_system_with_execution<'a>(
     requirements: &[ModelEvaluationRequirement<'a>],
     stutter_closure: bool,
     retained: &Budget,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<
-    PlannedRunOutcome<'a, ExecutionBackendChoice, Result<ModelCheckRun<'a>, ModelCheckRefusal>>,
-    PlanSelectionFailure<ExecutionBackendChoice, PlanSelectionRefusal, PrepareFailure>,
+    PlannedRunOutcome<
+        'a,
+        ExecutionBackendChoice,
+        Result<ModelCheckRun<Arc<ModelSystem<'a>>>, ModelCheckRefusal>,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+    >,
+    PlanSelectionFailure<
+        ExecutionBackendChoice,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+        WorkerPlanStop<PrepareFailure>,
+    >,
 > {
     let cancel = context.cancel;
-    let selected = select_model_evaluators(
+    let call_limits = *context.call_limits;
+    let workers = NonZeroUsize::new(request.workers).unwrap_or(NonZeroUsize::MIN);
+    let cohort = ModelCheckCohort::new(workers);
+    let bare_source = matches!(requirements, [requirement] if matches!(&requirement.source, fsl_eval::simulation::model::ModelEvaluationSource::Bare(_)));
+    let unsupported_letters = matches!(request.item, ModelCheckItem::Clause { letters, .. } if !letters.supports_execution_binding())
+        && requirements.iter().any(|requirement| {
+            matches!(
+                &requirement.source,
+                fsl_eval::simulation::model::ModelEvaluationSource::Checked(_)
+            )
+        });
+    let selected = select_model_evaluators_on_caller(
         context,
         requirements,
+        workers,
         |backend| backend,
         |plan: ExecutionPlan<ExecutionBackendChoice>| match plan.exploration {
-            Some(ExplorationMode::Standard) => Ok(()),
-            Some(mode) => Err(PlanSelectionRefusal::UnsupportedExploration(mode)),
-            None => Err(PlanSelectionRefusal::MissingExplorationMode),
+            Some(ExplorationMode::Standard) if unsupported_letters => {
+                PlanPreflight::EligibleRefusal(PlanSelectionRefusal::ModelEvaluator(
+                    fsl_eval::simulation::model::ModelEvaluatorBindingRefusal::UnsupportedEntry(
+                        fsl_eval::execution::EntrySelection::expression(None),
+                        fsl_eval::execution::UnsupportedEntry {
+                            backend: plan.evaluator,
+                            cause: fsl_eval::execution::UnsupportedCause::NotSupplied,
+                        },
+                    ),
+                ))
+            }
+            Some(ExplorationMode::Standard) => PlanPreflight::Ready(()),
+            Some(mode) => {
+                PlanPreflight::EligibleRefusal(PlanSelectionRefusal::UnsupportedExploration(mode))
+            }
+            None => PlanPreflight::EligibleRefusal(PlanSelectionRefusal::MissingExplorationMode),
+        },
+        |plan, bindings| {
+            let _shutdown = ModelCheckCohortShutdown(&cohort);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                match only_model_binding(bindings)? {
+                    Some(binding) => check_model_with_probe(
+                        request,
+                        cancel,
+                        stutter_closure,
+                        retained,
+                        #[cfg(feature = "engine-probe")]
+                        None,
+                        accounting,
+                        Some(&cohort.expansions),
+                        Some(call_limits),
+                        |request| {
+                            let model = Arc::new(admit_read_system(request)?);
+                            let system = BoundModelSystem::from_shared(Arc::clone(&model), binding)
+                                .map_err(|_| fault("model-evaluator-binding-source"))?;
+                            cohort.publish(model)?;
+                            Ok(system)
+                        },
+                    )
+                    .map(retain_model_system),
+                    None if bare_source && plan.evaluator == ExecutionBackendChoice::Interpreter => check_model_with_probe(
+                        request,
+                        cancel,
+                        stutter_closure,
+                        retained,
+                        #[cfg(feature = "engine-probe")]
+                        None,
+                        accounting,
+                        None,
+                        None,
+                        admit_read_system,
+                    )
+                    .map(retain_model_system),
+                    None => Err(fault("selected-model-evaluator-binding-missing")),
+                }
+            }))
+            .unwrap_or(Err(ModelCheckRefusal::Workers))
+        },
+        |plan, _, bindings| {
+            let binding = match only_model_binding(bindings) {
+                Ok(Some(binding)) => binding,
+                Ok(None) if bare_source && plan.evaluator == ExecutionBackendChoice::Interpreter => return Ok(()),
+                Ok(None) => {
+                    cohort.stop();
+                    return Err(fault("selected-model-evaluator-binding-missing"));
+                }
+                Err(refusal) => {
+                    cohort.stop();
+                    return Err(refusal);
+                }
+            };
+            let _shutdown = ModelCheckCohortShutdown(&cohort);
+            let Some(model) = cohort.admitted() else {
+                return Ok(());
+            };
+            let system = BoundModelSystem::from_shared(model, binding)
+                .map_err(|_| fault("model-evaluator-binding-source"))?;
+            cohort.expansions.serve(&system);
+            Ok(())
         },
     )?;
-    let (selection, mut bindings) = selected.into_record_and_bindings();
-    let mut bindings = bindings.into_iter();
-    let result = match (requirements.len(), bindings.next()) {
-        (1, Some(binding)) => check_model_with_probe(
-            request,
-            cancel,
-            stutter_closure,
-            retained,
-            #[cfg(feature = "engine-probe")]
-            None,
-            accounting.as_deref_mut(),
-            Some(binding),
-        ),
-        _ => Err(fault("one-complete-model-evaluation-requirement")),
-    };
+    let (selection, (mut result, siblings)) = selected.into_record_and_prepared();
+    if result.is_ok() {
+        for sibling in siblings.results {
+            if let Err(failure) = sibling.result {
+                result = Err(match failure {
+                    WorkerRunFailure::Failed(refusal) => refusal,
+                    WorkerRunFailure::Panicked => ModelCheckRefusal::Workers,
+                });
+                break;
+            }
+        }
+    }
     Ok(selection.with_outcome(result))
+}
+
+fn only_model_binding<'a>(
+    bindings: Vec<Option<ModelEvaluatorBinding<'a>>>,
+) -> Result<Option<ModelEvaluatorBinding<'a>>, ModelCheckRefusal> {
+    let [binding]: [_; 1] = bindings
+        .try_into()
+        .map_err(|_| fault("one-complete-model-evaluation-requirement"))?;
+    Ok(binding)
+}
+
+enum ModelCheckAdmission<'a> {
+    Pending,
+    Ready(Arc<ModelSystem<'a>>),
+    Stopped,
+}
+
+struct ModelCheckCohort<'a> {
+    model: Mutex<ModelCheckAdmission<'a>>,
+    admitted: Condvar,
+    expansions: ModelWorkers,
+}
+
+impl<'a> ModelCheckCohort<'a> {
+    fn new(workers: NonZeroUsize) -> Self {
+        Self {
+            model: Mutex::new(ModelCheckAdmission::Pending),
+            admitted: Condvar::new(),
+            expansions: ModelWorkers::new(workers.get()),
+        }
+    }
+
+    fn publish(&self, system: Arc<ModelSystem<'a>>) -> Result<(), ModelCheckRefusal> {
+        let mut model = self
+            .model
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !matches!(*model, ModelCheckAdmission::Pending) {
+            return Err(ModelCheckRefusal::Workers);
+        }
+        *model = ModelCheckAdmission::Ready(system);
+        self.admitted.notify_all();
+        Ok(())
+    }
+
+    fn admitted(&self) -> Option<Arc<ModelSystem<'a>>> {
+        let model = self
+            .model
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let model = self
+            .admitted
+            .wait_while(model, |model| matches!(model, ModelCheckAdmission::Pending))
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*model {
+            ModelCheckAdmission::Ready(model) => Some(Arc::clone(model)),
+            ModelCheckAdmission::Stopped | ModelCheckAdmission::Pending => None,
+        }
+    }
+
+    fn stop(&self) {
+        self.expansions.stop();
+        *self
+            .model
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ModelCheckAdmission::Stopped;
+        self.admitted.notify_all();
+    }
+}
+
+struct ModelCheckCohortShutdown<'a, 's>(&'s ModelCheckCohort<'a>);
+
+impl Drop for ModelCheckCohortShutdown<'_, '_> {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
 }
 
 /// Derive the evaluator roots read by a model-check request.
@@ -1010,8 +1178,18 @@ pub fn check_model_with_probe_counters(
     probe: &super::ModelCheckProbe,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(&request.subject, cancel);
-    check_model_with_probe(request, cancel, false, &retained, Some(probe), None, None)
-        .map(|run| run.outcome)
+    check_model_with_probe(
+        request,
+        cancel,
+        false,
+        &retained,
+        Some(probe),
+        None,
+        None,
+        None,
+        admit_read_system,
+    )
+    .map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -1022,22 +1200,66 @@ fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
 #[doc(hidden)]
-pub struct ModelCheckRun<'a> {
+pub struct ModelCheckRun<System> {
     /// The result of the explicit-state run.
     #[doc(hidden)]
     pub outcome: ModelCheckOutcome,
     /// The admitted system retained for analyzer-side settlement.
     #[doc(hidden)]
-    pub system: Option<ModelSystem<'a>>,
+    pub system: Option<System>,
 }
 
-impl ModelCheckRun<'_> {
+impl<System> ModelCheckRun<System> {
     fn without_system(outcome: ModelCheckOutcome) -> Self {
         Self {
             outcome,
             system: None,
         }
     }
+}
+
+fn retain_model_system<'a, System: ExecutionModelSystem<'a>>(
+    run: ModelCheckRun<System>,
+) -> ModelCheckRun<Arc<ModelSystem<'a>>> {
+    ModelCheckRun {
+        outcome: run.outcome,
+        system: run
+            .system
+            .map(ExecutionModelSystem::into_shared_model_system),
+    }
+}
+
+pub(super) fn selected_model_letters<'s, 'a, System: ExecutionModelSystem<'a>>(
+    system: &'s System,
+    item: ModelCheckItem<'s>,
+    limits: Option<CallLimits>,
+    cancel: &'s Cancel,
+) -> Result<Option<Box<dyn ModelLetters + 's>>, ModelCheckRefusal> {
+    match (item, limits) {
+        (ModelCheckItem::Clause { letters, .. }, Some(limits)) => system
+            .bind_letters(letters, limits, cancel)
+            .map_err(|_| fault("prepared-model-letters-binding")),
+        _ => Ok(None),
+    }
+}
+
+fn rebind_item<'s>(mut item: Item<'s>, selected: Option<&'s dyn ModelLetters>) -> Item<'s> {
+    if let (Item::Clause { letters, .. }, Some(selected)) = (&mut item, selected) {
+        *letters = selected;
+    }
+    item
+}
+
+fn admit_read_system<'a>(
+    request: &ModelCheckRequest<'a>,
+) -> Result<ModelSystem<'a>, ModelCheckRefusal> {
+    let system = if matches!(request.item, ModelCheckItem::Clause { clause, .. } if clause.property_form() == Some(PropertyForm::Liveness))
+    {
+        ModelSystem::new(request.subject.simulation.clone())
+    } else {
+        read_system(request)
+    };
+    system.map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
 }
 
 /// Retain the original model runtime and actual search accounting through native failures.
@@ -1049,7 +1271,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
     stutter_closure: bool,
     retained: &Budget,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+) -> Result<ModelCheckRun<Arc<ModelSystem<'a>>>, ModelCheckRefusal> {
     check_model_with_probe(
         request,
         cancel,
@@ -1059,7 +1281,10 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         None,
         Some(accounting),
         None,
+        None,
+        admit_read_system,
     )
+    .map(retain_model_system)
 }
 
 /// Decide a model item while retaining actual entered-search metadata on its caller's core.
@@ -1084,15 +1309,17 @@ pub fn check_model_with_stutter_closure_with_accounting(
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 #[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
-fn check_model_with_probe<'a>(
+fn check_model_with_probe<'a, System: ModelRunSystem<'a>>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    expansions: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    call_limits: Option<CallLimits>,
+    admit: impl FnOnce(&ModelCheckRequest<'a>) -> Result<System, ModelCheckRefusal>,
+) -> Result<ModelCheckRun<System>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -1129,20 +1356,17 @@ fn check_model_with_probe<'a>(
                 #[cfg(feature = "engine-probe")]
                 probe,
                 accounting.as_deref_mut(),
-                evaluator_binding,
+                expansions,
+                call_limits,
+                admit,
             );
         }
     }
     let mut retained_system = None;
-    let mut pending_binding = evaluator_binding;
+    let mut admit = Some(admit);
     if !request.reductions.is_empty() {
         let mut run = first_refuted_instance(request.limits, |cap, limits, listed| {
             let system = retained_system.take();
-            let binding = if system.is_some() {
-                None
-            } else {
-                pending_binding.take()
-            };
             let mut run = check_reduced(
                 &request,
                 cancel,
@@ -1152,7 +1376,9 @@ fn check_model_with_probe<'a>(
                 retained,
                 accounting.as_deref_mut(),
                 system,
-                binding,
+                expansions,
+                call_limits,
+                || admit.take().ok_or_else(|| fault("one-model-admission"))?(&request),
             )?;
             retained_system = run.system.take();
             Ok(run)
@@ -1162,11 +1388,6 @@ fn check_model_with_probe<'a>(
     }
     let mut run = first_refuted_instance(request.limits, |cap, limits, listed| {
         let system = retained_system.take();
-        let binding = if system.is_some() {
-            None
-        } else {
-            pending_binding.take()
-        };
         let mut run = check_safety(
             &request,
             cancel,
@@ -1178,7 +1399,9 @@ fn check_model_with_probe<'a>(
             probe,
             accounting.as_deref_mut(),
             system,
-            binding,
+            expansions,
+            call_limits,
+            || admit.take().ok_or_else(|| fault("one-model-admission"))?(&request),
         )?;
         retained_system = run.system.take();
         Ok(run)
@@ -1200,16 +1423,16 @@ fn check_model_with_probe<'a>(
 #[implements("FR-161-AC-5")]
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
-fn first_refuted_instance<'a>(
+fn first_refuted_instance<System>(
     mut limits: ModelCheckLimits,
     mut search: impl FnMut(
         Option<usize>,
         ModelCheckLimits,
         &mut Vec<ModelInstance>,
-    ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    ) -> Result<ModelCheckRun<System>, ModelCheckRefusal>,
+) -> Result<ModelCheckRun<System>, ModelCheckRefusal> {
     let mut cap = None;
-    let mut kept: Option<ModelCheckRun<'a>> = None;
+    let mut kept: Option<ModelCheckRun<System>> = None;
     loop {
         let mut listed = Vec::new();
         let outcome = search(cap, limits, &mut listed)?;
@@ -1272,7 +1495,7 @@ fn combine_with_earlier(
     kept: ModelCheckOutcome,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     combine_runs_with_earlier(
-        ModelCheckRun::without_system(earlier),
+        ModelCheckRun::<()>::without_system(earlier),
         ModelCheckRun::without_system(kept),
     )
     .map(|run| run.outcome)
@@ -1285,10 +1508,10 @@ fn combine_with_earlier(
     "FR-125-AC-16",
     "FR-940-AC-61"
 )]
-fn combine_runs_with_earlier<'a>(
-    earlier: ModelCheckRun<'a>,
-    kept: ModelCheckRun<'a>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+fn combine_runs_with_earlier<System>(
+    earlier: ModelCheckRun<System>,
+    kept: ModelCheckRun<System>,
+) -> Result<ModelCheckRun<System>, ModelCheckRefusal> {
     let (earlier_work, kept_work) = (earlier.outcome.stats(), kept.outcome.stats());
     let verdict = match &earlier.outcome {
         ModelCheckOutcome::Violated { .. } => InstanceVerdict::Refuted(earlier),
@@ -1429,7 +1652,7 @@ fn restat(
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
-fn check_safety<'a>(
+fn check_safety<'a, System: ModelRunSystem<'a>>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
     cap: Option<usize>,
@@ -1438,9 +1661,11 @@ fn check_safety<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-    system: Option<ModelSystem<'a>>,
-    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    system: Option<System>,
+    expansions: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    call_limits: Option<CallLimits>,
+    admit: impl FnOnce() -> Result<System, ModelCheckRefusal>,
+) -> Result<ModelCheckRun<System>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
     let (mut item, automaton, certified) = match prepare(
@@ -1451,18 +1676,19 @@ fn check_safety<'a>(
         Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
     ) {
         Ok(prepared) => prepared,
-        Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
+        Err(refusal) => {
+            return prepare_stop(refusal).map(|outcome| ModelCheckRun { outcome, system })
+        }
     };
     let meter = request.subject.simulation.limits.meter;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = match system {
         Some(system) => system,
-        None => read_system_with_binding(request, evaluator_binding),
-    }
-    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+        None => admit()?,
+    };
     let outcome = (|| {
-        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(system.model_system(), BOUND_POSITIONS).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated
         // subject kind below must not instance it over a model.
         if matches!(
@@ -1476,7 +1702,7 @@ fn check_safety<'a>(
                 fsl_package::provide_package,
                 fsl_replay_base::model_check::item::ModelCheckInstanceContext {
                     subject: &request.subject,
-                    system: &system,
+                    system: system.model_system(),
                     temporal_clock_selections: request.temporal_clock_selections,
                     cancel,
                 },
@@ -1511,7 +1737,7 @@ fn check_safety<'a>(
             }
             // FR-125: the instances come from the subject's universes; a
             // certified proof's are those its certificate's translations carry.
-            let claim = claim_bindings(&system, &clause.over().1)?;
+            let claim = claim_bindings(system.model_system(), &clause.over().1)?;
             empty = claim.empty();
             *bindings = if certified {
                 instances
@@ -1531,6 +1757,8 @@ fn check_safety<'a>(
         if let Some(cap) = cap {
             instances.truncate(cap);
         }
+        let selected_letters = selected_model_letters(&system, request.item, call_limits, cancel)?;
+        let item = rebind_item(item, selected_letters.as_deref());
         let mut run = Run {
             accounting,
             system: &system,
@@ -1540,6 +1768,8 @@ fn check_safety<'a>(
             reducer: Some(&system),
             item: &item,
             workers: request.workers,
+            expansions,
+            call_limits,
             limits,
             max_depth: request.max_depth,
             fingerprint: request.fingerprint,
@@ -2745,6 +2975,8 @@ impl ProtocolRun<'_> {
                 .then_some(system as &dyn Reducer<ProtocolState<M>>),
             item: self.item,
             workers: self.workers,
+            expansions: None,
+            call_limits: None,
             limits: self.limits,
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
@@ -2941,7 +3173,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
-fn check_reduced<'a>(
+fn check_reduced<'a, System: ModelRunSystem<'a>>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
     cap: Option<usize>,
@@ -2949,9 +3181,11 @@ fn check_reduced<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-    system: Option<ModelSystem<'a>>,
-    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    system: Option<System>,
+    expansions: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    call_limits: Option<CallLimits>,
+    admit: impl FnOnce() -> Result<System, ModelCheckRefusal>,
+) -> Result<ModelCheckRun<System>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     let meter = request.subject.simulation.limits.meter;
@@ -2966,21 +3200,20 @@ fn check_reduced<'a>(
     };
     // The form is refused before admission reads any snapshot.
     if let Err(refusal) = prepare_item() {
-        return prepare_stop(refusal).map(ModelCheckRun::without_system);
+        return prepare_stop(refusal).map(|outcome| ModelCheckRun { outcome, system });
     }
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = match system {
         Some(system) => system,
-        None => read_system_with_binding(request, evaluator_binding),
-    }
-    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+        None => admit()?,
+    };
     let outcome = (|| {
-        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(system.model_system(), BOUND_POSITIONS).map_err(not_simulated)?;
         let group = match precheck(
             reductions,
             &request.item,
-            &system,
+            system.model_system(),
             request.limits.limits.max_states,
         )? {
             Admitted::Group(group) => group,
@@ -2995,7 +3228,7 @@ fn check_reduced<'a>(
         let symmetric = !reductions.symmetry.is_empty();
         let plans = match request.item {
             ModelCheckItem::Clause { clause, .. } => {
-                let claim = claim_bindings(&system, &clause.over().1)?;
+                let claim = claim_bindings(system.model_system(), &clause.over().1)?;
                 if let Some(empty) = claim.empty() {
                     return Ok(ModelCheckOutcome::Undecided {
                         cause: empty_cause(empty),
@@ -3041,6 +3274,7 @@ fn check_reduced<'a>(
             }
         };
         refuse_capture_read(request.item, false)?;
+        let selected_letters = selected_model_letters(&system, request.item, call_limits, cancel)?;
         let mut total = RunStats::default();
         let mut fingerprint_key_inputs = 0_u64;
         let mut boundary: usize = 0;
@@ -3054,8 +3288,14 @@ fn check_reduced<'a>(
             if let Item::Clause { bindings, .. } = &mut item {
                 *bindings = plan.bindings;
             }
+            let item = rebind_item(item, selected_letters.as_deref());
             let ample = if reductions.partial_order {
-                Some(ample_of(&system, &item, reductions.constraint.as_deref())?)
+                Some(ample_of(
+                    &system,
+                    &item,
+                    reductions.constraint.as_deref(),
+                    expansions,
+                )?)
             } else {
                 None
             };
@@ -3068,6 +3308,8 @@ fn check_reduced<'a>(
                 reducer: Some(&system),
                 item: &item,
                 workers: request.workers,
+                expansions,
+                call_limits,
                 limits,
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
@@ -3279,7 +3521,10 @@ trait Chooser<State, Transition> {
         &self,
         states: Vec<State>,
         workers: usize,
-    ) -> Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionStop>>;
+    ) -> Result<
+        Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionStop>>,
+        ModelCheckRefusal,
+    >;
 
     /// The ample set among `enabled` at `state`, where `fresh` says whether
     /// every successor through a transition is a product state not yet
@@ -3439,20 +3684,24 @@ where
 }
 
 /// A model subject's ample sets: [`Por`] over its `ModelSystem`.
-struct ModelAmple<'r, 'a> {
-    system: &'r ModelSystem<'a>,
+struct ModelAmple<'r, 'a, System> {
+    system: &'r System,
     por: Por<'r, 'a>,
+    expansions: Option<&'r super::worker_expansion::ModelExpansionWorkers>,
 }
 
-impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
+impl<'a, System: ModelRunSystem<'a>> Chooser<ModelSimState, ModelTransition>
+    for ModelAmple<'_, 'a, System>
+{
     fn expand_batch(
         &self,
         states: Vec<ModelSimState>,
         workers: usize,
-    ) -> Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>> {
-        parallel_map(states, workers, |state| {
-            self.system.successors_enforced(state)
-        })
+    ) -> Result<
+        Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>>,
+        ModelCheckRefusal,
+    > {
+        self.system.enforced_batch(states, workers, self.expansions)
     }
 
     fn choose(
@@ -3492,9 +3741,13 @@ where
         &self,
         states: Vec<ProtocolState<M>>,
         workers: usize,
-    ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>
-    {
-        parallel_map(states, workers, |state| self.system.successors(state))
+    ) -> Result<
+        Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>,
+        ModelCheckRefusal,
+    > {
+        Ok(parallel_map(states, workers, |state| {
+            self.system.successors(state)
+        }))
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
@@ -3734,11 +3987,13 @@ pub(super) fn protocol_anchor_reads(
 
 /// The inputs of ample-set choice for `item` over `system` under the state
 /// constraint `constraint` (FR-156 "Atom footprints", "Visibility").
-fn ample_of<'r, 'a>(
-    system: &'r ModelSystem<'a>,
+fn ample_of<'r, 'a, System: ModelRunSystem<'a>>(
+    system: &'r System,
     item: &'r Item<'r>,
     constraint: Option<&str>,
-) -> Result<ModelAmple<'r, 'a>, ModelCheckRefusal> {
+    expansions: Option<&'r super::worker_expansion::ModelExpansionWorkers>,
+) -> Result<ModelAmple<'r, 'a, System>, ModelCheckRefusal> {
+    let model = system.model_system();
     let por = match item {
         Item::Clause {
             bindings,
@@ -3749,7 +4004,7 @@ fn ample_of<'r, 'a>(
             captured,
             ..
         } => Por::new(
-            system,
+            model,
             Some(Atoms {
                 letters: *letters,
                 nodes: atoms,
@@ -3760,19 +4015,23 @@ fn ample_of<'r, 'a>(
             constraint,
         ),
         Item::Deadlock | Item::Race | Item::LoopInvariant { .. } | Item::LoopTermination { .. } => {
-            Por::new(system, None, &[], &[], constraint)
+            Por::new(model, None, &[], &[], constraint)
         }
         // FR-951: the invariant's letter reads what its body reads, so
         // every step that writes a location it reads is visible.
-        Item::Invariant { name } => Por::new(system, None, &[], &[], constraint).and_then(|por| {
+        Item::Invariant { name } => Por::new(model, None, &[], &[], constraint).and_then(|por| {
             Ok(por.with_visible_reads(
-                system
+                model
                     .constraint_reads(name)
                     .map_err(ModelCheckRefusal::Footprint)?,
             ))
         }),
     }?;
-    Ok(ModelAmple { system, por })
+    Ok(ModelAmple {
+        system,
+        por,
+        expansions,
+    })
 }
 
 /// What FR-159's pre-check admits: the run's group, or an outcome it
@@ -4106,7 +4365,7 @@ fn loop_proof_automaton() -> Result<Gba, ModelCheckRefusal> {
 /// FR-152 and FR-158 over a subject's states: what a reduced run reads of a
 /// model subject. A protocol subject offers no reduction, so its run has no
 /// reducer and a trivial group.
-trait Reducer<State> {
+pub(super) trait Reducer<State> {
     fn canonicalise(
         &self,
         state: &State,
@@ -4134,6 +4393,192 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         name: &str,
     ) -> Result<ConstraintValue, ExpansionStop> {
         ModelSystem::constraint_value(self, state, name)
+    }
+}
+
+impl Reducer<ModelSimState> for BoundModelSystem<'_> {
+    fn canonicalise(
+        &self,
+        state: &ModelSimState,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
+        self.model_system()
+            .canonicalise_with_identity(state, group, identity)
+    }
+
+    fn constraint_value(
+        &self,
+        state: &ModelSimState,
+        name: &str,
+    ) -> Result<ConstraintValue, ExpansionStop> {
+        BoundModelSystem::constraint_value(self, state, name)
+    }
+}
+
+type ModelWorkers = super::worker_expansion::ModelExpansionWorkers;
+type BoundedBatch<S> = Vec<
+    Result<
+        fsl_eval::simulation::Bounded<
+            <S as TransitionSystem>::TransitionId,
+            <S as TransitionSystem>::State,
+        >,
+        ModelKeyExpansionError,
+    >,
+>;
+
+/// The execution boundary of a check. Model backends dispatch through their
+/// prepared worker cohort; native model and protocol subjects retain their
+/// ordinary scoped expansion workers.
+pub(super) trait SearchSystem: SubjectSystem + RetainedTransitionSystem + Sized {
+    fn bounded_batch(
+        &self,
+        states: Vec<Self::State>,
+        workers: usize,
+        identity: IdentityLimits,
+        expansions: Option<&ModelWorkers>,
+    ) -> Result<BoundedBatch<Self>, ModelCheckRefusal>;
+
+    fn terminal_for_check(
+        &self,
+        state: &Self::State,
+        expansion: &Expansion<Self::TransitionId, Self::State, ModelFinding>,
+        cut: Cut,
+        _limits: Option<&CallLimits>,
+        _cancel: &Cancel,
+    ) -> Result<TerminalClass, ExpansionStop> {
+        self.terminal_class(state, expansion, cut)
+    }
+}
+
+impl SearchSystem for ModelSystem<'_> {
+    fn bounded_batch(
+        &self,
+        states: Vec<ModelSimState>,
+        workers: usize,
+        identity: IdentityLimits,
+        _: Option<&ModelWorkers>,
+    ) -> Result<BoundedBatch<Self>, ModelCheckRefusal> {
+        Ok(parallel_map(states, workers, |state| {
+            self.successors_bounded_with_identity(state, identity)
+        }))
+    }
+}
+
+impl SearchSystem for BoundModelSystem<'_> {
+    fn bounded_batch(
+        &self,
+        states: Vec<ModelSimState>,
+        _workers: usize,
+        identity: IdentityLimits,
+        expansions: Option<&ModelWorkers>,
+    ) -> Result<BoundedBatch<Self>, ModelCheckRefusal> {
+        expansions
+            .ok_or_else(|| fault("bound-model-expansion-cohort"))?
+            .expand_bounded(states, identity, self)
+            .map_err(|_| ModelCheckRefusal::Workers)
+    }
+
+    fn terminal_for_check(
+        &self,
+        state: &ModelSimState,
+        expansion: &Expansion<ModelTransition, ModelSimState, ModelFinding>,
+        _cut: Cut,
+        limits: Option<&CallLimits>,
+        cancel: &Cancel,
+    ) -> Result<TerminalClass, ExpansionStop> {
+        let limits = limits.ok_or_else(|| ExpansionStop {
+            cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            limit: None,
+            allocation_requested: None,
+        })?;
+        self.terminal_class_for_execution(state, !expansion.successors.is_empty(), limits, cancel)
+    }
+}
+
+impl<M> SearchSystem for ProtocolSystem<'_, M>
+where
+    M: MemoryModel + Sync,
+    M::Component: Send + Sync,
+{
+    fn bounded_batch(
+        &self,
+        states: Vec<ProtocolState<M>>,
+        workers: usize,
+        identity: IdentityLimits,
+        _: Option<&ModelWorkers>,
+    ) -> Result<BoundedBatch<Self>, ModelCheckRefusal> {
+        Ok(parallel_map(states, workers, |state| {
+            self.successors_bounded_with_identity(state, identity)
+        }))
+    }
+}
+
+type EnforcedBatch =
+    Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>>;
+
+/// Model-only check operations with the selected evaluator still attached.
+pub(super) trait ModelRunSystem<'a>:
+    ExecutionModelSystem<'a> + SearchSystem + Reducer<ModelSimState>
+{
+    fn permuter_for_run(&self) -> PermuterOf<'_, Self>;
+
+    fn enforced_for_run(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>;
+    fn enforced_batch(
+        &self,
+        states: Vec<ModelSimState>,
+        workers: usize,
+        expansions: Option<&ModelWorkers>,
+    ) -> Result<EnforcedBatch, ModelCheckRefusal>;
+}
+
+impl<'a> ModelRunSystem<'a> for ModelSystem<'a> {
+    fn permuter_for_run(&self) -> PermuterOf<'_, Self> {
+        self
+    }
+
+    fn enforced_for_run(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+        self.successors_enforced(state)
+    }
+    fn enforced_batch(
+        &self,
+        states: Vec<ModelSimState>,
+        workers: usize,
+        _: Option<&ModelWorkers>,
+    ) -> Result<EnforcedBatch, ModelCheckRefusal> {
+        Ok(parallel_map(states, workers, |state| {
+            self.successors_enforced(state)
+        }))
+    }
+}
+
+impl<'a> ModelRunSystem<'a> for BoundModelSystem<'a> {
+    fn permuter_for_run(&self) -> PermuterOf<'_, Self> {
+        self.model_system()
+    }
+
+    fn enforced_for_run(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+        self.successors_enforced(state)
+    }
+    fn enforced_batch(
+        &self,
+        states: Vec<ModelSimState>,
+        _workers: usize,
+        expansions: Option<&ModelWorkers>,
+    ) -> Result<EnforcedBatch, ModelCheckRefusal> {
+        expansions
+            .ok_or_else(|| fault("bound-model-expansion-cohort"))?
+            .expand_enforced(states, self)
+            .map_err(|_| ModelCheckRefusal::Workers)
     }
 }
 
@@ -4172,6 +4617,8 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     item: &'r Item<'r>,
     /// Parallel expansion count; all results are committed by BFS position.
     workers: usize,
+    expansions: Option<&'r ModelWorkers>,
+    call_limits: Option<CallLimits>,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
@@ -4269,7 +4716,7 @@ struct DeferredLocalAccess {
 
 impl<S> Run<'_, '_, S>
 where
-    S: SubjectSystem + RetainedTransitionSystem + Sync,
+    S: SearchSystem,
     S::State: Send,
     S::TransitionId: Send,
 {
@@ -4311,7 +4758,7 @@ where
                 .expand_batch(
                     states.iter().map(|(_, state)| state.clone()).collect(),
                     self.workers,
-                )
+                )?
                 .into_iter()
                 .map(|result| {
                     result
@@ -4319,11 +4766,12 @@ where
                         .map_err(Into::into)
                 })
                 .collect(),
-            None => parallel_map(
+            None => system.bounded_batch(
                 states.iter().map(|(_, state)| state.clone()).collect(),
                 self.workers,
-                |state| system.successors_bounded_with_identity(state, identity),
-            ),
+                identity,
+                self.expansions,
+            )?,
         };
         Ok(states
             .into_iter()
@@ -6877,7 +7325,13 @@ where
         expansion: &Expansion<S::TransitionId, S::State, ModelFinding>,
         cut: Cut,
     ) -> Step<StateId> {
-        let class = match self.system.terminal_class(state, expansion, cut) {
+        let class = match self.system.terminal_for_check(
+            state,
+            expansion,
+            cut,
+            self.call_limits.as_ref(),
+            self.cancel,
+        ) {
             Ok(class) => class,
             Err(stop) => return Err(self.expansion_stop(stop)),
         };
@@ -7103,7 +7557,7 @@ where
     }
 }
 
-impl Run<'_, '_, ModelSystem<'_>> {
+impl<'a, S: ModelRunSystem<'a>> Run<'_, '_, S> {
     /// The canonical path to node `at`: its breadth-first tree path,
     /// concretised under symmetry (FR-161).
     fn model_counterexample(
@@ -7157,7 +7611,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
         let lifted = (|| {
             let (initial, mut lift) = Lift::start(
                 self.system,
-                Some(self.system),
+                Some(self.system.permuter_for_run()),
                 &self.group,
                 &root_state,
                 budget,

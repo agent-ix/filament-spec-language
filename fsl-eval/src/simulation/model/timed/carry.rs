@@ -279,7 +279,8 @@ impl TimedSystem<'_, '_> {
                         let (Some(&to), Some(&from), Some(shape)) = (
                             tuple.first(),
                             source.first(),
-                            self.system.selected_record_clock_shape(field, after, policy)?,
+                            self.system
+                                .selected_record_clock_shape(field, after, policy)?,
                         ) else {
                             return Ok(Origin::Unreadable);
                         };
@@ -288,7 +289,9 @@ impl TimedSystem<'_, '_> {
                             return Ok(Origin::Unreadable);
                         };
                         post_value = row;
-                        pre_value = self.system.selected_record_clock_shape(field, before, policy)?
+                        pre_value = self
+                            .system
+                            .selected_record_clock_shape(field, before, policy)?
                             .and_then(|shape| {
                                 super::super::clock_size::record_clock_shape_at(shape, from)
                             });

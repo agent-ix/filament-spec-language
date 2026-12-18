@@ -635,7 +635,8 @@ impl ValueSink for Retained<'_, '_, '_> {
             // A selected clock collection orders completed records with
             // their shapes. The source Value alone has no such sort key.
             if matches!(order, ArrayOrder::CanonicalBytes) && !items.is_empty() {
-                let identity = walk.diagnostic_identity
+                let identity = walk
+                    .diagnostic_identity
                     .ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
                 let mut keys = Vec::new();
                 super::equality_pairs_room(Some(walk), &mut keys, items.len())?;
@@ -647,7 +648,10 @@ impl ValueSink for Retained<'_, '_, '_> {
                             )
                         })?;
                         let result = super::bounded::projected_order_bytes(
-                            value, identity, &mut super::SingleOwnerRunBudget::new(admission), &cancel,
+                            value,
+                            identity,
+                            &mut super::SingleOwnerRunBudget::new(admission),
+                            &cancel,
                         );
                         if let Some(error) = admission.stopped.take() {
                             return Err(error);

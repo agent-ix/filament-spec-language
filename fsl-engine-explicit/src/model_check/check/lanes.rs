@@ -279,7 +279,7 @@ pub(super) fn keyable(declared: &ValueType) -> bool {
 
 impl<S> Run<'_, '_, S>
 where
-    S: SubjectSystem + RetainedTransitionSystem + Sync,
+    S: SearchSystem,
     S::State: Send,
     S::TransitionId: Send,
 {

@@ -11,8 +11,8 @@ use fsl_engine_kernel::execution_plan::{
 use fsl_eval::execution::EntrySelection;
 use fsl_eval::execution::PrepareFailure;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::ModelEvaluationSource;
 use fsl_eval::simulation::model::ModelEvaluatorBinding;
+use fsl_eval::simulation::model::{ModelEvaluationSource, ModelTerminalDeclaration, TerminalWhen};
 use fsl_foundation::QualifiedName;
 use ix_trace_rs::implements;
 use std::num::NonZeroUsize;
@@ -49,6 +49,25 @@ pub fn model_evaluation_requirement_for_subject<'a>(
             entries.push(entry);
         }
     }
+    // Terminal classification reads its predicate only when no transition
+    // is enabled, so a reachable `terminal when` is a prepared entry too.
+    if let Ok(terminals) = &simulation.input.terminals {
+        for terminal in terminals {
+            let ModelTerminalDeclaration::When(predicate) = terminal.declaration else {
+                continue;
+            };
+            let root = match (predicate, simulation.source_package()) {
+                (TerminalWhen::Source(predicate), Some(package)) => {
+                    package.checked().node_key(predicate.body()).cloned()
+                }
+                _ => None,
+            };
+            let entry = EntrySelection::expression(root);
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+    }
     for entry in route_entries {
         if !entries.contains(&entry) {
             entries.push(entry);
@@ -72,7 +91,7 @@ pub fn model_evaluation_requirement_for_subject<'a>(
     "FR-126-AC-34",
     "FR-126-AC-35"
 )]
-pub fn with_model_execution_workers<'a, Output, Failure>(
+pub fn with_model_execution_workers<'a, Output: Send, Failure: Send>(
     context: PlanExecutionContext<'a, ExecutionBackendChoice>,
     requirements: &[ModelEvaluationRequirement<'a>],
     workers: NonZeroUsize,

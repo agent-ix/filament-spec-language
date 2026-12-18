@@ -39,7 +39,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_engine_kernel::execution_plan::{
-    ExecutionBackendChoice, ExecutionPlan, ExecutionPlanRequest, ExplorationMode, PlanPreflight,
+    ExecutionBackendChoice, ExecutionPlan, ExecutionPlanRequest, ExplorationMode,
     ModelEvaluationRequirement, PlanExecutionContext, PlanSelectionFailure, PlanSelectionRefusal,
     PlannedRunOutcome, WorkerCohort, WorkerPlanRefusal, WorkerPlanStop, WorkerRunFailure,
 };
@@ -424,10 +424,13 @@ pub struct StateGraphRunWithSystem<'a> {
     pub system: std::sync::Arc<ModelSystem<'a>>,
 }
 
-fn retained_run<'a>(run: StateGraphRun, system: BoundModelSystem<'a>) -> StateGraphRunWithSystem<'a> {
+fn retained_run<'a, System: super::check::ModelRunSystem<'a>>(
+    run: StateGraphRun,
+    system: System,
+) -> StateGraphRunWithSystem<'a> {
     StateGraphRunWithSystem {
         run,
-        system: system.into_shared_unbound(),
+        system: system.into_shared_model_system(),
     }
 }
 
@@ -777,13 +780,8 @@ pub fn check_state_graph_with_execution<'a>(
         WorkerPlanStop<PrepareFailure>,
     >,
 > {
-    let PlanExecutionContext {
-        request: plan_request,
-        backends,
-        prepare_limits,
-        call_limits: _plan_call_limits,
-        cancel,
-    } = context;
+    let plan_request = context.request;
+    let cancel = context.cancel;
     let call_limits = fsl_eval::execution::CallLimits {
         session: request.session_limits,
     };
@@ -799,26 +797,31 @@ pub fn check_state_graph_with_execution<'a>(
             attempts: Vec::new(),
         }
     })?;
+    let bare_source = matches!(requirements, [requirement] if matches!(&requirement.source, fsl_eval::simulation::model::ModelEvaluationSource::Bare(_)));
     let dispatcher = std::sync::Arc::new(ModelExpansionWorkers::new(request.workers));
     let _shutdown = ExpansionWorkersStopGuard(dispatcher.clone());
     let output_owner = Mutex::new(output_owner);
     let accounting = Mutex::new(accounting);
     super::execution::with_model_execution_workers(
-        PlanExecutionContext {
-            request: plan_request,
-            backends,
-            prepare_limits,
-            call_limits,
-            cancel,
-        },
+        context,
         requirements,
         workers,
-        |_, worker, mut bindings| {
-            let _worker_shutdown = ExpansionWorkersStopGuard(dispatcher.clone());
-            let Some(binding) = bindings.pop().flatten() else {
+        |plan, worker, mut bindings| {
+            let Some(binding) = bindings.pop() else {
                 dispatcher.stop();
-                return Err(ModelCheckRefusal::Workers);
+                return Err(fault("state-graph-evaluator-binding-missing"));
             };
+            if !bindings.is_empty() || (binding.is_none() && !(bare_source && plan.evaluator == ExecutionBackendChoice::Interpreter)) {
+                dispatcher.stop();
+                return Err(fault("state-graph-evaluator-binding-missing"));
+            }
+            // Bare package interpretation has no prepared binding or a
+            // worker-local evaluator cohort. Its ordinary model expansion
+            // owns the worker scheduling for the run.
+            if binding.is_none() && worker != 0 {
+                return Ok(None);
+            }
+            let _worker_shutdown = ExpansionWorkersStopGuard(dispatcher.clone());
             let system = match ModelSystem::new(request.subject.simulation.clone()) {
                 Ok(system) => system,
                 Err(failure) => {
@@ -826,14 +829,10 @@ pub fn check_state_graph_with_execution<'a>(
                     return Err(ModelCheckRefusal::Admission(Box::new(failure)));
                 }
             };
-            let system = match BoundModelSystem::from_admitted(system, binding) {
-                Ok(system) => system,
-                Err(_) => {
-                    dispatcher.stop();
-                    return Err(fault("state-graph-model-evaluator-binding"));
-                }
-            };
             if worker != 0 {
+                let binding = binding.ok_or_else(|| fault("state-graph-evaluator-binding-missing"))?;
+                let system = BoundModelSystem::from_admitted(system, binding)
+                    .map_err(|_| fault("state-graph-model-evaluator-binding"))?;
                 dispatcher.serve(&system);
                 return Ok(None);
             }
@@ -844,15 +843,14 @@ pub fn check_state_graph_with_execution<'a>(
                 let mut accounting = accounting
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                check_state_graph_with_system(
-                    request,
-                    &mut output_owner,
-                    cancel,
-                    accounting.as_deref_mut(),
-                    system,
-                    call_limits,
-                    &dispatcher,
-                )
+                match binding {
+                    Some(binding) => {
+                        let system = BoundModelSystem::from_admitted(system, binding)
+                            .map_err(|_| fault("state-graph-model-evaluator-binding"))?;
+                        check_state_graph_with_system(&request, &mut output_owner, cancel, accounting.as_deref_mut(), system, &call_limits, &dispatcher)
+                    }
+                    None => check_state_graph_with_system(&request, &mut output_owner, cancel, accounting.as_deref_mut(), system, &call_limits, &dispatcher),
+                }
             };
             dispatcher.stop();
             result.map(Some)
@@ -914,12 +912,12 @@ pub fn check_state_graph_with_accounting(
     run.ok_or_else(|| fault("state-graph-coordinator-result-missing"))
 }
 
-fn check_state_graph_with_system<'a>(
-    request: StateGraphRequest<'a>,
+fn check_state_graph_with_system<'a, System: super::check::ModelRunSystem<'a>>(
+    request: &StateGraphRequest<'a>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-    system: BoundModelSystem<'a>,
+    system: System,
     call_limits: &fsl_eval::execution::CallLimits,
     expansion_workers: &ModelExpansionWorkers,
 ) -> Result<StateGraphRunWithSystem<'a>, ModelCheckRefusal> {
@@ -933,14 +931,15 @@ fn check_state_graph_with_system<'a>(
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
+    let metadata = system.model_system();
+    check_model_bounds(metadata, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
     if let Some(name) = &request.reductions.constraint {
-        if !system.has_constraint(name) {
+        if !metadata.has_constraint(name) {
             return Err(ModelCheckRefusal::UnknownConstraint { name: name.clone() });
         }
     }
-    let views = instances(&request.items, &system)?;
+    let views = instances(&request.items, metadata)?;
     capture_accounting(accounting.as_deref_mut(), |record| {
         let max_depth = request
             .max_depth
@@ -1037,7 +1036,7 @@ fn check_state_graph_with_system<'a>(
         };
         return Ok(retained_run(run, system));
     }
-    let declared_symmetry = super::reduce::admit(&system, &request.reductions.symmetry)
+    let declared_symmetry = super::reduce::admit(metadata, &request.reductions.symmetry)
         .map_err(ModelCheckRefusal::Symmetry)?;
     let views = symmetry_instances(views, &declared_symmetry)?;
     let symmetry_group = common_stabiliser(&views, &declared_symmetry);
@@ -1053,7 +1052,7 @@ fn check_state_graph_with_system<'a>(
     let fingerprint = request.fingerprint;
     capture_initial_limits(accounting.as_deref_mut(), budgets, ceiling, fingerprint);
     let initial = match explore::Initial::admit(
-        &system,
+        metadata,
         &symmetry_group,
         request.limits.limits.max_states,
         ceiling,
@@ -1064,7 +1063,7 @@ fn check_state_graph_with_system<'a>(
         Err(halt) => {
             capture_stop(accounting.as_deref_mut(), &halt);
             let run = stopped_before_exploring(
-                &system,
+                metadata,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -1077,7 +1076,7 @@ fn check_state_graph_with_system<'a>(
     };
     if check_closure {
         let closed =
-            super::reduce::closure_of_initial(&system, &declared_symmetry, &initial.starts)
+            super::reduce::closure_of_initial(metadata, &declared_symmetry, &initial.starts)
                 .map_err(|refusal| match refusal {
                     super::reduce::ClosureRefusal::Encoding(refusal) => {
                         ModelCheckRefusal::Encoding(refusal)
@@ -1094,6 +1093,7 @@ fn check_state_graph_with_system<'a>(
         horizon: request.max_depth,
         seed,
         cancel,
+        call_limits,
         budgets,
     };
     let mut phase_zero_started = false;
@@ -1106,7 +1106,7 @@ fn check_state_graph_with_system<'a>(
     if let Some(halt) = halt {
         capture_stop(accounting.as_deref_mut(), &halt);
         let run = stopped_before_exploring(
-            &system,
+            metadata,
             &views,
             request.deadlock_freedom,
             halt,
@@ -1126,14 +1126,14 @@ fn check_state_graph_with_system<'a>(
         for item in &request.items {
             for (role, _) in predicates(item.claim.form()) {
                 reads.extend(
-                    system
+                    metadata
                         .state_graph_reads(item.claim, role)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
         }
         Some(super::ample::Por::with_atom_reads(
-            &system,
+            metadata,
             reads,
             &por_instances,
             &[],
@@ -1196,7 +1196,7 @@ fn check_state_graph_with_system<'a>(
                         fsl_route::StateGraphFormKind::of(entry.claim.form()),
                         view,
                         sampled.witnesses(view),
-                        Some(&system),
+                        Some(metadata),
                         explored.replay.as_ref(),
                     )?;
                     let outcome = if explored.reduced {

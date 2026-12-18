@@ -12,6 +12,8 @@ use fsl_eval::simulation::{Bounded, Expansion, ExpansionStop};
 use std::collections::VecDeque;
 use std::sync::{mpsc, Condvar, Mutex};
 
+use super::check::ModelRunSystem;
+
 enum Job {
     Enforced {
         position: usize,
@@ -32,10 +34,7 @@ type EnforcedReply = (
 );
 type BoundedReply = (
     usize,
-    Result<
-        Bounded<ModelTransition, ModelSimState>,
-        ModelKeyExpansionError,
-    >,
+    Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError>,
 );
 
 /// Typed loss of every worker capable of answering an expansion request.
@@ -95,17 +94,23 @@ impl ModelExpansionWorkers {
         self.wake.notify_all();
     }
 
-    pub(super) fn expand_enforced(
+    pub(super) fn expand_enforced<'a, System: ModelRunSystem<'a>>(
         &self,
         states: Vec<ModelSimState>,
-        local: &BoundModelSystem<'_>,
-    ) -> Result<Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>>, WorkerExpansionLost> {
+        local: &System,
+    ) -> Result<
+        Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>>,
+        WorkerExpansionLost,
+    > {
         let count = states.len();
         if count == 0 {
             return Ok(Vec::new());
         }
         if self.workers == 1 {
-            return Ok(states.iter().map(|state| local.successors_enforced(state)).collect());
+            return Ok(states
+                .iter()
+                .map(|state| local.enforced_for_run(state))
+                .collect());
         }
         let (sender, receiver) = mpsc::channel();
         {
@@ -113,6 +118,9 @@ impl ModelExpansionWorkers {
                 .queue
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(WorkerExpansionLost);
+            }
             for (position, state) in states.into_iter().enumerate() {
                 queue.push_back(Job::Enforced {
                     position,
@@ -126,9 +134,7 @@ impl ModelExpansionWorkers {
         let mut results = (0..count).map(|_| None).collect::<Vec<Option<_>>>();
         let mut received = 0;
         while received < count {
-            let (position, result) = receiver
-                .recv()
-                .map_err(|_| WorkerExpansionLost)?;
+            let (position, result) = receiver.recv().map_err(|_| WorkerExpansionLost)?;
             if position >= results.len() || results[position].is_some() {
                 return Err(WorkerExpansionLost);
             }
@@ -146,12 +152,10 @@ impl ModelExpansionWorkers {
         states: Vec<ModelSimState>,
         identity: IdentityLimits,
         local: &BoundModelSystem<'_>,
-    ) -> Result<Vec<
-        Result<
-            Bounded<ModelTransition, ModelSimState>,
-            ModelKeyExpansionError,
-        >,
-    >, WorkerExpansionLost> {
+    ) -> Result<
+        Vec<Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError>>,
+        WorkerExpansionLost,
+    > {
         let count = states.len();
         if count == 0 {
             return Ok(Vec::new());
@@ -168,6 +172,9 @@ impl ModelExpansionWorkers {
                 .queue
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(WorkerExpansionLost);
+            }
             for (position, state) in states.into_iter().enumerate() {
                 queue.push_back(Job::Bounded {
                     position,
@@ -182,9 +189,7 @@ impl ModelExpansionWorkers {
         let mut results = (0..count).map(|_| None).collect::<Vec<Option<_>>>();
         let mut received = 0;
         while received < count {
-            let (position, result) = receiver
-                .recv()
-                .map_err(|_| WorkerExpansionLost)?;
+            let (position, result) = receiver.recv().map_err(|_| WorkerExpansionLost)?;
             if position >= results.len() || results[position].is_some() {
                 return Err(WorkerExpansionLost);
             }
@@ -204,7 +209,7 @@ impl ModelExpansionWorkers {
                 state,
                 replies,
             } => {
-                let _ = replies.send((position, system.successors_enforced(&state)));
+                let _ = replies.send((position, system.enforced_for_run(&state)));
             }
             Job::Bounded {
                 position,

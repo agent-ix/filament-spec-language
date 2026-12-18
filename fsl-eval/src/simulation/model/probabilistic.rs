@@ -1659,12 +1659,14 @@ impl ModelSystem<'_> {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            refusal_keys::keep_first_two_in_order(&mut examples, key, |left, right| {
-                match key_policy {
+            refusal_keys::keep_first_two_in_order(
+                &mut examples,
+                key,
+                |left, right| match key_policy {
                     Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
                     None => Ok(left.cmp(right)),
-                }
-            })?;
+                },
+            )?;
         }
         keys.extend(examples.into_iter().flatten());
         Ok(keys)

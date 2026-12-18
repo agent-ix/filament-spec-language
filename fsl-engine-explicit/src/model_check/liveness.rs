@@ -124,8 +124,7 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelEvaluatorBinding,
-    ModelFinding, ModelSimState, ModelSystem,
+    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
 };
 use fsl_eval::simulation::protocol::{
     protocol_constraints, visible as protocol_visible, AnchorName, ClaimReads, FairnessOrigin,
@@ -166,7 +165,8 @@ use ix_trace_rs::implements;
 use super::ample::{Atoms, Por};
 use super::check::{
     atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read,
-    Admitted, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+    selected_model_letters, Admitted, ModelCheckRequest, ModelRunSystem, BOUND_POSITIONS,
+    EN1_STATE_OVERHEAD_BYTES,
 };
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::LoopEdge;
@@ -201,15 +201,17 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 #[implements("FR-126-AC-34", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-126-AC-35")]
-pub(super) fn check<'a>(
+pub(super) fn check<'a, System: ModelRunSystem<'a>>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
-) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
+    expansion_workers: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    call_limits: Option<fsl_eval::execution::CallLimits>,
+    admit: impl FnOnce(&ModelCheckRequest<'a>) -> Result<System, ModelCheckRefusal>,
+) -> Result<super::check::ModelCheckRun<System>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };
@@ -240,22 +242,16 @@ pub(super) fn check<'a>(
     };
     let meter = request.subject.simulation.limits.meter;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
-    let system = match evaluator_binding {
-        Some(binding) => {
-            ModelSystem::new_with_evaluator_binding(request.subject.simulation.clone(), binding)
-        }
-        None => ModelSystem::new(request.subject.simulation.clone()),
-    }
-    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = admit(&request)?;
     let outcome = (|| {
-        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(system.model_system(), BOUND_POSITIONS).map_err(not_simulated)?;
         let group = if request.reductions.is_empty() {
             SymmetryGroup::default()
         } else {
             match precheck(
                 &request.reductions,
                 &request.item,
-                &system,
+                system.model_system(),
                 request.limits.limits.max_states,
             )? {
                 Admitted::Group(group) => group,
@@ -265,7 +261,7 @@ pub(super) fn check<'a>(
         // The instances are the keys of the universes of the populations that
         // admit the clause's `over` type (FR-125 Instancing); under symmetry one
         // per orbit, run under its stabiliser (FR-151 "Instances").
-        let claim = claim_bindings(&system, &clause.over().1)?;
+        let claim = claim_bindings(system.model_system(), &clause.over().1)?;
         let empty = claim.empty();
         let instances = claim.into_instances();
         refuse_capture_read(request.item, false)?;
@@ -295,6 +291,8 @@ pub(super) fn check<'a>(
                 })
                 .collect()
         };
+        let selected_letters = selected_model_letters(&system, request.item, call_limits, cancel)?;
+        let letters = selected_letters.as_deref().unwrap_or(letters);
         decide_bindings(
             &system,
             Bound {
@@ -316,7 +314,7 @@ pub(super) fn check<'a>(
                             fsl_package::provide_package,
                             fsl_replay_base::model_check::item::ModelCheckInstanceContext {
                                 subject: &request.subject,
-                                system: &system,
+                                system: system.model_system(),
                                 temporal_clock_selections: request.temporal_clock_selections,
                                 cancel,
                             },
@@ -329,6 +327,7 @@ pub(super) fn check<'a>(
             RunRequest {
                 max_depth: request.max_depth,
                 workers: request.workers,
+                expansion_workers,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 partial_order: request.reductions.partial_order,
@@ -505,6 +504,7 @@ where
         RunRequest {
             max_depth,
             workers: options.workers,
+            expansion_workers: None,
             fingerprint: options.fingerprint,
             spill_memory_ceiling_bytes: options.spill_memory_ceiling_bytes,
             partial_order: options.partial_order,
@@ -746,7 +746,8 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         stutter_closure: bool,
         workers: usize,
         identity: IdentityLimits,
-    ) -> Vec<BoundedExpansion<Tr<Self>, Self::State>>;
+        expansion_workers: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    ) -> Result<Vec<BoundedExpansion<Tr<Self>, Self::State>>, ModelCheckRefusal>;
 
     /// The heap storage an expansion would retain in the product's exact
     /// model-state cache, including provider-owned payload measurements.
@@ -859,7 +860,7 @@ fn retained<'l, S: LiveSubject>(
     .map_err(|error| error.model_refusal(identity))
 }
 
-impl<'a> LiveSubject for ModelSystem<'a> {
+impl<'a, System: ModelRunSystem<'a>> LiveSubject for System {
     type Reconstruction = ModelLiveReconstruction;
 
     #[implements("FR-255-AC-42")]
@@ -901,6 +902,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
                 })?
                 .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
             ModelLiveReconstruction::CanonicalKey(key) => self
+                .model_system()
                 .restore_state_key_for_reconstruction(key, identity)
                 .map_err(super::graph::model_restore_error),
         }
@@ -911,7 +913,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         state: &ModelSimState,
         name: &str,
     ) -> Result<ConstraintValue, ExpansionStop> {
-        ModelSystem::constraint_value(self, state, name)
+        super::check::Reducer::constraint_value(self, state, name)
     }
 
     fn expand_live(
@@ -922,7 +924,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         _identity: IdentityLimits,
     ) -> Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError> {
         let expanded = if enforce {
-            self.successors_enforced(state)
+            self.enforced_for_run(state)
         } else {
             self.successors(state)
         }
@@ -936,13 +938,40 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         states: Vec<ModelSimState>,
         enforce: bool,
-        stutter_closure: bool,
+        _stutter_closure: bool,
         workers: usize,
         identity: IdentityLimits,
-    ) -> Vec<Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError>> {
-        parallel_map(states, workers, |state| {
-            self.expand_live(state, enforce, stutter_closure, identity)
-        })
+        expansion_workers: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    ) -> Result<Vec<BoundedExpansion<ModelTransition, ModelSimState>>, ModelCheckRefusal> {
+        #[cfg(test)]
+        let scripted_states = states.clone();
+        let outcomes = if enforce {
+            self.enforced_batch(states, workers, expansion_workers)?
+                .into_iter()
+                .map(|outcome| {
+                    outcome
+                        .map(|expansion| (expansion, Cut::default()))
+                        .map_err(Into::into)
+                })
+                .collect()
+        } else {
+            self.bounded_batch(states, workers, identity, expansion_workers)?
+        };
+        #[cfg(test)]
+        let outcomes = scripted_states
+            .iter()
+            .zip(outcomes)
+            .map(|(state, outcome)| match outcome {
+                Ok(expansion) => {
+                    super::scripted::apply_for_test(state, Ok(expansion)).map_err(Into::into)
+                }
+                Err(ModelKeyExpansionError::Expansion(stop)) => {
+                    super::scripted::apply_for_test(state, Err(stop)).map_err(Into::into)
+                }
+                Err(error) => Err(error),
+            })
+            .collect();
+        Ok(outcomes)
     }
 
     #[implements("FR-255-AC-42")]
@@ -981,7 +1010,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     }
 
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
-        Some(self)
+        Some(self.permuter_for_run())
     }
 
     fn constraints(
@@ -990,7 +1019,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         transitions: &[ModelTransition],
         identity: &dyn Fn(&ModelTransition) -> Result<Identity, ModelCheckRefusal>,
     ) -> Result<Vec<Constraint>, ModelCheckRefusal> {
-        fairness_constraints(self, fairness, transitions, identity)
+        fairness_constraints(self.model_system(), fairness, transitions, identity)
     }
 
     fn retain(
@@ -1015,7 +1044,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
                 || product.captured != CaptureSite::Never,
         };
         let por = Por::new(
-            run.system,
+            run.system.model_system(),
             Some(atoms),
             std::slice::from_ref(&binding.instance),
             run.fairness,
@@ -1126,10 +1155,11 @@ where
         stutter_closure: bool,
         workers: usize,
         identity: IdentityLimits,
-    ) -> Vec<Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError>> {
-        parallel_map(states, workers, |state| {
+        _expansion_workers: Option<&super::worker_expansion::ModelExpansionWorkers>,
+    ) -> Result<Vec<BoundedExpansion<ProtocolTransition, Self::State>>, ModelCheckRefusal> {
+        Ok(parallel_map(states, workers, |state| {
             self.expand_live(state, enforce, stutter_closure, identity)
-        })
+        }))
     }
 
     #[implements("FR-255-AC-42")]
@@ -1469,6 +1499,7 @@ impl Totals {
 struct RunRequest<'p> {
     max_depth: Option<usize>,
     workers: usize,
+    expansion_workers: Option<&'p super::worker_expansion::ModelExpansionWorkers>,
     fingerprint: Option<super::FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
     /// Whether partial-order reduction is selected (FR-156).
@@ -1953,6 +1984,7 @@ struct ExpansionReuse<T, State> {
 struct LassoSystem<'r, S: LiveSubject> {
     identity: IdentityLimits,
     system: &'r S,
+    expansion_workers: Option<&'r super::worker_expansion::ModelExpansionWorkers>,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
     letters: &'r dyn ModelLetters,
@@ -2274,13 +2306,20 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 if let Some(probe) = self.probe {
                     probe.raw_liveness_expansion(states.len());
                 }
-                self.system.expand_live_batch(
-                    states,
-                    self.enforce,
-                    self.stutter_closure,
-                    worker_batch,
-                    self.identity,
-                )
+                let count = states.len();
+                self.system
+                    .expand_live_batch(
+                        states,
+                        self.enforce,
+                        self.stutter_closure,
+                        worker_batch,
+                        self.identity,
+                        self.expansion_workers,
+                    )
+                    .unwrap_or_else(|refusal| {
+                        let stop = self.record(Halt::Refusal(refusal));
+                        (0..count).map(|_| Err(stop.into())).collect()
+                    })
             },
         );
     }
@@ -2903,12 +2942,14 @@ fn copy_product_key(bytes: &[u8]) -> Result<Vec<u8>, filament_canonical::Error> 
 
 /// FR-156: the ample sets of one binding's product, chosen at the model
 /// component of each product state.
-struct LassoAmple<'p, 'r, 'a> {
-    product: &'p LassoSystem<'r, ModelSystem<'a>>,
+struct LassoAmple<'p, 'r, 'a, System: LiveSubject> {
+    product: &'p LassoSystem<'r, System>,
     por: &'p Por<'r, 'a>,
 }
 
-impl<'r, 'a> Ample<LassoSystem<'r, ModelSystem<'a>>> for LassoAmple<'_, 'r, 'a> {
+impl<'r, 'a, System: ModelRunSystem<'a>> Ample<LassoSystem<'r, System>>
+    for LassoAmple<'_, 'r, 'a, System>
+{
     fn choose(
         &self,
         state: &LState<ModelSimState>,
@@ -4003,6 +4044,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut product = LassoSystem {
             identity: self.request.limits.identity,
             system: self.system,
+            expansion_workers: self.request.expansion_workers,
             #[cfg(feature = "engine-probe")]
             probe: self.request.probe,
             letters: self.letters,
@@ -4415,7 +4457,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     run.product.stutter_closure,
                     self.request.workers,
                     self.request.limits.identity,
-                );
+                    self.request.expansion_workers,
+                )?;
                 prefetched.extend(indices.into_iter().zip(expansions));
             }
             if run.product.poll().is_err() {
@@ -4995,7 +5038,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
 /// The second phase of a reduced model run (FR-153), which only a model
 /// subject has.
-impl<'a> Run<'_, ModelSystem<'a>> {
+impl<'a, System: ModelRunSystem<'a>> Run<'_, System> {
     /// FR-153: the second phase over a symmetry-reduced graph, on the
     /// annotated quotient. The loop of the first fair component is CX-5's
     /// greedy walk when every constraint is weak and `whole` (EI-6), and
@@ -5003,7 +5046,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn quotient_phase(
         &self,
-        run: &Explored<'_, ModelSystem<'a>>,
+        run: &Explored<'_, System>,
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
         let mut meter = self.meter.borrow_mut();
         let (quotient, constraints) = match self.quotient(run, &mut meter)? {
@@ -5011,7 +5054,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             Err(stop) => return self.quotient_stop(stop),
         };
         let rename = |transition: &ModelTransition, permutation: &Permutation| {
-            self.system.permute_transition_with_identity(
+            self.system.model_system().permute_transition_with_identity(
                 transition,
                 permutation,
                 run.product.identity,
@@ -5070,7 +5113,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     #[implements("FR-153-AC-1", "FR-259-AC-6", "FR-259-AC-7")]
     fn quotient(
         &self,
-        run: &Explored<'_, ModelSystem<'a>>,
+        run: &Explored<'_, System>,
         meter: &mut Meter,
     ) -> Result<Result<Annotated, QuotientStop>, ModelCheckRefusal> {
         let graph = &run.graph;
@@ -5133,6 +5176,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             let operation = constraint.operation();
             let text = self
                 .system
+                .model_system()
                 .operation_text(operation.declaring_type(), operation.name())
                 .ok_or_else(|| LivenessRefusal::UnknownOperation {
                     name: operation.name().to_owned(),
@@ -5148,7 +5192,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
                         return Ok(Err(QuotientStop::Meter(incomplete.limit_kind)));
                     }
-                    let image = match self.system.permute_transition_with_identity(
+                    let image = match self.system.model_system().permute_transition_with_identity(
                         &identity,
                         generator,
                         run.product.identity,

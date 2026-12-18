@@ -1198,6 +1198,8 @@ fn probability_work<'a>(
                             form.timed_sampling.unwrap_or_default(),
                             &limits.engines,
                         ),
+                        audit_samples: None,
+                        execution: None,
                     },
                 )),
                 _ => None,
@@ -2065,7 +2067,7 @@ fn work<'a>(
     {
         if candidate.id().as_str() != expected {
             built.diagnostic_grant_required = false;
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _, _| {
                 Ok(super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 )))
@@ -2142,7 +2144,7 @@ pub(super) fn contract_checker_bound<'a>(
         } => finite_bound_available,
     };
     if finite_bound_available || matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _, _| {
             Ok(super::EngineReport::Refused(
                 super::Refusal::OperationContractRequiresBound {
                     finite_bound_available,

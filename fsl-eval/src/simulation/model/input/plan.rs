@@ -48,9 +48,7 @@ impl PackageModelInput<'_> {
         &self,
         projected: &fsl_package_read::BareSynthesis,
     ) -> Result<&fsl_semantics::model::normalize::EffectiveView, PendingPackageForm> {
-        let models = self
-            .model
-            .normalized_models();
+        let models = self.model.normalized_models();
         self.with_plan_projection("plan-model-selection", |preparation| {
             self.package.plan_model_view(projected, models, preparation)
         })
@@ -165,7 +163,8 @@ impl PackageModelInput<'_> {
         cancel: &filament_exact::Cancel,
         project: impl FnOnce(
             &mut fsl_package_read::input_preparation::InputPreparation<'_>,
-        ) -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
+        )
+            -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
     ) -> Result<T, PendingPackageForm> {
         if !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);

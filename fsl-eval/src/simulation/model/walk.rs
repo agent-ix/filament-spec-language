@@ -2170,7 +2170,7 @@ pub(super) fn expand_state_with_binding(
     expand_state_with_binding_and_cancel(system, state, enforcement, None, binding)
 }
 
-fn expand_state_with_binding_and_cancel(
+pub(super) fn expand_state_with_binding_and_cancel(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,

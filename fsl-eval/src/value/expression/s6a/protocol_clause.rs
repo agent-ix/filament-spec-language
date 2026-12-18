@@ -12,6 +12,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::CheckedGraph;
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
+use filament_eval::SessionLimits;
 use filament_exact::{Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -73,6 +74,8 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
     native_allocation: Option<&'a mut dyn filament_exact::Reservation>,
     checked_population_bounds: Option<CheckedBounds<'a>>,
+    /// Caller-owned evaluator session limit for model-check clause reads.
+    session_limits: Option<SessionLimits>,
 }
 
 impl<'a> ProtocolClauseEnv<'a> {
@@ -122,7 +125,13 @@ impl<'a> ProtocolClauseEnv<'a> {
             reference_origins: Vec::new(),
             native_allocation: None,
             checked_population_bounds: None,
+            session_limits: None,
         }
+    }
+
+    pub(crate) fn with_session_limits(mut self, limits: SessionLimits) -> Self {
+        self.session_limits = Some(limits);
+        self
     }
 
     /// Carry the clause invocation's completed preflight to its evaluator.
@@ -261,6 +270,10 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         .with_trail(trail);
         let machine = match env.native_allocation.take() {
             Some(allocation) => machine.with_ordinary_allocation(allocation),
+            None => machine,
+        };
+        let machine = match env.session_limits {
+            Some(limits) => machine.with_session_limits(limits),
             None => machine,
         };
         let (evaluation, trail) =

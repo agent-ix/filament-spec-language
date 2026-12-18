@@ -13,7 +13,9 @@ use std::thread;
 
 use filament_exact::Cancel;
 pub use fsl_eval::execution::ExecutionBackendChoice;
-use fsl_eval::execution::{CallLimits, EntrySelection, PrepareFailure, PrepareLimits, SuppliedBackends};
+use fsl_eval::execution::{
+    CallLimits, EntrySelection, PrepareFailure, PrepareLimits, SuppliedBackends,
+};
 use fsl_eval::simulation::model::{
     ModelEvaluationSource, ModelEvaluatorBinding, ModelEvaluatorBindingFailure,
     ModelEvaluatorBindingRefusal,
@@ -46,11 +48,11 @@ pub struct ExecutionPlan<Evaluator> {
 impl<Evaluator> ExecutionPlan<Evaluator> {
     /// Construct a run plan.
     #[must_use]
-    pub const fn new(
-        evaluator: Evaluator,
-        exploration: Option<ExplorationMode>,
-    ) -> Self {
-        Self { evaluator, exploration }
+    pub const fn new(evaluator: Evaluator, exploration: Option<ExplorationMode>) -> Self {
+        Self {
+            evaluator,
+            exploration,
+        }
     }
 }
 
@@ -305,11 +307,7 @@ pub struct PendingStopDescriptor<Location, PaidPrefix> {
 impl<Location, PaidPrefix> PendingStopDescriptor<Location, PaidPrefix> {
     /// Construct the pending stop descriptor for the next logical slot.
     #[must_use]
-    pub fn new(
-        next_slot: u64,
-        location: Location,
-        paid_prefix: PaidPrefix,
-    ) -> Option<Self> {
+    pub fn new(next_slot: u64, location: Location, paid_prefix: PaidPrefix) -> Option<Self> {
         Some(Self {
             next_slot: NonZeroU64::new(next_slot)?,
             location,
@@ -972,50 +970,188 @@ where
 
         match cohort {
             Ok(cohort) => PlanPreflight::Ready(cohort),
-            Err(cohort) => {
-                if let Some(stopped) =
-                    cohort
-                        .failures
-                        .iter()
-                        .find_map(|failure| match &failure.error {
-                            WorkerPreparationError::Stopped(stop) => {
-                                Some(WorkerPlanStop::Stopped(stop.clone()))
-                            }
-                            WorkerPreparationError::Panicked => Some(WorkerPlanStop::Panicked),
-                            _ => None,
-                        })
-                {
-                    return PlanPreflight::PreparationStopped(stopped);
-                }
-                if let Some(refusal) =
-                    cohort
-                        .failures
-                        .iter()
-                        .find_map(|failure| match &failure.error {
-                            WorkerPreparationError::TerminalRefusal(refusal) => {
-                                Some(WorkerPlanRefusal::Refused(refusal.clone()))
-                            }
-                            _ => None,
-                        })
-                {
-                    return PlanPreflight::TerminalRefusal(refusal);
-                }
-                let refusal = cohort
-                    .failures
-                    .iter()
-                    .find_map(|failure| match &failure.error {
-                        WorkerPreparationError::EligibleRefusal(refusal) => {
-                            Some(WorkerPlanRefusal::Refused(refusal.clone()))
-                        }
-                        WorkerPreparationError::Unavailable => {
-                            Some(WorkerPlanRefusal::WorkerUnavailable)
-                        }
-                        _ => None,
-                    })
-                    .expect("cohort failure has an eligible refusal or stop");
-                PlanPreflight::EligibleRefusal(refusal)
-            }
+            Err(cohort) => cohort_preflight_failure(&cohort.failures),
         }
+    })
+}
+
+fn cohort_preflight_failure<Prepared, Refusal: Clone, Stop: Clone>(
+    failures: &[WorkerPreparationFailure<Refusal, Stop>],
+) -> PlanPreflight<Prepared, WorkerPlanRefusal<Refusal>, WorkerPlanStop<Stop>> {
+    if let Some(stopped) = failures.iter().find_map(|failure| match &failure.error {
+        WorkerPreparationError::Stopped(stop) => Some(WorkerPlanStop::Stopped(stop.clone())),
+        WorkerPreparationError::Panicked => Some(WorkerPlanStop::Panicked),
+        _ => None,
+    }) {
+        return PlanPreflight::PreparationStopped(stopped);
+    }
+    if let Some(refusal) = failures.iter().find_map(|failure| match &failure.error {
+        WorkerPreparationError::TerminalRefusal(refusal) => {
+            Some(WorkerPlanRefusal::Refused(refusal.clone()))
+        }
+        _ => None,
+    }) {
+        return PlanPreflight::TerminalRefusal(refusal);
+    }
+    let refusal = failures
+        .iter()
+        .find_map(|failure| match &failure.error {
+            WorkerPreparationError::EligibleRefusal(refusal) => {
+                Some(WorkerPlanRefusal::Refused(refusal.clone()))
+            }
+            WorkerPreparationError::Unavailable => Some(WorkerPlanRefusal::WorkerUnavailable),
+            _ => None,
+        })
+        .expect("cohort failure has an eligible refusal or stop");
+    PlanPreflight::EligibleRefusal(refusal)
+}
+
+/// Keep the coordinator's prepared value and route state on the calling
+/// thread. All sibling workers prepare before either callback can run.
+/// The caller returns its own result and closes any route queue on exit.
+/// The cohort records readiness for all workers and results for siblings.
+#[implements("FR-1054-AC-2", "FR-1054-AC-3")]
+pub fn select_and_run_workers_on_caller<Evaluator, Prepared, Refusal, Stop, Output, Failure>(
+    request: ExecutionPlanRequest<Evaluator>,
+    workers: NonZeroUsize,
+    prepare: impl Fn(
+            ExecutionPlan<Evaluator>,
+            usize,
+        ) -> Result<Prepared, WorkerPreparationError<Refusal, Stop>>
+        + Sync,
+    run_caller: impl FnOnce(ExecutionPlan<Evaluator>, Prepared) -> Output,
+    run_sibling: impl Fn(ExecutionPlan<Evaluator>, usize, Prepared) -> Result<(), Failure> + Sync,
+) -> Result<
+    SelectedExecutionPlan<
+        Evaluator,
+        (Output, WorkerCohort<(), Failure>),
+        WorkerPlanRefusal<Refusal>,
+    >,
+    PlanSelectionFailure<Evaluator, WorkerPlanRefusal<Refusal>, WorkerPlanStop<Stop>>,
+>
+where
+    Evaluator: Copy + Eq + Send,
+    Refusal: Clone + Send,
+    Stop: Clone + Send,
+    Failure: Send,
+{
+    let mut run_caller = Some(run_caller);
+    select_execution_plan(request, |plan| {
+        thread::scope(|scope| {
+            let (ready_sender, ready_receiver) = mpsc::channel();
+            let mut controls = Vec::new();
+            let mut joins = Vec::new();
+            for worker in 1..workers.get() {
+                let (control_sender, control_receiver) = mpsc::channel();
+                let prepared_sender = ready_sender.clone();
+                let prepare = &prepare;
+                let run_sibling = &run_sibling;
+                let spawn = thread::Builder::new()
+                    .name(format!("fsl-plan-worker-{worker}"))
+                    .spawn_scoped(scope, move || {
+                        let prepared =
+                            match catch_unwind(AssertUnwindSafe(|| prepare(plan, worker))) {
+                                Ok(Ok(prepared)) => prepared,
+                                Ok(Err(error)) => {
+                                    let _ = prepared_sender
+                                        .send(WorkerReadyMessage::Failed(worker, error));
+                                    return None;
+                                }
+                                Err(_) => {
+                                    let _ = prepared_sender.send(WorkerReadyMessage::Failed(
+                                        worker,
+                                        WorkerPreparationError::Panicked,
+                                    ));
+                                    return None;
+                                }
+                            };
+                        let _ = prepared_sender.send(WorkerReadyMessage::Ready(worker));
+                        if control_receiver.recv() != Ok(true) {
+                            return None;
+                        }
+                        let result = match catch_unwind(AssertUnwindSafe(|| {
+                            run_sibling(plan, worker, prepared)
+                        })) {
+                            Ok(Ok(())) => Ok(()),
+                            Ok(Err(error)) => Err(WorkerRunFailure::Failed(error)),
+                            Err(_) => Err(WorkerRunFailure::Panicked),
+                        };
+                        Some(WorkerRunResult { worker, result })
+                    });
+                match spawn {
+                    Ok(join) => {
+                        controls.push(control_sender);
+                        joins.push(join);
+                    }
+                    Err(_) => {
+                        let _ = ready_sender.send(WorkerReadyMessage::Failed(
+                            worker,
+                            WorkerPreparationError::Unavailable,
+                        ));
+                    }
+                }
+            }
+            let local = match catch_unwind(AssertUnwindSafe(|| prepare(plan, 0))) {
+                Ok(Ok(prepared)) => {
+                    let _ = ready_sender.send(WorkerReadyMessage::Ready(0));
+                    Some(prepared)
+                }
+                Ok(Err(error)) => {
+                    let _ = ready_sender.send(WorkerReadyMessage::Failed(0, error));
+                    None
+                }
+                Err(_) => {
+                    let _ = ready_sender.send(WorkerReadyMessage::Failed(
+                        0,
+                        WorkerPreparationError::Panicked,
+                    ));
+                    None
+                }
+            };
+            drop(ready_sender);
+            let mut readiness = Vec::with_capacity(workers.get());
+            let mut failures = Vec::new();
+            for _ in 0..workers.get() {
+                match ready_receiver.recv() {
+                    Ok(WorkerReadyMessage::Ready(worker)) => readiness.push(WorkerReadiness {
+                        worker,
+                        ready: true,
+                    }),
+                    Ok(WorkerReadyMessage::Failed(worker, error)) => {
+                        readiness.push(WorkerReadiness {
+                            worker,
+                            ready: false,
+                        });
+                        failures.push(WorkerPreparationFailure { worker, error });
+                    }
+                    Err(_) => break,
+                }
+            }
+            failures.sort_by_key(|failure| failure.worker);
+            readiness.sort_by_key(|worker| worker.worker);
+            if !failures.is_empty() {
+                drop(controls);
+                return cohort_preflight_failure(&failures);
+            }
+            let Some(local) = local else {
+                return PlanPreflight::PreparationStopped(WorkerPlanStop::Panicked);
+            };
+            if readiness.len() != workers.get() {
+                return PlanPreflight::PreparationStopped(WorkerPlanStop::Panicked);
+            }
+            for control in controls {
+                let _ = control.send(true);
+            }
+            let output =
+                run_caller
+                    .take()
+                    .expect("the caller runs once after preparation")(plan, local);
+            let results = joins
+                .into_iter()
+                .filter_map(|join| join.join().expect("worker panics are captured"))
+                .collect();
+            PlanPreflight::Ready((output, WorkerCohort { readiness, results }))
+        })
     })
 }
 
@@ -1057,6 +1193,7 @@ where
         request,
         backends,
         prepare_limits,
+        call_limits,
         cancel,
         ..
     } = context;
@@ -1064,60 +1201,142 @@ where
         request,
         workers,
         |plan, _worker| {
-            match route_preflight(plan) {
-                PlanPreflight::EligibleRefusal(refusal) => {
-                    return Err(WorkerPreparationError::EligibleRefusal(refusal));
-                }
-                PlanPreflight::TerminalRefusal(refusal) => {
-                    return Err(WorkerPreparationError::TerminalRefusal(refusal));
-                }
-                PlanPreflight::PreparationStopped(stop) => {
-                    return Err(WorkerPreparationError::Stopped(stop));
-                }
-                PlanPreflight::Ready(()) => {}
-            }
-            let backend = backend_for(plan.evaluator);
-            let mut bindings = Vec::with_capacity(requirements.len());
-            for requirement in requirements {
-                let source = match &requirement.source {
-                    ModelEvaluationSource::Checked(package) => {
-                        ModelEvaluationSource::Checked(package)
-                    }
-                    ModelEvaluationSource::Bare(package) => {
-                        if backend == ExecutionBackendChoice::Interpreter {
-                            bindings.push(None);
-                            continue;
-                        }
-                        ModelEvaluationSource::Bare(package)
-                    }
-                };
-                match ModelEvaluatorBinding::prepare_source(
-                    source,
-                    backend,
-                    &requirement.entries,
-                    backends,
-                    prepare_limits,
-                    cancel,
-                ) {
-                    Ok(binding) => bindings.push(Some(binding)),
-                    Err(ModelEvaluatorBindingFailure::Refused(refusal)) => {
-                        return Err(WorkerPreparationError::EligibleRefusal(
-                            PlanSelectionRefusal::ModelEvaluator(refusal),
-                        ));
-                    }
-                    Err(ModelEvaluatorBindingFailure::Preparation(stop)) => {
-                        return Err(WorkerPreparationError::Stopped(stop));
-                    }
-                    Err(ModelEvaluatorBindingFailure::Admission(_)) => {
-                        unreachable!("binding preparation does not perform model admission")
-                    }
-                }
-            }
-            Ok(bindings)
+            prepare_model_bindings(
+                requirements,
+                backend_for(plan.evaluator),
+                route_preflight(plan),
+                backends,
+                prepare_limits,
+                call_limits,
+                cancel,
+            )
         },
         run,
     )?;
     Ok(selected)
+}
+
+/// Select model evaluators for a route whose coordinator must retain
+/// caller-owned state, such as borrowed temporal letters. Sibling workers
+/// keep their own prepared model bindings on their threads.
+#[implements("FR-1054-AC-1", "FR-1054-AC-2", "FR-1054-AC-3")]
+pub fn select_model_evaluators_on_caller<'a, Evaluator, Output, Failure>(
+    context: PlanExecutionContext<'a, Evaluator>,
+    requirements: &[ModelEvaluationRequirement<'a>],
+    workers: NonZeroUsize,
+    backend_for: impl Fn(Evaluator) -> ExecutionBackendChoice + Sync,
+    route_preflight: impl Fn(ExecutionPlan<Evaluator>) -> PlanPreflight<(), PlanSelectionRefusal, PrepareFailure>
+        + Sync,
+    run_caller: impl FnOnce(ExecutionPlan<Evaluator>, Vec<Option<ModelEvaluatorBinding<'a>>>) -> Output,
+    run_sibling: impl Fn(
+            ExecutionPlan<Evaluator>,
+            usize,
+            Vec<Option<ModelEvaluatorBinding<'a>>>,
+        ) -> Result<(), Failure>
+        + Sync,
+) -> Result<
+    SelectedExecutionPlan<
+        Evaluator,
+        (Output, WorkerCohort<(), Failure>),
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+    >,
+    PlanSelectionFailure<
+        Evaluator,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+        WorkerPlanStop<PrepareFailure>,
+    >,
+>
+where
+    Evaluator: Copy + Eq + Send,
+    Failure: Send,
+{
+    let PlanExecutionContext {
+        request,
+        backends,
+        prepare_limits,
+        call_limits,
+        cancel,
+        ..
+    } = context;
+    select_and_run_workers_on_caller(
+        request,
+        workers,
+        |plan, _worker| {
+            prepare_model_bindings(
+                requirements,
+                backend_for(plan.evaluator),
+                route_preflight(plan),
+                backends,
+                prepare_limits,
+                call_limits,
+                cancel,
+            )
+        },
+        run_caller,
+        run_sibling,
+    )
+}
+
+fn prepare_model_bindings<'a>(
+    requirements: &[ModelEvaluationRequirement<'a>],
+    backend: ExecutionBackendChoice,
+    route_preflight: PlanPreflight<(), PlanSelectionRefusal, PrepareFailure>,
+    backends: &'a SuppliedBackends<'a>,
+    prepare_limits: &PrepareLimits,
+    call_limits: &CallLimits,
+    cancel: &Cancel,
+) -> Result<
+    Vec<Option<ModelEvaluatorBinding<'a>>>,
+    WorkerPreparationError<PlanSelectionRefusal, PrepareFailure>,
+> {
+    match route_preflight {
+        PlanPreflight::EligibleRefusal(refusal) => {
+            return Err(WorkerPreparationError::EligibleRefusal(refusal));
+        }
+        PlanPreflight::TerminalRefusal(refusal) => {
+            return Err(WorkerPreparationError::TerminalRefusal(refusal));
+        }
+        PlanPreflight::PreparationStopped(stop) => {
+            return Err(WorkerPreparationError::Stopped(stop));
+        }
+        PlanPreflight::Ready(()) => {}
+    }
+    let mut bindings = Vec::with_capacity(requirements.len());
+    for requirement in requirements {
+        let source = match &requirement.source {
+            ModelEvaluationSource::Checked(package) => ModelEvaluationSource::Checked(package),
+            ModelEvaluationSource::Bare(package) => {
+                if backend == ExecutionBackendChoice::Interpreter {
+                    bindings.push(None);
+                    continue;
+                }
+                ModelEvaluationSource::Bare(package)
+            }
+        };
+        match ModelEvaluatorBinding::prepare_source(
+            source,
+            backend,
+            &requirement.entries,
+            backends,
+            prepare_limits,
+            call_limits,
+            cancel,
+        ) {
+            Ok(binding) => bindings.push(Some(binding)),
+            Err(ModelEvaluatorBindingFailure::Refused(refusal)) => {
+                return Err(WorkerPreparationError::EligibleRefusal(
+                    PlanSelectionRefusal::ModelEvaluator(refusal),
+                ));
+            }
+            Err(ModelEvaluatorBindingFailure::Preparation(stop)) => {
+                return Err(WorkerPreparationError::Stopped(stop));
+            }
+            Err(ModelEvaluatorBindingFailure::Admission(_)) => {
+                unreachable!("binding preparation does not perform model admission")
+            }
+        }
+    }
+    Ok(bindings)
 }
 
 #[cfg(test)]

@@ -11,7 +11,9 @@ pub(crate) use fsl_engine_explicit::model_check::ProtocolFinalizer;
 pub use fsl_engine_explicit::model_check::{
     admit, alias_provisions, alias_system, check_model, check_model_relation,
     check_model_relation_input, check_protocol, check_protocol_constrained, check_refinement,
-    check_single_existential, check_state_graph, closure, generators, instance_groups,
+    check_model_retaining_system_with_execution, check_single_existential, check_state_graph,
+    check_state_graph_with_execution, closure, generators, instance_groups,
+    model_check_evaluation_requirement, state_graph_evaluation_requirement,
     not_preserving, preserves, retain, retain_reduced, unoffered, Ample, Atoms, Choice,
     ClosureRefusal, ExploredStateGraph, GraphEdge, GraphExploration, GraphNode, GraphStats,
     HyperCheckRequest, HyperRefusal, InstanceGroup, LivenessRefusal, ModelCheckRefusal,

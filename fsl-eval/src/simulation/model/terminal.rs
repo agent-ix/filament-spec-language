@@ -20,7 +20,9 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::walk::{exhausted, stop, walk_of};
-use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
+use super::{
+    BoundModelSystem, BoundScalarEvaluator, ClauseOutcome, ModelSimState, ModelSystem, BROKEN,
+};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::temporal::UndefinedCause;
 
@@ -166,32 +168,50 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         has_successor: bool,
     ) -> Result<TerminalClass, ExpansionStop> {
-        if has_successor {
-            return Ok(TerminalClass::NotTerminal);
-        }
-        // FR-124-AC-12: only the declarations of the identities the subject
-        // reads are consulted, every alias of each; a declaration of another
-        // identity, its `terminal any` included, never is.
-        // FR-124: intended when ANY declaration intends the state; else
-        // undecided when any is refused; else undefined when any is; else
-        // deadlocked. The first refused and first undefined declaration, in
-        // row order, are the ones a report names; the class itself does not
-        // depend on the order.
-        let mut refused = None;
-        let mut undefined = None;
-        let read: BTreeSet<&str> = self
-            .universes
-            .keys()
-            .map(|population| population.package.as_str())
-            .collect();
-        for terminal in self
-            .terminals()
-            .iter()
-            .filter(|terminal| read.contains(terminal.model.identity()))
-        {
-            match terminal.declaration {
-                ModelTerminalDeclaration::Any => return Ok(TerminalClass::Intended),
-                ModelTerminalDeclaration::When(predicate) => match self.read(state, predicate)? {
+        terminal_class_with(
+            self,
+            state,
+            has_successor,
+            |predicate, environment, object, meter| {
+                self.evaluator()
+                    .evaluate_terminal_predicate(predicate, environment, object, meter)
+                    .map_err(|_| stop(BROKEN))
+            },
+        )
+    }
+
+}
+
+fn terminal_class_with(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    has_successor: bool,
+    mut evaluate: impl FnMut(
+        TerminalWhen<'_>,
+        &fsl_semantics::model::object_environment::ObjectEnvironment,
+        Option<filament_exact::ObjectReference>,
+        &mut Meter,
+    ) -> Result<filament_eval::Evaluation, ExpansionStop>,
+) -> Result<TerminalClass, ExpansionStop> {
+    if has_successor {
+        return Ok(TerminalClass::NotTerminal);
+    }
+    let mut refused = None;
+    let mut undefined = None;
+    let read: BTreeSet<&str> = system
+        .universes
+        .keys()
+        .map(|population| population.package.as_str())
+        .collect();
+    for terminal in system
+        .terminals()
+        .iter()
+        .filter(|terminal| read.contains(terminal.model.identity()))
+    {
+        match terminal.declaration {
+            ModelTerminalDeclaration::Any => return Ok(TerminalClass::Intended),
+            ModelTerminalDeclaration::When(predicate) => {
+                match terminal_read_with(system, state, predicate, &mut evaluate)? {
                     Reading::True => return Ok(TerminalClass::Intended),
                     Reading::False => {}
                     Reading::Undefined(cause) => {
@@ -200,78 +220,136 @@ impl ModelSystem<'_> {
                     Reading::Refused => {
                         refused.get_or_insert_with(|| terminal.model.clone());
                     }
-                },
-            }
-        }
-        Ok(if let Some(model) = refused {
-            TerminalClass::Undecided { model }
-        } else if let Some((model, cause)) = undefined {
-            TerminalClass::Undefined { model, cause }
-        } else {
-            TerminalClass::Deadlocked
-        })
-    }
-
-    /// `predicate` at `state`: each conforming object in ascending
-    /// reference order, each with a fresh meter. A false object outweighs
-    /// undefined objects. A predicate without `self` is read once.
-    fn read(
-        &self,
-        state: &ModelSimState,
-        predicate: TerminalWhen<'_>,
-    ) -> Result<Reading, ExpansionStop> {
-        let walk = walk_of(self, state, None)?;
-        let mut objects: Vec<_> = if let Some(context) = predicate.context() {
-            walk.rows
-                .iter()
-                .filter(|row| {
-                    self.types
-                        .conforms(row.reference.object_type().clone(), context.clone())
-                })
-                .map(|row| Some(row.reference.clone()))
-                .collect()
-        } else {
-            vec![None]
-        };
-        objects.sort();
-        let mut holds = true;
-        let mut undefined = None;
-        for object in objects {
-            let evaluation = self
-                .evaluator()
-                .evaluate_terminal_predicate(
-                    predicate,
-                    &walk.observation.environment,
-                    object,
-                    &mut Meter::new(self.meter),
-                )
-                .map_err(|_| stop(BROKEN))?;
-            match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-                ClauseEvaluationVerdict::True => {}
-                ClauseEvaluationVerdict::False => holds = false,
-                ClauseEvaluationVerdict::Undecided(outcome) => {
-                    if let Some(stop) = outcome.allocation_stop() {
-                        return Err(stop);
-                    }
-                    if let Some(cause) = outcome.undefined_cause() {
-                        undefined.get_or_insert(cause);
-                        continue;
-                    }
-                    if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                        return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                            incomplete.limit_kind,
-                        )));
-                    }
-                    return Ok(Reading::Refused);
                 }
             }
         }
-        Ok(if !holds {
-            Reading::False
-        } else if let Some(cause) = undefined {
-            Reading::Undefined(cause)
-        } else {
-            Reading::True
-        })
+    }
+    Ok(if let Some(model) = refused {
+        TerminalClass::Undecided { model }
+    } else if let Some((model, cause)) = undefined {
+        TerminalClass::Undefined { model, cause }
+    } else {
+        TerminalClass::Deadlocked
+    })
+}
+
+fn terminal_read_with(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    predicate: TerminalWhen<'_>,
+    mut evaluate: impl FnMut(
+        TerminalWhen<'_>,
+        &fsl_semantics::model::object_environment::ObjectEnvironment,
+        Option<filament_exact::ObjectReference>,
+        &mut Meter,
+    ) -> Result<filament_eval::Evaluation, ExpansionStop>,
+) -> Result<Reading, ExpansionStop> {
+    let walk = walk_of(system, state, None)?;
+    let mut objects: Vec<_> = if let Some(context) = predicate.context() {
+        walk.rows
+            .iter()
+            .filter(|row| {
+                system
+                    .types
+                    .conforms(row.reference.object_type().clone(), context.clone())
+            })
+            .map(|row| Some(row.reference.clone()))
+            .collect()
+    } else {
+        vec![None]
+    };
+    objects.sort();
+    let mut holds = true;
+    let mut undefined = None;
+    for object in objects {
+        let evaluation = evaluate(
+            predicate,
+            &walk.observation.environment,
+            object,
+            &mut Meter::new(system.meter),
+        )?;
+        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
+            ClauseEvaluationVerdict::True => {}
+            ClauseEvaluationVerdict::False => holds = false,
+            ClauseEvaluationVerdict::Undecided(outcome) => {
+                if let Some(stop) = outcome.allocation_stop() {
+                    return Err(stop);
+                }
+                if let Some(cause) = outcome.undefined_cause() {
+                    undefined.get_or_insert(cause);
+                    continue;
+                }
+                if let ClauseOutcome::Incomplete(incomplete) = outcome {
+                    return Err(exhausted(ExpansionLimit::EvaluationMeter(
+                        incomplete.limit_kind,
+                    )));
+                }
+                return Ok(Reading::Refused);
+            }
+        }
+    }
+    Ok(if !holds {
+        Reading::False
+    } else if let Some(cause) = undefined {
+        Reading::Undefined(cause)
+    } else {
+        Reading::True
+    })
+}
+
+impl<Binding: BoundScalarEvaluator> BoundModelSystem<'_, Binding> {
+    /// Classify a terminal state through the worker's selected prepared backend.
+    pub fn terminal_class_with_binding(
+        &self,
+        state: &ModelSimState,
+        has_successor: bool,
+        limits: &crate::execution::CallLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<TerminalClass, ExpansionStop> {
+        terminal_class_with(
+            self.model_system(),
+            state,
+            has_successor,
+            |predicate, environment, object, meter| {
+                let TerminalWhen::Source(predicate) = predicate else {
+                    return Err(stop(BROKEN));
+                };
+                let root = self
+                    .binding
+                    .package()
+                    .checked()
+                    .node_key(predicate.body())
+                    .cloned();
+                if let Some(root) = root {
+                    self.binding
+                        .evaluate_expression_root(
+                            &root,
+                            &object
+                                .iter()
+                                .cloned()
+                                .map(filament_exact::Value::Reference)
+                                .collect::<Vec<_>>(),
+                            environment,
+                            limits,
+                            meter,
+                            cancel,
+                        )
+                        .map_err(|_| stop(BROKEN))
+                } else if self.binding.backend()
+                    == filament_eval::ExecutionBackendChoice::Interpreter
+                {
+                    crate::value::evaluate_terminal_predicate(
+                        self.binding.package(),
+                        predicate,
+                        environment,
+                        object,
+                        meter,
+                    )
+                    .map_err(|_| stop(BROKEN))
+                } else {
+                    Err(stop(BROKEN))
+                }
+            },
+        )
     }
 }

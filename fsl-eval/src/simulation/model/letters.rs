@@ -40,6 +40,7 @@ use ix_trace_rs::implements;
 use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
+use super::BoundScalarEvaluator;
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use crate::simulation::protocol::StepReads;
@@ -192,8 +193,16 @@ pub struct ClauseLetters<'s, 'a> {
     /// How many states have been observed (not read from `observed`).
     observations: Cell<u64>,
     /// Original package call stop, retained beyond the letter engine boundary.
-    call_failure: RefCell<Option<filament_eval::CallFailure>>,
-    use_failure: RefCell<Option<fsl_package_read::occurrence_source::UseSourceRefusal>>,
+    call_failure: Rc<RefCell<Option<filament_eval::CallFailure>>>,
+    use_failure: Rc<RefCell<Option<fsl_package_read::occurrence_source::UseSourceRefusal>>>,
+    /// A prepared evaluator selected by the enclosing EN-1 run, when present.
+    execution: Option<SelectedLetterExecution<'s>>,
+}
+
+struct SelectedLetterExecution<'s> {
+    evaluator: &'s dyn BoundScalarEvaluator,
+    limits: crate::execution::CallLimits,
+    cancel: &'s filament_exact::Cancel,
 }
 
 /// The clause a [`ClauseLetters`] reads: the source route's checked node, or
@@ -700,13 +709,14 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
             observed: RefCell::new(None),
             step: RefCell::new(None),
             observations: Cell::new(0),
-            call_failure: RefCell::new(None),
-            use_failure: RefCell::new(None),
+            call_failure: Rc::new(RefCell::new(None)),
+            use_failure: Rc::new(RefCell::new(None)),
+            execution: None,
         }
     }
 }
 
-impl ClauseLetters<'_, '_> {
+impl<'s, 'a> ClauseLetters<'s, 'a> {
     /// Take the original checked-package call failure after the letter engine
     /// stops. Its admission diagnostic and package locus are kept intact.
     #[implements("FR-1012-AC-19")]
@@ -720,6 +730,77 @@ impl ClauseLetters<'_, '_> {
         &self,
     ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
         self.use_failure.borrow_mut().take()
+    }
+
+    fn with_execution_binding<'b>(
+        &'b self,
+        evaluator: &'b dyn BoundScalarEvaluator,
+        limits: crate::execution::CallLimits,
+        cancel: &'b filament_exact::Cancel,
+    ) -> Result<ClauseLetters<'b, 'a>, filament_eval::UnsupportedEntry> {
+        if !matches!(self.preparation.node, ClauseSource::Source(_)) {
+            return Err(filament_eval::UnsupportedEntry {
+                backend: evaluator.backend(),
+                cause: filament_eval::UnsupportedCause::NotSupplied,
+            });
+        }
+        let mut letters = ClauseLetters::from_preparation(Preparation::Borrowed(&self.preparation));
+        letters.call_failure = Rc::clone(&self.call_failure);
+        letters.use_failure = Rc::clone(&self.use_failure);
+        letters.execution = Some(SelectedLetterExecution {
+            evaluator,
+            limits,
+            cancel,
+        });
+        Ok(letters)
+    }
+
+    fn evaluate_selected_root(
+        &self,
+        root: &NodeKey,
+        arguments: &[Value],
+        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        meter: &mut Meter,
+    ) -> Result<filament_eval::Evaluation, AtomStop> {
+        let Some(execution) = &self.execution else {
+            return Err(fault("selected-letter-evaluation-has-a-prepared-binding"));
+        };
+        execution
+            .evaluator
+            .evaluate_expression_root(
+                root,
+                arguments,
+                environment,
+                &execution.limits,
+                meter,
+                execution.cancel,
+            )
+            .map_err(|failure| self.call_stop(failure))
+    }
+
+    fn selected_root_for(&self, expression: CheckedNode<'_>) -> Result<Option<NodeKey>, AtomStop> {
+        let Some(package) = self.preparation.system.source_package() else {
+            return Ok(None);
+        };
+        Ok(package.checked().node_key(expression).cloned())
+    }
+
+    fn unkeyed_interpreter_entry(&self) -> Result<(), AtomStop> {
+        if self.execution.as_ref().is_some_and(|execution| {
+            execution.evaluator.backend() == filament_eval::ExecutionBackendChoice::Interpreter
+        }) {
+            Ok(())
+        } else {
+            Err(self.call_stop(filament_eval::CallFailure::Unsupported(
+                filament_eval::UnsupportedEntry {
+                    backend: self.execution.as_ref().map_or(
+                        filament_eval::ExecutionBackendChoice::Interpreter,
+                        |execution| execution.evaluator.backend(),
+                    ),
+                    cause: filament_eval::UnsupportedCause::NotSupplied,
+                },
+            )))
+        }
     }
 
     fn use_stop(&self, failure: crate::value::TemporalUseFailure) -> AtomStop {
@@ -829,6 +910,52 @@ impl ClauseLetters<'_, '_> {
             further.push(Value::Reference(self.key_reference(instance)?));
         }
         further.extend(captures.iter().cloned());
+        if self.execution.is_some() {
+            let over = self
+                .bound(&observed.rows, instance)
+                .unwrap_or(self.key_reference(instance)?);
+            let mut arguments = vec![Value::Reference(over)];
+            if node.clause().trigger().is_some() {
+                arguments.push(Value::Reference(self.key_reference(instance)?));
+            }
+            arguments.extend(captures.iter().cloned());
+            let evaluation = if let Some(root) = self.selected_root_for(body)? {
+                self.evaluate_selected_root(
+                    &root,
+                    &arguments,
+                    &observed.observation.environment,
+                    meter,
+                )?
+            } else {
+                self.unkeyed_interpreter_entry()?;
+                let package =
+                    self.preparation.system.source_package().ok_or_else(|| {
+                        fault("selected-interpreter-entry-retains-checked-package")
+                    })?;
+                match self.bound(&observed.rows, instance) {
+                    Some(bound) => evaluate_state_predicate_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        Some(bound),
+                        further,
+                        Some(&self.preparation.reference_bindings),
+                        meter,
+                    ),
+                    None => evaluate_state_predicate_at_absent_key_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        self.key_reference(instance)?,
+                        instance.population.node.clone(),
+                        Some(&self.preparation.reference_bindings),
+                        meter,
+                    ),
+                }
+                .map_err(AtomStop::Fault)?
+            };
+            return reading(evaluation.outcome, evaluation.location.as_ref());
+        }
         let evaluation = if let Some(package) = self.preparation.system.source_package() {
             match self.bound(&observed.rows, instance) {
                 Some(bound) => evaluate_state_predicate_with_reference_bindings(
@@ -948,7 +1075,31 @@ impl ClauseLetters<'_, '_> {
                     let absent = bound
                         .is_none()
                         .then(|| ((0..binders).collect(), instance.population.node.clone()));
-                    if let Some(package) = self.preparation.system.source_package() {
+                    if self.execution.is_some() {
+                        if let Some(root) = self.selected_root_for(body)? {
+                            Ok(self.evaluate_selected_root(
+                                &root,
+                                &arguments,
+                                &observed.observation.environment,
+                                meter,
+                            )?)
+                        } else {
+                            self.unkeyed_interpreter_entry()?;
+                            let package =
+                                self.preparation.system.source_package().ok_or_else(|| {
+                                    fault("selected-interpreter-entry-retains-checked-package")
+                                })?;
+                            crate::value::evaluate_capture_with_reference_bindings(
+                                package,
+                                &capture,
+                                &observed.observation.environment,
+                                arguments,
+                                absent,
+                                Some(&self.preparation.reference_bindings),
+                                meter,
+                            )
+                        }
+                    } else if let Some(package) = self.preparation.system.source_package() {
                         crate::value::evaluate_capture_with_reference_bindings(
                             package,
                             &capture,
@@ -1241,22 +1392,27 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             return Vec::new();
         };
         let formula_nodes = node.formula_nodes();
+        let package = self.preparation.system.source_package();
         let mut entries = atoms
             .iter()
-            .filter_map(|atom| formula_nodes.get(atom.index()))
-            .cloned()
-            .map(|root| crate::execution::EntrySelection::expression(Some(root)))
+            .map(|atom| {
+                let root = formula_nodes.get(atom.index()).cloned().or_else(|| {
+                    node.conditions()
+                        .get(&atom.index())
+                        .and_then(|(body, _)| package?.checked().node_key(body.root()).cloned())
+                });
+                crate::execution::EntrySelection::expression(root)
+            })
             .collect::<Vec<_>>();
         if include_activation_guard {
-            if let (Some((guard, _)), Some(package)) =
-                (node.guard(), self.preparation.system.source_package())
-            {
-                if let Some(root) = package.checked().node_key(guard.root()) {
-                    entries.push(crate::execution::EntrySelection::expression(Some(
-                        root.clone(),
-                    )));
-                }
-            }
+            let root = node
+                .guard()
+                .and_then(|(guard, _)| package?.checked().node_key(guard.root()).cloned());
+            entries.push(crate::execution::EntrySelection::expression(root));
+        }
+        for (body, _) in node.captures() {
+            let root = package.and_then(|package| package.checked().node_key(body.root()).cloned());
+            entries.push(crate::execution::EntrySelection::expression(root));
         }
         let mut unique = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -1265,6 +1421,30 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             }
         }
         unique
+    }
+
+    fn supports_execution_binding(&self) -> bool {
+        matches!(self.preparation.node, ClauseSource::Source(_))
+    }
+
+    fn with_execution_binding<'s>(
+        &'s self,
+        evaluator: &'s dyn BoundScalarEvaluator,
+        limits: crate::execution::CallLimits,
+        cancel: &'s filament_exact::Cancel,
+    ) -> Result<Box<dyn ModelLetters + 's>, filament_eval::UnsupportedEntry> {
+        ClauseLetters::with_execution_binding(self, evaluator, limits, cancel)
+            .map(|letters| Box::new(letters) as Box<dyn ModelLetters + 's>)
+    }
+
+    fn take_execution_call_failure(&self) -> Option<filament_eval::CallFailure> {
+        self.take_call_failure()
+    }
+
+    fn take_execution_use_failure(
+        &self,
+    ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
+        self.take_use_failure()
     }
 
     #[implements("FSpec-FR-370-AC-23")]
@@ -1415,6 +1595,48 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             body: body.root(),
             slots,
         };
+        if self.execution.is_some() {
+            let object = self
+                .bound(&observed.rows, instance)
+                .unwrap_or(self.key_reference(instance)?);
+            let binder_count = 1 + usize::from(node.clause().trigger().is_some());
+            let arguments = vec![Value::Reference(object); binder_count];
+            let evaluation = if let Some(root) = self.selected_root_for(body.root())? {
+                self.evaluate_selected_root(
+                    &root,
+                    &arguments,
+                    &observed.observation.environment,
+                    meter,
+                )?
+            } else {
+                self.unkeyed_interpreter_entry()?;
+                let package =
+                    self.preparation.system.source_package().ok_or_else(|| {
+                        fault("selected-interpreter-entry-retains-checked-package")
+                    })?;
+                match self.bound(&observed.rows, instance) {
+                    Some(bound) => crate::value::evaluate_activation_guard_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        bound,
+                        Some(&self.preparation.reference_bindings),
+                        meter,
+                    ),
+                    None => crate::value::evaluate_activation_guard_at_absent_key_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        self.key_reference(instance)?,
+                        instance.population.node.clone(),
+                        Some(&self.preparation.reference_bindings),
+                        meter,
+                    ),
+                }
+                .map_err(AtomStop::Fault)?
+            };
+            return reading(evaluation.outcome, evaluation.location.as_ref());
+        }
         let evaluation = match self.bound(&observed.rows, instance) {
             Some(bound) => {
                 if let Some(package) = self.preparation.system.source_package() {

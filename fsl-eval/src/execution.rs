@@ -1063,7 +1063,16 @@ pub fn execute(
             },
             meter,
             cancel,
-        ),
+        }),
+        ExecuteSelection::Clause { clause, input } => {
+            prepared.evaluate(
+                clause,
+                input,
+                &CallLimits { session: limits.session },
+                meter,
+                cancel,
+            )
+        }
         ExecuteSelection::Expression {
             expression,
             arguments,
