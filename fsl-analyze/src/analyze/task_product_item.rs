@@ -470,9 +470,11 @@ pub(super) fn prepared_item_selected_under<'a>(
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause: crate::zone_check::TaskProductSearchStop::WorkLimit(_),
                         ..
-                    } if policy == SearchPolicy::Successor => {
-                        TaskProof::without_certificate(ProofVerdict::Uncertified)
-                    }
+                    } if policy == SearchPolicy::Successor => TaskProof {
+                        verdict: ProofVerdict::Uncertified,
+                        certificate: None,
+                        native_certificate: None,
+                    },
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
                         &product,
                         certificate_simulation,
