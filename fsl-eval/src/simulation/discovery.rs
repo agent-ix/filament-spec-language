@@ -30,6 +30,7 @@ use std::rc::Rc;
 
 use filament_exact::{length_amount, Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
 
 use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
 use crate::simulation::key::{canonical_bytes, StateKey, StateKeyMap};
@@ -459,7 +460,9 @@ fn index(key: &StateKey, keys: &mut StateKeyMap<usize>) -> usize {
 ///
 /// [`EncodingRefusal`] when a state or transition identity has no RFC 8785
 /// encoding; a trace that names no initial state or no successor of `system`
-/// counts only the prefix that re-walks.
+/// counts only the prefix that re-walks. An inconsistent expansion refuses
+/// the coverage rather than counting an arbitrary successor.
+#[implements("FR-634-AC-5", "FSpec-FR-181-AC-16")]
 pub fn sampled_coverage<S: TransitionSystem, F>(
     system: &S,
     traces: &[Trace<S::TransitionId, F>],
@@ -484,6 +487,16 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
                 Expanded::Successors { successors, .. } => successors,
                 Expanded::Stopped(stop) if stop.allocation_requested.is_some() => {
                     return Err(NotSimulated::native_construction(stop));
+                }
+                Expanded::Stopped(stop) if stop.is_internal_failure() => {
+                    return Err(NotSimulated::Extent(
+                        fsl_semantics::family::ClassifyFailure::Fault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "simulation",
+                                "sampled-coverage-expansion",
+                            ),
+                        ),
+                    ));
                 }
                 Expanded::Stopped(_) => break,
             };

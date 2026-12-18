@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
+use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::NotSimulated;
 use core::convert::Infallible;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -195,19 +195,6 @@ pub fn replay_with<S, E>(
 where
     S: TransitionSystem,
 {
-    replay_under(system, trace, identity, SuccessorOrder::plain(), compare)
-}
-
-pub(super) fn replay_under<S, E>(
-    system: &S,
-    trace: &Trace<S::TransitionId, S::Finding>,
-    identity: IdentityLimits,
-    order: SuccessorOrder<S::State>,
-    compare: impl FnMut(&[S::Finding], &[S::Finding]) -> Result<bool, E>,
-) -> Result<(), ReplayWithError<S::TransitionId, E>>
-where
-    S: TransitionSystem,
-{
     let initial = system
         .try_initial()
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
@@ -238,7 +225,7 @@ where
             break;
         }
         let recorded = if index == last { recorded_stop } else { None };
-        let (successors, findings) = match expand_under(system, &current, identity, order)
+        let (successors, findings) = match expand(system, &current, identity)
             .map_err(ReplayError::KeyEncoding)?
         {
             Expanded::Successors {

@@ -29,7 +29,6 @@ const REFERENCE_SLOT_BYTES: u64 = 16;
 
 pub(in crate::simulation::model) struct Admission<'a> {
     meter: EvaluationMeter<'a>,
-    probability_order: bool,
     cancel: Cancel,
     compute_remaining: u64,
     kernel_capacity_remaining: u64,
@@ -39,18 +38,12 @@ pub(in crate::simulation::model) struct Admission<'a> {
 impl Admission<'_> {
     #[implements("FR-120-AC-36", "FSpec-FR-804-AC-8")]
     fn charge(&mut self, point: ChargePoint) -> Result<(), ReservationDenied> {
-        // The probability item's work allowance counts candidate units and
-        // clause evaluation. Fund the finite result-order preparation from
-        // its per-reading result allowance.
-        let charge = if self.probability_order {
-            Charge::new(point).work(Integer::zero()).results(1)
-        } else {
-            Charge::new(point).work(Integer::one())
-        };
-        self.meter.charge(charge).map_err(|denied| {
-            self.denied = Some(denied);
-            ReservationDenied
-        })
+        self.meter
+            .charge(Charge::new(point).work(Integer::one()))
+            .map_err(|denied| {
+                self.denied = Some(denied);
+                ReservationDenied
+            })
     }
 
     pub(in crate::simulation::model) fn visit(&mut self) -> Result<(), ExpansionStop> {
@@ -384,11 +377,8 @@ pub(in crate::simulation::model) fn with_admission<T, E>(
         meter = meter.with_cancel(cancel.clone());
     }
     let cancel = meter.cancel().cloned().unwrap_or_default();
-    let probability_order =
-        system.probability_work.is_some() && matches!(meter, EvaluationMeter::Local(_));
     let mut admission = Admission {
         meter,
-        probability_order,
         cancel,
         compute_remaining: 0,
         kernel_capacity_remaining: 0,

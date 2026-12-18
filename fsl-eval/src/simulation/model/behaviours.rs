@@ -127,12 +127,7 @@ fn successors<B>(
         return Ok(Err(BehavioursEnd::Meter(incomplete)));
     }
     Ok(
-        match order_expansion(
-            system,
-            expand(),
-            identity_limits(),
-            system.successor_order(),
-        )? {
+        match order_expansion(system, expand(), identity_limits())? {
             Expanded::Successors { successors, .. } => Ok(successors.into_iter()),
             Expanded::Stopped(stop) => Err(BehavioursEnd::Stopped(stop)),
         },
@@ -145,6 +140,150 @@ mod tests {
     use crate::simulation::model::ModelStateProvenance;
     use crate::simulation::sampled::world::{self, initial, World};
     use ix_trace_rs::trace;
+
+    struct ModelEdges<'s, 'a> {
+        system: &'s ModelSystem<'a>,
+        initial: ModelSimState,
+        successors: Vec<(ModelTransition, ModelSimState)>,
+    }
+
+    impl TransitionSystem for ModelEdges<'_, '_> {
+        type State = ModelSimState;
+        type TransitionId = ModelTransition;
+        type Key = super::super::ModelKey;
+        type Finding = ModelFinding;
+        type InitialError = std::convert::Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(self.initial.clone()))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            self.system.key(state)
+        }
+
+        fn same_successor_payload(&self, left: &Self::State, right: &Self::State) -> bool {
+            self.system.same_successor_payload(left, right)
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            Ok(Expansion {
+                successors: if state.reached_by().is_none() {
+                    self.successors.clone()
+                } else {
+                    Vec::new()
+                },
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    #[trace("FR-634-AC-1", "FR-634-AC-5", "FSpec-FR-181-AC-16")]
+    #[test]
+    fn discovery_and_sampled_coverage_check_model_successor_provenance() {
+        use crate::simulation::{
+            enumerate_request, sampled_coverage, Coverage, EnumerationBounds, EnumerationEnd,
+            EnumerationRequest, SimulationTraceStep, Trace,
+        };
+        use filament_exact::{NodeKey, ValueType};
+        use filament_semantic_value::declaration::TypeEnvironment;
+
+        let world = World::new(&world::link());
+        let system = world.system();
+        let start = initial(&system);
+        let expansion = system.successors(&start).expect("the link expands");
+        let (transition, next) = expansion.successors.first().expect("an enabled step");
+        assert!(next.reached_by().is_some());
+        let conflicting = next
+            .clone()
+            .with_provenance(ModelStateProvenance::RestoredFromKey {
+                effect: next.reached_by().cloned(),
+            });
+        assert_ne!(conflicting.provenance(), next.provenance());
+        let identity = identity_limits();
+        let domains: [(NodeKey, &ValueType); 0] = [];
+        let types = TypeEnvironment::new([], []).expect("empty type environment");
+        for (same, second) in [(true, next.clone()), (false, conflicting)] {
+            let subject = ModelEdges {
+                system: &system,
+                initial: start.clone(),
+                successors: vec![
+                    (transition.clone(), next.clone()),
+                    (transition.clone(), second),
+                ],
+            };
+            let trace = Trace::<ModelTransition, ModelFinding> {
+                initial: subject
+                    .encoded_state_key(&start, identity)
+                    .expect("initial key"),
+                steps: vec![SimulationTraceStep {
+                    transition: transition.clone(),
+                    ordinal: 0,
+                    key: subject
+                        .encoded_state_key(next, identity)
+                        .expect("post-state key"),
+                }],
+                findings: Vec::new(),
+                provenance: None,
+            };
+            let mut meter = Meter::new(system.meter_limits());
+            let enumeration = enumerate_request(
+                &subject,
+                EnumerationRequest {
+                    domains: &domains,
+                    types: &types,
+                    position_limit: 1000,
+                    bounds: EnumerationBounds {
+                        max_states: 4,
+                        max_steps: 2,
+                        max_state_key_bytes: 1 << 20,
+                    },
+                    identity,
+                },
+                &mut meter,
+                || false,
+            )
+            .expect("the identities encode");
+            let sampled = sampled_coverage(&subject, &[trace], identity);
+            if same {
+                let expected = Coverage {
+                    states: 2,
+                    transitions: 1,
+                    choices: 0,
+                };
+                assert_eq!(enumeration.end, EnumerationEnd::Exhausted);
+                assert_eq!(enumeration.coverage, expected);
+                assert_eq!(sampled.expect("identical payloads coalesce"), expected);
+            } else {
+                let cause = filament_semantic_value::catalog::CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                );
+                assert_eq!(enumeration.end, EnumerationEnd::Stopped(cause, None));
+                assert_eq!(
+                    enumeration.coverage,
+                    Coverage {
+                        states: 1,
+                        transitions: 0,
+                        choices: 0
+                    }
+                );
+                assert_eq!(enumeration.frontier, vec![0]);
+                assert_eq!(
+                    sampled
+                        .expect_err("conflict must refuse coverage")
+                        .catalog_code(),
+                    Some(cause)
+                );
+            }
+        }
+    }
 
     #[trace("FR-101-AC-1", "FR-931-AC-6")]
     #[test]

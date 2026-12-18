@@ -231,9 +231,7 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, Sta
 use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{
-    expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder,
-};
+use crate::simulation::order::{expand, order_expansion, sorted_initial, Expanded};
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
@@ -1340,21 +1338,9 @@ fn replay_model_trace(
     (),
     crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
 > {
-    crate::simulation::trace::replay_under(
-        view,
-        trace,
-        identity_limits(),
-        view.system.successor_order(),
-        |actual, recorded| {
-            model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
-        },
-    )
-}
-
-impl ModelSystem<'_> {
-    fn successor_order(&self) -> SuccessorOrder<ModelSimState> {
-        SuccessorOrder::checking(|left, right| left.provenance() == right.provenance())
-    }
+    crate::simulation::trace::replay_with(view, trace, identity_limits(), |actual, recorded| {
+        model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+    })
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -6613,6 +6599,11 @@ impl TransitionSystem for ModelSystem<'_> {
 
     type InitialError = ExpansionStop;
 
+    #[implements("FSpec-FR-181-AC-16")]
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        left.provenance() == right.provenance()
+    }
+
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         self.generated_initial()
     }
@@ -6785,6 +6776,10 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     type Finding = ModelFinding;
 
     type InitialError = ExpansionStop;
+
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        self.system.same_successor_payload(left, right)
+    }
 
     #[implements("FR-752-AC-12")]
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
@@ -7055,14 +7050,7 @@ pub fn explore_model(
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
     crate::simulation::not_simulated::check_requires_bound(&roots, system.types, position_limit)?;
-    explore(
-        system,
-        limits,
-        identity_limits(),
-        None,
-        system.successor_order(),
-        poll,
-    )
+    explore(system, limits, identity_limits(), None, poll)
 }
 
 /// FR-101's `sample_request` over `system`, followed by `replay` of the
@@ -7148,7 +7136,6 @@ pub(super) fn sample_model_with_omitted_clause(
                 max_steps,
                 identity: identity_limits(),
             },
-            system.successor_order(),
         )
     } else {
         crate::simulation::sample::sample_request_using(
@@ -7164,7 +7151,7 @@ pub(super) fn sample_model_with_omitted_clause(
                 identity: identity_limits(),
             },
             |_, _| false,
-            |state, _| expand_under(&view, state, identity_limits(), system.successor_order()),
+            |state, _| expand(&view, state, identity_limits()),
         )
     }?;
     replay_model_trace(&view, &trace).map_err(|error| match error {
@@ -7305,15 +7292,10 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;
-            let expansion = expand_under(
-                &view,
-                &states[index],
-                identity_limits(),
-                system.successor_order(),
-            )
-            .map_err(|refusal| {
-                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-            })?;
+            let expansion =
+                expand(&view, &states[index], identity_limits()).map_err(|refusal| {
+                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                })?;
             let Expanded::Successors { successors, .. } = expansion else {
                 continue;
             };
@@ -7411,41 +7393,39 @@ fn rebuild_model_trace(
     let mut stopped = None;
 
     for index in 0..=requested.len() {
-        let (successors, at_state) =
-            match expand_under(&view, &current, identity_limits(), system.successor_order())
-                .map_err(|refusal| {
-                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                })? {
-                Expanded::Successors {
-                    successors,
-                    findings,
-                } => (successors, findings),
-                Expanded::Stopped(stop) => {
-                    if index < requested.len() {
-                        return Ok(None);
-                    }
-                    let state_findings = view.findings_at_stop(&current);
-                    if let Ok(state_findings) =
-                        fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                    {
-                        let (_, state_key) = system
-                            .state_key(
-                                &current,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|refusal| {
-                                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                            })?;
-                        findings.push(StateFindings {
-                            state: state_key,
-                            depth: index,
-                            findings: state_findings,
-                        });
-                    }
-                    stopped = Some(StopReason::Stopped(stop.cause));
-                    break;
+        let (successors, at_state) = match expand(&view, &current, identity_limits())
+            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
+        {
+            Expanded::Successors {
+                successors,
+                findings,
+            } => (successors, findings),
+            Expanded::Stopped(stop) => {
+                if index < requested.len() {
+                    return Ok(None);
                 }
-            };
+                let state_findings = view.findings_at_stop(&current);
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                {
+                    let (_, state_key) = system
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|refusal| {
+                            ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                        })?;
+                    findings.push(StateFindings {
+                        state: state_key,
+                        depth: index,
+                        findings: state_findings,
+                    });
+                }
+                stopped = Some(StopReason::Stopped(stop.cause));
+                break;
+            }
+        };
         if let Ok(at_state) = fsl_foundation::NonEmptyVec::try_from_vec(at_state) {
             let (_, state_key) = system
                 .state_key(
@@ -7651,7 +7631,7 @@ pub fn sample_model_runs(
                     true
                 }
             },
-            |state, _| expand_under(system, state, identity_limits(), system.successor_order()),
+            |state, _| expand(system, state, identity_limits()),
             |observation| {
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
@@ -7703,7 +7683,6 @@ fn ordered_model_expansion(
         system,
         walk::expand_state_with_cancel(system, state, None, cancel),
         identity_limits(),
-        system.successor_order(),
     )
 }
 
@@ -7813,6 +7792,10 @@ impl TransitionSystem for OneInitial<'_, '_> {
     type Finding = ModelFinding;
 
     type InitialError = std::convert::Infallible;
+
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        self.system.same_successor_payload(left, right)
+    }
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         std::iter::once(Ok(self.start.clone()))
@@ -7939,7 +7922,7 @@ fn effects_of_with_omitted_clause(
             })
         };
         let Expanded::Successors { successors, .. } =
-            expand_under(&view, &current, identity, system.successor_order()).map_err(encoding)?
+            expand(&view, &current, identity).map_err(encoding)?
         else {
             return Err(missing());
         };

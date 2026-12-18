@@ -645,6 +645,24 @@ fn the_unfunded_trial_is_not_materialized_under_successor_accounting() {
     assert_eq!(calls, 1);
 }
 
+// Evaluate the clause-free fixture's actual Boolean result-order preparation
+// separately from its argument, candidate and evaluated-pair charges.
+fn measured_boolean_result_baseline(
+    system: &mut super::ModelSystem<'_>,
+    start: &ModelSimState,
+) -> u64 {
+    let scope = filament_exact::WorkScope::new(system.meter_limits());
+    system.probability_work = Some(scope.clone());
+    let ordered = super::super::frames::boolean_result_order(system, start)
+        .expect("the Boolean result domain orders");
+    assert!(matches!(
+        ordered.as_slice(),
+        [Value::Boolean(false), Value::Boolean(true)]
+    ));
+    assert!(scope.consumed_work() > 0);
+    scope.consumed_work()
+}
+
 #[trace("FR-120-AC-36")]
 #[test]
 fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pairs() {
@@ -663,9 +681,14 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
             World::new(&model)
         };
         let exercise = |mut system: super::ModelSystem<'_>| {
+            let start = initial(&system);
+            let baseline = if result {
+                measured_boolean_result_baseline(&mut system, &start)
+            } else {
+                0
+            };
             let scope = WorkScope::new(system.meter_limits());
             system.probability_work = Some(scope.clone());
-            let start = initial(&system);
             let actions = system.actions(&start).unwrap().unwrap();
             assert_eq!(actions.len(), 1);
             assert_eq!(actions[0].draws.len(), 1);
@@ -673,11 +696,11 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
             if result {
                 assert_eq!(
                     scope.consumed_work(),
-                    3,
+                    baseline + 3,
                     "argument, candidate and result pair"
                 );
                 let mut limits = system.meter_limits();
-                limits.work_units = 2;
+                limits.work_units = baseline + 2;
                 let scope = WorkScope::new(limits);
                 system.probability_work = Some(scope.clone());
                 let stopped = system
@@ -689,7 +712,7 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
                         LimitKind::WorkUnits,
                     ))
                 );
-                assert_eq!(scope.consumed_work(), 2);
+                assert_eq!(scope.consumed_work(), baseline + 2);
             } else {
                 assert_eq!(
                     scope.consumed_work(),
@@ -705,7 +728,7 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
     }
 }
 
-#[trace("FR-120-AC-36")]
+#[trace("FR-120-AC-35", "FR-120-AC-36")]
 #[test]
 fn admits_result_order_and_denies_the_first_unfunded_pair_before_materialization() {
     use super::super::frames::MATERIALIZED_RESULT_PAIRS;
@@ -722,45 +745,62 @@ fn admits_result_order_and_denies_the_first_unfunded_pair_before_materialization
     let world = World::with_queries(&model, &[("noop", world::BOOLEAN)]);
     let mut system = world.system();
     let regular = system.meter_limits();
+    let start = initial(&system);
+    let baseline = measured_boolean_result_baseline(&mut system, &start);
     let ample = WorkScope::new(regular);
     system.probability_work = Some(ample.clone());
-    let start = initial(&system);
     MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
     let complete = system.actions(&start).unwrap().unwrap();
     assert_eq!(complete[0].draws[0].successors.len(), 1);
     assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 1);
     assert_eq!(
         ample.consumed_work(),
-        3,
+        baseline + 3,
         "one argument, candidate and result pair"
     );
 
-    for (limits, counter) in [
-        (
-            filament_exact::ScalarLimits {
-                work_units: 2,
-                ..regular
-            },
-            LimitKind::WorkUnits,
-        ),
-        (
-            filament_exact::ScalarLimits {
-                result_units: 0,
-                ..regular
-            },
-            LimitKind::ResultUnits,
-        ),
-    ] {
-        let scope = WorkScope::new(limits);
-        system.probability_work = Some(scope.clone());
-        MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
-        let denied = system
-            .actions(&start)
-            .expect_err("the expansion cannot publish a pair");
-        assert_eq!(denied.limit, Some(ExpansionLimit::EvaluationMeter(counter)));
-        assert_eq!(scope.consumed_work(), 2);
-        assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 0);
-    }
+    let scope = WorkScope::new(filament_exact::ScalarLimits {
+        work_units: baseline + 2,
+        ..regular
+    });
+    system.probability_work = Some(scope.clone());
+    MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
+    let denied = system
+        .actions(&start)
+        .expect_err("the first pair is unfunded");
+    assert_eq!(
+        denied.limit,
+        Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+    );
+    assert_eq!(scope.consumed_work(), baseline + 2);
+    assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 0);
+
+    // A second result-order preparation cannot replenish the item's work.
+    // Enough remains to form its argument and candidate, but not to order
+    // the entire domain. Result-unit capacity is deliberately plentiful.
+    let bound = baseline + 3 + 2 + baseline - 1;
+    let scope = WorkScope::new(filament_exact::ScalarLimits {
+        work_units: bound,
+        ..regular
+    });
+    system.probability_work = Some(scope.clone());
+    MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
+    assert_eq!(
+        system.actions(&start).unwrap().unwrap()[0].draws[0]
+            .successors
+            .len(),
+        1
+    );
+    assert_eq!(scope.consumed_work(), baseline + 3);
+    let denied = system
+        .actions(&start)
+        .expect_err("the second result ordering is unfunded");
+    assert_eq!(
+        denied.limit,
+        Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+    );
+    assert_eq!(scope.consumed_work(), bound);
+    assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 1);
 }
 
 #[trace("FR-120-AC-35")]

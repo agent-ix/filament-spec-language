@@ -18,7 +18,7 @@ use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
+use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
@@ -79,6 +79,13 @@ pub trait TransitionSystem {
     /// the same state to the engine exactly when their encoded key bytes are
     /// equal.
     fn key(&self, state: &Self::State) -> Self::Key;
+
+    /// Whether two successors with equal transition and state keys also
+    /// agree in the payload required by this system's execution route.
+    /// Systems whose keys account for all required payload need no extra check.
+    fn same_successor_payload(&self, _left: &Self::State, _right: &Self::State) -> bool {
+        true
+    }
 
     /// A compact immutable payload for a retained model-check state, when the
     /// system can reconstruct it from typed packed data or canonical bytes.
@@ -524,7 +531,6 @@ pub(super) fn explore<S: TransitionSystem>(
     limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
-    order: SuccessorOrder<S::State>,
     mut poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
@@ -612,7 +618,7 @@ pub(super) fn explore<S: TransitionSystem>(
                 };
             }
         };
-        let (successors, state_findings) = match expand_under(system, &state, identity, order)? {
+        let (successors, state_findings) = match expand(system, &state, identity)? {
             Expanded::Successors {
                 successors,
                 findings,
@@ -720,14 +726,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(
-        system,
-        limits,
-        identity,
-        max_depth,
-        SuccessorOrder::plain(),
-        poll,
-    )
+    explore(system, limits, identity, max_depth, poll)
 }
 
 #[cfg(test)]
@@ -785,8 +784,7 @@ mod packed_queue_tests {
     use super::{
         explore, ExplorationLimits, Limit, Outcome, PackedPayload, Stats, TransitionSystem,
     };
-    use crate::simulation::order::SuccessorOrder;
-    use crate::simulation::trace::replay_under;
+    use crate::simulation::trace::replay_with;
     use crate::simulation::{Expansion, ExpansionStop, SimulationTraceStep, Trace};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
@@ -799,6 +797,7 @@ mod packed_queue_tests {
 
     struct RepeatedEdges {
         distinct: bool,
+        conflict: bool,
     }
 
     impl TransitionSystem for RepeatedEdges {
@@ -816,6 +815,10 @@ mod packed_queue_tests {
 
         fn key(&self, state: &Self::State) -> Self::Key {
             *state
+        }
+
+        fn same_successor_payload(&self, _: &Self::State, _: &Self::State) -> bool {
+            !self.conflict
         }
 
         fn successors(
@@ -843,11 +846,13 @@ mod packed_queue_tests {
         let identity = IdentityLimits::default();
         let run = |distinct| {
             explore(
-                &RepeatedEdges { distinct },
+                &RepeatedEdges {
+                    distinct,
+                    conflict: false,
+                },
                 ExplorationLimits::default().with_max_transitions(1),
                 identity,
                 None,
-                SuccessorOrder::plain(),
                 || false,
             )
             .expect("the system is encodable")
@@ -858,7 +863,10 @@ mod packed_queue_tests {
             transitions: 1,
             depth: 1,
         };
-        let repeated = RepeatedEdges { distinct: false };
+        let repeated = RepeatedEdges {
+            distinct: false,
+            conflict: false,
+        };
         let key = |state| {
             repeated
                 .encoded_state_key(&state, identity)
@@ -873,11 +881,13 @@ mod packed_queue_tests {
         assert_eq!(run(true), bounded);
 
         let inconsistent = explore(
-            &repeated,
+            &RepeatedEdges {
+                distinct: false,
+                conflict: true,
+            },
             ExplorationLimits::default().with_max_transitions(1),
             identity,
             None,
-            SuccessorOrder::checking(|_, _| false),
             || false,
         )
         .expect("keys are encodable");
@@ -908,13 +918,9 @@ mod packed_queue_tests {
             provenance: None,
         };
         let replay = |ordinal| {
-            replay_under(
-                &repeated,
-                &trace_with_ordinal(ordinal),
-                identity,
-                SuccessorOrder::plain(),
-                |_, _| Ok::<_, Infallible>(true),
-            )
+            replay_with(&repeated, &trace_with_ordinal(ordinal), identity, |_, _| {
+                Ok::<_, Infallible>(true)
+            })
         };
         assert!(replay(0).is_ok());
         assert!(matches!(
@@ -986,7 +992,6 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            SuccessorOrder::plain(),
             || false,
         )
         .expect("packed run explores");
@@ -996,7 +1001,6 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            SuccessorOrder::plain(),
             || false,
         )
         .expect("ordinary run explores");

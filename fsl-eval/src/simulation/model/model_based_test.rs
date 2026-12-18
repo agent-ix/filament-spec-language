@@ -5250,12 +5250,7 @@ fn expand_model_test(
     view: &super::ModelRunView<'_, '_>,
     state: &ModelSimState,
 ) -> Result<Expanded<ModelTransition, ModelSimState, ModelFinding>, ModelBasedTestError> {
-    let expanded = crate::simulation::order::expand_under(
-        view,
-        state,
-        super::identity_limits(),
-        view.system.successor_order(),
-    )?;
+    let expanded = crate::simulation::order::expand(view, state, super::identity_limits())?;
     match expanded {
         Expanded::Stopped(stop) if stop.is_internal_failure() => {
             Err(ModelBasedTestError::Expansion(stop))

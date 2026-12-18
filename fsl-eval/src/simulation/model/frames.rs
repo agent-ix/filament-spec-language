@@ -84,6 +84,15 @@ enum OrderedResults {
 }
 
 #[cfg(test)]
+pub(super) fn boolean_result_order(
+    system: &ModelSystem<'_>,
+    state: &super::ModelSimState,
+) -> Result<Vec<Value>, ExpansionStop> {
+    let walk = super::walk::walk_of(system, state, None)?;
+    result_order::admitted_domain(&walk, &Domain::Boolean)
+}
+
+#[cfg(test)]
 mod result_order_tests {
     use super::super::walk::walk_of;
     use super::result_order;
