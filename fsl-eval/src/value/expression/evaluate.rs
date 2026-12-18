@@ -105,6 +105,20 @@ use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::value::divide as integer_divide;
 use ix_trace_rs::implements;
 
+#[cfg(kani)]
+mod agreement;
+
+/// A decided left operand skips the right expression. Otherwise its value
+/// is the right expression's result, including any stop.
+#[implements("FSpec-FR-006-AC-1")]
+fn short_circuit(connective: &Connective, left: bool) -> Option<bool> {
+    match connective {
+        Connective::And => (!left).then_some(false),
+        Connective::Or => left.then_some(true),
+        Connective::Implies => (!left).then_some(true),
+    }
+}
+
 /// The original independent protocol-expression invocation policy. Ordinary
 /// source and prepared-reader calls already use this native Session default;
 /// factoring it makes that SAME policy available to the explicit diagnostic
@@ -3748,12 +3762,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if matches!(origin, ConnectiveOrigin::Authored) {
                     self.decide(node, left);
                 }
-                let skipped = match connective {
-                    Connective::And => (!left).then_some(false),
-                    Connective::Or => left.then_some(true),
-                    Connective::Implies => (!left).then_some(true),
-                };
-                match skipped {
+                match short_circuit(connective, left) {
                     Some(result) => {
                         self.observe_skipped(node.at(*right));
                         let result = self.retained_boolean(result)?;
