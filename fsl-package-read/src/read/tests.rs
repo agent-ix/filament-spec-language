@@ -1483,6 +1483,7 @@ fn conformance_i2_refuses_fspec_checked_package_adverse_mutations() {
             "refused:invalid_semantic_graph" => CheckedPackageRefusalCode::InvalidSemanticGraph,
             "refused:invalid_package" => CheckedPackageRefusalCode::InvalidPackage,
             "refused:malformed_wire" => CheckedPackageRefusalCode::MalformedWire,
+            "refused:unknown_member" => CheckedPackageRefusalCode::UnknownMember,
             other => panic!("{id}: unmapped adverse outcome {other}"),
         };
         let mut candidate = base.clone();
@@ -1525,6 +1526,7 @@ fn conformance_i2_refuses_fspec_checked_package_adverse_mutations() {
                 "/lock/profile_selections/{}/role",
                 base["lock"]["profile_selections"].as_array().unwrap().len()
             )),
+            _ if mutation.get("patch").is_some() => mutation["pointer"].as_str().map(str::to_owned),
             _ => None,
         };
         if let Some(expected_at) = accounting_at {
