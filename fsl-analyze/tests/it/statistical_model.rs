@@ -1033,6 +1033,74 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
         .completed
         .chunks(4)
         .all(|batch| batch[0] == *batch.iter().max().expect("nonempty batch")));
+
+    let mean_claim = "probabilistic Mean using ev on M over (s: M::Server) under Steady on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { mean of (fraction holds(s.phase = 0) over [0, 10]) >= 0.2 }";
+    let mean_world = World::new(&prob_world::service(mean_claim));
+    let fixed_baseline = run_workers(
+        &mean_world,
+        "Mean",
+        StatisticalMethod::Okamoto,
+        StatisticalLimits::default(),
+        DEFAULT_MAX_WITNESSES,
+        1,
+    )
+    .expect("the one-worker fixed-N model run");
+    for workers in [2, 4] {
+        let fixed_parallel = run_workers(
+            &mean_world,
+            "Mean",
+            StatisticalMethod::Okamoto,
+            StatisticalLimits::default(),
+            DEFAULT_MAX_WITNESSES,
+            workers,
+        )
+        .expect("the fixed-N model run keeps its decision across worker widths");
+        assert_statistical_outcome_fields(&fixed_parallel, &fixed_baseline, &mut comparison_owner);
+        assert_eq!(
+            format!("{fixed_parallel:?}").as_bytes(),
+            format!("{fixed_baseline:?}").as_bytes(),
+            "fixed-N workers={workers}"
+        );
+    }
+
+    let long_run_claim = "probabilistic Up using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { long_run_fraction holds(n.healthy) >= 0.3 }";
+    let long_run_world = World::new(&prob_world::health(
+        "self.healthy = (not fault)",
+        "true: 1, false: 1",
+        false,
+        long_run_claim,
+    ));
+    let regenerative = StatisticalMethod::Regenerative { min_cycles: 10 };
+    let regenerative_baseline = run_workers(
+        &long_run_world,
+        "Up",
+        regenerative,
+        StatisticalLimits::default(),
+        DEFAULT_MAX_WITNESSES,
+        1,
+    )
+    .expect("the one-worker regenerative model run");
+    for workers in [2, 4] {
+        let parallel = run_workers(
+            &long_run_world,
+            "Up",
+            regenerative,
+            StatisticalLimits::default(),
+            DEFAULT_MAX_WITNESSES,
+            workers,
+        )
+        .expect("the regenerative run keeps its decision across worker widths");
+        assert_statistical_outcome_fields(&parallel, &regenerative_baseline, &mut comparison_owner);
+        assert_eq!(
+            format!("{parallel:?}").as_bytes(),
+            format!("{regenerative_baseline:?}").as_bytes(),
+            "regenerative workers={workers}"
+        );
+    }
 }
 
 /// FR-191: an error from a speculative sample after the decision locus is
