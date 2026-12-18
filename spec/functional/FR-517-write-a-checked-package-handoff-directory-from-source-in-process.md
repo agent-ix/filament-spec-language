@@ -108,7 +108,7 @@ change `checked-package.json`. A package run selects one document explicitly
 through `verification_plan.document.file` (FR-1038); neither the file's index
 nor another plan's presence selects its declaration. These files participate in
 the handoff's existing all-or-nothing, new-directory publication and refusal
-on overwrite; they are not checked-package/v2 members.
+on overwrite; they are not checked-package/v3 members.
 
 The sidecar holds, per temporal clause: the clause `NodeId`, declared name, the
 protocol requirement entries that name it (FR-449), its activation form

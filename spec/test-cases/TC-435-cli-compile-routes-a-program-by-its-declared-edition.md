@@ -52,7 +52,7 @@ carry `#[trace("TC-435", "FR-027-AC-5")]`.
 - Step 1: nothing is omitted; the read is Verified and exports `Point`,
   `seven` and `px`.
 - Step 2: exit 0; the package bytes equal the library bytes and names
-  `filament.checked-package/v2`; the relabelled request writes identical bytes;
+  `filament.checked-package/v3`; the relabelled request writes identical bytes;
   the blank `document` refuses at the request stage, exit 20.
 - Step 3: each refuses `unknown_edition`, stage `profile`, exit 20, no package
   bytes; the message names `program.native` and the declared edition

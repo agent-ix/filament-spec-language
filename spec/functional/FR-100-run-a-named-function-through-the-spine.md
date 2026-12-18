@@ -55,7 +55,7 @@ declares, as compile does
 compiles through the spine (S1 to S4) and the command calls the one
 function the request names through S6a (`CheckedPackage::call`), with the
 arguments the request supplies. If the request selects a package, the command
-verifies and executes it as the spine's `filament.checked-package/v2` artifact
+verifies and executes it as the spine's `filament.checked-package/v3` artifact
 under FR-027 without falling back to source compilation;
 otherwise it compiles the source through the spine. This is ADR-011 §5's spine
 `run`. Every
@@ -289,7 +289,7 @@ A native-run/1 request (FR-026's closed envelope and shared limits). For a
   `invalid-request` at the request stage. The command owner, `fsl-command`,
   builds `fsl-replay` with `filament-extraction` in its default build, so the
   driver's `run` verb always reaches this mode ([FR-662](FR-662-check-every-native-fence-of-a-markdown-specification.md)).
-- `package`: an optional closed selection of an existing `filament.checked-package/v2`
+- `package`: an optional closed selection of an existing `filament.checked-package/v3`
   artifact, in place of `program`: `{file}` or `{file, equality}`, a
   package file and optionally the path of its equality witness file
   (FR-1039), or `{directory}`, an FR-517 handoff directory. When present, FR-027's strict package reader
@@ -824,7 +824,7 @@ AC-14–19 TC-792; AC-20 TC-444. These associations do not replace executable tr
   `compare_ieee` charge ("Evaluate once"); the outcome mapping here is unchanged.
 - [FR-026](FR-026-run-standalone-native-workflow.md): native-run/1, its
   intake limits and its command-error envelope.
-- [FR-027](FR-027-export-compiled-native-package.md): checked-package/v2
+- [FR-027](FR-027-export-compiled-native-package.md): checked-package/v3
   verification and execution when native-run/1 selects a compiled package.
 - [FR-027](FR-027-export-compiled-native-package.md): the edition reader,
   domain package and `libraries` intake, and spine compile refusals.

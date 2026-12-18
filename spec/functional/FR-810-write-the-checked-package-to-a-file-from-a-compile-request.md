@@ -25,7 +25,7 @@ relationships:
 A `native-compile/1` request MAY carry an optional top-level `output`
 member, and the driver's `fsl compile` verb MAY carry the option
 `--output <file>`. Either SHALL make the compile write the checked package,
-the exact FSpec FR-322 `filament.checked-package/v2` bytes FR-027's
+the exact FSpec FR-322 `filament.checked-package/v3` bytes FR-027's
 `CompileOutcome::package_bytes()` returns, to the named file. A consumer
 that needs the package as a file, such as a formal-rule lane that reads the
 package from disk, then gets it from the command line with no library call

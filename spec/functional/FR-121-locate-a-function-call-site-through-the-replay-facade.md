@@ -137,7 +137,7 @@ site from text.
 
 - A `CallSite` on success: `package_id` (`LibraryName`, the exact identity
   from the emitted checked package's `name` member), `package` (`Vec<u8>`,
-  the compiled package's `filament.checked-package/v2` bytes exactly as the
+  the compiled package's `filament.checked-package/v3` bytes exactly as the
   S4 emitter wrote them), and
   `site`, whose type the selection decides:
   - for a `QualifiedName`, a `FunctionSite`: `function` (`WireNodeId`,
@@ -163,7 +163,7 @@ site from text.
   - for an `ImportedFunctionName`, an `ImportedFunctionSite`: `library`
     (`LibraryName`, the selected library), `package_id` (`LibraryName`, the
     exact identity from the emitted library package's `name` member),
-    `package` (`Vec<u8>`, the library's `filament.checked-package/v2` bytes
+    `package` (`Vec<u8>`, the library's `filament.checked-package/v3` bytes
     exactly as the S4 emitter wrote them in the unit's compile), and
     `function` (`FunctionSite`, the members above, located in the
     library's checked package); the `CallSite`'s own `package_id` and

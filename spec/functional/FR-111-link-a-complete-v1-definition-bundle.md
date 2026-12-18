@@ -30,7 +30,7 @@ This is the closure, cycle, facet and bundle capability of
 retires (FR-087, ruling on QSL-234, 2026-09-26). It lives in layer-3
 `library` as `library::bundle`, the owner ADR-011 §6.2 gives
 `complete::package`. It computes a bundle only: it builds no checked
-package, no `filament.checked-package/v2` bytes and no backend artifact, and
+package, no `filament.checked-package/v3` bytes and no backend artifact, and
 no stage of the S1 to S4 spine calls it.
 
 ## Inputs

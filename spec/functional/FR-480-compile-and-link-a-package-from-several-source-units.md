@@ -72,7 +72,7 @@ the package means the same whichever order the two files are listed in.
 
 ## Outputs
 
-- One `CheckedPackage` whose `filament.checked-package/v2` `sources` list every
+- One `CheckedPackage` whose `filament.checked-package/v3` `sources` list every
   unit, with one checked unit (FR-362) per source unit.
 - On refusal: one refusal with the stage, code, cause and locus this
   requirement or the one-unit rules give. Every locus names its unit's

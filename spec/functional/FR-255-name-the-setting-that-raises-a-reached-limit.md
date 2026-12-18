@@ -265,7 +265,7 @@ published `i2.work_units` default. It does not create a second work setting or
 derive storage from input bytes.
 
 `emit.output_bytes` bounds the canonical bytes the E4 emitter writes for one
-`filament.checked-package/v2` package (FR-264 Behavior 5). `EmitLimits.output_bytes`
+`filament.checked-package/v3` package (FR-264 Behavior 5). `EmitLimits.output_bytes`
 is a required field with no `Default`, and every emit entry of `fsl-package`
 takes the `EmitLimits` value as an argument, so no emit path below the outer
 configuration is unbounded. The published table default 16777216 applies only

@@ -123,13 +123,13 @@ Tag the tests `#[trace("TC-444", ...)]` with the ACs each step backs.
   refuted property (`reproduced-without-witness`); `p(5)` is `f(5) > 3` =
   `6 > 3` = `true`, `inconclusive` with cause `Verdicts`. The S4 emitter
   writes `p`'s `call` node (`node_tag` `expression`, `semantic_form` `call`)
-  in exactly the checked-package/v2 shape codegen's FR-021 oracle generator
+  in exactly the checked-package/v3 shape codegen's FR-021 oracle generator
   reads (`filament-contract-codegen/src/exact_function.rs`, confirmed
   read-only against `origin/main`); no FSL emission change was needed, and
   the shape is separately confirmed structurally by
   `fsl-package/src/emit/tests.rs::emit_checked_places_the_calls_occurrence_at_its_own_source_span`,
   which round-trips a real function-calls-function package through a real
-  `filament.checked-package/v2` emit and IR's own I2 decode.
+  `filament.checked-package/v3` emit and IR's own I2 decode.
 
 - Step 7: `q(3)` is `false` and agrees (`reproduced-without-witness`). The
   extra entry refuses `DependencySelections`

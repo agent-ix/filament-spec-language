@@ -240,7 +240,7 @@ Pointers are relative to `/call/relationships`.
 
 | Wire member | JSON form | Library type and field | Malformed |
 |---|---|---|---|
-| (none) | the selected checked package | `package: PackageSelection`, built as FR-944 builds it: format `native-linked-package/1`, the package name, revision `filament.checked-package/v2` and the SHA-256 of its canonical bytes | not a wire member |
+| (none) | the selected checked package | `package: PackageSelection`, built as FR-944 builds it: format `native-linked-package/1`, the package name, revision `filament.checked-package/v3` and the SHA-256 of its canonical bytes | not a wire member |
 | `/producer` | the Producer interface 1.2 static-bundle object | `producer: AdmittedStaticBundle`, from `StaticProducerBundle::admit_json` over the member's exact JSON value bytes | Producer reader cause at `/producer` |
 | `/binding/identity`, `/source_identity`, `/schema_identity`, `/signal_identity`, `/trigger_identity`, `/unit` | *text* | `binding: ObservationBinding`, the field of the same name | `invalid-request` at the member |
 | `/binding/subject_kind` | JSON string | `ObservationBinding.subject_kind: SubjectKind::new` over its exact UTF-8 bytes; an empty kind's `Empty(SubjectKind)` is reported as the resolver outcome `invalid-reference-empty` with `component` `subject-kind` | `invalid-request` at the member |

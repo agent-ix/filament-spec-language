@@ -64,7 +64,7 @@ requirement and migrate under their own tickets.
 - A checked function-declaration node and a checked function-application
   node, each carrying an identity minted once at check and reachable through
   the package's occurrence-keyed source map.
-- `filament.checked-package/v2` bytes carrying the function's identity and
+- `filament.checked-package/v3` bytes carrying the function's identity and
   source-map occurrences unchanged from the in-process checked package.
 - For a caller that selects a function by `QualifiedName` against a checked
   package: the checked function-application node's evaluated outcome, or a
@@ -75,7 +75,7 @@ requirement and migrate under their own tickets.
 ### Public API accepts only checked objects or checked-package bytes
 
 The function packaging/lowering public API SHALL accept a checked node (built
-only through the contract's `check` hook) or `filament.checked-package/v2` bytes
+only through the contract's `check` hook) or `filament.checked-package/v3` bytes
 verified through the package boundary (ADR-011 E4/E5). It SHALL NOT accept
 raw CST, raw source text or a token stream as an input from which it derives
 function semantics.

@@ -28,7 +28,7 @@ it is a typed subnode, not a string kept inside the construct's form.
 It resolves nothing: resolution is S3's (FR-113).
 
 A scoped anchor is represented only inside S2 and S3. It has no
-`CheckedClauseKind` variant and no checked-package/v2 node: S4 emits nothing
+`CheckedClauseKind` variant and no checked-package/v3 node: S4 emits nothing
 for it, and a resolved anchor reaches later stages only as its target's
 identity (ADR-012 §12.2).
 

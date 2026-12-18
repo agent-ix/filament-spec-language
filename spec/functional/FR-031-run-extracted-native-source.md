@@ -132,7 +132,7 @@ mode before it reads any dependent file:
 - If a request carrying `extraction` is a compile request (FR-027) or a run
   request carrying `call` in place of `clause`, then the command shall refuse
   `extraction-requires-run`.
-- If a request carrying `extraction` selects a checked-package/v2 artifact
+- If a request carrying `extraction` selects a checked-package/v3 artifact
   through its `package` member (FR-100, FR-945), then the request reader
   (FR-312, `read_clause_run_request`) shall refuse the request with
   `extraction-package-conflict` before it reads any file: an extraction

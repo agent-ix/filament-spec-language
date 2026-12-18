@@ -21,7 +21,7 @@ relationships:
 The check mode is part of what a run produced (FR-098 "Check mode of the
 recompile"), so the checked package SHALL carry it. FSL SHALL write and
 read the closed member `check_mode` on every checked `function` node of a
-`filament.checked-package/v2` package, as FSpec FR-322 and FR-770 define
+`filament.checked-package/v3` package, as FSpec FR-322 and FR-770 define
 it: `linked` or `kernel`. The member is identity-bearing. It is part of the
 node's content, so two packages that differ only in one function's mode are
 two packages.

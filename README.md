@@ -199,7 +199,7 @@ so unchecked input cannot reach an evaluator or backend.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pipeline-dark.svg">
-<img alt="FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. For supported replay routes, FSL confirms counterexamples by recompiling their source or re-admitting an admitted checked package, then running the reference evaluator." src="docs/images/pipeline-light.svg">
+<img alt="FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v3 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. For supported replay routes, FSL confirms counterexamples by recompiling their source or re-admitting an admitted checked package, then running the reference evaluator." src="docs/images/pipeline-light.svg">
 </picture>
 
 | Stage | Guarantees |
@@ -208,7 +208,7 @@ so unchecked input cannot reach an evaluator or backend.
 | **Syntax tree** | A byte-exact tree of the source, including comments and spacing. The formatter works from it. A file that parses is not yet checked. |
 | **Parsed forms** | One unchecked form per declaration, each with its source span. |
 | **Checked graph** | Every name is resolved against the imported domain model and dependency packages. Every expression is typed. Every partial operation, such as a division or a dereference, is proved defined or becomes an explicit runtime obligation. |
-| **Checked package** | The checked rules and their dependencies' checked rules, with a package identity and a source map. It can be written as `filament.checked-package/v2` bytes. |
+| **Checked package** | The checked rules and their dependencies' checked rules, with a package identity and a source map. It can be written as `filament.checked-package/v3` bytes. |
 | **Reference evaluation** | Deterministic, side-effect-free execution against supplied data. Ends in one of the outcomes above. |
 | **Model checking** | In-process engines for temporal and protocol rules: model checking, timed-zone search, schedulability and probabilistic analysis. |
 | **Contract consumers** | [Contract IR](https://github.com/agent-ix/filament-contract-ir) reads the v2 bytes. [Contract codegen](https://github.com/agent-ix/filament-contract-codegen) produces outputs for supported targets. The proof harness and Verus generation remain deferred to the IR phase. |
@@ -314,7 +314,7 @@ A refusal is a `RunError` whose `category().exit_code()` is the code and whose
 
 **Compile a rule.** `requests.sh` also writes `compile.json`, a `native-compile/1`
 request. `fsl compile` and `command::compile` accept only `1-draft` sources and
-build the checked package as `filament.checked-package/v2` bytes. A source that
+build the checked package as `filament.checked-package/v3` bytes. A source that
 declares any other edition is refused with `unknown_edition`:
 
 ```sh
@@ -469,7 +469,7 @@ checker and tool. The replay crates are classed file by file. `fsl-semantics`,
 | `fsl-model-intake` | 3, adapter | producer | Reads filament-core-data model documents into FSL's model input. |
 | `fsl-package` | 4 | producer | Re-exports the three package crates below. |
 | `fsl-package-base` | 4, rank 0 | trusted base | Checked-package, emission and refusal records. |
-| `fsl-package-read` | 4, rank 1 | trusted base | Readers over admitted `checked-package/v2` values. |
+| `fsl-package-read` | 4, rank 1 | trusted base | Readers over admitted `checked-package/v3` values. |
 | `fsl-package-write` | 4, rank 2 | producer | Checked-package writers and emission. |
 | `fsl-route` | R | trusted base | Capability-backend registry and router. |
 | `fsl-eval-kernel` | 5 | producer | Source-free property evaluation kernels and canonical encoding data. |

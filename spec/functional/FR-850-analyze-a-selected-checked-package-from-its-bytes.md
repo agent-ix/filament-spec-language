@@ -35,7 +35,7 @@ relationships:
 ## Description
 
 A `native-analyze/1` request MAY select an existing
-`filament.checked-package/v2` artifact through its `package` member instead
+`filament.checked-package/v3` artifact through its `package` member instead
 of a `program` source (FSpec FR-520). The selection names the FR-517 handoff
 directory that holds the package. When it does, FSL SHALL admit the
 directory's `checked-package.json` with the strict checked-package reader,
@@ -329,7 +329,7 @@ serves the complete write, not one fresh budget per dependency.
   `stage_limit_exceeded`, naming its setting `i2.work_units` or
   `i2.native_join_storage` (FR-531 "The native join budget"), exit 20,
   before any engine runs.
-- Bytes that are not JSON, are not a `filament.checked-package/v2` document,
+- Bytes that are not JSON, are not a `filament.checked-package/v3` document,
   or that the reader refuses (a foreign `format`, an unknown member, a broken
   graph or source-map invariant) SHALL refuse the whole request at the
   request stage with category refusal, code `invalid_package`, the reader's

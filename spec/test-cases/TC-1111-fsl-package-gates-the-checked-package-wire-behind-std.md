@@ -11,7 +11,7 @@ relationships:
 ## Description
 
 Verify the crate-tier row for `fsl-package`: the in-memory checked closure
-builds with `std` disabled, the `filament.checked-package/v2` emitter and I2
+builds with `std` disabled, the `filament.checked-package/v3` emitter and I2
 reader are behind `std`, and default-feature output is unchanged. Scope:
 NFR-015-AC-4 to NFR-015-AC-7, NFR-015-AC-9 and NFR-015-AC-10.
 

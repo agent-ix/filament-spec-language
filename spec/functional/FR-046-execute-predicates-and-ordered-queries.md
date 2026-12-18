@@ -141,7 +141,7 @@ Predicate reuse supplies neither temporal/protocol family admission nor
 monitor-status truthiness. Graph navigation requires the separately selected
 graph definition. General functions, hidden I/O, ambient receivers, mutable
 captures, dynamic dispatch and unbounded recursion remain outside this scope.
-Evaluation consumes the checked-package/v2 artifact that FR-027 emits;
+Evaluation consumes the checked-package/v3 artifact that FR-027 emits;
 evaluation does not reparse native source or appoint a second editable formal
 representation.
 

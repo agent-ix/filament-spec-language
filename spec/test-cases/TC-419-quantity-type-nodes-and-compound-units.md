@@ -104,6 +104,6 @@ Tag the tests `#[trace("FR-094-AC-n", "TC-419")]` with the AC each backs.
   dimension; IR admits each package and refuses each changed `root_scale` with
   `invalid_semantic_graph`.
 
-- Step 8: each package contains source-owned `U`, `Base` and `Money` nodes; `U` is a unit typed by `Money` with exactly `Money` and `Base` as dependencies, and `Base` is typed by `Money`. `Unused` remains a checked-graph declaration node under FR-910, but is not a root in the quantity-type node set seeded by the selected model's type positions. Each independently emitted package is admitted by IR's checked-package/v2 reader.
+- Step 8: each package contains source-owned `U`, `Base` and `Money` nodes; `U` is a unit typed by `Money` with exactly `Money` and `Base` as dependencies, and `Base` is typed by `Money`. `Unused` remains a checked-graph declaration node under FR-910, but is not a root in the quantity-type node set seeded by the selected model's type positions. Each independently emitted package is admitted by IR's checked-package/v3 reader.
 
 - Step 9: each normalized record roots its unit and exactly the unit's nominal dimension closure; an unrelated unit and its dimension do not enter that root closure. Any declaration nodes for them required by FR-910 remain outside this root relation. The unit has the lowering source owner and its admitted dimension type.

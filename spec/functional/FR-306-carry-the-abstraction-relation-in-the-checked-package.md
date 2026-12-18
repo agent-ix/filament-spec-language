@@ -28,7 +28,7 @@ relationships:
 
 When the S4 emitter writes a checked package whose unit declares an
 abstraction relation, the emitter SHALL write the `CheckedAbstractionRelation`
-as one `filament.checked-package/v2` node, so the relation is part of the
+as one `filament.checked-package/v3` node, so the relation is part of the
 checked package's value, and the checked package SHALL be the relation's only
 authority.
 

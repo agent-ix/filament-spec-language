@@ -22,7 +22,7 @@ relationships:
 
 ## Description
 
-A `native-run/1` request selects an existing `filament.checked-package/v2`
+A `native-run/1` request selects an existing `filament.checked-package/v3`
 artifact through its `package` member `{file}` (FR-100 Inputs) in place of a
 `program`. The run SHALL admit the bytes with the strict checked-package
 reader, build the `BarePackage` (FR-531) over the admitted package, resolve the
