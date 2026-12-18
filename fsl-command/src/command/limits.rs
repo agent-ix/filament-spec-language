@@ -135,6 +135,7 @@ impl MonitorPreparationLimits {
     /// The refusal for a preparation that reached `bound`, whose counter
     /// would have reached `actual`. It names the setting and says how to
     /// raise it.
+    #[implements("FR-255-AC-24")]
     #[must_use]
     pub fn refusal(&self, bound: PreparationBound, actual: u128) -> PreparationRefusal {
         let configured = match bound {

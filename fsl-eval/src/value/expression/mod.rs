@@ -4293,6 +4293,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         )
     }
 
+    #[implements("FR-390-AC-15", "FR-520-AC-11")]
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,

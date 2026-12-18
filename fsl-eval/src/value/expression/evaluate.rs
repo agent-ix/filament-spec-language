@@ -6925,7 +6925,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// and otherwise charge `graph.expand` for an undiscovered `t` and
     /// enqueue it; an empty queue gives `false`; then charge
     /// `graph.result-retain`.
-    #[implements("FR-380-AC-7")]
+    #[implements("FR-047-AC-6", "FR-047-AC-7", "FR-380-AC-7")]
     fn evaluate_reaches(
         &mut self,
         node: N,
@@ -6964,7 +6964,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// decided by `resolve` before their `graph.edge`; the target is compared
     /// by whole-key identity and need not be held; `graph.result-retain` is
     /// charged last. No neighbour count is compared with a multiplicity.
-    #[implements("FR-380-AC-7")]
+    #[implements("FR-047-AC-7", "FR-380-AC-7")]
     fn evaluate_reaches_end(
         &mut self,
         node: N,

@@ -2111,6 +2111,7 @@ impl RunError {
     #[implements("FR-862-AC-3")]
     #[implements("FR-287-AC-15")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-24")]
     #[implements("FSpec-FR-461-AC-1")]
     #[implements("FR-940-AC-83")]
     #[implements("FR-259-AC-7")]

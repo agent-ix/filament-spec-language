@@ -1656,6 +1656,7 @@ fn evaluate_protocol_projection_with(
 }
 
 #[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5", "FR-533-AC-1")]
+#[implements("FR-520-AC-11")]
 fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
     package: &BarePackage<'_>,
     binders: &[fsl_package_read::BareSource],
