@@ -244,6 +244,24 @@ pub struct BackendReport {
     pub findings: Vec<Finding>,
     /// All findings, including findings beyond the retained limit.
     pub total_findings: u64,
+    /// Generated argument tuples presented to this backend (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_candidates: u64,
+    /// Generated argument tuples compared with the reference (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_compared: u64,
+    /// Generated calls given a deterministic work-budget draw (test-support only).
+    #[cfg(feature = "test-support")]
+    pub seeded_budget_draws: u64,
+    /// Generated reference calls denied by their drawn work budget (test-support only).
+    #[cfg(feature = "test-support")]
+    pub seeded_budget_incompletes: u64,
+    /// Generated reference calls that completed (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_completed: u64,
+    /// Generated reference calls that returned undefined (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_undefined: u64,
 }
 
 /// Why a selected corpus vector could not be built into a parity case.
@@ -525,6 +543,8 @@ struct ParityUnit {
     id: String,
     source: Vec<u8>,
     source_files: Vec<SourceFile>,
+    #[cfg(feature = "test-support")]
+    generated_index: Option<u64>,
     package: UnitPackage,
     environment: ObjectEnvironment,
     functions: Vec<ParityFunction>,
@@ -539,22 +559,16 @@ impl ParityUnit {
             source_files: self.source_files.clone(),
         }
     }
-
-    fn generated_index(&self) -> Option<u64> {
-        let path = &self.source_files.first()?.path;
-        path.strip_prefix("generated-")?
-            .strip_suffix(".native")?
-            .parse()
-            .ok()
-    }
 }
 
 /// Deterministic per-call draw stream, isolated by generated unit so each
 /// backend compares the same calls under the same bounds.
+#[cfg(feature = "test-support")]
 struct WorkBudgetDraw {
     generator: ProgramGenerator,
 }
 
+#[cfg(feature = "test-support")]
 impl WorkBudgetDraw {
     fn new(seed: u64, unit_index: u64) -> Self {
         Self {
@@ -610,6 +624,7 @@ fn run_with_reference(
         id: clause.id.clone(),
         source: clause.source.clone(),
         source_files: clause.source_files.clone(),
+        generated_index: None,
         package: UnitPackage::Direct(Arc::clone(&clause.package)),
         environment: ObjectEnvironment::default(),
         functions: Vec::new(),
@@ -626,6 +641,18 @@ fn run_with_reference(
             unsupported: Vec::new(),
             findings: Vec::new(),
             total_findings: 0,
+            #[cfg(feature = "test-support")]
+            generated_candidates: 0,
+            #[cfg(feature = "test-support")]
+            generated_compared: 0,
+            #[cfg(feature = "test-support")]
+            seeded_budget_draws: 0,
+            #[cfg(feature = "test-support")]
+            seeded_budget_incompletes: 0,
+            #[cfg(feature = "test-support")]
+            generated_completed: 0,
+            #[cfg(feature = "test-support")]
+            generated_undefined: 0,
         })
         .collect::<Vec<_>>();
     let mut unbuildable = Vec::new();
@@ -722,6 +749,8 @@ fn run_with_reference(
             id: index.to_string(),
             source_files: vec![generated_source_file(index, &source)],
             source,
+            #[cfg(feature = "test-support")]
+            generated_index: Some(index),
             package: UnitPackage::Checked(Box::new(checked)),
             environment: ObjectEnvironment::default(),
             functions,
@@ -1242,11 +1271,14 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         environment,
         work_budget_seed,
     } = request;
-    let generated_index = unit.generated_index();
-    let mut work_budget_draw = match (work_budget_seed, generated_index) {
-        (Some(seed), Some(index)) => Some(WorkBudgetDraw::new(seed, index)),
-        _ => None,
-    };
+    #[cfg(feature = "test-support")]
+    let mut work_budget_draw = work_budget_seed
+        .zip(unit.generated_index)
+        .map(|(seed, index)| WorkBudgetDraw::new(seed, index));
+    #[cfg(feature = "test-support")]
+    let is_generated_unit = unit.generated_index.is_some();
+    #[cfg(not(feature = "test-support"))]
+    let _ = work_budget_seed;
     for (function_index, function) in unit.functions.iter().enumerate() {
         let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
             continue;
@@ -1276,10 +1308,18 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         }
         for arguments in &function.arguments {
             check_cancel(cancel)?;
+            #[cfg(feature = "test-support")]
+            if is_generated_unit {
+                report.generated_candidates = report.generated_candidates.saturating_add(1);
+            }
             if unsupported {
                 continue;
             }
+            #[cfg(feature = "test-support")]
             let mut call_accounting = limits.accounting;
+            #[cfg(not(feature = "test-support"))]
+            let call_accounting = limits.accounting;
+            #[cfg(feature = "test-support")]
             if let Some(draw) = &mut work_budget_draw {
                 let (_, measured_spend) = call_with_spend(
                     reference_prepared,
@@ -1291,6 +1331,10 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                     cancel,
                 );
                 call_accounting.work_units = draw.draw(measured_spend);
+                #[cfg(feature = "test-support")]
+                if is_generated_unit {
+                    report.seeded_budget_draws = report.seeded_budget_draws.saturating_add(1);
+                }
             }
             let expected = call(
                 reference_prepared,
@@ -1301,6 +1345,30 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 call_accounting,
                 cancel,
             );
+            #[cfg(feature = "test-support")]
+            if is_generated_unit {
+                match &expected {
+                    Ok(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(Outcome::Completed(_)),
+                        ..
+                    }) => {
+                        report.generated_completed = report.generated_completed.saturating_add(1);
+                    }
+                    Ok(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(Outcome::Undefined(_)),
+                        ..
+                    }) => {
+                        report.generated_undefined = report.generated_undefined.saturating_add(1);
+                    }
+                    _ => {}
+                }
+                if let Ok(Evaluation { outcome, .. }) = &expected {
+                    if matches!(outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(_))) {
+                        report.seeded_budget_incompletes =
+                            report.seeded_budget_incompletes.saturating_add(1);
+                    }
+                }
+            }
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
@@ -1329,6 +1397,10 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 return Err(ParityRefusal::Cancelled);
             }
             report.compared = report.compared.saturating_add(1);
+            #[cfg(feature = "test-support")]
+            if is_generated_unit {
+                report.generated_compared = report.generated_compared.saturating_add(1);
+            }
             if difference(&first, &second, cancel)?.is_some() {
                 record_finding(
                     report,
@@ -1723,6 +1795,8 @@ fn corpus_units(
             Ok(Some(CorpusCase::Backend(case))) => units.push(ParityUnit {
                 id,
                 source: inputs.source(),
+                #[cfg(feature = "test-support")]
+                generated_index: None,
                 functions: vec![ParityFunction {
                     name: inputs.entry.clone(),
                     arguments: vec![case.arguments],
@@ -2068,8 +2142,13 @@ impl CompileStop {
 }
 
 fn compile_unit(source: &[u8], path: &str, cancel: &Cancel) -> Result<CheckedUnit, CompileStop> {
-    compile_sources_with_models(&[(path.to_owned(), source.to_vec())], &[], cancel)
-        .map(|compiled| compiled.checked)
+    compile_sources_with_mode(
+        &[(path.to_owned(), source.to_vec())],
+        &[],
+        Some(CheckMode::Kernel),
+        cancel,
+    )
+    .map(|compiled| compiled.checked)
 }
 
 fn compile_sources_with_models(
@@ -2425,6 +2504,7 @@ impl ProgramGenerator {
         value ^ (value >> 31)
     }
 
+    #[implements("FR-295-AC-5")]
     fn unit(&mut self, index: u64) -> (Vec<u8>, Vec<ParityFunction>) {
         let function_count = self.next() % 7;
         let mut source = String::from(
@@ -2438,12 +2518,15 @@ impl ProgramGenerator {
         let (typed_declaration, typed_arguments) = match index % 7 {
             0 => (
                 format!(
-                    "function {typed_name} using v(x: Decimal[-100, 100; 0, 2; nearest-even]): Decimal[-100, 100; 0, 2; nearest-even] pure {{ x }}\n"
+                    "function {typed_name} using v(x: Decimal[-100, 100; 0, 2; nearest-even], y: Decimal[-100, 100; 0, 2; nearest-even]): Decimal[-100, 100; 0, 2; nearest-even] pure {{ x / y }}\n"
                 ),
-                [-9_i64, 9, -1, 1]
+                [(-9_i64, 3_i64), (9, 3), (-1, 0), (1, 3)]
                     .into_iter()
-                    .map(|coefficient| {
-                        vec![Value::Decimal(Decimal::new(Integer::from(coefficient), 0))]
+                    .map(|(x, y)| {
+                        vec![
+                            Value::Decimal(Decimal::new(Integer::from(x), 0)),
+                            Value::Decimal(Decimal::new(Integer::from(y), 0)),
+                        ]
                     })
                     .collect(),
             ),
@@ -2576,6 +2659,7 @@ mod generator_tests {
     enum KernelMutation {
         TypedCause,
         Location,
+        DecimalRounding,
     }
 
     /// TC-1387 FR-563-AC-5: unsupported report entries keep the source `::` spelling.
@@ -2637,6 +2721,16 @@ mod generator_tests {
                     }
                 }
                 KernelMutation::Location => evaluation.location = None,
+                KernelMutation::DecimalRounding => {
+                    if matches!(
+                        evaluation.outcome,
+                        FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(_)))
+                    ) {
+                        evaluation.outcome = FamilyOutcome::Evaluated(Outcome::Completed(
+                            Value::Decimal(Decimal::new(Integer::from(34_i64), 2)),
+                        ));
+                    }
+                }
             }
             Ok(evaluation)
         }
@@ -2702,6 +2796,8 @@ mod generator_tests {
                 path: "undefined.native".to_owned(),
                 bytes: source.to_vec(),
             }],
+            #[cfg(feature = "test-support")]
+            generated_index: None,
             package: UnitPackage::Checked(Box::new(compiled.checked)),
             environment: ObjectEnvironment::default(),
             functions: vec![ParityFunction {
@@ -2732,6 +2828,7 @@ mod generator_tests {
                 &ParityLimits::default(),
                 &Cancel::new(),
                 &mut reports,
+                None,
             )
             .expect("parity comparison completes");
             assert_eq!(reports[0].compared, 1);
@@ -2749,6 +2846,44 @@ mod generator_tests {
             assert_eq!(finding.entry, "missing");
             assert_eq!(finding.unit, "kernel-rational-zero-divisor");
         }
+    }
+
+    /// FR-295-AC-1: a corpus call with decimal rounding is compared through
+    /// the public parity runner and reports a backend value mismatch.
+    #[trace("FR-295-AC-1", "TC-1386")]
+    #[test]
+    fn corpus_decimal_rounding_fault_is_reported_by_parity() {
+        let root = tempfile::tempdir().expect("the corpus directory exists");
+        let corpus = root.path();
+        std::fs::write(
+            corpus.join("complete-v1.json"),
+            br#"{"contract_version":"filament.conformance-corpus/v1","vectors":[{"id":"decimal-rounding","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"round.native"},{"kind":"call","path":"call.json"}]},"expected":{"disposition":"value","value":{"kind":"completed","value":{"type":"decimal","value":"0.33"}}}}],"results":[],"coverage":{"primary":[],"criteria_rollups":[],"consumer_rollups":[]}}"#,
+        )
+        .expect("the corpus document is written");
+        std::fs::write(
+            corpus.join("round.native"),
+            b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction third using v(): Decimal[-100, 100; 0, 2; nearest-even] pure { decimal(1, 0) / decimal(3, 0) }\n",
+        )
+        .expect("the decimal source is written");
+        std::fs::write(
+            corpus.join("call.json"),
+            br#"{"function":"third","arguments":[],"accounting":{}}"#,
+        )
+        .expect("the call input is written");
+
+        let backend = KernelMutationBackend(KernelMutation::DecimalRounding);
+        let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &backend, None)];
+        let mut inputs = ParityInputs::new(corpus);
+        inputs.count = 0;
+        let report = run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
+            .expect("the corpus parity run completes");
+        assert_eq!(report.units, 1);
+        assert_eq!(report.backends[0].compared, 1);
+        assert_eq!(report.backends[0].findings.len(), 1);
+        assert_eq!(
+            report.backends[0].findings[0].kind,
+            FindingKind::Difference(ParityMember::CompletedValue)
+        );
     }
 
     /// TC-779 FR-295-AC-5: the seeded generator is deterministic, has bounded

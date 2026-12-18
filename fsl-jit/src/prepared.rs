@@ -56,6 +56,8 @@ struct Compiled {
 /// ```compile_fail,E0505
 /// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-568-AC-2")]
 /// fn held(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
 ///     drop(prepared);
@@ -68,6 +70,8 @@ struct Compiled {
 /// ```
 /// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-568-AC-2")]
 /// fn within(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
 ///     let _ = entry.name();
@@ -247,14 +251,7 @@ impl Jit {
                     let parameters = clause
                         .parameters()
                         .iter()
-                        .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 {
-                                None
-                            } else {
-                                type_of(value_type)
-                            }
-                        })
+                        .map(|(_, value_type)| type_of(value_type))
                         .collect::<Vec<_>>();
                     match compiler.clause_entry(index, &parameters, body) {
                         Ok(entry) => translated_clauses.push((name.clone(), entry)),
@@ -327,14 +324,7 @@ impl Jit {
                     parameters: clause
                         .parameters()
                         .iter()
-                        .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 {
-                                None
-                            } else {
-                                register_kind(value_type)
-                            }
-                        })
+                        .map(|(_, value_type)| register_kind(value_type))
                         .collect(),
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,

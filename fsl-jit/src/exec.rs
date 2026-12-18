@@ -21,6 +21,8 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
 use filament_exact::Meter;
+#[cfg(feature = "test-support")]
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
@@ -85,8 +87,9 @@ pub struct GeneratedBlockForTest {
     pub function: u32,
     /// Relocations emitted by Cranelift for this function.
     pub relocations: Vec<RelocationForTest>,
-    /// Indirect calls whose callee was not produced by `func_addr`.
-    pub indirect_calls_without_function_relocation: usize,
+    /// Function targets of indirect calls; `None` means the pointer came
+    /// from a value other than a `func_addr` relocation.
+    pub indirect_call_targets: Vec<Option<(u32, u32)>>,
 }
 
 #[cfg(feature = "test-support")]
@@ -113,11 +116,26 @@ impl RelocationsForTest {
                     )),
                 }
             }
-            if block.indirect_calls_without_function_relocation > 0 {
-                findings.push(format!(
-                    "block u0:{} has {} indirect call(s) without a function relocation",
-                    block.function, block.indirect_calls_without_function_relocation
-                ));
+            for target in &block.indirect_call_targets {
+                let Some((namespace, index)) = target else {
+                    findings.push(format!(
+                        "block u0:{} has an indirect call through a non-function pointer",
+                        block.function
+                    ));
+                    continue;
+                };
+                let absolute_shim = *namespace == 0
+                    && *index == self.kernel_shim
+                    && block.relocations.iter().any(|relocation| {
+                        relocation.target_function == Some((*namespace, *index))
+                            && relocation.kind == "Abs8"
+                    });
+                if !absolute_shim {
+                    findings.push(format!(
+                        "block u0:{} has an indirect call without an absolute kernel-shim relocation",
+                        block.function
+                    ));
+                }
             }
         }
         findings
@@ -129,6 +147,14 @@ std::thread_local! {
     static TEST_RELOCATIONS: std::cell::RefCell<Vec<GeneratedBlockForTest>> = const { std::cell::RefCell::new(Vec::new()) };
     static TEST_KERNEL_SHIM: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     static TEST_RELOCATION_RUN: std::cell::RefCell<Option<RelocationRunForTest>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_AT_NEXT_SHIM: std::cell::RefCell<Option<Cancel>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+/// Cancel a prepared call at its first kernel-shim entry, before the shim's
+/// operation can make its first meter charge.
+pub fn cancel_at_next_shim_for_test(cancel: Cancel) {
+    CANCEL_AT_NEXT_SHIM.with(|pending| *pending.borrow_mut() = Some(cancel));
 }
 
 #[cfg(feature = "test-support")]
@@ -205,7 +231,7 @@ pub(crate) fn record_relocations_for_test(
                 .collect()
         })
         .unwrap_or_default();
-    let mut indirect_calls_without_function_relocation = 0;
+    let mut indirect_call_targets = Vec::new();
     for block in context.func.layout.blocks() {
         for instruction in context.func.layout.block_insts(block) {
             use cranelift_codegen::ir::Opcode;
@@ -223,19 +249,29 @@ pub(crate) fn record_relocations_for_test(
                 .first()
                 .copied()
                 .and_then(|callee| context.func.dfg.value_def(callee).inst())
-                .is_some_and(|definition| {
-                    context.func.dfg.insts[definition].opcode() == Opcode::FuncAddr
+                .and_then(|definition| match &context.func.dfg.insts[definition] {
+                    cranelift_codegen::ir::InstructionData::FuncAddr { func_ref, .. } => {
+                        let external = &context.func.dfg.ext_funcs[*func_ref];
+                        match &external.name {
+                            ExternalName::User(reference) => context
+                                .func
+                                .params
+                                .user_named_funcs()
+                                .get(*reference)
+                                .map(|name| (name.namespace, name.index)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
                 });
-            if !function_address {
-                indirect_calls_without_function_relocation += 1;
-            }
+            indirect_call_targets.push(function_address);
         }
     }
     TEST_RELOCATIONS.with(|all| {
         all.borrow_mut().push(GeneratedBlockForTest {
             function: function.as_u32(),
             relocations,
-            indirect_calls_without_function_relocation,
+            indirect_call_targets,
         })
     });
 }
@@ -415,6 +451,12 @@ impl<'a> EntryFrame<'a> {
 /// generated function: valid, exclusively borrowed for the call, and not
 /// aliased while the generated function runs.
 unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 {
+    #[cfg(feature = "test-support")]
+    CANCEL_AT_NEXT_SHIM.with(|pending| {
+        if let Some(cancel) = pending.borrow_mut().take() {
+            cancel.cancel(CancelCause::Requested);
+        }
+    });
     // SAFETY: `frame` is the `&mut EntryFrame` that `Entry::call` passed to
     // the generated function, which passes it back unchanged to every shim
     // call; the frame outlives the call and nothing else aliases it while the
@@ -538,6 +580,165 @@ impl Machine {
             arity,
             signature,
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod relocation_tests {
+    use super::*;
+    use cranelift_codegen::ir::{types, InstBuilder, MemFlagsData};
+    use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+
+    fn machine() -> (Machine, Shim) {
+        match Machine::new() {
+            Ok(machine) => machine,
+            Err(_) => panic!("the host JIT is available"),
+        }
+    }
+
+    fn finish_recording(
+        id: FuncId,
+        context: &cranelift_codegen::Context,
+        shim: &Shim,
+    ) -> RelocationsForTest {
+        clear_relocations_for_test();
+        set_kernel_shim_for_test(shim.id());
+        record_relocations_for_test(id, context);
+        take_relocations_for_test()
+    }
+
+    #[test]
+    fn an_extracted_direct_call_to_an_unlisted_import_is_rejected() {
+        let (mut machine, shim) = machine();
+        let module = machine.module();
+        let mut target_signature = module.make_signature();
+        target_signature.returns.push(AbiParam::new(types::I64));
+        let target = module
+            .declare_function("test_unlisted_target", Linkage::Import, &target_signature)
+            .expect("the adversarial import is declared");
+        let mut signature = module.make_signature();
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .expect("the probe entry is declared");
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.switch_to_block(entry);
+            let target = module.declare_func_in_func(target, builder.func);
+            let call = builder.ins().call(target, &[]);
+            let result = builder.inst_results(call)[0];
+            builder.ins().return_(&[result]);
+            builder.seal_all_blocks();
+            builder.finalize(module.target_config());
+        }
+        module
+            .define_function(id, &mut context)
+            .expect("the probe code compiles");
+
+        let records = finish_recording(id, &context, &shim);
+        assert!(
+            !records.unexpected_call_targets().is_empty(),
+            "extraction must retain the actual forbidden relocation: {:?}",
+            records.blocks
+        );
+    }
+
+    #[test]
+    fn an_extracted_indirect_call_loaded_from_memory_is_rejected() {
+        let (mut machine, shim) = machine();
+        let module = machine.module();
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.params.push(AbiParam::new(pointer));
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .expect("the probe entry is declared");
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut callee_signature = module.make_signature();
+        callee_signature.returns.push(AbiParam::new(types::I64));
+        let callee_signature = context.func.dfg.signatures.push(callee_signature);
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let address = builder.block_params(entry)[0];
+            let function = builder
+                .ins()
+                .load(types::I64, MemFlagsData::new(), address, 0);
+            let call = builder.ins().call_indirect(callee_signature, function, &[]);
+            let result = builder.inst_results(call)[0];
+            builder.ins().return_(&[result]);
+            builder.seal_all_blocks();
+            builder.finalize(module.target_config());
+        }
+        module
+            .define_function(id, &mut context)
+            .expect("the probe code compiles");
+
+        let records = finish_recording(id, &context, &shim);
+        assert!(
+            records
+                .unexpected_call_targets()
+                .iter()
+                .any(|finding| finding.contains("non-function pointer")),
+            "extraction must retain the frame-loaded indirect call: {:?}",
+            records.blocks
+        );
+    }
+
+    #[test]
+    fn an_indirect_call_requires_an_absolute_relocation_to_the_kernel_shim() {
+        let (mut machine, shim) = machine();
+        let module = machine.module();
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .expect("the probe entry is declared");
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let shim_ref = module.declare_func_in_func(shim.id(), &mut context.func);
+        let address = context.func.dfg.ext_funcs[shim_ref].signature;
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.switch_to_block(entry);
+            let function = builder.ins().func_addr(pointer, shim_ref);
+            let args = [
+                builder.ins().iconst(pointer, 0),
+                builder.ins().iconst(types::I64, 0),
+                builder.ins().iconst(types::I64, 0),
+                builder.ins().iconst(types::I64, 0),
+            ];
+            let call = builder.ins().call_indirect(address, function, &args);
+            let result = builder.inst_results(call)[0];
+            builder.ins().return_(&[result]);
+            builder.seal_all_blocks();
+            builder.finalize(module.target_config());
+        }
+        module
+            .define_function(id, &mut context)
+            .expect("the probe code compiles");
+
+        let records = finish_recording(id, &context, &shim);
+        assert!(records.unexpected_call_targets().is_empty(), "{records:?}");
+        assert!(records.blocks.iter().any(|block| {
+            block.indirect_call_targets == [Some((0, records.kernel_shim))]
+                && block
+                    .relocations
+                    .iter()
+                    .any(|relocation| relocation.kind == "Abs8")
+        }));
     }
 }
 
@@ -744,7 +945,19 @@ mod exit_tests {
         assert_eq!(field_count, 7, "review new EntryFrame fields explicitly");
 
         let package = package();
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(ScalarLimits {
+            integer_bits: 1024,
+            decimal_digits: 1024,
+            scale_expansion: 1024,
+            text_input_bytes: 1024,
+            text_scalars: 1024,
+            normalized_scalars: 1024,
+            unit_edges: 1024,
+            value_occurrences: 1024,
+            work_units: 1024,
+            result_units: 1024,
+            projection_bytes: 1024,
+        });
         let frame = EntryFrame::new(&mut meter, &[], package.checker_record(), None, 0, 16);
         assert_field_type(&frame.failed);
         assert_field_type(&frame.arguments);

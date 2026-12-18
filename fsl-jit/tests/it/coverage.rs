@@ -3,8 +3,8 @@
 //! outside it.
 
 use filament_eval::{
-    CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
-    UntranslatableConstruct,
+    CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
+    UnsupportedCause, UntranslatableConstruct,
 };
 use filament_exact::{Decimal, Integer, Outcome, Rational, Value, ValueType};
 use fsl_eval::execution::PreparedEntries;
@@ -112,6 +112,20 @@ fn the_published_coverage_lists_the_value_floor() {
 #[trace("TC-1381")]
 #[test]
 fn an_unlisted_case_form_is_reported_without_running_generated_code() {
+    // The same selected callable is supported before its body is replaced by
+    // an outside form. This checks the per-entry refusal boundary rather than
+    // merely proving that some unrelated entry is unsupported.
+    let supported = package_of("function area using v(): Integer pure { 7 }\n");
+    let supported_prepared = prepare(&supported, &["area"]);
+    assert!(supported_prepared.unsupported().is_empty());
+    assert!(matches!(
+        jitted_call(&supported_prepared, "area", &[]),
+        Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))),
+            ..
+        }) if value == Integer::from(7_i64)
+    ));
+
     let package = package_of(
         "union Shape { Empty, Number(Integer), }\n\
          function area using v(): Integer pure { case Shape::Number(3) { Shape::Number(n): n; Shape::Empty: 0; } }\n\
@@ -132,6 +146,57 @@ fn an_unlisted_case_form_is_reported_without_running_generated_code() {
         Err(CallFailure::Unsupported(_))
     ));
     assert!(jitted_call(&prepared, "seven", &[]).is_ok());
+}
+
+/// These quantified forms are outside this backend's published coverage. The
+/// selected entry is named and refused; its unrelated supported peer runs.
+#[trace("TC-1381")]
+#[test]
+fn unlisted_quantifier_forms_are_reported_on_their_selected_entries() {
+    for (name, parameters, result, body, form) in [
+        (
+            "for_all_entry",
+            "c: Sequence<Integer>[0, 2]",
+            "Boolean",
+            "forall(x in c: x > 0)",
+            "forall",
+        ),
+        (
+            "some",
+            "c: Sequence<Integer>[0, 2]",
+            "Boolean",
+            "exists(x in c: x > 0)",
+            "exists",
+        ),
+        (
+            "presence_entry",
+            "",
+            "Boolean",
+            "present(Some(3))",
+            "present",
+        ),
+    ] {
+        let package = package_of(&format!(
+            "function {name} using v({parameters}): {result} pure {{ {body} }}\n\
+             function seven using v(): Integer pure {{ 7 }}\n"
+        ));
+        let prepared = prepare(&package, &[name, "seven"]);
+        assert_eq!(unsupported_names(&prepared), vec![name.to_owned()]);
+        let (selection, entry) = &prepared.unsupported()[0];
+        assert_eq!(selection.kind(), fsl_eval::execution::EntryKind::Function);
+        assert!(matches!(
+            &entry.cause,
+            UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::ExpressionForm(found),
+                ..
+            } if found == form
+        ));
+        assert!(matches!(
+            jitted_call(&prepared, name, &[]),
+            Err(CallFailure::Unsupported(_))
+        ));
+        assert!(jitted_call(&prepared, "seven", &[]).is_ok());
+    }
 }
 
 #[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-2")]

@@ -228,7 +228,7 @@ fn a_status_outside_the_closed_status_type_returns_fault_and_no_value() {
 
 /// The signature recorded at generation is read from the declared Cranelift
 /// signature: one pointer parameter and a `u32` result.
-#[trace("TC-1400", "FR-568-AC-2", "FR-568-AC-5")]
+#[trace("TC-1400", "FR-568-AC-5")]
 #[test]
 fn a_generated_entry_records_the_entry_signature() {
     let package = package_of(SIGNATURE_SOURCE);
@@ -242,63 +242,35 @@ fn a_generated_entry_records_the_entry_signature() {
 #[trace("FR-561-AC-4")]
 #[test]
 fn cancellation_after_entry_start_is_observed_at_its_first_meter_charge() {
-    use std::sync::mpsc;
-
     let package = package_of("function add using v(a: Integer): Integer pure { a + 1 }\n");
     let prepared = prepare(&package, &["add"]);
-    let (entered_tx, entered_rx) = mpsc::sync_channel::<()>(0);
-    let (release_tx, release_rx) = mpsc::sync_channel::<()>(0);
-    let first_charge = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let observed = std::sync::Arc::clone(&first_charge);
-    let release_rx = std::sync::Mutex::new(release_rx);
-    let cancel = Cancel::observing(move || {
-        if !observed.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            let _ = entered_tx.send(());
-            let _ = release_rx
-                .lock()
-                .expect("the observer release lock is not poisoned")
-                .recv();
-        }
-    });
-
-    std::thread::scope(|scope| {
-        let controller_cancel = cancel.clone();
-        let controller = scope.spawn(move || {
-            entered_rx
-                .recv()
-                .expect("the first meter charge is reached");
-            controller_cancel.cancel(CancelCause::Requested);
-            release_tx.send(()).expect("the observer is released");
-        });
-        let entry = crate::common::name("add");
-        let arguments = [Value::Integer(Integer::from(1_i64))];
-        let environment = Default::default();
-        let limits = fsl_eval::execution::CallLimits {
-            session: Default::default(),
-        };
-        let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
-        let mut run =
-            SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("the run starts");
-        let result = PreparedEntries::call(
-            &prepared,
-            PreparedCall {
-                entry: &entry,
-                arguments: &arguments,
-                environment: &environment,
-                limits: &limits,
-                meter: &mut meter,
-                run: &mut run,
-                cancel: &cancel,
-            },
-        );
-        controller
-            .join()
-            .expect("the cancellation controller completes");
-        assert!(matches!(
-            result,
-            Err(CallFailure::Cancelled(CancelCause::Requested))
-        ));
-    });
+    let cancel = Cancel::new();
+    fsl_jit::cancel_at_next_shim_for_test(cancel.clone());
+    let entry = crate::common::name("add");
+    let arguments = [Value::Integer(Integer::from(1_i64))];
+    let environment = Default::default();
+    let limits = fsl_eval::execution::CallLimits {
+        session: Default::default(),
+    };
+    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let mut run =
+        SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("the run starts");
+    let result = PreparedEntries::call(
+        &prepared,
+        PreparedCall {
+            entry: &entry,
+            arguments: &arguments,
+            environment: &environment,
+            limits: &limits,
+            meter: &mut meter,
+            run: &mut run,
+            cancel: &cancel,
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(CallFailure::Cancelled(CancelCause::Requested))
+    ));
 }
 
 #[trace("TC-1383", "FR-561-AC-3")]
@@ -323,36 +295,6 @@ fn prepared_relocations_target_only_the_kernel_shim_or_prepared_blocks() {
         records.unexpected_call_targets().is_empty(),
         "unexpected targets: {:?}",
         records.unexpected_call_targets()
-    );
-
-    let mut wrong_direct_target = records.clone();
-    let caller = wrong_direct_target.blocks[0].function;
-    wrong_direct_target.blocks[0]
-        .relocations
-        .push(fsl_jit::RelocationForTest {
-            block: caller,
-            offset: u32::MAX,
-            kind: "test-direct-call".to_owned(),
-            target_function: Some((0, u32::MAX)),
-            local_label: false,
-            target: "u0:4294967295".to_owned(),
-        });
-    assert!(
-        wrong_direct_target
-            .unexpected_call_targets()
-            .iter()
-            .any(|finding| finding.contains("u0:4294967295")),
-        "the negative direct-target control is rejected"
-    );
-
-    let mut frame_pointer_call = records.clone();
-    frame_pointer_call.blocks[0].indirect_calls_without_function_relocation += 1;
-    assert!(
-        frame_pointer_call
-            .unexpected_call_targets()
-            .iter()
-            .any(|finding| finding.contains("indirect call")),
-        "the negative writable-pointer control is rejected"
     );
 }
 

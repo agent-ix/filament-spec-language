@@ -4,7 +4,9 @@
 
 use ix_trace_rs::trace;
 
-use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_names, UNLIMITED};
+use crate::common::{
+    int, interpreted, jitted, package_of, package_of_mode, prepare, unsupported_names, UNLIMITED,
+};
 
 #[trace("FR-560-AC-2")]
 #[test]
@@ -84,9 +86,9 @@ fn narrower_integer_body_uses_declared_result_type_without_changing_charges() {
     }
 }
 
-#[trace("FR-295-AC-2", "TC-780")]
+#[trace("FR-562-AC-6")]
 #[test]
-fn a_body_wider_than_its_declared_integer_result_stays_on_the_checked_path() {
+fn a_wider_body_refuses_linked_but_checks_its_result_at_runtime_under_kernel() {
     let text = "language \"ix:native\" edition \"1-draft\";\n\
                 profile v = \"filament.value.complete/v1\";\n\
                 function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n";
@@ -121,10 +123,37 @@ fn a_body_wider_than_its_declared_integer_result_stays_on_the_checked_path() {
             .with_work_budget(1 << 40),
         &fsl_eval::value::S6aRewardEvaluator,
     );
+    let refusals = checked.expect_err("Linked cannot prove the wider body fits its result");
     assert!(
-        checked.is_err(),
-        "S4 must refuse a body range not proved inside the declared result"
+        matches!(
+            refusals.as_slice(),
+            [refusal]
+                if matches!(
+                    refusal.cause.as_ref(),
+                    fsl_semantics::check::CheckCause::Unproved(
+                        fsl_semantics::check::Obligation::Range { .. }
+                    )
+                )
+        ),
+        "Linked must refuse the result with an unproved range obligation: {refusals:?}"
     );
+
+    let package = package_of_mode(
+        "function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let prepared = prepare(&package, &["too_wide"]);
+    assert!(unsupported_names(&prepared).is_empty());
+    for argument in [5, 10] {
+        let arguments = [int(argument)];
+        let expected = interpreted(&package, "too_wide", &arguments, UNLIMITED);
+        let actual = jitted(&prepared, "too_wide", &arguments, UNLIMITED);
+        assert_eq!(actual.result, expected.result, "too_wide({argument})");
+        assert_eq!(
+            actual.charges, expected.charges,
+            "too_wide({argument}) charges"
+        );
+    }
 }
 
 #[trace("FR-1056-AC-1")]

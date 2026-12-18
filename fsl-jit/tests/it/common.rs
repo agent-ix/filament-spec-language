@@ -32,6 +32,11 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
 
 /// `declarations` compiled as one complete-V1 unit into a checked package.
 pub fn package_of(declarations: &str) -> CheckedPackage {
+    package_of_mode(declarations, CheckMode::Linked)
+}
+
+/// `declarations` checked into a package under `mode`.
+pub fn package_of_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -62,7 +67,7 @@ pub fn package_of(declarations: &str) -> CheckedPackage {
     CheckedPackage::link(
         declarations
             .check(
-                CheckMode::Linked,
+                mode,
                 CheckingLimits::default()
                     .with_nodes(1 << 30)
                     .with_input_bytes(1 << 30)

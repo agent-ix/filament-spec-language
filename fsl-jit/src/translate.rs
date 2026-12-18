@@ -1202,12 +1202,28 @@ impl<'a, 'm> Compiler<'a, 'm> {
             if !emitter.terminated && ty != result_ty {
                 let zero = emitter.builder.ins().iconst(types::I64, 0);
                 match (ty, result_ty) {
-                    (Ty::Int(..), Ty::Int(..)) => {
+                    (Ty::Int(body_low, body_high), Ty::Int(result_low, result_high))
+                        if body_low >= result_low && body_high <= result_high =>
+                    {
                         // The checked body may infer a narrower integer
                         // interval than the declared function result. Both
                         // values use the same register representation, and
                         // S4 has already established that the body fits the
                         // declaration's result type.
+                        ty = result_ty;
+                    }
+                    (Ty::Int(..), Ty::Int(result_low, result_high)) => {
+                        let target = IntegerInterval::new(
+                            Integer::from(result_low),
+                            Integer::from(result_high),
+                        )
+                        .map_err(|_| fault("jit-integer-result-interval-is-ordered"))?;
+                        result = emitter.shim_call_typed(
+                            body,
+                            OpKind::Coerce(target),
+                            (result, ty),
+                            (zero, result_ty),
+                        );
                         ty = result_ty;
                     }
                     (Ty::Int(..), Ty::Opaque) => {

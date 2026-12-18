@@ -173,7 +173,7 @@ fn compare(
     (got, reference.consumed(LimitKind::WorkUnits))
 }
 
-#[trace("FR-295-AC-2")]
+#[trace("FR-295-AC-2", "TC-780")]
 #[test]
 fn public_jit_evaluation_parity() {
     let package = package_of(concat!(
