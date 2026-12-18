@@ -1307,10 +1307,7 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
             bindings: Vec::new(),
         };
         let premises = Vec::new();
-        let initial_cases = vec![fsl_package::InitialCase {
-            context_object: None,
-            state: json!({"versionNumber": 0}),
-        }];
+        let initial_cases = [];
         let prepared_facts = GeneratePreparedClaimFacts {
             package,
             contract: &contract,

@@ -5,9 +5,7 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTraversalB
 use filament_semantic_value::{catalog::InternalFault, provenance::OccurrenceKey};
 use fsl_package_base::obligation_identity::{ObligationIdentity, ObligationIdentityError};
 
-use super::{
-    EntryDeclarationRefusal, EntryValues, ExportRefusal, ProviderBoundItem, RulePremise,
-};
+use super::{EntryDeclarationRefusal, EntryValues, ExportRefusal, ProviderBoundItem, RulePremise};
 
 /// The shared checked inputs of a proof request, borrowed from its preparation.
 pub struct ProofJob<'a> {
@@ -50,6 +48,7 @@ impl<'a> ProofJob<'a> {
             constraint,
             premises,
             dependencies,
+            initial,
         )?;
         Ok(Self {
             package,
@@ -116,6 +115,7 @@ fn validate_job_facts(
     constraint: Option<&OccurrenceKey>,
     premises: &[RulePremise],
     dependencies: &[&CheckedPackageV2],
+    initial: &[InitialCase],
 ) -> Result<(), ProofJobRefusal> {
     let expected = ObligationIdentity::from_claim_occurrence(claim)
         .map_err(|_| ProofJobRefusal::ObligationMismatch)?;
@@ -212,6 +212,22 @@ fn validate_job_facts(
         }
         _ => {}
     }
+    if !initial.is_empty() {
+        let Some(ProviderBoundItem::InvariantOperations(links)) = binding else {
+            return Err(ProofJobRefusal::InitialStateMismatch);
+        };
+        if links.is_empty()
+            || initial.iter().any(|case| {
+                case.owner_package != std::ptr::from_ref(package) as usize
+                    || case.context != links[0].binding.context
+                    || links
+                        .iter()
+                        .any(|link| link.binding.context != case.context)
+            })
+        {
+            return Err(ProofJobRefusal::InitialStateMismatch);
+        }
+    }
     Ok(())
 }
 
@@ -254,14 +270,46 @@ pub enum ProofJobRefusal {
     /// The binding belongs to another claim, package or entry projection.
     #[error("proof-job binding does not match its selected claim and package")]
     BindingMismatch,
+    /// The initial cases were not prepared for this checked package and model.
+    #[error("proof-job initial cases do not belong to the prepared package and model")]
+    InitialStateMismatch,
 }
 
-/// One finite initial state, with its optional selected context object.
+/// One finite initial state, with its checked package/context provenance.
 pub struct InitialCase {
+    owner_package: usize,
+    context: CheckedNodeId,
     /// The checked FR-181 context object identity.
-    pub context_object: Option<serde_json::Value>,
+    context_object: Option<serde_json::Value>,
     /// The checked FR-181 state.
-    pub state: serde_json::Value,
+    state: serde_json::Value,
+}
+
+impl InitialCase {
+    /// Retain an initial state with the checked package and model context that prepared it.
+    pub fn new(
+        package: &CheckedPackageV2,
+        context: &CheckedNodeId,
+        context_object: Option<serde_json::Value>,
+        state: serde_json::Value,
+    ) -> Self {
+        Self {
+            owner_package: std::ptr::from_ref(package) as usize,
+            context: context.clone(),
+            context_object,
+            state,
+        }
+    }
+
+    /// The optional checked context object identity.
+    pub fn context_object(&self) -> Option<&serde_json::Value> {
+        self.context_object.as_ref()
+    }
+
+    /// The checked state record.
+    pub fn state(&self) -> &serde_json::Value {
+        &self.state
+    }
 }
 
 /// Why the checked inputs of a proof job could not be prepared.

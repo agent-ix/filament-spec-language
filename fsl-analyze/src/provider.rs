@@ -798,7 +798,7 @@ impl ProviderModelContext<'_> {
 
     /// The receiver's canonical object reference, if the context has one.
     pub fn receiver_reference(&self) -> Option<&JsonValue> {
-        self.initial_cases.first()?.context_object.as_ref()
+        self.initial_cases.first()?.context_object()
     }
 
     /// The receiver state record from the admitted initial state.
@@ -807,7 +807,7 @@ impl ProviderModelContext<'_> {
             .initial_cases
             .first()
             .expect("provider model context has an admitted initial state")
-            .state
+            .state()
     }
 
     /// The admitted initial cases in the checked system's original order.
@@ -941,10 +941,12 @@ fn provider_model_context<'r>(
         let state = system
             .contract_state_record(state.state(), &context_key, receiver.as_ref(), &[])
             .map_err(ProviderModelContextRefusal::StateRecord)?;
-        initial_cases.push(fsl_package::InitialCase {
+        initial_cases.push(fsl_package::InitialCase::new(
+            package,
+            &context_node,
             context_object,
             state,
-        });
+        ));
     }
     if initial_cases.is_empty() {
         return Err(ProviderModelContextRefusal::NoInitialState);

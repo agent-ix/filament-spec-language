@@ -673,6 +673,49 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
             .proof_job(0)
             .expect("the admitted invariant has a prepared proof job")
             .expect("its typed proof inputs were prepared");
+        let model_context = request
+            .model_context(0)
+            .expect("the invariant has its prepared model context")
+            .expect("the checked model context was prepared");
+        assert!(std::ptr::eq(
+            proof_job.initial(),
+            model_context.initial_cases()
+        ));
+        let Some(fsl_package::ProviderBoundItem::InvariantOperations(links)) = proof_job.binding()
+        else {
+            panic!("the proof job retains invariant operation links")
+        };
+        let context = &links[0].binding.context;
+        let foreign_context = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .map(|node| &node.node_id)
+            .find(|node| *node != context)
+            .cloned()
+            .expect("the checked package has a different context identity");
+        let foreign_initial = [fsl_package::InitialCase::new(
+            admitted,
+            &foreign_context,
+            None,
+            json!({"value": false, "spare": 0}),
+        )];
+        let dependencies = proof_job.dependencies().collect::<Vec<_>>();
+        assert!(matches!(
+            fsl_package::ProofJob::new(
+                admitted,
+                proof_job.claim(),
+                proof_job.kind(),
+                proof_job.obligation(),
+                proof_job.entries(),
+                proof_job.binding(),
+                proof_job.constraint(),
+                proof_job.premises(),
+                &dependencies,
+                &foreign_initial,
+            ),
+            Err(fsl_package::ProofJobRefusal::InitialStateMismatch)
+        ));
         assert!(std::ptr::eq(proof_job.entries(), values));
         assert_eq!(proof_job.claim(), claim.claim());
         assert!(matches!(
