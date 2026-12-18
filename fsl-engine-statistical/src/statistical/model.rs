@@ -94,18 +94,18 @@ use window::{ReplayHalt, Replayed};
 /// every later admission by the time that cursor can advance.
 #[implements("FR-191-AC-8")]
 fn stop_ordered_batch(
-    identity: WorkAccountingIdentity,
+    identity: AccountingPolicy,
     ordered: &filament_exact::WorkScopeBatch,
     ticket: &mut Option<filament_exact::WorkScopeTicket>,
     after_release: impl FnOnce(),
 ) {
     match identity {
-        WorkAccountingIdentity::V1 => {
+        AccountingPolicy::V1 => {
             ticket.take();
             after_release();
             ordered.cancel();
         }
-        WorkAccountingIdentity::Successor => {
+        AccountingPolicy::V2 => {
             ordered.cancel();
             ticket.take();
             after_release();
@@ -337,7 +337,7 @@ fn check_statistical_inner(
     cancel: &Cancel,
     worker_observer: Option<WorkerSampleObserver>,
     output: Option<&mut StatisticalOutputObserver<'_>>,
-    work_accounting: WorkAccountingIdentity,
+    work_accounting: AccountingPolicy,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -1330,20 +1330,12 @@ fn model_worker_ceiling() -> usize {
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
     scope: filament_exact::WorkScope,
-    work_accounting: WorkAccountingIdentity,
+    work_accounting: AccountingPolicy,
     claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: DefinitionRef,
     timed_sampling: TimedSampling,
     cancel: Cancel,
-}
-
-/// Internal accounting identity for the ordered sampler. Public requests stay
-/// on v1 until the kernel's shared identity type is available.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WorkAccountingIdentity {
-    V1,
-    Successor,
 }
 
 /// A predicate reading at a position: the truths, in read order, or the
@@ -2670,7 +2662,7 @@ mod ordered_batch_tests {
     use filament_exact::{Charge, ChargePoint, Integer, ScalarLimits, WorkScopeTicketError};
     use ix_trace_rs::trace;
 
-    use super::{stop_ordered_batch, WorkAccountingIdentity};
+    use super::{stop_ordered_batch, AccountingPolicy};
 
     fn charge(scope: &filament_exact::WorkScope, admission: &filament_exact::WorkScopeAdmission) {
         let _turn = admission.try_enter().expect("ordered charge enters");
@@ -2685,7 +2677,9 @@ mod ordered_batch_tests {
     #[trace("FR-191-AC-8")]
     #[test]
     fn ordered_cutoff_preserves_v1_and_closes_successor_before_release() {
-        let scope = filament_exact::WorkScope::new(ScalarLimits::default());
+        let scope = filament_exact::WorkScope::new(ScalarLimits {
+            ..fsl_replay_base::limits::AccountingLimits::default().0
+        });
 
         let v1 = scope.ordered_batch(2);
         let mut v1_ticket = Some(v1.ticket(0));
@@ -2694,7 +2688,7 @@ mod ordered_batch_tests {
         let current = v1_ticket.as_ref().expect("v1 ticket").admission();
         charge(&scope, &current);
         let mut v1_successor_entered = false;
-        stop_ordered_batch(WorkAccountingIdentity::V1, &v1, &mut v1_ticket, || {
+        stop_ordered_batch(AccountingPolicy::V1, &v1, &mut v1_ticket, || {
             let _turn = v1_successor
                 .try_enter()
                 .expect("v1 retains its release-before-cancel window");
@@ -2723,7 +2717,7 @@ mod ordered_batch_tests {
         ));
 
         stop_ordered_batch(
-            WorkAccountingIdentity::Successor,
+            AccountingPolicy::V2,
             &successor,
             &mut current_ticket,
             || {

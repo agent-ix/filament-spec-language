@@ -887,8 +887,8 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
     // no obligation-identity field exists at this seam to compare by seed.
 }
 
-/// FR-191-AC-6 and AC-8: native model requests return the same results for
-/// every supported worker count and preserve ordered cumulative model work.
+/// FR-191-AC-6: native model requests return the same results for every
+/// supported worker count.
 #[trace("TC-1417", "FR-191-AC-6")]
 #[test]
 fn worker_counts_preserve_model_results_and_cumulative_order() {
@@ -1177,8 +1177,8 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
     }
 }
 
-/// FR-101 and FR-191: sample traces with one successor, multiple successors,
-/// an undefined observation, and a terminal state keep the same result and
+/// FR-191-AC-6: sample traces with one successor, multiple successors, an
+/// undefined observation, and a terminal state keep the same result and
 /// provenance when the physical worker batch width changes.
 #[trace("FR-191-AC-6")]
 #[test]
@@ -1221,6 +1221,87 @@ fn sampled_positions_are_independent_of_physical_batch_width() {
          with alpha 0.1, beta 0.1, indifference 0.1 \
          { probability >= 0.5 [ always[0,3] holds(p.done or not p.done) ] }";
     compare_widths(&World::new(&prob_world::process(terminal)), "Terminal");
+}
+
+/// FR-191-AC-8: a real cold model sample populates the predicate memo; the
+/// later warm sample can publish its completed result while the earlier
+/// worker is held before sending its result to the ordered merger.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn warm_model_sample_finishes_while_earlier_result_is_held() {
+    if std::thread::available_parallelism().map_or(1, |count| count.get()) < 2 {
+        // The host-independent reversed-batch test covers trace-order merging
+        // when this physical worker lane cannot be exercised.
+        return;
+    }
+    let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.2, beta 0.2, indifference 0.4 \
+         { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1",
+        false,
+        claim,
+    ));
+    let earlier_result_held = Arc::new((Mutex::new(false), Condvar::new()));
+    let observed_earlier_result_held = Arc::clone(&earlier_result_held);
+    let warm_finished_first = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed_warm_finished_first = Arc::clone(&warm_finished_first);
+    let overlap = Arc::new(Barrier::new(2));
+    let observed_overlap = Arc::clone(&overlap);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("One"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 2,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 2,
+                max_draws: 2,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |trace, event| {
+            if trace == 0 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
+                let (ready, changed) = &*observed_earlier_result_held;
+                *ready.lock().expect("sample-order lock") = true;
+                changed.notify_all();
+                observed_overlap.wait();
+            } else if trace == 1 && event == fsl_analyze::statistical::ModelSampleEvent::Evaluating
+            {
+                let (ready, changed) = &*observed_earlier_result_held;
+                let mut ready = ready.lock().expect("sample-order lock");
+                while !*ready {
+                    ready = changed.wait(ready).expect("sample-order notification");
+                }
+            } else if trace == 1 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
+                observed_warm_finished_first.store(true, Ordering::Release);
+                observed_overlap.wait();
+            }
+        },
+    )
+    .expect("the bounded two-sample run settles");
+    let StatisticalOutcome::Stopped {
+        stop:
+            StatisticalStop::Limit {
+                limit: StatisticalLimit::MaxSamples,
+                value: 2,
+            },
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the two-sample fixture stops at its sample cap: {outcome:?}");
+    };
+    assert!(warm_finished_first.load(Ordering::Acquire));
+    assert_eq!((partial.samples, partial.draws), (2, 2));
+    assert_eq!(provenance.tests[0].traces.count, 2);
 }
 
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
@@ -1559,10 +1640,14 @@ fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
         max_draws: 64,
         ..StatisticalLimits::default()
     };
-    let reference = completed(
-        run_workers(&two_world, "One", StatisticalMethod::Sprt, limits, 0, 1)
-            .expect("the serial two-binding run decides"),
-    );
+    let reference = completed(run_workers(
+        &two_world,
+        "One",
+        StatisticalMethod::Sprt,
+        limits,
+        0,
+        1,
+    ));
     let decision_draws = reference.tests[0].draws;
     let available = std::thread::available_parallelism().map_or(1, |count| count.get());
     let widths = (2..=available.min(16))
@@ -3354,7 +3439,7 @@ fn fractions_are_decided_over_the_models_behaviours() {
         },
     )
     .expect("regenerative sampling remains a serial walk");
-    let regenerative = completed(regenerative);
+    let regenerative = completed(Ok(regenerative));
     assert_eq!(regenerative, long_run);
     assert_eq!(
         observed_samples.load(Ordering::Acquire),
@@ -3372,6 +3457,56 @@ fn fractions_are_decided_over_the_models_behaviours() {
         }
     );
     assert_eq!(regenerative.estimate, long_run.estimate);
+
+    let deterministic =
+        "probabilistic Certain using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.1, beta 0.1, indifference 0.2 \
+         { long_run_fraction holds(n.healthy) >= 0.3 }";
+    let deterministic_world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1",
+        false,
+        deterministic,
+    ));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let observed_starts = Arc::clone(&starts);
+    let exact_cycles = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: deterministic_world.subject(),
+            claim: deterministic_world.claim("Certain"),
+            method: StatisticalMethod::Regenerative { min_cycles: 10 },
+            seed: 7,
+            workers: 64,
+            sampler: sampler(),
+            limits: StatisticalLimits::default(),
+            max_witnesses: DEFAULT_MAX_WITNESSES,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if event == fsl_analyze::statistical::ModelSampleEvent::Started {
+                observed_starts.fetch_add(1, Ordering::AcqRel);
+            }
+        },
+    )
+    .expect("the fixed regenerative walk completes");
+    let exact_cycles = completed(Ok(exact_cycles));
+    assert_eq!(exact_cycles.decision, Decision::Accepted);
+    assert_eq!(exact_cycles.estimate, Some(ratio(1, 1)));
+    assert_eq!(exact_cycles.tests[0].samples, 10);
+    assert_eq!(exact_cycles.tests[0].draws, 10);
+    assert_eq!(exact_cycles.basis.samples, 10);
+    assert_eq!(exact_cycles.basis.draws, 10);
+    assert_eq!(
+        exact_cycles.provenance.tests[0].traces,
+        fsl_replay_base::statistical::verdict::TraceRange {
+            first: 0,
+            step: 1,
+            count: 1,
+        }
+    );
+    assert_eq!(starts.load(Ordering::Acquire), 0);
 }
 
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.
