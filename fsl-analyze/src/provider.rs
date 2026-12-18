@@ -5753,6 +5753,25 @@ fn linked_result_answers(
                 );
             }
             if let Some(detail) = accounting_record.failure_detail() {
+                let proved_with_final_probe_refusal = entry
+                    .value
+                    .get("result")
+                    .and_then(JsonValue::as_str)
+                    == Some("proved")
+                    && matches!(
+                        detail,
+                        fsl_replay_base::outcome::accounting::LinkedFailureDetail::Stopped {
+                            phase
+                        } | fsl_replay_base::outcome::accounting::LinkedFailureDetail::Unavailable {
+                            phase
+                        } if phase == "final_probe"
+                    );
+                if proved_with_final_probe_refusal {
+                    return defect(
+                        format!("{}/failure_detail", accounting_pointer()),
+                        EntryCause::InvalidValue,
+                    );
+                }
                 let matching_cause = match detail {
                     fsl_replay_base::outcome::accounting::LinkedFailureDetail::ReplayParity { .. } => result_cause == Some("replay-parity"),
                     fsl_replay_base::outcome::accounting::LinkedFailureDetail::ReplayRefused { .. }

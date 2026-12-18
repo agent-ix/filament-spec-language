@@ -353,6 +353,10 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
 #[derive(Debug)]
 enum FullVerusStage {
     Proved,
+    ProvedFinalProbeStopped,
+    ProvedFinalProbeUnavailable,
+    ProvedSelectionProbeStopped,
+    ProvedSelectionProbeUnavailable,
     SourceContract {
         wrong_role: bool,
         wrong_premises: bool,
@@ -525,8 +529,27 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullVerusStage {
                 if matches!(self, Self::ToolUnavailable) {
                     return json!({"request_index":item.index().get(), "settled_by":"result"});
                 }
-                json!({"request_index":item.index().get(), "settled_by":"result",
-                    "tool":{"name":request.backend().as_str(), "version":"0.2026.12.17"}})
+                let mut row = json!({"request_index":item.index().get(), "settled_by":"result",
+                    "tool":{"name":request.backend().as_str(), "version":"0.2026.12.17"}});
+                match self {
+                    Self::ProvedFinalProbeStopped => {
+                        row["failure_detail"] = json!({"type":"stopped", "phase":"final_probe"});
+                    }
+                    Self::ProvedFinalProbeUnavailable => {
+                        row["failure_detail"] =
+                            json!({"type":"unavailable", "phase":"final_probe"});
+                    }
+                    Self::ProvedSelectionProbeStopped => {
+                        row["failure_detail"] =
+                            json!({"type":"stopped", "phase":"selection_probe"});
+                    }
+                    Self::ProvedSelectionProbeUnavailable => {
+                        row["failure_detail"] =
+                            json!({"type":"unavailable", "phase":"selection_probe"});
+                    }
+                    _ => {}
+                }
+                row
             })
             .collect::<Vec<_>>();
         Ok(json!({
@@ -1790,6 +1813,42 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
         assert_eq!(item["record"]["certification"], "uncertified");
         assert_eq!(item["record"]["scope"], json!([]));
         assert_eq!(item["accounting"]["tool"]["version"], "0.2026.12.17");
+        for stage in [
+            FullVerusStage::ProvedSelectionProbeStopped,
+            FullVerusStage::ProvedSelectionProbeUnavailable,
+        ] {
+            let selection_probe = prove(&path, stage)
+                .unwrap_or_else(|error| panic!("{route} selection-probe result: {error:?}"));
+            assert_eq!(
+                selection_probe.outcome.items()[0]["result"],
+                "proved",
+                "{route}: {:?}",
+                selection_probe.outcome.items()[0]
+            );
+        }
+        for (stage, kind) in [
+            (FullVerusStage::ProvedFinalProbeStopped, "stopped"),
+            (FullVerusStage::ProvedFinalProbeUnavailable, "unavailable"),
+        ] {
+            let invalid = prove(&path, stage)
+                .unwrap_or_else(|error| panic!("{route} final-probe {kind}: {error:?}"));
+            assert_eq!(
+                invalid.outcome.items()[0]["result"],
+                "failed",
+                "{route} final-probe {kind}: {:?}",
+                invalid.outcome.items()[0]
+            );
+            assert!(
+                invalid.outcome.diagnostics().iter().any(|diagnostic| {
+                    diagnostic["code"] == "invalid_result"
+                        && diagnostic
+                            .to_string()
+                            .contains("/accounting/0/failure_detail")
+                }),
+                "{route} final-probe {kind}: {:?}",
+                invalid.outcome.diagnostics()
+            );
+        }
         let vectors: Value = serde_json::from_slice(
             filament_specification::published_file("proposals/backend-provider-v1/vectors.json")
                 .expect("the pinned FSpec publishes the linked evaluation-stop vectors"),
