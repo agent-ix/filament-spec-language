@@ -2017,93 +2017,15 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 return;
             }
             let first = chunk_index * worker_count;
-            let mut tickets = std::iter::repeat_with(|| None)
-                .take(chunk.len())
-                .collect::<Vec<_>>();
-            let mut sent = vec![false; chunk.len()];
-            let mut failed_send = None;
-            for (local, trace) in chunk.iter().copied().enumerate() {
-                let index = first + local;
-                let ticket = ordered.ticket(index);
-                let command = WorkerCommand::Sample {
-                    index,
-                    test: test.clone(),
-                    seed,
-                    trace,
-                    admission: ticket.admission(),
-                };
-                if pool.senders[local].send(command).is_err() {
-                    drop(ticket);
-                    failed_send = Some(local);
-                    break;
-                }
-                tickets[local] = Some(ticket);
-                sent[local] = true;
-            }
-            let sent_count = sent.iter().take_while(|sent| **sent).count();
-            for local in 0..sent_count {
-                let index = first + local;
-                let response = match pool.results[local].recv() {
-                    Ok(response) => response,
-                    Err(_) => {
-                        ordered.cancel();
-                        for ticket in &mut tickets[local..] {
-                            ticket.take();
-                        }
-                        let _ = receive(traces[local], Err(broken()));
-                        for results in &pool.results[local + 1..sent_count] {
-                            if let Ok(response) = results.recv() {
-                                let _ = response.acknowledge.send(());
-                            }
-                        }
-                        return;
-                    }
-                };
-                if response.index != index || traces.get(index) != Some(&response.trace) {
-                    let _ = response.acknowledge.send(());
-                    ordered.cancel();
-                    for ticket in &mut tickets[local..] {
-                        ticket.take();
-                    }
-                    let _ = receive(traces[local], Err(broken()));
-                    for results in &pool.results[local + 1..sent_count] {
-                        if let Ok(response) = results.recv() {
-                            let _ = response.acknowledge.send(());
-                        }
-                    }
-                    return;
-                }
-                let keep_going = receive(response.trace, response.result);
-                let acknowledged = response.acknowledge.send(()).is_ok();
-                if !keep_going || !acknowledged {
-                    stop_ordered_batch(&ordered, &mut tickets[local]);
-                    for ticket in &mut tickets[local + 1..] {
-                        ticket.take();
-                    }
-                    for results in &pool.results[local + 1..sent_count] {
-                        if let Ok(response) = results.recv() {
-                            let _ = response.acknowledge.send(());
-                        }
-                    }
-                    if keep_going && !acknowledged {
-                        if let Some(trace) = chunk.get(local + 1) {
-                            let _ = receive(*trace, Err(broken()));
-                        }
-                    }
-                    return;
-                }
-                tickets[local].take();
-            }
-            if let Some(failed_send) = failed_send {
-                let trace = chunk[failed_send];
-                // Let every already-sent lower trace settle under its ticket
-                // before closing the batch. Cancelling at send failure would
-                // revoke work those earlier receipts were still entitled to.
-                ordered.cancel();
-                let _ = receive(trace, Err(broken()));
-                for ticket in &mut tickets {
-                    ticket.take();
-                }
+            if !sample_worker_chunk(
+                pool,
+                &ordered,
+                test,
+                seed,
+                first,
+                chunk,
+                receive,
+            ) {
                 return;
             }
         }
@@ -2119,6 +2041,107 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
             timed: None,
         }
     }
+}
+
+/// Send one worker chunk and settle its receipts in logical order.
+fn sample_worker_chunk(
+    pool: &WorkerPool,
+    ordered: &filament_exact::WorkScopeBatch,
+    test: &TestSubject,
+    seed: u64,
+    first: usize,
+    chunk: &[u64],
+    receive: &mut dyn FnMut(u64, Result<Drawn, SampleHalt>) -> bool,
+) -> bool {
+    let mut tickets = std::iter::repeat_with(|| None)
+        .take(chunk.len())
+        .collect::<Vec<_>>();
+    let mut sent = vec![false; chunk.len()];
+    let mut failed_send = None;
+    for (local, trace) in chunk.iter().copied().enumerate() {
+        let index = first + local;
+        let ticket = ordered.ticket(index);
+        let command = WorkerCommand::Sample {
+            index,
+            test: test.clone(),
+            seed,
+            trace,
+            admission: ticket.admission(),
+        };
+        if pool.senders[local].send(command).is_err() {
+            drop(ticket);
+            failed_send = Some(local);
+            break;
+        }
+        tickets[local] = Some(ticket);
+        sent[local] = true;
+    }
+    let sent_count = sent.iter().take_while(|sent| **sent).count();
+    for local in 0..sent_count {
+        let index = first + local;
+        let response = match pool.results[local].recv() {
+            Ok(response) => response,
+            Err(_) => {
+                ordered.cancel();
+                for ticket in &mut tickets[local..] {
+                    ticket.take();
+                }
+                let _ = receive(chunk[local], Err(broken()));
+                for results in &pool.results[local + 1..sent_count] {
+                    if let Ok(response) = results.recv() {
+                        let _ = response.acknowledge.send(());
+                    }
+                }
+                return false;
+            }
+        };
+        if response.index != index || chunk.get(index - first) != Some(&response.trace) {
+            let _ = response.acknowledge.send(());
+            ordered.cancel();
+            for ticket in &mut tickets[local..] {
+                ticket.take();
+            }
+            let _ = receive(chunk[local], Err(broken()));
+            for results in &pool.results[local + 1..sent_count] {
+                if let Ok(response) = results.recv() {
+                    let _ = response.acknowledge.send(());
+                }
+            }
+            return false;
+        }
+        let keep_going = receive(response.trace, response.result);
+        let acknowledged = response.acknowledge.send(()).is_ok();
+        if !keep_going || !acknowledged {
+            stop_ordered_batch(ordered, &mut tickets[local]);
+            for ticket in &mut tickets[local + 1..] {
+                ticket.take();
+            }
+            for results in &pool.results[local + 1..sent_count] {
+                if let Ok(response) = results.recv() {
+                    let _ = response.acknowledge.send(());
+                }
+            }
+            if keep_going && !acknowledged {
+                if let Some(trace) = chunk.get(local + 1) {
+                    let _ = receive(*trace, Err(broken()));
+                }
+            }
+            return false;
+        }
+        tickets[local].take();
+    }
+    if let Some(failed_send) = failed_send {
+        let trace = chunk[failed_send];
+        // Lower sent receipts have settled before this cutoff, so their work
+        // remains paid while the disconnected worker's draw is reported.
+        ordered.cancel();
+        let _ = receive(trace, Err(broken()));
+        for ticket in &mut tickets {
+            ticket.take();
+        }
+        return false;
+    }
+    true
 }
 
 /// Where a regeneration walk stands.
