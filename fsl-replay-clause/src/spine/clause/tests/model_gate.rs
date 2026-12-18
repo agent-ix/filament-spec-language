@@ -615,6 +615,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
             key: object.clone(),
             value: ObjectBinding {
                 rust_type: RustPath::new("store::Version"),
+                identity: None,
                 fields: BTreeMap::from([(ident("versionNumber"), RustField::new("number"))]),
             },
         },

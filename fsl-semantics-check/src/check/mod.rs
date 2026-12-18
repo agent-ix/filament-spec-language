@@ -503,7 +503,7 @@ pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
-    StepReadTerm, ValueViewEntry,
+    RelationshipEntry, StepReadTerm, ValueViewEntry,
 };
 pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,

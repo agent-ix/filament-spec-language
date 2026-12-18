@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use filament_contract_model::{
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedNodeId, CheckedPackageV2, CheckedTerm,
+    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
+    CheckedAbstractionRelationship, CheckedNodeId, CheckedPackageV2, CheckedTerm,
 };
 use ix_trace_rs::implements;
 
@@ -12,7 +13,9 @@ use ix_trace_rs::implements;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PackageAbstractionBindings {
     objects: BTreeMap<CheckedNodeId, BTreeMap<Box<str>, CheckedAbstractionField>>,
+    object_identities: BTreeMap<CheckedNodeId, CheckedAbstractionIdentity>,
     populations: BTreeMap<CheckedNodeId, Box<str>>,
+    relationships: BTreeMap<CheckedNodeId, CheckedAbstractionRelationship>,
     frames: BTreeMap<(CheckedNodeId, Box<str>), CheckedAbstractionFrame>,
 }
 
@@ -30,7 +33,9 @@ impl PackageAbstractionBindings {
             let CheckedTerm::AbstractionRelation {
                 objects,
                 populations,
+                relationships,
                 frames,
+                ..
             } = &node.body
             else {
                 return Err(AbstractionBindingRefusal::MalformedNode(
@@ -38,6 +43,11 @@ impl PackageAbstractionBindings {
                 ));
             };
             for object in objects {
+                if let Some(identity) = &object.identity {
+                    bindings
+                        .object_identities
+                        .insert(object.type_id.clone(), identity.clone());
+                }
                 bindings.objects.insert(
                     object.type_id.clone(),
                     object
@@ -46,6 +56,12 @@ impl PackageAbstractionBindings {
                         .cloned()
                         .map(|field| (field.name.clone(), field))
                         .collect(),
+                );
+            }
+            for relationship in relationships {
+                bindings.relationships.insert(
+                    relationship.relationship.clone(),
+                    relationship.clone(),
                 );
             }
             for population in populations {
@@ -71,6 +87,21 @@ impl PackageAbstractionBindings {
     #[implements("FR-940-AC-53")]
     pub fn binds_population(&self, population: &CheckedNodeId) -> bool {
         self.populations.contains_key(population)
+    }
+
+    /// The direct stable-identity field for a bound object type.
+    #[implements("FR-940-AC-53", "FSpec-FR-451-AC-11")]
+    pub fn object_identity(&self, object: &CheckedNodeId) -> Option<&CheckedAbstractionIdentity> {
+        self.object_identities.get(object)
+    }
+
+    /// The relationship extent binding for a selected relationship node.
+    #[implements("FR-940-AC-53", "FSpec-FR-451-AC-11")]
+    pub fn relationship(
+        &self,
+        relationship: &CheckedNodeId,
+    ) -> Option<&CheckedAbstractionRelationship> {
+        self.relationships.get(relationship)
     }
 
     /// Whether an abstraction row binds this operation frame.

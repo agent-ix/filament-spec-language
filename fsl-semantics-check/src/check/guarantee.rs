@@ -608,6 +608,9 @@ impl CheckedImplementationGuarantee {
                 CheckedBinding::Population(population) => {
                     paths.push(population.collection.clone());
                 }
+                CheckedBinding::Relationship(relationship) => {
+                    paths.push(relationship.collection.clone());
+                }
                 CheckedBinding::Frame(frame) => paths.push(frame.binding().function.clone()),
             }
         }
@@ -1115,6 +1118,7 @@ impl SourceCheckedGraph {
                 let name = match binding {
                     fsl_forms::AbstractionBindingForm::Object(form) => &form.model_type,
                     fsl_forms::AbstractionBindingForm::Population(form) => &form.population,
+                    fsl_forms::AbstractionBindingForm::Relationship(form) => &form.relationship,
                     fsl_forms::AbstractionBindingForm::Frame(form) => &form.operation,
                 };
                 name.name.split("::").next().map(str::to_owned)

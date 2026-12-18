@@ -3652,6 +3652,7 @@ fn abstraction(g: &mut Grammar) {
             plus(c(vec![
                 r(P::ObjectBinding),
                 r(P::PopulationBinding),
+                r(P::RelationshipBinding),
                 r(P::FrameBinding),
             ])),
             x("}"),
@@ -3664,6 +3665,7 @@ fn abstraction(g: &mut Grammar) {
             r(P::TypeName),
             x("to"),
             text(),
+            opt(s(vec![x("identity"), x("field"), text()])),
             opt(s(vec![x("{"), plus(r(P::FieldBinding)), x("}")])),
             x(";"),
         ]),
@@ -3678,6 +3680,31 @@ fn abstraction(g: &mut Grammar) {
             literal("population"),
             r(P::ModelName),
             x("to"),
+            text(),
+            x(";"),
+        ]),
+    );
+    g.insert(
+        P::RelationshipBinding,
+        s(vec![
+            literal("relationship"),
+            r(P::ModelName),
+            x("to"),
+            text(),
+            opt(s(vec![x("{"), star(r(P::RelationshipSelector)), x("}")])),
+            x(";"),
+        ]),
+    );
+    g.insert(
+        P::RelationshipSelector,
+        s(vec![
+            c(vec![
+                x("source"),
+                x("target"),
+                x("source_position"),
+                x("target_position"),
+            ]),
+            x("field"),
             text(),
             x(";"),
         ]),
