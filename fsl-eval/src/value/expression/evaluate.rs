@@ -787,13 +787,6 @@ fn charge_graph_expand(meter: &mut Meter, discovered: u64) -> Result<(), Stop> {
     )?)
 }
 
-/// The prospective number of discovered nodes, before inserting a new one.
-fn next_discovered_count(discovered: &BTreeSet<ObjectReference>) -> u64 {
-    u64::try_from(discovered.len())
-        .unwrap_or(u64::MAX)
-        .saturating_add(1)
-}
-
 /// `graph.result-retain`: the walk's Boolean (`value-accounting.md`: one work
 /// unit and one result unit).
 fn charge_graph_result_retain(meter: &mut Meter) -> Result<(), Stop> {
@@ -1153,6 +1146,38 @@ impl<'a> EdgeTargets<'a> {
                 _ => None,
             }
         }))
+    }
+}
+
+struct ReachabilityQueue {
+    discovered: BTreeSet<ObjectReference>,
+    pending: VecDeque<ObjectReference>,
+}
+
+impl ReachabilityQueue {
+    fn with_paid_source(source: &ObjectReference) -> Self {
+        Self {
+            discovered: BTreeSet::from([source.clone()]),
+            pending: VecDeque::from([source.clone()]),
+        }
+    }
+
+    /// Admit a previously unseen node before either store grows.
+    fn discover<E>(
+        &mut self,
+        node: &ObjectReference,
+        grant: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.discovered.contains(node) {
+            return Ok(());
+        }
+        let next = u64::try_from(self.discovered.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        grant(next)?;
+        self.discovered.insert(node.clone());
+        self.pending.push_back(node.clone());
+        Ok(())
     }
 }
 
@@ -6910,23 +6935,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             self.check_walk_bound(node, self.objects_for(node)?, bound)?;
         }
         charge_named(self.meter, ChargePoint::GraphExpand)?;
-        let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
-        discovered.insert(source.clone());
-        let mut queue: VecDeque<ObjectReference> = VecDeque::new();
-        queue.push_back(source.clone());
+        let mut queue = ReachabilityQueue::with_paid_source(source);
         let mut found = false;
-        'walk: while let Some(current) = queue.pop_front() {
+        'walk: while let Some(current) = queue.pending.pop_front() {
             for next in self.edge_targets(node, &current, edge)?.iter() {
                 charge_named(self.meter, ChargePoint::GraphEdge)?;
                 if next == target {
                     found = true;
                     break 'walk;
                 }
-                if !discovered.contains(next) {
-                    charge_named(self.meter, ChargePoint::GraphExpand)?;
-                    discovered.insert(next.clone());
-                    queue.push_back(next.clone());
-                }
+                queue.discover(next, |_| charge_named(self.meter, ChargePoint::GraphExpand))?;
             }
         }
         charge_named(self.meter, ChargePoint::GraphResultRetain)?;
@@ -6994,12 +7012,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 receiver: source.clone(),
             }));
         };
-        let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
-        discovered.insert(source.clone());
-        let mut queue: VecDeque<ObjectReference> = VecDeque::new();
-        queue.push_back(source.clone());
+        let mut queue = ReachabilityQueue::with_paid_source(source);
         let mut found = false;
-        'walk: while let Some(current) = queue.pop_front() {
+        'walk: while let Some(current) = queue.pending.pop_front() {
             let (targets, sources) = match near {
                 EndSide::Source => (Some(extents.targets(relationship, &current)), None),
                 EndSide::Target => (None, Some(extents.sources(relationship, &current))),
@@ -7015,11 +7030,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     found = true;
                     break 'walk;
                 }
-                if !discovered.contains(next) {
-                    charge_graph_expand(self.meter, next_discovered_count(&discovered))?;
-                    discovered.insert(next.clone());
-                    queue.push_back(next.clone());
-                }
+                queue.discover(next, |count| charge_graph_expand(self.meter, count))?;
             }
         }
         charge_graph_result_retain(self.meter)?;
