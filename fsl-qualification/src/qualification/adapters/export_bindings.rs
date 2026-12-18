@@ -53,6 +53,9 @@ enum Key<'a> {
     Population {
         declaration: Declaration<'a>,
     },
+    Relationship {
+        declaration: Declaration<'a>,
+    },
     Frame {
         declaring: Declaration<'a>,
         operation: &'a str,
@@ -77,6 +80,14 @@ enum Binding<'a> {
     Population {
         key: Declaration<'a>,
         collection: &'a str,
+    },
+    Relationship {
+        key: Declaration<'a>,
+        collection: &'a str,
+        source: &'a str,
+        target: &'a str,
+        source_position: Option<&'a str>,
+        target_position: Option<&'a str>,
     },
     Frame {
         declaring: Declaration<'a>,
@@ -288,6 +299,9 @@ fn key(key: &AbstractionKey) -> Key<'_> {
         AbstractionKey::Population(key) => Key::Population {
             declaration: declaration(key),
         },
+        AbstractionKey::Relationship(key) => Key::Relationship {
+            declaration: declaration(key),
+        },
         AbstractionKey::Frame(key) => Key::Frame {
             declaring: declaration(&key.declaring),
             operation: key.operation.as_str(),
@@ -323,6 +337,22 @@ fn binding<'a>(
             Ok(Binding::Population {
                 key: declaration(key),
                 collection: binding.collection.as_str(),
+            })
+        }
+        (AbstractionKey::Relationship(key), CheckedBinding::Relationship(binding)) => {
+            Ok(Binding::Relationship {
+                key: declaration(key),
+                collection: binding.collection.as_str(),
+                source: binding.source.as_str(),
+                target: binding.target.as_str(),
+                source_position: binding
+                    .source_position
+                    .as_ref()
+                    .map(|field| field.as_str()),
+                target_position: binding
+                    .target_position
+                    .as_ref()
+                    .map(|field| field.as_str()),
             })
         }
         (AbstractionKey::Frame(key), CheckedBinding::Frame(checked)) => {

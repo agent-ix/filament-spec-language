@@ -658,6 +658,7 @@ fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
         key: key("Counter"),
         value: ObjectBinding {
             rust_type: RustPath::new("counter::Counter"),
+            identity: None,
             fields: BTreeMap::from([(
                 Identifier::new("value").expect("an identifier"),
                 RustField::new("value"),

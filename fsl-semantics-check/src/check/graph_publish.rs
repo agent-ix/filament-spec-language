@@ -72,7 +72,9 @@ impl SourceCheckedGraph {
                         .into_iter()
                         .filter_map(|element| match element {
                             AbstractionKey::Population(key) => Some(key),
-                            AbstractionKey::Object(_) | AbstractionKey::Frame(_) => None,
+                            AbstractionKey::Object(_)
+                            | AbstractionKey::Relationship(_)
+                            | AbstractionKey::Frame(_) => None,
                         })
                         .collect()
                 });

@@ -96,6 +96,7 @@ fn object(owner: &str, rust_type: &str, fields: &[(&str, &str)]) -> AuthoredBind
         key: declaration(owner),
         value: ObjectBinding {
             rust_type: RustPath::new(rust_type),
+            identity: None,
             fields: fields
                 .iter()
                 .map(|(field, rust)| (name(field), RustField::new(*rust)))
@@ -755,6 +756,7 @@ fn a_key_naming_a_declaration_of_another_kind_refuses_malformed_declaration() {
         key: declaration("ConfigVersion/version"),
         value: ObjectBinding {
             rust_type: RustPath::new("Version"),
+            identity: None,
             fields: BTreeMap::new(),
         },
     };

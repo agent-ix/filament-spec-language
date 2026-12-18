@@ -1570,6 +1570,22 @@ impl AdmittedModel {
             .collect()
     }
 
+    /// Every model export and its declaration key. Inline relationships use
+    /// the same owner/name/target spelling as declaration lookup.
+    pub(crate) fn exported_records(&self) -> impl Iterator<Item = (&str, &DeclarationKey)> {
+        self.declarations.records.iter().filter_map(|(key, record)| {
+            let name = match record {
+                DomainPackageRecord::Relationship(relationship)
+                    if relationship.declared_at.is_some() =>
+                {
+                    Self::relationship_export_name(relationship)
+                }
+                _ => crate::model::intake::type_identity_segment(&key.package, &key.node),
+            }?;
+            Some((name, key))
+        })
+    }
+
     /// The source identifier between the complete known owner and target.
     /// End roles are independent navigation names and are never export aliases.
     #[ix_trace_rs::string_edge]

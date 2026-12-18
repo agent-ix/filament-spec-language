@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-450 "Binding forms", FSL FR-304: S2 builds the abstraction
 //! relation declaration -- `abstraction Name using p { type ...; population
-//! ...; operation ...; }` -- run on real complete-V1 source through
+//! ...; relationship ...; operation ...; }` -- run on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit` (TC-811, the parse half). The compile
 //! half, FR-304-AC-8, is claimed in `fsl-replay`'s model-gate tests.
 
@@ -80,6 +80,7 @@ fn a_declaration_builds_its_three_binding_forms() {
         "Config::ConfigVersion"
     );
     assert_eq!(object.rust_type.text, "store::ConfigVersion");
+    assert_eq!(object.identity, None);
     assert_eq!(
         slice(&text, object.rust_type.span),
         "\"store::ConfigVersion\""
@@ -121,6 +122,49 @@ fn a_declaration_builds_its_three_binding_forms() {
     assert_eq!(
         slice(&text, frame.parameters[1].span),
         "m to \"limit\" means Integer"
+    );
+}
+
+/// FSpec FR-450-AC-11/12 and FR-451-AC-11: S2 preserves an optional identity
+/// selector and all relationship endpoint/ordered-position selectors.
+#[trace("FSpec-FR-450-AC-11", "FSpec-FR-450-AC-12", "FSpec-FR-451-AC-11")]
+#[test]
+fn identity_and_relationship_extent_forms_preserve_the_authored_fields() {
+    let (_, unit) = build(
+        r#"abstraction Link using t {
+            type Config::ConfigVersion to "store::ConfigVersion" identity field "id";
+            relationship Config::owner to "state::owners" {
+                source field "owner";
+                target field "version";
+                source_position field "owner_index";
+                target_position field "version_index";
+            };
+        }"#,
+    );
+    let form = sole_abstraction(&unit);
+    let [AbstractionBindingForm::Object(object), AbstractionBindingForm::Relationship(relationship)] =
+        &form.bindings[..]
+    else {
+        panic!("one object and one relationship binding: {:?}", form.bindings);
+    };
+    assert_eq!(
+        object.identity.as_ref().map(|field| field.text.as_str()),
+        Some("id")
+    );
+    assert_eq!(relationship.relationship.name, "Config::owner");
+    assert_eq!(relationship.collection.text, "state::owners");
+    assert_eq!(
+        relationship
+            .selectors
+            .iter()
+            .map(|selector| (selector.kind, selector.field.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (fsl_forms::RelationshipSelectorKind::Source, "owner"),
+            (fsl_forms::RelationshipSelectorKind::Target, "version"),
+            (fsl_forms::RelationshipSelectorKind::SourcePosition, "owner_index"),
+            (fsl_forms::RelationshipSelectorKind::TargetPosition, "version_index"),
+        ]
     );
 }
 

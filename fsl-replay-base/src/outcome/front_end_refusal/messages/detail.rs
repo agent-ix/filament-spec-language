@@ -33,6 +33,7 @@ fn abstraction_key_text(key: &AbstractionKey) -> String {
     match key {
         AbstractionKey::Object(key) => format!("the object type {}", declaration_text(key)),
         AbstractionKey::Population(key) => format!("the population {}", declaration_text(key)),
+        AbstractionKey::Relationship(key) => format!("the relationship {}", declaration_text(key)),
         AbstractionKey::Frame(key) => format!(
             "the operation `{}::{}` of `{}`",
             node_name(&key.declaring.node),
@@ -50,6 +51,9 @@ fn binding_text(binding: &AuthoredBinding) -> String {
         }
         AuthoredBinding::Population { key, .. } => {
             format!("population {}", declaration_text(key))
+        }
+        AuthoredBinding::Relationship { key, .. } => {
+            format!("relationship {}", declaration_text(key))
         }
         AuthoredBinding::Frame { key, .. } => format!(
             "operation `{}::{}`",
@@ -74,6 +78,16 @@ fn malformed_entry_text(entry: &MalformedEntry) -> String {
         ),
         MalformedEntry::NotAnObjectType => "the key names no object type".to_owned(),
         MalformedEntry::NotAPopulation => "the key names no population".to_owned(),
+        MalformedEntry::NotARelationship => "the key names no relationship".to_owned(),
+        MalformedEntry::MissingRelationshipSelector(selector) => {
+            format!("the relationship binding omits its `{selector}` selector")
+        }
+        MalformedEntry::DuplicateRelationshipSelector(selector) => {
+            format!("the relationship binding repeats its `{selector}` selector")
+        }
+        MalformedEntry::UnexpectedRelationshipPosition(selector) => {
+            format!("the unordered relationship end has an unexpected `{selector}` selector")
+        }
         MalformedEntry::UnknownField(field) => {
             format!("the object type declares no field `{}`", field.as_str())
         }
@@ -128,6 +142,12 @@ fn node_refusal_text(refusal: &AbstractionNodeRefusal) -> String {
         AbstractionNodeRefusal::NotAPopulationNode { key } => {
             format!(
                 "{} is no population of an admitted domain package",
+                declaration_text(key)
+            )
+        }
+        AbstractionNodeRefusal::NotARelationshipNode { key } => {
+            format!(
+                "{} is no relationship node of an admitted domain package",
                 declaration_text(key)
             )
         }
