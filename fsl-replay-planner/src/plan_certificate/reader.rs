@@ -106,7 +106,6 @@ pub struct CheckedPlanReader<
     random_parameters: Cow<'a, [Vec<usize>]>,
     /// The model over which these original terms are evaluated.
     system: &'a ModelSystem<'a>,
-    limits: ScalarLimits,
     /// The index in the plan value's operation list of each operation text a
     /// transition carries.
     operations: BTreeMap<String, usize>,
@@ -472,7 +471,6 @@ impl<'a> CheckedPlanReader<'a> {
             synthesis: (synthesis.satisfies(), synthesis.objective()),
             plan: Cow::Borrowed(plan),
             system,
-            limits,
             operations,
             native_operations,
             native_timed_guards,
@@ -647,7 +645,6 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             has_probability,
             random_parameters: Cow::Owned(random_parameters),
             system,
-            limits: system.meter_limits(),
             kind,
             merges,
             objective_is_elapsed,
@@ -2619,11 +2616,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     fn begin_replay(&mut self) {
         self.policy_letters = Vec::new();
-        let before = ModelSystem::plan_evaluation_epoch(self.system);
-        self.system.begin_plan_replay(self.limits);
-        if ModelSystem::plan_evaluation_epoch(self.system) != before {
-            self.timed_policies = None;
-        }
+        self.timed_policies = None;
     }
 }
 

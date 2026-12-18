@@ -3128,7 +3128,7 @@ pub(super) fn refused_finding(
 }
 
 #[implements("FR-921-AC-29")]
-pub(super) fn worker_failure(
+pub(in crate::probability_certificate) fn worker_failure(
     failure: fsl_eval::simulation::model::ProbabilityAdmissionFailure,
     cancel: &Cancel,
 ) -> ProbabilityDocumentError {

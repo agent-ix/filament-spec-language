@@ -19,7 +19,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
+use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_replay::{
@@ -41,6 +41,7 @@ pub(super) enum Profile {
     CyclicMdp,
 }
 
+#[cfg(feature = "test-support")]
 test_support_public!(pub(super),
 /// Admit `claim`'s expected-reward subject in `system`.
 ///
@@ -65,6 +66,7 @@ fn admit_expected_reward_subject(
 }
 );
 
+#[cfg(feature = "test-support")]
 test_support_public!(pub(super),
 /// [`admit_expected_reward_subject`] under an explicit owner identity ceiling.
 ///
@@ -78,11 +80,25 @@ fn admit_expected_reward_subject_with_identity(
     cancel: &Cancel,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
+    let work = WorkScope::new(limits.accounting);
+    admit_expected_reward_subject_in_scope(system, claim, limits, cancel, identity, &work)
+}
+);
+
+#[implements("FR-201-AC-45", "FR-203-AC-29")]
+pub(super) fn admit_expected_reward_subject_in_scope(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: IdentityLimits,
+    work: &WorkScope,
+) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
     let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0_u64;
     let mut scope = Scope {
         meter: &mut meter,
@@ -116,7 +132,6 @@ fn admit_expected_reward_subject_with_identity(
         result => result.map(drop),
     }
 }
-);
 
 /// The cyclic-DTMC reward reading of `claim` alone, with no profile tried
 /// before it (FR-201 "cyclic DTMC" first-hit expected reward).

@@ -41,7 +41,7 @@ pub(super) fn run(
         return broken();
     };
     let simulation = request.subject.simulation.clone();
-    let work = WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
         meter: &simulation.limits.meter,
@@ -275,9 +275,9 @@ pub(super) fn run(
                 },
             )
     });
-    let checker = match check_subject(&simulation, cancel) {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     if let Some((part, initial, state)) = failing {

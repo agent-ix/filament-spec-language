@@ -43,7 +43,7 @@ pub(super) fn run(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let work = filament_exact::WorkScope::new(request.subject.simulation.limits.meter);
+    let work = accounting.work_scope(request.subject.simulation.limits.meter);
     run_in_scope(request, cancel, tamper, tamper_witness, work, accounting)
 }
 
@@ -257,13 +257,13 @@ pub(super) fn run_in_scope(
         .iter()
         .map(|labels| labels.first().copied().unwrap_or(false))
         .collect::<Vec<_>>();
-    let checker = check_subject(&simulation, cancel);
+    let checker = check_subject(&simulation, &work, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     if every {

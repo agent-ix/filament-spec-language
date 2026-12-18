@@ -14,27 +14,6 @@ pub struct PlanLedger {
     diagnostic: Option<DiagnosticAccounting>,
 }
 
-/// The original package search allowance held while its best plan is replayed.
-#[must_use]
-pub struct PackagePlanReplay<'s, 'a> {
-    system: &'s ModelSystem<'a>,
-    search: Option<(Meter, Option<Cancel>)>,
-}
-
-impl Drop for PackagePlanReplay<'_, '_> {
-    #[implements("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
-    fn drop(&mut self) {
-        if let Some((meter, cancel)) = self.search.take() {
-            *self.system.plan_request_cancel() = cancel;
-            let mut shared = self.system.shared_evaluation_meter();
-            *shared = meter;
-            self.system
-                .plan_evaluation_epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-}
-
 impl PlanLedger {
     /// Select the original replay meter or open the simulation's own session.
     pub(super) fn initial_shared_meter(
@@ -110,24 +89,6 @@ impl ModelSystem<'_> {
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    /// Native replay has its own evaluation allowance even after the search
-    /// was cancelled. Its engine still enforces the independent replay bound.
-    /// Diagnostic systems instead retain their diagnostic grant and token.
-    #[implements("FR-226-AC-13")]
-    pub fn begin_plan_replay(&self, limits: ScalarLimits) {
-        if self.input.package_owner().is_some() {
-            return;
-        }
-        if self.diagnostic_budget.is_some() {
-            self.share_evaluation_meter(limits);
-            return;
-        }
-        *self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock") = None;
-        self.share_evaluation_meter(limits);
-    }
     /// Identifies the active request ledger for native policy preparation.
     pub fn plan_evaluation_epoch(&self) -> u64 {
         self.plan_evaluation_epoch
@@ -193,27 +154,6 @@ impl ModelSystem<'_> {
     #[implements("FR-226-AC-13")]
     pub(super) fn shared_evaluation_meter(&self) -> MutexGuard<'_, Meter> {
         self.shared_meter.lock().expect("evaluation meter lock")
-    }
-
-    /// Replay under the prescribed separate scalar allowance, returning the
-    /// original package search ledger and signal intact when replay finishes.
-    /// A diagnostic grant remains the owner of every evaluation it admits.
-    #[implements("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
-    pub fn begin_package_plan_replay(&self) -> Option<PackagePlanReplay<'_, '_>> {
-        if self.input.package_owner().is_none() || self.diagnostic_budget.is_some() {
-            return None;
-        }
-        let replay = Cancel::new();
-        let search_cancel = self.plan_request_cancel().replace(replay.clone());
-        let mut meter = self.shared_evaluation_meter();
-        let replay_meter = Meter::new(*meter.limits()).with_cancel(replay);
-        let search_meter = std::mem::replace(&mut *meter, replay_meter);
-        self.plan_evaluation_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(PackagePlanReplay {
-            system: self,
-            search: Some((search_meter, search_cancel)),
-        })
     }
 
     /// Retain the active ledger for an independent check of this search.

@@ -231,7 +231,9 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, Sta
 use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand, order_expansion, sorted_initial, Expanded};
+use crate::simulation::order::{
+    expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder,
+};
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
@@ -1338,9 +1340,21 @@ fn replay_model_trace(
     (),
     crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
 > {
-    crate::simulation::trace::replay_with(view, trace, identity_limits(), |actual, recorded| {
-        model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
-    })
+    crate::simulation::trace::replay_under(
+        view,
+        trace,
+        identity_limits(),
+        view.system.successor_order(),
+        |actual, recorded| {
+            model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+        },
+    )
+}
+
+impl ModelSystem<'_> {
+    fn successor_order(&self) -> SuccessorOrder<ModelSimState> {
+        SuccessorOrder::checking(|left, right| left.provenance() == right.provenance())
+    }
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -7393,16 +7407,39 @@ fn rebuild_model_trace(
     let mut stopped = None;
 
     for index in 0..=requested.len() {
-        let (successors, at_state) = match expand(&view, &current, identity_limits())
-            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
-        {
-            Expanded::Successors {
-                successors,
-                findings,
-            } => (successors, findings),
-            Expanded::Stopped(stop) => {
-                if index < requested.len() {
-                    return Ok(None);
+        let (successors, at_state) =
+            match expand_under(&view, &current, identity_limits(), system.successor_order())
+                .map_err(|refusal| {
+                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                })? {
+                Expanded::Successors {
+                    successors,
+                    findings,
+                } => (successors, findings),
+                Expanded::Stopped(stop) => {
+                    if index < requested.len() {
+                        return Ok(None);
+                    }
+                    let state_findings = view.findings_at_stop(&current);
+                    if let Ok(state_findings) =
+                        fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                    {
+                        let (_, state_key) = system
+                            .state_key(
+                                &current,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .map_err(|refusal| {
+                                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                            })?;
+                        findings.push(StateFindings {
+                            state: state_key,
+                            depth: index,
+                            findings: state_findings,
+                        });
+                    }
+                    stopped = Some(StopReason::Stopped(stop.cause));
+                    break;
                 }
                 let state_findings = view.findings_at_stop(&current);
                 if let Ok(state_findings) =
@@ -7683,6 +7720,7 @@ fn ordered_model_expansion(
         system,
         walk::expand_state_with_cancel(system, state, None, cancel),
         identity_limits(),
+        system.successor_order(),
     )
 }
 

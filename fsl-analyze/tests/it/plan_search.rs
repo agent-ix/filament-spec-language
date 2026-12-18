@@ -291,9 +291,9 @@ fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticInc
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
             PlanStopCause::MeterIncomplete(original)
         }
-        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(stop)),
-        )),
+        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::RuleStopped(Box::new(stop))))
+        }
         RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
         )),
@@ -454,19 +454,23 @@ fn counter_world() -> World {
     counter_world_with(1, "")
 }
 
-/// The counter at `initial`, its contracts followed by `extra` clauses.
-fn counter_world_with(initial: i64, extra: &str) -> World {
+fn plan_counter_domain() -> Domain {
     let document =
         filament_specification::published_file(&format!("{FIXTURE}model.semantic-ir.json"))
             .expect("FSpec publishes the counter model")
             .to_vec();
+    Domain {
+        package: "example/plan-counter",
+        object: "Counter",
+        population: "counters",
+        document,
+    }
+}
+
+/// The counter at `initial`, its contracts followed by `extra` clauses.
+fn counter_world_with(initial: i64, extra: &str) -> World {
     World::new(
-        Domain {
-            package: "example/plan-counter",
-            object: "Counter",
-            population: "counters",
-            document,
-        },
+        plan_counter_domain(),
         &format!("{CONTRACTS}{extra}"),
         model_world::INFINITE,
         &[],
@@ -694,11 +698,6 @@ impl PlanRules for Counter<'_> {
             return Ok(None);
         }
         Ok(plan.states.last().map(|state| integer(self.value(state))))
-    }
-
-    fn begin_replay(&mut self) {
-        // The replay runs under its own allowance.
-        self.used = 0;
     }
 }
 
@@ -1080,7 +1079,7 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
 /// Actual probabilistic replay distinguishes the supplied state's encoder
 /// refusal from a successfully encoded support that differs.
 #[test]
-#[trace("FR-259-AC-6", "FR-259-AC-7", "FSpec-FR-809-AC-1")]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FSpec-FR-809-AC-1", "FR-1011-AC-2", "FR-1011-AC-1")]
 fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_engine_plan::plan_search::{PlanOutcome, PlanScenario, ReportedPlan};
@@ -1166,6 +1165,55 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
         assert_eq!(limit.configured_bound(), bound);
         assert!(limit.actual() > u128::from(bound));
     }
+
+    // The zero-step stochastic plan's one outcome has four length prefixes
+    // plus its state bytes and the exact "1/1" weight.
+    let support_bound = bound + 35;
+    let run = |key_bound, evaluation_bound: Option<u64>| {
+        use filament_exact::{Charge, ChargePoint, LimitKind};
+        let system = world_system(&original);
+        let mut rules = CheckedPlanReader::new(
+            &original.package, synthesis, &system, vec![], UNLIMITED,
+        ).unwrap();
+        if let Some(bound) = evaluation_bound {
+            system.share_evaluation_meter(ScalarLimits { work_units: bound, ..UNLIMITED });
+            system.evaluation_meter().charge(
+                Charge::new(ChargePoint::GraphEdge).work(Integer::one()),
+            ).unwrap();
+        }
+        assert!(rules.probabilistic());
+        let result = search(
+            &system,
+            &mut rules,
+            &NativePlanOperations,
+            &mut TestOnlyCertificateChecker { fault: None },
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 0).unwrap(),
+                limits: limited(PlanLimit::MaxStateKeyBytes, key_bound),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        ).expect("a denied key remains a typed search result");
+        let work = system.evaluation_meter().consumed(LimitKind::WorkUnits);
+        (result, work)
+    };
+    assert_eq!(run(support_bound, None).0.status, PlanStatus::Optimal);
+    let (too_small, _) = run(support_bound - 1, None);
+    assert_eq!(too_small.status, PlanStatus::Incomplete);
+    assert!(matches!(too_small.cause, Some(PlanStopCause::LimitReached {
+        ref setting, value, ..
+    }) if setting == "plan_search.max_state_key_bytes" && value == support_bound - 1));
+    assert!(too_small.plan.is_none() && too_small.certificate.is_none());
+
+    let (unpaid, used) = run(support_bound, Some(1));
+    assert_eq!(unpaid.status, PlanStatus::Incomplete);
+    assert_eq!((unpaid.explored.states, unpaid.explored.work, used), (1, 0, 1));
+    assert!(matches!(&unpaid.cause,
+        Some(PlanStopCause::MeterIncomplete(stop)) if stop.limit_kind == filament_exact::LimitKind::WorkUnits
+            && stop.limit == 1 && stop.consumed == 1
+    ) || matches!(&unpaid.cause, Some(PlanStopCause::LimitReached { setting, value: 1, .. })
+        if setting == "accounting.work_units"));
+    assert!(unpaid.plan.is_none() && unpaid.certificate.is_none());
 }
 
 /// FSpec FR-801-AC-8 and FR-1012-AC-6: the canonical exploration pins the
@@ -1442,11 +1490,11 @@ fn replay_rejects_a_plan_through_a_violated_invariant() {
     );
 }
 
-/// FSpec FR-801-AC-2/AC-3: a stop by the evaluation meter or a cancellation
-/// is `incomplete` carrying the best plan found, never a method failure.
+/// A stopped search can report a plan only when its independent replay
+/// fits the remaining evaluation allowance and cancellation permits it.
 #[test]
-#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-3")]
-fn a_stopped_search_still_reports_its_best_plan() {
+#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-3")]
+fn exhausted_or_cancelled_search_cannot_report_an_unreplayed_plan() {
     let world = counter_world();
     let system = world_system(&world);
     let mut rules = Counter::new(&world, &system, 2);
@@ -1460,7 +1508,8 @@ fn a_stopped_search_still_reports_its_best_plan() {
     )
     .unwrap();
     assert_eq!(result.status, PlanStatus::Incomplete);
-    assert_eq!(operations(&rules, &result), ["inc"]);
+    assert!(rules.found);
+    assert!(result.plan.is_none() && !result.certified);
     assert!(matches!(
         result.cause,
         Some(PlanStopCause::LimitReached { .. })
@@ -1479,7 +1528,8 @@ fn a_stopped_search_still_reports_its_best_plan() {
     )
     .unwrap();
     assert_eq!(result.status, PlanStatus::Incomplete);
-    assert_eq!(operations(&rules, &result), ["inc"]);
+    assert!(rules.found);
+    assert!(result.plan.is_none() && !result.certified);
     assert!(matches!(
         result.cause,
         Some(PlanStopCause::Cancelled(CancelCause::Requested))
@@ -1659,6 +1709,210 @@ fn a_disabled_step_is_charged() {
         result.explored
     );
     assert_eq!(operations(&rules, &result), ["inc"]);
+}
+
+#[test]
+#[trace(
+    "FR-1011-AC-1",
+    "FR-1011-AC-2",
+    "FSpec-FR-801-AC-2",
+    "FSpec-FR-801-AC-8"
+)]
+fn plan_search_keeps_ties_and_independent_work_and_key_limits() {
+    use filament_exact::{Charge, ChargePoint, LimitKind, Meter};
+    use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+
+    let run = |world: &World, goal, lengths, limits, evaluation_bound: Option<u64>| {
+        let mut meter = Meter::new(ScalarLimits {
+            work_units: evaluation_bound.unwrap_or(u64::MAX),
+            ..UNLIMITED
+        });
+        if evaluation_bound.is_some() {
+            meter
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+                .expect("one setup unit fits");
+        }
+        let system = world_system(world).with_plan_ledger(PlanLedger::from_original_meter(meter));
+        let mut rules = Counter::new(world, &system, goal);
+        rules.native = Some(native_order(&system, &["inc", "double"]).into());
+        let result = search(
+            &system,
+            &mut rules,
+            &NativePlanOperations,
+            &mut TestOnlyCertificateChecker { fault: None },
+            PlanSearchRequest {
+                lengths,
+                limits,
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .expect("a typed limit must remain a search result");
+        let steps = operations(&rules, &result);
+        let work = system.plan_ledger().meter().consumed(LimitKind::WorkUnits);
+        (result, steps, work)
+    };
+    let world = counter_world();
+    let lengths = PlanLengths::new(0, 2).unwrap();
+    let (complete, steps, _) = run(&world, 4, lengths, PlanSearchLimits::default(), None);
+    assert_eq!(complete.status, PlanStatus::Optimal);
+    assert_eq!(complete.objective, Some(integer(2)));
+    // From 1, both inc and double reach 2 at the first step and cost one.
+    // The earlier inc prefix survives and reaches 4 by doubling.
+    assert_eq!(steps, ["inc", "double"]);
+
+    let (duplicate, _, _) = run(
+        &world,
+        4,
+        lengths,
+        limited(PlanLimit::MaxWork, 4),
+        None,
+    );
+    assert_eq!(duplicate.status, PlanStatus::Incomplete);
+    assert_eq!((duplicate.explored.states, duplicate.explored.work), (2, 4));
+    assert!(matches!(
+        duplicate.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 4, .. })
+            if setting == "plan_search.max_work"
+    ));
+    assert!(duplicate.plan.is_none() && duplicate.certificate.is_none());
+
+    let (small_key, _, _) = run(
+        &world,
+        4,
+        lengths,
+        limited(PlanLimit::MaxStateKeyBytes, 1),
+        None,
+    );
+    assert_eq!(small_key.status, PlanStatus::Incomplete);
+    assert_eq!((small_key.explored.states, small_key.explored.work), (0, 0));
+    assert!(matches!(
+        small_key.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 1, .. })
+            if setting == "plan_search.max_state_key_bytes"
+    ));
+    assert!(small_key.certificate.is_none());
+
+    let (evaluation, _, consumed) = run(&world, 4, lengths, PlanSearchLimits::default(), Some(1));
+    assert_eq!(evaluation.status, PlanStatus::Incomplete);
+    assert_eq!((evaluation.explored.states, evaluation.explored.work), (0, 0));
+    assert_eq!(consumed, 1);
+    match &evaluation.cause {
+        Some(PlanStopCause::LimitReached { setting, value, .. }) => {
+            assert_eq!(setting, "accounting.work_units");
+            assert_eq!(*value, 1);
+        }
+        Some(PlanStopCause::MeterIncomplete(stop)) => {
+            assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
+            assert_eq!(stop.limit, 1);
+            assert_eq!(stop.consumed, 1);
+        }
+        other => panic!("expected exhaustion of the original work allowance: {other:?}"),
+    }
+    assert!(evaluation.certificate.is_none());
+
+    let cut = counter_world_with(11, "");
+    let (cut, steps, _) = run(
+        &cut,
+        12,
+        PlanLengths::new(0, 1).unwrap(),
+        limited(PlanLimit::MaxWork, 4),
+        None,
+    );
+    assert_eq!(cut.status, PlanStatus::Incomplete);
+    assert_eq!((cut.explored.states, cut.explored.work), (2, 4));
+    assert_eq!(steps, ["inc"]);
+    assert_eq!(cut.objective, Some(integer(1)));
+    assert!(matches!(
+        cut.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 4, .. })
+            if setting == "plan_search.max_work"
+    ));
+    assert!(cut.certificate.is_none());
+    assert!(!cut.certified);
+}
+
+#[test]
+#[trace("FR-1011-AC-1", "FSpec-FR-801-AC-2", "FSpec-FR-803-AC-3")]
+fn native_plan_counts_rejected_and_duplicate_policy_updates() {
+    use filament_exact::{LimitKind, Meter};
+    use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    let world = World::new(
+        plan_counter_domain(),
+        &format!(
+            "{CONTRACTS}\ntype Lengths = Int[0,2];\n\
+          synthesis Reach using t grammar M::Counter domain Lengths satisfies \
+          {{ forall(c in Reach.final.counters: c.value = 4) }};"
+        ),
+        model_world::INFINITE,
+        &[model_world::Clause {
+            activation: "on origin",
+            formula: "always holds(c.value != 3)",
+        }],
+        &[("c", json!({"value":{"integer":"1"}}))],
+    );
+    let run = |limits| {
+        let cancel = Cancel::new();
+        let system = world_system(&world)
+            .with_plan_ledger(PlanLedger::from_original_meter(Meter::new(UNLIMITED)));
+        system.cancel_plan_with(&cancel);
+        let policy = &world.package.checked().temporal_clauses()[0];
+        let synthesis = &world.package.checker_record().syntheses()[0];
+        let mut rules = CheckedPlanReader::with_shared_meter(
+            &world.package,
+            synthesis,
+            &system,
+            vec![policy],
+            UNLIMITED,
+        )
+        .unwrap();
+        let result = search_source_with(
+            &world,
+            &system,
+            &mut rules,
+            vec![policy],
+            UNLIMITED,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 2).unwrap(),
+                limits,
+                cancel: &cancel,
+                fault: None,
+            },
+        )
+        .unwrap();
+        let plan = result.plan.as_ref().map(|plan| {
+            assert!(plan.scenarios.iter().all(|scenario| scenario.outcomes.iter().all(|outcome|
+                outcome.monitors.len() == 1 && !outcome.monitors[0].is_empty()
+            )));
+            plan.steps.iter().map(|step| rules.operation_name(step).unwrap().to_owned())
+                .collect::<Vec<_>>()
+        });
+        let work = system.plan_ledger().meter().consumed(LimitKind::WorkUnits);
+        (result, plan, work)
+    };
+
+    let (complete, plan, work) = run(PlanSearchLimits::default());
+    assert_eq!(complete.status, PlanStatus::Optimal);
+    assert_eq!((complete.explored.states, complete.explored.work), (3, 14));
+    assert_eq!(plan.unwrap(), ["inc", "double"]);
+    assert_eq!(complete.certificate.unwrap().outcome, CertificateOutcome::Accepted);
+    assert!(work > 0);
+
+    // Both first steps reach the same active monitor at value 2. The next
+    // applied inc reads the monitor and rejects value 3 without a new state.
+    for bound in [7, 10] {
+        let (stopped, plan, _) = run(limited(PlanLimit::MaxWork, bound));
+        assert_eq!(stopped.status, PlanStatus::Incomplete);
+        assert_eq!((stopped.explored.states, stopped.explored.work), (2, bound));
+        assert!(matches!(
+            stopped.cause,
+            Some(PlanStopCause::LimitReached { limit: "max_work", value, ref setting })
+                if value == bound && setting == "plan_search.max_work"
+        ));
+        assert!(plan.is_none() && stopped.certificate.is_none());
+    }
 }
 
 /// A meter on which the cube invariant below is undetermined from
@@ -2866,8 +3120,8 @@ fn finite_payload_cancel_at(
     (cancel, slot)
 }
 
-/// Applied retention is seven result units; the separate retained invocation
-/// payload is four. A ten-unit request admits Completed but denies the payload.
+/// The separate retained invocation payload must be funded after the native
+/// candidate completes, using the same result allowance.
 #[test]
 #[trace("FSpec-FR-801", "FSpec-FR-804")]
 fn finite_payload_retention_stops_after_a_real_completed_invocation() {
@@ -2876,46 +3130,72 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
     let world = finite_payload_world();
-    let system = world_system(&world);
-    let limits = ScalarLimits {
-        result_units: 10,
-        projection_bytes: 10,
-        ..UNLIMITED
+    let visit = |result_units| {
+        let system = world_system(&world);
+        system.share_evaluation_meter(ScalarLimits {
+            result_units,
+            ..UNLIMITED
+        });
+        let mut completed = None;
+        system
+            .visit_plan_candidates(
+                &system.try_initial().expect("the fixture native initial domain constructs")[0],
+                &native_order(&system, &["move"]),
+                None,
+                &mut |event| {
+                    if let Event::Completed {
+                        transition, outcome, receiver, arguments, ..
+                    } = event {
+                        assert!(matches!(arguments, [Value::Reference(target), Value::Enum(case)] if target == receiver && case.rank() == 0));
+                        let prefix = system.evaluation_meter().consumed(LimitKind::ResultUnits);
+                        let retained = PlanStep::from_native(
+                            transition.clone(), outcome, receiver, arguments, &system,
+                        );
+                        assert!(completed.replace((prefix, retained)).is_none());
+                        return Control::Stop;
+                    }
+                    Control::Continue
+                },
+            )
+            .unwrap();
+        let (prefix, retained) = completed.expect("one real native invocation completes");
+        let consumed = system.evaluation_meter().consumed(LimitKind::ResultUnits);
+        (prefix, retained, consumed)
     };
-    system.begin_plan_replay(limits);
-    let mut completed = 0;
-    system.visit_plan_candidates(&system.try_initial().expect("the fixture native initial domain constructs")[0],&native_order(&system,&["move"]),None,&mut|event| {
-        if let Event::Completed { receiver,arguments,.. }=event {
-            assert!(matches!(arguments,[filament_exact::Value::Reference(target),filament_exact::Value::Enum(case)] if target==receiver && case.rank()==0));
-            completed+=1;
+    let (prefix, retained, exact) = visit(u64::MAX);
+    assert!(retained.unwrap().native_values().is_some());
+    assert!(exact > prefix);
+    let (before, retained, consumed) = visit(exact);
+    assert_eq!((before, consumed), (prefix, exact));
+    assert!(retained.is_ok());
+    let (before, retained, consumed) = visit(exact - 1);
+    assert_eq!((before, consumed), (prefix, prefix));
+    assert!(matches!(retained, Err(RuleStop::Accounting { counter: "result_units", value })
+        if value == exact - 1));
+}
+
+fn finite_payload_retention_ends(system: &ModelSystem<'_>) -> Vec<u64> {
+    use filament_exact::{ChargeAdmission, ChargePoint, LimitKind};
+    let mut meter = system.evaluation_meter();
+    let capture = meter
+        .disable_charge_capture()
+        .unwrap()
+        .expect("native charge capture is complete");
+    let mut prefix = 0;
+    let mut ends = Vec::new();
+    for charge in capture.events() {
+        assert_eq!(charge.admission, ChargeAdmission::Admitted);
+        let results = charge.result_units.to_u64().unwrap();
+        prefix += results;
+        if charge.point == ChargePoint::CollectionResultRetain
+            && results == 4
+            && charge.sizes.contains(&(LimitKind::ValueOccurrences, Integer::from(4_u64)))
+        {
+            ends.push(prefix);
         }
-        Control::Continue
-    }).unwrap();
-    assert_eq!(completed, 1);
-    assert_eq!(
-        system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        7
-    );
-    system.begin_plan_replay(limits);
-    let mut rules = finite_payload_rules(&world, &system);
-    let result = run(
-        &mut rules,
-        &system,
-        (1, 1),
-        PlanSearchLimits::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(result.status, PlanStatus::Incomplete);
-    assert!(result.plan.is_none() && result.certificate.is_none() && !result.certified);
-    assert!(
-        matches!(result.cause,Some(PlanStopCause::LimitReached{ref setting,value:10,..}) if setting=="accounting.result_units")
-    );
-    assert_eq!(
-        system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        7,
-        "payload denial retains no invalid candidate"
-    );
+    }
+    assert_eq!(prefix, meter.consumed(LimitKind::ResultUnits));
+    ends
 }
 
 /// Native payload retention in the test-only search path and replay preserves
@@ -2924,13 +3204,13 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
 #[trace("FSpec-FR-650", "FSpec-FR-801")]
 fn finite_payload_search_and_replay_preserve_retention_stops() {
     use filament_exact::LimitKind;
-    use fsl_eval::simulation::model::{
-        NativeCandidateControl as Control, NativeCandidateEvent as Event,
-    };
     use std::sync::{atomic::Ordering, Arc, Mutex};
     let world = finite_payload_world();
     let system = world_system(&world);
-    system.begin_plan_replay(UNLIMITED);
+    system.share_evaluation_meter(UNLIMITED);
+    system
+        .evaluation_meter()
+        .enable_charge_capture(65_536, 65_536);
     let (cancel, polls) = finite_payload_observer();
     system.cancel_plan_with(&cancel);
     let checkpoints = Arc::new(Mutex::new(Vec::new()));
@@ -2962,17 +3242,38 @@ fn finite_payload_search_and_replay_preserve_retention_stops() {
         1,
         "the producer rule hook observes its payload once"
     );
+    let ends = finite_payload_retention_ends(&system);
+    assert_eq!(ends.len(), 2, "producer and replay each retain one payload");
+    let producer_limit = ends[0] - 1;
+    let replay_limit = ends[1] - 1;
+
+    // The producer's native candidate completed, but its payload cannot be retained.
+    system.share_evaluation_meter(ScalarLimits {
+        result_units: producer_limit,
+        ..UNLIMITED
+    });
+    let mut rules = finite_payload_rules(&world, &system);
+    let stopped = run(
+        &mut rules,
+        &system,
+        (1, 1),
+        PlanSearchLimits::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(stopped.status, PlanStatus::Incomplete);
+    assert!(stopped.plan.is_none() && stopped.certificate.is_none() && !stopped.certified);
+    assert!(matches!(stopped.cause, Some(PlanStopCause::LimitReached { ref setting, value, .. })
+        if setting == "accounting.result_units" && value == producer_limit));
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        22,
-        "the test-only search path admits two native-plus-payload records"
+        ends[0] - 4
     );
 
-    // The test stub accepts the written certificate; the 21-unit cap then
-    // stops final replay after the goal is found.
-    system.begin_plan_replay(ScalarLimits {
-        result_units: 21,
-        projection_bytes: 21,
+    // The checker accepts the written certificate. One short of final replay's
+    // payload grant still stops the item after the goal is found.
+    system.share_evaluation_meter(ScalarLimits {
+        result_units: replay_limit,
         ..UNLIMITED
     });
     let mut rules = finite_payload_rules(&world, &system);
@@ -2998,83 +3299,64 @@ fn finite_payload_search_and_replay_preserve_retention_stops() {
         "the one-step search goal was found before final replay stopped"
     );
     assert!(
-        matches!(checked.cause,Some(PlanStopCause::LimitReached{ref setting,value:21,..}) if setting=="accounting.result_units")
+        matches!(checked.cause,Some(PlanStopCause::LimitReached{ref setting,value,..}) if setting=="accounting.result_units" && value == replay_limit)
     );
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        18
+        ends[1] - 4
     );
 
-    system.begin_plan_replay(ScalarLimits {
-        result_units: 10,
-        projection_bytes: 10,
+    system.share_evaluation_meter(UNLIMITED);
+    system
+        .evaluation_meter()
+        .enable_charge_capture(65_536, 65_536);
+    let mut rules = finite_payload_rules(&world, &system);
+    let replay = |rules: &mut Counter<'_>| {
+        fsl_engine_plan::plan_search::replay::replay(
+            &system,
+            &NativePlanOperations,
+            rules,
+            &plan,
+            PlanLengths::new(1, 1).unwrap(),
+            ObjectiveKind::StepSum,
+        )
+    };
+    replay(&mut rules).unwrap();
+    let ends = finite_payload_retention_ends(&system);
+    assert_eq!(ends.len(), 1);
+    let replay_limit = ends[0] - 1;
+    system.share_evaluation_meter(ScalarLimits {
+        result_units: replay_limit,
         ..UNLIMITED
     });
+    let (native_cancel, native_polls) = finite_payload_observer();
+    system.cancel_plan_with(&native_cancel);
     let mut rules = finite_payload_rules(&world, &system);
-    let replayed = fsl_engine_plan::plan_search::replay::replay(
-        &system,
-        &NativePlanOperations,
-        &mut rules,
-        &plan,
-        PlanLengths::new(1, 1).unwrap(),
-        ObjectiveKind::StepSum,
-    );
+    let replayed = replay(&mut rules);
     assert!(matches!(
         replayed,
         Err(PlanSearchError::RuleStopped(stop)) if matches!(*stop, RuleStop::Accounting {
             counter: "result_units",
-            value: 10
-        })
+            value
+        } if value == replay_limit)
     ));
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        7
+        ends[0] - 4
     );
-
-    system.begin_plan_replay(UNLIMITED);
-    let (native_cancel, native_polls) = finite_payload_observer();
-    system.cancel_plan_with(&native_cancel);
-    let mut completed_at = None;
-    system
-        .visit_plan_candidates(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-            &native_order(&system, &["move"]),
-            None,
-            &mut |event| {
-                if let Event::Completed { .. } = event {
-                    completed_at = Some(native_polls.load(Ordering::Relaxed));
-                }
-                Control::Continue
-            },
-        )
-        .unwrap();
-    let completed_at = completed_at.unwrap();
-    assert_eq!(
-        native_polls.load(Ordering::Relaxed),
-        completed_at,
-        "the next charge after Completed belongs to plan payload retention"
-    );
+    let payload_poll = native_polls.load(Ordering::Relaxed);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        system.begin_plan_replay(UNLIMITED);
-        let (cancel, _keep_slot) = finite_payload_cancel_at(completed_at + 1, cause);
+        system.share_evaluation_meter(UNLIMITED);
+        let (cancel, _keep_slot) = finite_payload_cancel_at(payload_poll, cause);
         system.cancel_plan_with(&cancel);
         let mut rules = finite_payload_rules(&world, &system);
-        let replayed = fsl_engine_plan::plan_search::replay::replay(
-            &system,
-            &NativePlanOperations,
-            &mut rules,
-            &plan,
-            PlanLengths::new(1, 1).unwrap(),
-            ObjectiveKind::StepSum,
-        );
+        let replayed = replay(&mut rules);
         assert!(
             matches!(replayed,Err(PlanSearchError::RuleStopped(stop)) if matches!(*stop, RuleStop::Cancelled(found) if found==cause))
         );
         assert_eq!(
             system.evaluation_meter().consumed(LimitKind::ResultUnits),
-            7
+            ends[0] - 4
         );
     }
 }
@@ -3843,7 +4125,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         .unwrap();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         for operation in ["typed-add", "potential-add", "offset", "objective"] {
-            system.begin_plan_replay(UNLIMITED);
+            system.share_evaluation_meter(UNLIMITED);
             let mut rules =
                 CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED)
                     .unwrap();
@@ -3878,7 +4160,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         work_units: 0,
         ..UNLIMITED
     };
-    system.begin_plan_replay(accounting_limits);
+    system.share_evaluation_meter(accounting_limits);
     let mut rules = CheckedPlanReader::new(
         &world.package,
         synthesis,
@@ -3902,7 +4184,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     );
     let system = world_system(&world);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        system.begin_plan_replay(UNLIMITED);
+        system.share_evaluation_meter(UNLIMITED);
         let cancel = Cancel::new();
         let source = CheckedPlanReader::new(
             &world.package,
@@ -4765,7 +5047,7 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
     let start = system.try_initial().unwrap().remove(0);
     // Invocation identity is funded before the operation callback.
-    system.begin_plan_replay(UNLIMITED);
+    system.share_evaluation_meter(UNLIMITED);
     let mut at_operation = None;
     let visited = system
         .visit_plan_candidates(&start, &order, None, &mut |event| {
@@ -4782,7 +5064,9 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         ..UNLIMITED
     });
     let stopped = system
-        .visit_plan_candidates(&start, &order, None, &mut |_| panic!("identity stopped first"))
+        .visit_plan_candidates(&start, &order, None, &mut |_| {
+            panic!("identity stopped first")
+        })
         .unwrap_err();
     let NativeCandidateError::Identity(PolicyStateError::Accounting(identity)) = stopped else {
         panic!("expected the original candidate identity stop: {stopped:?}");
@@ -4815,9 +5099,12 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
             filament_exact::LimitKind::WorkUnits
         ))
     );
-    assert_eq!(system.evaluation_meter().consumed(LimitKind::WorkUnits), at_operation);
+    assert_eq!(
+        system.evaluation_meter().consumed(LimitKind::WorkUnits),
+        at_operation
+    );
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        system.begin_plan_replay(UNLIMITED);
+        system.share_evaluation_meter(UNLIMITED);
         let cancel = Cancel::new();
         let stopped = system
             .visit_plan_candidates(&start, &order, Some(&cancel), &mut |event| {
@@ -5599,7 +5886,7 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
     drop(prepared);
     let preparation = (prep_after.0 - prep_before.0, prep_after.1 - prep_before.1);
     rules.begin_replay();
-    assert_eq!(preparation_totals(&system), (0, 0));
+    assert_eq!(preparation_totals(&system), prep_after);
     let mut intervals = Vec::new();
     for _ in 0..2 {
         let start = preparation_totals(&system);
@@ -5888,10 +6175,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 },
                 "replay preserves the effective owner's grant"
             );
-            assert_eq!(
-                preparation_totals(&system),
-                if diagnostic { paid } else { (0, 0) }
-            );
+            assert_eq!(preparation_totals(&system), paid);
             assert_eq!(
                 rules
                     .policy_advance(0, &before, &integer(0), &state)
@@ -5899,7 +6183,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 MonitorStep::Continue(before.clone())
             );
             let after = preparation_totals(&system);
-            assert!(after.0 > if diagnostic { paid.0 } else { 0 });
+            assert!(after.0 > paid.0);
             if diagnostic {
                 budget.cancel(cause);
             } else {
@@ -5916,19 +6200,11 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
             ));
             assert_eq!(preparation_totals(&system), after);
             rules.begin_replay();
-            if diagnostic {
-                assert_eq!(preparation_totals(&system), after);
-                assert!(matches!(
-                    rules.policy_advance(0, &before, &integer(0), &state),
-                    Err(RuleStop::Cancelled(actual)) if actual == cause
-                ));
-            } else {
-                assert_eq!(preparation_totals(&system), (0, 0));
-                assert!(matches!(
-                    rules.policy_advance(0, &before, &integer(0), &state),
-                    Ok(MonitorStep::Continue(_))
-                ));
-            }
+            assert_eq!(preparation_totals(&system), after);
+            assert!(matches!(
+                rules.policy_advance(0, &before, &integer(0), &state),
+                Err(RuleStop::Cancelled(actual)) if actual == cause
+            ));
         }
     }
     let cancel = Cancel::new();
@@ -6908,21 +7184,42 @@ fn native_tick_word_funds_the_original_allocation_prefix() {
         let system = world_system(&world);
         let clause = &world.package.checked().temporal_clauses()[0];
         let states = system.try_initial().unwrap();
-        let instances = system.instances_with_meter(&clause.clause().over().1, &mut system.fresh_meter()).unwrap();
-        let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &mut system.fresh_meter()).unwrap();
+        let instances = system
+            .instances_with_meter(&clause.clause().over().1, &mut system.fresh_meter())
+            .unwrap();
+        let letters = system
+            .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut system.fresh_meter())
+            .unwrap();
         let trace = TimedTrace::lasso(vec![integer(0)], 0, integer(2)).unwrap();
-        let read = || read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, &trace, &mut system.evaluation_meter()).unwrap();
+        let read = || {
+            read_prepared_tick_plan_clause::<RuleStop>(
+                &letters,
+                &instances,
+                &states,
+                &trace,
+                &mut system.evaluation_meter(),
+            )
+            .unwrap()
+        };
 
         system.share_evaluation_meter(UNLIMITED);
         assert!(matches!(read(), TemporalOutcome::Holds), "{activation}");
         let (work, exact) = preparation_totals(&system);
         assert!(exact > 0 && work > 0);
-        system.share_evaluation_meter(ScalarLimits { result_units: exact, ..UNLIMITED });
+        system.share_evaluation_meter(ScalarLimits {
+            result_units: exact,
+            ..UNLIMITED
+        });
         assert!(matches!(read(), TemporalOutcome::Holds), "{activation}");
         assert_eq!(preparation_totals(&system), (work, exact));
         for bound in [0, exact - 1] {
-            system.share_evaluation_meter(ScalarLimits { result_units: bound, ..UNLIMITED });
-            let TemporalOutcome::Incomplete(first) = read() else { panic!("{activation} did not deny storage at {bound}") };
+            system.share_evaluation_meter(ScalarLimits {
+                result_units: bound,
+                ..UNLIMITED
+            });
+            let TemporalOutcome::Incomplete(first) = read() else {
+                panic!("{activation} did not deny storage at {bound}")
+            };
             let (prefix_work, prefix_storage) = preparation_totals(&system);
             assert_eq!(first.limit_kind, LimitKind::ResultUnits);
             assert_eq!(first.charge_point, ChargePoint::ModelCandidate);

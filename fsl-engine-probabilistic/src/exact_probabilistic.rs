@@ -255,6 +255,8 @@ pub use build::{
     BudgetedProductError,
 };
 #[doc(hidden)]
+pub use digital::build as build_admitted_timed_product;
+#[doc(hidden)]
 pub use digital::elapsed_region;
 #[doc(hidden)]
 pub use digital::symbolic_elapsed_claim;

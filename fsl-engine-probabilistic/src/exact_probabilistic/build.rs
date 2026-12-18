@@ -94,13 +94,8 @@ pub fn build_product_with_region_route<N: ProbabilityOperations>(
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
     let work = WorkScope::new(request.subject.simulation.limits.meter);
-    match build_configured(request, work, cancel, None, Some(true), operations) {
-        Ok((build, _)) => Ok(build),
-        Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
-        ),
-    }
+    build_retaining_monitor_routed(request, work, true, cancel, operations)
+        .map(|(build, _)| build)
 }
 
 /// Retain the reached semantic owner for certificate key projection. The
@@ -123,13 +118,7 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None, None, operations) {
-        Ok(result) => Ok(result),
-        Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
-        ),
-    }
+    build_retaining_monitor_configured(request, work, cancel, None, operations)
 }
 
 /// [`build_retaining_monitor_in_scope`] over a route the caller has already
@@ -142,7 +131,25 @@ pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None, Some(region), operations) {
+    build_retaining_monitor_configured(request, work, cancel, Some(region), operations)
+}
+
+/// Build under the caller's item work allowance.
+///
+/// A supplied `region` is the route decision already made by the caller.
+///
+/// # Errors
+///
+/// As [`build_retaining_monitor_in_scope`].
+#[implements("FR-203-AC-29")]
+fn build_retaining_monitor_configured<N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    work: WorkScope,
+    cancel: &Cancel,
+    region: Option<bool>,
+    operations: N,
+) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
+    match build_configured(request, work, cancel, None, region, operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -218,29 +225,32 @@ pub fn admit_in_scope<'a>(
     work: WorkScope,
     cancel: &Cancel,
 ) -> Result<ModelSystem<'a>, ProductRefusal> {
-    ModelSystem::new_with_work_scope(simulation, work, cancel).map_err(|failure| {
+    use fsl_eval::simulation::model::ProbabilityAdmissionFailure;
+
+    let system = ModelSystem::new_with_work_scope(simulation, work, cancel);
+    system.map_err(|failure| {
         if let Some(cause) = cancel.tripped() {
             ProductRefusal::Stopped(ProductStop::Cancelled(cause))
         } else {
             match failure {
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
-                    stop,
-                ) => ProductRefusal::Expansion(stop),
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
+                ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+                    ProductRefusal::Expansion(stop)
+                }
+                ProbabilityAdmissionFailure::Admission(failure) => {
                     ProductRefusal::Admission(failure)
                 }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(
-                    incomplete,
-                ) => ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
-                    allocation_requested: None,
-                    cause: filament_semantic_value::catalog::CatalogCode::new(
-                        "resource_exhausted",
-                        "insufficient-next-charge",
-                    ),
-                    limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                        incomplete.limit_kind,
-                    )),
-                }),
+                ProbabilityAdmissionFailure::Evaluation(incomplete) => {
+                    ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
+                        cause: filament_semantic_value::catalog::CatalogCode::new(
+                            "resource_exhausted",
+                            "insufficient-next-charge",
+                        ),
+                        limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
+                            incomplete.limit_kind,
+                        )),
+                    })
+                }
             }
         }
     })

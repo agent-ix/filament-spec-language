@@ -48,7 +48,6 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
@@ -60,6 +59,7 @@ use fsl_replay_base::probability_certificate::vocabulary::{
     ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
 };
 use fsl_replay_base::product_action::ProbabilityProductKey;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -104,7 +104,7 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-940-AC-39")]
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
 #[implements("FR-498-AC-3")]
-pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
+pub fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
@@ -5429,21 +5429,35 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
 
     #[implements("FR-877-AC-10")]
     fn admit_edge(&self, pending: usize) -> Step<()> {
-        self.poll()?;
-        self.check_working_bytes(
-            self.edge_working_bytes()
-                .saturating_mul(u64::try_from(pending).unwrap_or(u64::MAX).saturating_add(1)),
-        )?;
         let prospective = self
             .edges
             .len()
             .saturating_add(self.omitted.len())
             .saturating_add(pending)
             .saturating_add(1);
-        if let Err(stop) = self.budget.admit_size(
-            Setting::ExactProbMaxTransitions,
-            u64::try_from(prospective).unwrap_or(u64::MAX),
-        ) {
+        if self.cancel.poll() {
+            if let Some(cause) = self.cancel.cause() {
+                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
+            }
+        }
+        // The route owns its edge cap. Check it before asking the
+        // evaluator for work and before inspecting retained storage.
+        if prospective > self.max_transitions {
+            return Err(stopped(
+                ModelCheckLimit::ExactProbMaxTransitions,
+                self.max_transitions,
+            ));
+        }
+        self.poll()?;
+        self.check_working_bytes(
+            self.edge_working_bytes()
+                .saturating_mul(u64::try_from(pending).unwrap_or(u64::MAX).saturating_add(1)),
+        )?;
+        let reached = u64::try_from(prospective).unwrap_or(u64::MAX);
+        let admitted = self
+            .budget
+            .admit_completed_size(Setting::ExactProbMaxTransitions, reached);
+        if let Err(stop) = admitted {
             return Err(self.budget_stop(
                 stop,
                 ModelCheckLimit::ExactProbMaxTransitions,

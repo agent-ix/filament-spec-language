@@ -22,9 +22,9 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
-    graph_failure, settled, single_initial, EngineReport, ExactReport, ProductRefusal,
-    ProductRequest, Refusal, ReplayWitness,
+    admit_in_scope, broken, build_refusal, check_subject, checked_report_in, document_failure,
+    finish_replay, graph_failure, settled, single_initial, EngineReport, ExactReport,
+    ProductRefusal, ProductRequest, Refusal, ReplayWitness,
 };
 
 #[implements(
@@ -48,7 +48,7 @@ pub(super) fn run(
     let simulation = request.subject.simulation.clone();
     let source_probabilistic = simulation.input.source_probabilistic;
     let limits = request.limits;
-    let work = filament_exact::WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let meter = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
@@ -59,7 +59,6 @@ pub(super) fn run(
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
-    let checker = check_subject(&simulation, cancel);
     let delay_window = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. }
         | filament_checked::model::probabilistic::ProbForm::Probability {
@@ -79,11 +78,7 @@ pub(super) fn run(
         }
         _ => false,
     };
-    let admitted = if delay_window {
-        crate::exact_probabilistic::admit_in_scope(simulation, work.clone(), cancel)
-    } else {
-        ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
-    };
+    let admitted = admit_in_scope(simulation.clone(), work.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -120,9 +115,9 @@ pub(super) fn run(
             Err(error) => failure(error, &limits, subject),
         };
     }
-    let checker = match checker {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        Some(Err(failure)) => return document_failure(failure, subject),
         None => return broken(),
     };
     let Some(source_probabilistic) = source_probabilistic else {
@@ -239,6 +234,7 @@ pub(super) fn run(
         }
         return checked_report_in(checked, certificate, None, None, subject, &system, cancel);
     }
+    super::record_work_checkpoint(super::ExactWorkPhase::OnEachProduction, &work, false);
     let outcome = match checker.on_each_outcome_with_work_scope(
         claims,
         &item,
@@ -250,10 +246,12 @@ pub(super) fn run(
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
     };
+    super::record_work_checkpoint(super::ExactWorkPhase::OnEachProduction, &work, true);
     match outcome {
         OnEachOutcome::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEachOutcome::Holds { document } => {
+            super::record_work_checkpoint(super::ExactWorkPhase::CertificateCheck, &work, false);
             let checked = checker.check_document_as_with_work_scope(
                 claims,
                 &item,
@@ -263,6 +261,7 @@ pub(super) fn run(
                 cancel,
                 &work,
             );
+            super::record_work_checkpoint(super::ExactWorkPhase::CertificateCheck, &work, checked.is_ok());
             let certificate = match &checked {
                 Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted)) => {
                     accepted.certificate().clone()
@@ -424,12 +423,11 @@ fn reset_ranks(
     product: &crate::exact_probabilistic::ProbProduct,
     terminal: &[Option<filament_exact::Rational>],
     choices: &[Option<usize>],
-    document_limits: ProbabilityDocumentLimits,
+    work: &filament_exact::WorkScope,
     cancel: &Cancel,
 ) -> Result<Vec<Option<u64>>, fsl_replay::ProbabilityDocumentError> {
     let ids = product.ids().collect::<Vec<_>>();
-    let mut meter =
-        filament_exact::Meter::new(document_limits.accounting).with_cancel(cancel.clone());
+    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut ranks = vec![None; product.states.len()];
     for (index, value) in terminal.iter().enumerate() {
         if value.is_some() {
@@ -552,7 +550,8 @@ fn reset_certificate(
 
     let ids = product.ids().collect::<Vec<_>>();
     let action_groups = |index: usize| action_groups(&product, &ids, index);
-    let ranks = reset_ranks(&product, &terminal, &choices, document_limits, cancel)?;
+    let work = accounting.work_scope(document_limits.accounting);
+    let ranks = reset_ranks(&product, &terminal, &choices, &work, cancel)?;
     let mut policy_rows = Vec::new();
     let mut rank_rows = Vec::new();
     for state in product.ids() {
@@ -915,21 +914,18 @@ mod tests {
         let choices = (0..6)
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
-        let limits = |grant| {
-            ProbabilityDocumentLimits::for_exact(
-                &crate::exact_probabilistic::ExactProbLimits::default(),
-                fsl_replay::spine::default_accounting(grant),
-            )
+        let work = |grant| {
+            filament_exact::WorkScope::new(fsl_replay::spine::default_accounting(grant))
         };
         let cancel = Cancel::new();
-        let ranks = super::reset_ranks(&product, &terminal, &choices, limits(u64::MAX), &cancel)
+        let ranks = super::reset_ranks(&product, &terminal, &choices, &work(u64::MAX), &cancel)
             .expect("an ample grant ranks the chain");
         assert_eq!(
             ranks,
             vec![Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]
         );
         assert!(matches!(
-            super::reset_ranks(&product, &terminal, &choices, limits(1), &cancel),
+            super::reset_ranks(&product, &terminal, &choices, &work(1), &cancel),
             Err(fsl_replay::ProbabilityDocumentError::Accounting(_))
         ));
     }

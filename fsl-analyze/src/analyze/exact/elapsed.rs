@@ -304,7 +304,7 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let work = WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let limits = request.limits;
     let meter = simulation.limits.meter;
     let subject = SubjectLimits {
@@ -319,9 +319,7 @@ pub(super) fn run(
         scalar_bits: limits.max_rational_bits,
         accounting: meter,
     };
-    let admitted =
-        crate::exact_probabilistic::admit_in_scope(simulation.clone(), work.clone(), cancel);
-    let checker = check_subject(&simulation, cancel);
+    let admitted = admit_in_scope(simulation.clone(), work.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -329,9 +327,9 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(failure, subject),
     };
-    let checker = match checker {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        Some(Err(failure)) => return document_failure(failure, subject),
         None => return broken(),
     };
     let timed =

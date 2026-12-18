@@ -35,20 +35,20 @@ pub(super) fn run(
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let limits = request.limits;
     let scalar = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
         meter: &scalar,
     };
-    let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let admitted = super::admit_in_scope(simulation.clone(), work.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet(NOT_YET);
@@ -170,13 +170,13 @@ pub(super) fn run(
         }
         Err(error) => return build_refusal(error, subject),
     };
-    let checker = check_subject(&simulation, cancel);
+    let checker = check_subject(&simulation, &work, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {

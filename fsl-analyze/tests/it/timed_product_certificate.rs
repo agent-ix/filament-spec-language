@@ -214,8 +214,11 @@ pub(crate) fn request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
 }
 
 pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
+    settle_request(request(world, claim))
+}
+
+fn settle_request(analysis_request: ProductRequest<'_>) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let analysis_request = request(world, claim);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1299,6 +1302,133 @@ fn every_scheduler_discrete_delay_refutes() {
         .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(871, 160_000));
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-32")]
+#[test]
+fn digital_witness_replay_spends_the_remaining_item_allowance() {
+    use fsl_analyze::analyze::{
+        exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkPhase,
+    };
+
+    let world = retx(
+        GUARD,
+        true,
+        &format!("{TWO_DELAYS}\nreward incidental on M::Call::send = 2 + 3;\n"),
+        &every_deadlines(),
+    );
+    let run = |work_units| {
+        let mut request = request(&world, "Strict");
+        request.subject.simulation.limits.meter.work_units = work_units;
+        reset_exact_work_checkpoints();
+        let record = settle_request(request);
+        (record, exact_work_checkpoints())
+    };
+    let (control, checkpoints) = run(u64::MAX);
+    assert!(is_refuted(&control), "{control:#?}");
+    let phase = |phase, completed| {
+        checkpoints
+            .iter()
+            .find(|point| point.phase == phase && point.completed == completed)
+            .expect("the expected work checkpoint was reached")
+            .consumed
+    };
+    let product = phase(ExactWorkPhase::Product, true);
+    assert!(phase(ExactWorkPhase::Product, false) > 0, "reward admission is charged before product construction");
+    let checker_start = phase(ExactWorkPhase::IndependentSubjectAdmission, false);
+    let checker_end = phase(ExactWorkPhase::IndependentSubjectAdmission, true);
+    assert_eq!(checker_start, product);
+    assert!(checker_end > checker_start, "independent reward admission uses the item scope");
+    let production = phase(ExactWorkPhase::WitnessProduction, true);
+    assert!(product > 0 && production > product);
+    assert_eq!(phase(ExactWorkPhase::WitnessReplay, false), production);
+    let complete = phase(ExactWorkPhase::WitnessReplay, true);
+    let replay = complete - production;
+    let short = complete - 1;
+    assert!(replay > 0 && production <= short && replay <= short);
+
+    let (admission_denied, checkpoints) = run(checker_end - 1);
+    assert!(matches!(
+        admission_denied.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits },
+            value,
+            ..
+        })) if *value == checker_end - 1
+    ));
+    assert!(admission_denied.probabilistic_counterexample.is_none());
+    assert!(checkpoints.iter().any(|point| point.phase == ExactWorkPhase::IndependentSubjectAdmission
+        && !point.completed && point.consumed == checker_start));
+    assert!(!checkpoints.iter().any(|point| point.phase == ExactWorkPhase::IndependentSubjectAdmission
+        && point.completed));
+
+    let (denied, checkpoints) = run(short);
+    assert!(
+        matches!(
+            denied.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+                ..
+            })) if *value == short
+        ),
+        "{denied:#?}"
+    );
+    assert!(denied.probabilistic_counterexample.is_none());
+    assert!(checkpoints.iter().any(|point| {
+        point.phase == ExactWorkPhase::WitnessReplay
+            && !point.completed
+            && point.consumed == production
+    }));
+    let (exact, _) = run(complete);
+    let witness = exact
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the full allowance replays the path witness");
+    assert_eq!(witness.mass(), Some(&ratio(871, 160_000)));
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-2", "FR-197-AC-4", "FR-204-AC-45")]
+#[test]
+fn exact_probability_precision_and_policy_iteration_stop_independently() {
+    let finite = retx(GUARD, true, "", &every_deadlines());
+    let mut precision = request(&finite, "Deadline");
+    precision.limits.max_rational_bits = 4;
+    precision.limits.precision_bits = 4;
+    precision.limits.max_precision_bits = 4;
+    let precision = settle_request(precision);
+    let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }) = precision
+        .terminal()
+        .expect("precision stop has a terminal record")
+        .value()
+    else {
+        panic!("{precision:#?}");
+    };
+    let threshold = ratio(99, 100);
+    assert!(lower.value() < &threshold && &threshold < upper.value());
+    assert!(precision.probabilistic_counterexample.is_none());
+
+    let cyclic = retx("", false, "", &every_deadlines());
+    let mut iterations = request(&cyclic, "Deadline");
+    iterations.limits.max_policy_iterations = 0;
+    let iterations = settle_request(iterations);
+    assert!(
+        matches!(
+            iterations.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
+                value: 0,
+                ..
+            }))
+        ),
+        "{iterations:#?}"
+    );
+    assert!(iterations.exact_probabilistic.is_none());
+    assert!(iterations.probabilistic_counterexample.is_none());
 }
 
 /// FSpec FR-421-AC-2 / TC-374: two losses at 2 ms and 4 ms form the one

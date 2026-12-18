@@ -726,10 +726,8 @@ pub trait PlanRules {
             .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value))
     }
 
-    /// Called before the native replay of a reported plan. The replay runs
-    /// under its own allowance (FSpec FR-801, FR-650): an implementation
-    /// whose evaluation meter or cancellation stopped the search restores a
-    /// fresh meter for the replay's evaluations here, so a stopped search
-    /// still reports its best plan. The default changes nothing.
+    /// Called before native replay of a reported plan. Implementations discard
+    /// replay-local preparation but retain the item's evaluation allowance
+    /// and cancellation. The default changes nothing.
     fn begin_replay(&mut self) {}
 }

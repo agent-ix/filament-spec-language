@@ -3,7 +3,9 @@
 
 use crate::certificate::subject::{subject_simulation, SubjectPackage};
 use filament_exact::{Cancel, Rational, ValueType};
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
+use fsl_eval::simulation::model::{
+    ClauseOutcome, FiniteReplayAdmissionError, ModelSimState, ModelSystem, SharedClauseOutcome,
+};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
@@ -351,9 +353,15 @@ pub fn check_plan_certificate(
     let scalar_limits = ledger.limits();
     let mut input = subject_simulation(subject);
     input.limits.meter = scalar_limits;
-    let system = ModelSystem::over_model(input, model)
-        .map_err(|failure| invalid(&format!("checker model admission failed: {failure}")))?
-        .with_plan_ledger(ledger);
+    let system =
+        ModelSystem::over_plan_model(input, model, &ledger, cancel).map_err(|original| {
+            match original {
+                FiniteReplayAdmissionError::Setup(original) => stop_cause(original.into()),
+                FiniteReplayAdmissionError::Admission(original) => {
+                    invalid(&format!("checker model admission failed: {original}"))
+                }
+            }
+        })?;
     system.cancel_plan_with(cancel);
     let mut rules = super::reader::CheckedPlanReader::with_shared_meter(
         package,
@@ -465,9 +473,7 @@ fn check_package_plan<'a>(
     )],
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     use crate::certificate::subject::OwnClause;
-    use fsl_eval::simulation::model::{
-        ClauseSource, FiniteReplayAdmissionError, PendingPackageForm,
-    };
+    use fsl_eval::simulation::model::{ClauseSource, PendingPackageForm};
     let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
     let pending = |original| native_failure(PlanSearchError::PackageInput(Box::new(original)));
     let PlanCertificateCheckRequest {
@@ -1487,7 +1493,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 };
                 let input = transport(vec![entry(system, initial.clone(), 0, None)]);
                 let mut rules = make_rules(system);
-                system.begin_plan_replay(ScalarLimits {
+                system.share_evaluation_meter(ScalarLimits {
                     integer_bits: 13,
                     ..scalar
                 });
@@ -1504,7 +1510,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     13
                 );
 
-                system.begin_plan_replay(scalar);
+                system.share_evaluation_meter(scalar);
                 let original = system
                     .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
                         assert!(matches!(event, Event::Begin(_)));
@@ -1523,7 +1529,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     ChargePoint::IntegerArithmeticArithmetic
                 );
 
-                system.begin_plan_replay(scalar);
+                system.share_evaluation_meter(scalar);
                 let limits = default_checker_limits();
                 let cancel = Cancel::new();
                 let budget = Budget::from_settings(&limits, scalar, &cancel);
@@ -1552,7 +1558,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 assert_eq!(actual.next_charge, original.next_charge);
                 assert_eq!(actual.charge_point, original.charge_point);
 
-                system.begin_plan_replay(scalar);
+                system.share_evaluation_meter(scalar);
                 let cancel = Cancel::new();
                 system.cancel_plan_with(&cancel);
                 let stopped = system

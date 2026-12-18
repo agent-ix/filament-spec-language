@@ -59,7 +59,7 @@ pub(super) mod instances;
 pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
 pub(in crate::probability_certificate) use instances::{
-    on_each_outcome, on_each_outcome_with_work_scope,
+    on_each_outcome_with_work_scope,
     replay_on_each_undefined_witness_with_work_scope,
 };
 pub use instances::{
