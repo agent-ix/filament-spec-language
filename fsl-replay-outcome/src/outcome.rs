@@ -6715,15 +6715,22 @@ impl OutcomeDocument {
         Self::new(operation, None, fault.category()).with_diagnostics(vec![diagnostic])
     }
 
-    /// The document of a `replay` outcome: a settled arm's category at S8,
-    /// except that an Input arm settled `ReproducedWithoutWitness` has outer
-    /// category `success`; or the refusal's category and diagnostic.
+    /// The document of a `replay` outcome. Legacy evaluator results become an
+    /// unsupported capability diagnostic until they carry successor ledger
+    /// settlement; refusals retain their original category and diagnostic.
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
-            Ok(arm) => match fsl_replay_settle::settle::ReplayReport::from_result(arm, None) {
-                Ok(report) => Self::from_replay_report(report),
-                Err(error) => replay_row_output_failure(0, &error),
-            },
+            Ok(_) => Self::new(
+                Operation::Replay,
+                None,
+                filament_semantic_value::catalog::Category::Unsupported,
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                Some("unsupported-requested-capability"),
+                "unknown_required_feature",
+                None,
+                "the replay result does not carry successor accounting settlement",
+            )]),
             Err(refusal) => Self::from_replay_refusal(refusal),
         }
     }
@@ -10825,13 +10832,9 @@ mod tests {
             charges,
         );
         let replay = ReplayResult::Input(arm);
-        let row: Value = serde_json::from_str(
-            &fsl_replay_settle::settle::replay_result_function_json(&replay, None).expect("a row"),
-        )
-        .expect("the row is JSON");
         assert_eq!(
             result_value_of(&OutcomeDocument::from_replay(&Ok(replay))),
-            json!({"kind": "replayed", "results": [row]})
+            Value::Null
         );
         let unknown = ReplayRefusal::UnknownFunction {
             selection: QualifiedName::new(vec![Identifier::new("seven").expect("an identifier")])

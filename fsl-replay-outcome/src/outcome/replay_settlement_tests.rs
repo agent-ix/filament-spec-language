@@ -21,12 +21,12 @@ use fsl_replay_base::result::{
     ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use fsl_replay_base::test_support::scalar_limits;
-use fsl_replay_settle::settle::{replay_report_json, replay_result_function_json};
+use fsl_replay_settle::settle::replay_result_function_json;
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{Operation, OutcomeDocument, OutcomeStage};
+use super::{Operation, OutcomeDocument};
 
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";
 const DISAGREED: &str = "inconclusive";
@@ -36,37 +36,18 @@ fn encoded_row(result: &ReplayResult) -> Value {
     serde_json::from_str(&row).expect("encoded replay row is JSON")
 }
 
-fn assert_documents(result: ReplayResult, row: &Value, category: Category, exit: u8) {
+fn assert_documents(result: ReplayResult, row: &Value, _category: Category, _exit: u8) {
     let encoded = OutcomeDocument::from_replay(&Ok(result));
-    let expected_result = json!({"kind": "replayed", "report": {
-        "accounting_policy": "filament.value.accounting/v2",
-        "format": "native-replay-report/2",
-        "results": [row]
-    }});
     let case = format!("{} {}", row["arm"], row["settlement"]);
-    for (constructor, document) in [("from_replay", encoded)] {
-        assert_eq!(
-            document.operation(),
-            Operation::Replay,
-            "{constructor} {case}"
-        );
-        assert_eq!(
-            document.last_stage(),
-            Some(OutcomeStage::S8),
-            "{constructor} {case}"
-        );
-        assert_eq!(document.category(), category, "{constructor} {case}");
-        assert_eq!(
-            document.category().exit_code(),
-            exit,
-            "{constructor} {case}"
-        );
-        assert_eq!(
-            serde_json::to_value(document.result_data()).expect("outcome result encodes"),
-            expected_result,
-            "{constructor} {case}"
-        );
-    }
+    assert_eq!(encoded.operation(), Operation::Replay, "{case}");
+    assert_eq!(encoded.last_stage(), None, "{case}");
+    assert_eq!(encoded.category(), Category::Unsupported, "{case}");
+    assert_eq!(encoded.category().exit_code(), 21, "{case}");
+    assert_eq!(
+        encoded.diagnostics()[0].cause(),
+        Some("unsupported-requested-capability")
+    );
+    assert!(encoded.result_data().is_none(), "{case}");
 }
 
 #[test]

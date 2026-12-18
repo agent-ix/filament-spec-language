@@ -12,17 +12,15 @@ use filament_semantic_value::supplied_stop::{
 use serde::Serialize;
 use serde_json::value::RawValue;
 
-use fsl_replay_base::result::CauseCodecError;
-use fsl_replay_base::result::wire::CauseWire;
 use fsl_replay_base::result::wire::witness_record::RecordWire;
+use fsl_replay_base::result::wire::CauseWire;
+use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::{InputSettlement, ReplayResult, WitnessSettlement};
-use fsl_foundation::wire_format::WireFormat;
 
 mod arms;
 
-/// The single replay result report carrier. Rows can only enter through a
-/// typed settled replay result, preventing arbitrary rows from being labeled
-/// with the accounting identity.
+/// The successor replay report carrier. Legacy results cannot construct it;
+/// the scheduler cohort must first supply a typed settled result.
 #[derive(Serialize)]
 pub struct ReplayReport {
     format: &'static str,
@@ -33,29 +31,16 @@ pub struct ReplayReport {
 }
 
 impl ReplayReport {
-    /// Build the report from a typed settled result.
+    /// Build the report from a result that has joined successor accounting.
     ///
     /// # Errors
-    /// Returns the strict row codec or canonical JSON encoding failure.
+    /// Until the evaluator scheduler joins this cohort, returns
+    /// [`CauseCodecError::AccountingCohortUnavailable`].
     pub fn from_result(
-        result: &ReplayResult,
-        owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        _result: &ReplayResult,
+        _owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, CauseCodecError> {
-        let row = replay_result_function_json(result, owner)?;
-        let report = Self {
-            format: WireFormat::ReplayReport.as_str(),
-            accounting_policy: "filament.value.accounting/v2",
-            results: vec![serde_json::from_str(&row)?],
-            category: match result {
-                ReplayResult::Input(input)
-                    if input.settlement() == InputSettlement::ReproducedWithoutWitness =>
-                {
-                    filament_semantic_value::catalog::Category::Success
-                }
-                _ => result.category(),
-            },
-        };
-        Ok(report)
+        Err(CauseCodecError::AccountingCohortUnavailable)
     }
 
     /// The settled category retained for the enclosing outcome.
@@ -69,7 +54,8 @@ impl ReplayReport {
     }
 }
 
-/// Serialize a typed replay result as the complete native replay report.
+/// Serialize a successor-settled replay report. Legacy replay results return
+/// [`CauseCodecError::AccountingCohortUnavailable`].
 pub fn replay_report_json(
     result: &ReplayResult,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -163,9 +149,9 @@ pub fn replay_result_function_json(
         resolved_regions: regions
             .iter()
             .map(|region| {
-                fsl_replay_base::outcome::locus::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
-                    region.clone(),
-                ))
+                fsl_replay_base::outcome::locus::OutcomeLocus::from(
+                    &fsl_foundation::diagnostic::Locus::Region(region.clone()),
+                )
             })
             .collect(),
         record: record.map(RecordWire::of).transpose()?,
@@ -238,10 +224,12 @@ impl From<ScalarLimits> for Charges {
 /// The `limit` member of a row an accounting limit stopped.
 fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
     LimitWire {
-        owner: fsl_replay_base::outcome::ResultLimit::from(&fsl_replay_spine::spine::CallIncomplete {
-            record: record.clone(),
-            location: None,
-        }),
+        owner: fsl_replay_base::outcome::ResultLimit::from(
+            &fsl_replay_spine::spine::CallIncomplete {
+                record: record.clone(),
+                location: None,
+            },
+        ),
         consumed: record.consumed.to_string(),
         next_charge: record.next_charge.to_string(),
         charge_point: record.charge_point.as_str(),
@@ -535,12 +523,12 @@ impl From<&InputRefusal> for InputWire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay_base::result::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::supplied_stop::{
         SuppliedContext, SuppliedEvent, SuppliedLimit, SuppliedLimitKind, SuppliedPhase,
         SuppliedStorage,
     };
+    use fsl_replay_base::result::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 

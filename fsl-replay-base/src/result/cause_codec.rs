@@ -17,6 +17,10 @@ mod diagnostic;
 /// Why a [`DisagreementCause`](crate::result::DisagreementCause) did not encode or read.
 #[derive(Debug, thiserror::Error)]
 pub enum CauseCodecError {
+    /// The legacy evaluator result does not carry successor ledger settlement,
+    /// so it cannot be labeled as a successor replay report.
+    #[error("replay result has not joined the accounting scheduler cohort")]
+    AccountingCohortUnavailable,
     /// The exact native rational-copy allocator or reservation failure.
     #[error("proof basis integer copy refused: {0:?}")]
     ProofBasisIntegerCopy(filament_exact::IntegerReserveError),

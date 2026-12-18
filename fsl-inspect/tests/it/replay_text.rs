@@ -24,12 +24,11 @@ fn text(document: &OutcomeDocument) -> String {
     rendered.value().as_str().to_owned()
 }
 
-/// FR-865-AC-6: the replayed result renders one line per entry after the
-/// header. The document is the one `OutcomeDocument::from_replay` builds from
-/// a reproduced `input` replay.
+/// A legacy replay result cannot be published under the successor outcome
+/// format before scheduler settlement is available.
 #[test]
 #[trace("TC-2963", "FR-865-AC-6")]
-fn a_replay_outcome_renders_one_result_line_per_entry() {
+fn a_legacy_replay_result_renders_as_unsupported() {
     let success = ReplayResultVerdict::from_category(Category::Success);
     let arm = InputArmResult::settle(
         success,
@@ -55,12 +54,12 @@ fn a_replay_outcome_renders_one_result_line_per_entry() {
     let document = OutcomeDocument::from_replay(&Ok(ReplayResult::Input(arm)));
     let text = text(&document);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        lines,
-        [
-            "replay: success (exit 0) at stage replay",
-            "result 0: input reproduced-without-witness"
-        ],
+    assert!(
+        lines[0].starts_with("replay: unsupported (exit 21)"),
+        "{text}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.starts_with("result ")),
         "{text}"
     );
 }

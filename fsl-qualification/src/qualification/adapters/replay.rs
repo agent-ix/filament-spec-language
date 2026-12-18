@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The corpus replay adapter: a corpus `replay-request` file, validated
 //! against the published schema, is read by the one FSpec FR-336 replay
-//! request reader (`fsl_command::replay_request`, FR-862) and replayed.
+//! request reader (`fsl_command::replay_request`, FR-862). Execution remains
+//! unsupported until replay joins the evaluator scheduler cohort.
 
 use std::path::Path;
 

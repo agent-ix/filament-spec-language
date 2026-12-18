@@ -60,6 +60,10 @@ impl CauseCodecError {
         let capacity = (Code::ResourceExhausted, "reservation-size-overflow");
         let invariant = (Code::RuntimeInvariant, "established-invariant-broken");
         match self {
+            Self::AccountingCohortUnavailable => (
+                Code::UnknownRequiredFeature,
+                "unsupported-requested-capability",
+            ),
             Self::ProofBasisIntegerCopy(IntegerReserveError::Allocation { .. })
             | Self::ProofBasisAllocation { .. }
             | Self::IdentityComparison(ValueFundingError::Allocation { .. })
