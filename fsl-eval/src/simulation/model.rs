@@ -1009,10 +1009,6 @@ pub enum ModelFinding {
     },
 }
 
-/// One complete expansion of a model state, shared by finite and
-/// probabilistic successor processing.
-pub(super) type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
-
 /// Result of checking the state premises for one supplied implementation
 /// invocation. An undecided premise retains its original typed evaluation
 /// outcome so a replay caller cannot report it as a completed mismatch.
@@ -7691,7 +7687,7 @@ pub fn sample_model_runs(
     })
 }
 
-type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
+pub(super) type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 
 /// Expand the visited model state and order its successors under live cancellation.
 #[implements("FR-166-AC-1")]
