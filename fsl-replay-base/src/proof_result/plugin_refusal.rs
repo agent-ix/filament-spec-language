@@ -7,9 +7,9 @@
 
 use super::vocabulary::{FslOnlyCause, PluginResultRefusal, ValueFault};
 use super::{
-    Certification, InconclusiveCause, ProofBasis, TerminalValue,
-    PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND,
-    REPLAY_PARITY_KIND, REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
+    Certification, InconclusiveCause, ProofBasis, TerminalValue, PREMISE_UNPROVED_KIND,
+    PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND, REPLAY_PARITY_KIND,
+    REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
 };
 use crate::outcome::OutcomeDiagnostic;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -30,6 +30,7 @@ impl FslOnlyCause {
             Self::ReplayParity => REPLAY_PARITY_KIND,
             Self::ReplayRefused => REPLAY_REFUSED_KIND,
             Self::KaniVacuousProof => PLUGIN_WIRE_KANI_VACUOUS_PROOF,
+            Self::VerusObligationUnproved => "verus-obligation-unproved",
             Self::PremiseUnproved => PREMISE_UNPROVED_KIND,
             Self::TransferNotPreserving => TRANSFER_NOT_PRESERVING_KIND,
             Self::ProviderAnswerUnconfirmed => PROVIDER_ANSWER_UNCONFIRMED_KIND,
@@ -46,6 +47,7 @@ pub fn read_plugin_cause_kind(kind: &str) -> Result<(), PluginResultRefusal> {
         REPLAY_PARITY_KIND => FslOnlyCause::ReplayParity,
         REPLAY_REFUSED_KIND => FslOnlyCause::ReplayRefused,
         PLUGIN_WIRE_KANI_VACUOUS_PROOF => FslOnlyCause::KaniVacuousProof,
+        "verus-obligation-unproved" => FslOnlyCause::VerusObligationUnproved,
         PREMISE_UNPROVED_KIND => FslOnlyCause::PremiseUnproved,
         TRANSFER_NOT_PRESERVING_KIND => FslOnlyCause::TransferNotPreserving,
         PROVIDER_ANSWER_UNCONFIRMED_KIND => FslOnlyCause::ProviderAnswerUnconfirmed,
@@ -176,11 +178,13 @@ impl<A> super::TerminalStorage<A> {
         // (ADR-018 §1, ADR-026, ADR-028) is never a plugin's to claim.
         match basis {
             ProofBasis::Checks { .. }
+            | ProofBasis::Verus { .. }
             | ProofBasis::ClosedForm { .. }
             | ProofBasis::ExactValue { .. }
             | ProofBasis::ValueBounds { .. }
             | ProofBasis::ZoneCertified
-            | ProofBasis::Witness { .. } => {
+            | ProofBasis::Witness { .. }
+            | ProofBasis::Linked { .. } => {
                 return Err(PluginResultRefusal::CoreOnlyBasis);
             }
             ProofBasis::Exhaustive
@@ -206,7 +210,11 @@ impl<A> super::TerminalStorage<A> {
     /// [`InconclusiveCause`] value; `read_plugin_cause_kind` refuses its
     /// spelling).
     /// A refusal retains the complete original typed cause.
-    #[implements("FR-289-AC-12", "FR-1052-AC-4", "FSpec-FR-331-AC-87")]
+    #[implements(
+        "FR-289-AC-12",
+        "FR-1052-AC-4",
+        "FSpec-FR-331-AC-91"
+    )]
     #[allow(
         clippy::result_large_err,
         reason = "Return the original native cause without another allocation"
@@ -218,12 +226,17 @@ impl<A> super::TerminalStorage<A> {
     ) -> Result<Self, PluginInconclusiveRefused> {
         let refused = match &cause {
             InconclusiveCause::ReplayParity(_)
+            | InconclusiveCause::ObservedReplayParity
             | InconclusiveCause::RetainedRefinementReplayParity(_) => {
                 Some(FslOnlyCause::ReplayParity)
             }
             InconclusiveCause::ReplayRefused(_)
+            | InconclusiveCause::ObservedReplayRefusal
             | InconclusiveCause::ReplayRefusedAtBound { .. }
             | InconclusiveCause::ReplayRefusedAtLimit { .. } => Some(FslOnlyCause::ReplayRefused),
+            InconclusiveCause::VerusObligationUnproved => {
+                Some(FslOnlyCause::VerusObligationUnproved)
+            }
             InconclusiveCause::PremiseUnproved { .. } => Some(FslOnlyCause::PremiseUnproved),
             InconclusiveCause::TransferNotPreserving { .. } => {
                 Some(FslOnlyCause::TransferNotPreserving)
@@ -248,6 +261,26 @@ impl<A> super::TerminalStorage<A> {
                 TerminalValue::Inconclusive(cause),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod linked_basis_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-91")]
+    fn plugin_proof_reader_refuses_the_linked_result_wrapper() {
+        let result = crate::TerminalRecord::from_plugin_proof(
+            RequestIndex::new(0),
+            BackendId::new("verus"),
+            ProofBasis::Linked {
+                basis: Box::new(ProofBasis::Exhaustive),
+                scope: std::sync::Arc::new(serde_json::Value::Array(Vec::new())),
+            },
+        );
+        assert!(matches!(result, Err(PluginResultRefusal::CoreOnlyBasis)));
     }
 }
 

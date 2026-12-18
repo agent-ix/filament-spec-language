@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::model_check::outcome::AppliedReduction;
+use ix_trace_rs::implements;
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -11,6 +12,10 @@ enum BasisWire<'a, E> {
     Checks {
         #[serde(rename = "checks")]
         success_checks: u32,
+    },
+    Verus {
+        function: &'a [String],
+        tool: &'a super::VerusProofTool,
     },
     Exhaustive,
     BoundedComplete {
@@ -55,11 +60,17 @@ enum BasisWire<'a, E> {
 }
 
 impl Serialize for ProofBasis {
+    #[implements("FSpec-FR-331-AC-91")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Self::Linked { basis, .. } = self {
+            return basis.serialize(serializer);
+        }
         let wire: BasisWire<'_, &BTreeSet<BoundDimension>> = match self {
             Self::Checks { success_checks } => BasisWire::Checks {
                 success_checks: *success_checks,
             },
+            Self::Verus { function, tool } => BasisWire::Verus { function, tool },
+            Self::Linked { .. } => unreachable!("linked basis was projected above"),
             Self::Exhaustive => BasisWire::Exhaustive,
             Self::BoundedComplete { depth } => BasisWire::BoundedComplete { depth: *depth },
             Self::ZoneCertified => BasisWire::ZoneCertified,

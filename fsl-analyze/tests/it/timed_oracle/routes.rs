@@ -177,6 +177,9 @@ fn exact_item_record<'a>(
     .expect("the explicit analysis request admits its output")
     .remove(0);
     let verdict = match &record.settlement {
+        fsl_analyze::analyze::AnalysisSettlement::Linked(_) => {
+            Verdict::Broken("linked result has no terminal oracle verdict".to_owned())
+        }
         fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) => match disposed.kind {
             DispositionKind::RequiresBound => Verdict::Declined("requires-bound".to_owned()),
             DispositionKind::Unsupported => disposed.diagnostic.as_ref().map_or_else(

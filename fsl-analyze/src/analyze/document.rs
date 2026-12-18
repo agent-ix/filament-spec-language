@@ -5294,11 +5294,12 @@ impl RegistryEntry {
 pub struct SettledRun {
     /// The recording-item settlements, with their accounting and assessments.
     pub recording_settlements: Vec<super::RecordingSettlement>,
-    /// One terminal record per item, in request-index order.
+    /// Native terminal records in request-index order. Linked verifier
+    /// observations appear in the document's items.
     pub records: Vec<TerminalRecord>,
     /// Exactly one reproduced counterexample per `refuted` record.
     pub counterexamples: Vec<super::ItemCounterexample>,
-    /// Each item's FR-621 entry, in [`Self::records`] order.
+    /// Each item's FR-621 entry, in request-index order.
     pub items: Vec<Value>,
     /// FR-635's registry, sorted by backend.
     pub registry: Vec<RegistryEntry>,
@@ -6041,6 +6042,7 @@ fn with_settlement<'a, R>(
                         recording_settlements: outcome.recording_settlements,
                         shared_recording_outputs: outcome.shared_recording_outputs,
                         records: outcome.records,
+                        linked: outcome.linked,
                         diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
                         details: outcome.details,
@@ -6724,7 +6726,7 @@ fn negotiated_routes(
             let in_process = item.disposition.target().is_some_and(|target| {
                 engines
                     .get(target.id())
-                    .is_some_and(|engine| engine.provider.is_none())
+                    .is_some_and(|engine| !engine.dispatches_provider())
             });
             let route = if in_process {
                 super::ItemRoute::InProcess
@@ -6748,6 +6750,7 @@ struct SettledParts<'a> {
     recording_settlements: Vec<super::RecordingSettlement>,
     shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     records: Vec<TerminalRecord>,
+    linked: Vec<super::LinkedDocumentItem>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
     details: Vec<super::ItemDetail>,
@@ -6977,6 +6980,13 @@ fn write_run(
             records: &mut records,
             counterexamples: &outcome.counterexamples,
             routes,
+            linked: super::project_linked_items(
+                &mut outcome.linked,
+                routes,
+                &outcome.item_diagnostics,
+                &mut output_admission,
+            )
+            .map_err(outcome_item_document_error)?,
         },
         &mut outcome.precomputed_outcomes,
         BTreeMap::new(),
@@ -6995,12 +7005,24 @@ fn write_run(
     );
     let mut category = base.category();
     let mut document = outcome_document_data_value(&base, operation)?;
-    let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
-    let mut items = Vec::with_capacity(records.len());
+    let written = document["items"].as_array().cloned().unwrap_or_default();
+    let mut categories = base
+        .items()
+        .iter()
+        .map(|item| (item.request_index(), item.category()))
+        .collect::<BTreeMap<_, _>>();
+    let mut written = base
+        .items()
+        .iter()
+        .map(fsl_replay::OutcomeItem::request_index)
+        .zip(written)
+        .collect::<BTreeMap<_, _>>();
+    let mut items = Vec::with_capacity(records.len() + outcome.linked.len());
     let mut unavailable = BTreeSet::new();
     let mut gaps = Vec::new();
-    for (record, mut written) in records.iter_mut().zip(written) {
+    for record in &mut records {
         let index = record.request_index();
+        let mut written = written.remove(&index).ok_or(AnalyzeDocumentError::Fault)?;
         if let Some(bytes) = record.exact_certificate_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
                 written["certificate"] = exact_certificate_member(
@@ -7118,6 +7140,7 @@ fn write_run(
                 return Err(error);
             };
             *record = unavailable_graph_record(index, &cause)?;
+            categories.insert(index, record.value().category());
             item =
                 unavailable_graph_item(record, item["claim_name"].clone(), &mut output_admission)?;
             unavailable.insert(index);
@@ -7126,6 +7149,75 @@ fn write_run(
             && !(is_nonvacuous_proof(record.value())
                 || matches!(record.value(), TerminalValue::Measured(_)))
         {
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+        }
+        items.push(item);
+    }
+    let has_linked = !outcome.linked.is_empty();
+    for mut linked in outcome.linked {
+        let record = &linked.observation.record;
+        let index = record.request_index();
+        let disposed = record.settled_by_disposition();
+        let echo = echoes.get(&index).ok_or(AnalyzeDocumentError::Fault)?;
+        let mut written = written.remove(&index).ok_or(AnalyzeDocumentError::Fault)?;
+        if let Some(diagnostic) = linked.observation.diagnostic.take() {
+            if diagnostic["cause"] == "tool-unavailable"
+                && matches!(record.value(), TerminalValue::Unsupported(_))
+            {
+                written
+                    .as_object_mut()
+                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .remove("cause");
+            }
+            written["record"]["diagnostic"] = diagnostic;
+        }
+        if let Some(limit) = linked.observation.limit_reached.take() {
+            let cause = &mut written["cause"];
+            cause["limit"] = json!(limit.limit);
+            cause["setting"] = json!(limit.setting);
+            cause["value"] = json!(limit.value);
+            if let Some(required) = limit.required {
+                cause["required"] = json!(required);
+            }
+        }
+        let mut item = item_document(
+            written,
+            ItemMembers {
+                recording_payload: None,
+                accounting: (*linked.accounting).map_err(accounting_document_error)?,
+                claim_name: Some(echo.claim_name.clone()),
+                request: Some(echo.request.clone()),
+                identity: echo.identity.clone(),
+                target: None,
+                detail: None,
+                scoped: echo.scoped,
+                axes: OutcomeAxes::of_record(record.value(), disposed),
+                producer: record.backend().map(|backend| backend.as_str().to_owned()),
+                disposed,
+                smt_cross_check_disagreement: None,
+            },
+            Some(&mut output_admission),
+        )?;
+        let proved = if let Err(error) = hold_item(&mut item, &outcome.graphs, Some(echo)) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            let mut refused = unavailable_graph_record(index, &cause)?;
+            categories.insert(index, refused.value().category());
+            item = unavailable_graph_item(
+                &mut refused,
+                item["claim_name"].clone(),
+                &mut output_admission,
+            )?;
+            unavailable.insert(index);
+            records.push(refused);
+            false
+        } else {
+            is_nonvacuous_proof(record.value())
+                || matches!(record.value(), TerminalValue::Measured(_))
+        };
+        if echo.required && !proved {
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
         }
@@ -7152,6 +7244,7 @@ fn write_run(
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
             unavailable.insert(index);
+            categories.insert(index, record.value().category());
             records.push(record);
         } else {
             simulated_categories.push(*category);
@@ -7169,7 +7262,7 @@ fn write_run(
         .into_iter()
         .filter(|found| !unavailable.contains(&found.request_index))
         .collect();
-    if !unavailable.is_empty() {
+    if !unavailable.is_empty() && !has_linked {
         let routes = routes
             .iter()
             .filter(|(index, _)| !unavailable.contains(index))
@@ -7188,6 +7281,18 @@ fn write_run(
             document["last_stage"] =
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
         }
+    }
+    if has_linked && !unavailable.is_empty() {
+        let worst = Category::most_severe(categories.values().map(|category| category.exit_code()));
+        category = categories
+            .values()
+            .copied()
+            .find(|category| Some(category.exit_code()) == worst)
+            .unwrap_or(Category::Success);
+        document["category"] = json!(category.as_str());
+    }
+    if has_linked {
+        gaps.sort_by_key(|gap| gap["request_index"].as_u64());
     }
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
@@ -7208,9 +7313,15 @@ fn write_run(
     });
     document["registry"] = Value::Array(registry.iter().map(RegistryEntry::wire).collect());
     let exit_code = Category::most_severe(
-        records
-            .iter()
-            .map(|record| record.value().category().exit_code())
+        has_linked
+            .then(|| category.exit_code())
+            .into_iter()
+            .chain(
+                records
+                    .iter()
+                    .filter(|_| !has_linked)
+                    .map(|record| record.value().category().exit_code()),
+            )
             .chain(
                 simulated_categories
                     .iter()

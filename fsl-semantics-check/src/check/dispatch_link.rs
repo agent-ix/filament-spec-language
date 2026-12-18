@@ -899,9 +899,6 @@ impl PackageDeclarations {
         &self,
         clause: &ModelClause,
     ) -> Result<Option<(Span, Option<RawSourceRef>)>, Box<DispatchLinkCause>> {
-        let Some(path) = clause.source_declaration.as_ref() else {
-            return Ok(None);
-        };
         match clause.kind {
             DeclaredClauseKind::Body => self
                 .operation_body(&clause.declaration)
@@ -913,8 +910,10 @@ impl PackageDeclarations {
                 })
                 .transpose(),
             DeclaredClauseKind::Precondition
-                if path
-                    .get(2)
+                if clause
+                    .source_declaration
+                    .as_ref()
+                    .and_then(|path| path.get(2))
                     .is_some_and(|kind| kind == EFFECTIVE_PRECONDITION) =>
             {
                 let site = self

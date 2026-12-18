@@ -28,8 +28,18 @@ fn capture(
     previous: Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
 ) -> Result<ItemAccounting, AccountingError> {
+    if let AnalysisSettlement::Linked(linked) = &record.settlement {
+        let accounting = previous?;
+        let settled_by = if linked.record.settled_by_disposition() {
+            AccountingSettlement::Disposition
+        } else {
+            AccountingSettlement::Result
+        };
+        accounting.validate_identity(record.request_index, settled_by)?;
+        return Ok(accounting);
+    }
     let terminal = match &record.settlement {
-        AnalysisSettlement::Disposed(_) => None,
+        AnalysisSettlement::Linked(_) | AnalysisSettlement::Disposed(_) => None,
         AnalysisSettlement::Terminal(terminal) => Some(terminal.as_ref()),
     };
     if terminal.is_none_or(fsl_replay::TerminalRecord::settled_by_disposition) {

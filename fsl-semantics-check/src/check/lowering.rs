@@ -902,7 +902,7 @@ pub(crate) struct FunctionInput<'a> {
     /// The parameters in order.
     pub(crate) parameters: &'a [(String, ValueType)],
     /// Source parameter declaration spans, separate from the body location.
-    pub(crate) parameter_spans: Option<&'a [fsl_foundation::Span]>,
+    pub(crate) parameter_spans: &'a [Option<fsl_foundation::Span>],
     /// The declared result type.
     pub(crate) result: &'a ValueType,
     /// The checked body.
@@ -4709,7 +4709,7 @@ impl<'a> Lowering<'a> {
             let target = function.population_targets.get(level).cloned().flatten();
             let type_key = self.binder_ref(value_type, target, function.location)?;
             let key = self.parameter_ref(name, level, type_key.clone(), function.location)?;
-            if let Some(span) = function.parameter_spans.and_then(|spans| spans.get(level)) {
+            if let Some(Some(span)) = function.parameter_spans.get(level) {
                 self.parameter_spans.insert(
                     BinderSite {
                         binder: function.location.clone(),

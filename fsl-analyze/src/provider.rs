@@ -3,11 +3,13 @@
 
 mod emission;
 mod induction;
+mod premises;
 mod value;
 pub(crate) use emission::{
     emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
 };
 pub use induction::{InductionSelection, InductionSelectionRefusal};
+use premises::rule_premises;
 
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
@@ -26,9 +28,10 @@ pub use fsl_replay::{
     UnsupportedConstruct,
 };
 use fsl_semantics::check::capability_wire;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::capability::Capability;
+use filament_contract_model::CheckedOccurrence;
 use filament_exact::NodeKey;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -37,7 +40,12 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
+pub use fsl_package::{
+    EntryValue, EntryValueDomain, EntryValueSlot, EntryValues, PremiseTarget,
+    PreservationEntryValues, ProofInputError, ProviderBoundItem, RulePremise,
+};
 use fsl_package_base::wire_id::WireGraph;
+use fsl_replay::outcome::accounting::{AccountingRecord, AccountingSettlement};
 use fsl_replay::planner::InterfaceMismatch;
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
@@ -46,6 +54,7 @@ use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderParty, Registry};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
+use serde_json::Value as JsonValue;
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};
 use crate::claim_family::claim_family;
@@ -420,13 +429,17 @@ impl<'r> PackageBytes<'r> {
 /// FR-940), with its dependency closure: all a provider request is built from
 /// when no checked package exists.
 #[derive(Debug)]
-pub(crate) struct AdmittedProviderPackage {
+pub(crate) struct AdmittedProviderPackage<'a> {
     /// The package name its bytes declare.
     pub(crate) name: String,
     /// The admitted v2 bytes.
     pub(crate) bytes: Vec<u8>,
     /// The dependency closure by identity, each after its own dependencies.
     pub(crate) dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    /// The checked package retained by package preparation. Provider scope
+    /// construction must use this admission context rather than reconstructing
+    /// declarations from emitted package bytes.
+    pub(crate) checked: &'a filament_contract_model::CheckedPackageV2,
 }
 
 /// The package a provider item's request is built from.
@@ -436,7 +449,7 @@ enum WorkPackage<'a> {
     /// admitted back when the request is built.
     Checked(&'a CheckedPackage),
     /// The admitted bytes of the package route.
-    Admitted(std::sync::Arc<AdmittedProviderPackage>),
+    Admitted(std::sync::Arc<AdmittedProviderPackage<'a>>),
 }
 
 impl WorkPackage<'_> {
@@ -464,6 +477,7 @@ impl WorkPackage<'_> {
 pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
     package: PackageBytes<'r>,
+    admitted_package: Option<&'r filament_contract_model::CheckedPackageV2>,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
     manifest: Vec<&'r BackendDescriptor>,
@@ -476,6 +490,7 @@ pub struct ProviderRequest<'r> {
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
     dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    entries: Vec<PreparedEntryValues>,
 }
 
 impl<'r> ProviderRequest<'r> {
@@ -491,6 +506,12 @@ impl<'r> ProviderRequest<'r> {
         self.package
     }
 
+    /// The strict package owner used to project this request's checked facts.
+    #[implements("FSpec-FR-331-AC-95")]
+    pub fn admitted_package(&self) -> Option<&filament_contract_model::CheckedPackageV2> {
+        self.admitted_package
+    }
+
     /// The routed request items, in request order (FR-331 `request.items`),
     /// each at its position in this request; [`Self::targets`] keeps their
     /// order, and `analyze` joins each verdict back to its own item by it.
@@ -501,6 +522,34 @@ impl<'r> ProviderRequest<'r> {
     /// The claim target of each item, in [`Self::items`] order.
     pub fn targets(&self) -> &[ProviderTarget<'r>] {
         &self.targets
+    }
+
+    /// The checked entry values for this request position, grouped by
+    /// operation when the invariant calls bound code.
+    #[implements("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+    pub fn entry_values(&self, position: usize) -> Option<&EntryValues> {
+        self.entries.get(position)?.values.as_ref()
+    }
+
+    /// The typed refusal when the checked entry projection is unavailable.
+    #[implements("FSpec-FR-331-AC-95")]
+    pub fn proof_input_error(&self, position: usize) -> Option<&ProofInputError> {
+        self.entries.get(position)?.projection_error.as_ref()
+    }
+
+    /// The rule-defined premises of the selected item, by checked occurrence and target.
+    /// An empty slice means the checked selection has no rule premises.
+    #[implements("FSpec-FR-485-AC-2", "FSpec-FR-485-AC-13")]
+    pub fn rule_premises(&self, position: usize) -> Option<&[RulePremise]> {
+        self.entries.get(position)?.rule_premises.as_deref()
+    }
+
+    /// Authenticated invariant operation bindings at this request position.
+    /// The bindings borrow the groups used by the entry-value reader.
+    #[implements("FR-307-AC-7")]
+    pub fn bound_item(&self, position: usize) -> Option<ProviderBoundItem<'_>> {
+        let operations = self.entry_values(position)?.preservation();
+        (!operations.is_empty()).then_some(ProviderBoundItem::InvariantOperations(operations))
     }
 
     /// The registry snapshot the items were negotiated against: every
@@ -1785,6 +1834,20 @@ pub enum ProviderPluginInput {
     },
 }
 
+/// An FR-331 row joined to its counterexample in the actual linked dispatch.
+#[derive(Debug)]
+struct LinkedResult {
+    entry: fsl_replay::planner::ResultEntry,
+    counterexample: Option<JsonValue>,
+}
+
+#[derive(Debug)]
+enum LinkedDisposition {
+    RequiresBound { name: Option<String> },
+    Unsupported(fsl_replay::outcome::ItemDiagnostic),
+    InvalidRequest(fsl_replay::outcome::ItemDiagnostic),
+}
+
 /// One provider answer in provider-local request order, carrying the existing
 /// verdict, typed plugin input and shared accounting core together.
 #[derive(Debug)]
@@ -1793,6 +1856,8 @@ pub struct ProviderAnswer {
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
+    linked: Option<Box<LinkedResult>>,
+    disposition: Option<Box<LinkedDisposition>>,
     cross_check: Option<fsl_replay::CrossCheckRun>,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
 }
@@ -1811,6 +1876,8 @@ impl ProviderAnswer {
             verdict,
             induction: None,
             plugin: None,
+            linked: None,
+            disposition: None,
             cross_check: None,
             accounting: fsl_replay::outcome::accounting::AccountingRecord::new(
                 local_request_index,
@@ -2264,6 +2331,7 @@ pub(crate) fn routed_package_clause_item<'d>(
 
 /// The FR-331 request item for an operation-contract claim, with candidates
 /// computed from the current provider registrations (FR-968).
+#[implements("FSpec-FR-331-AC-95")]
 pub(crate) fn routed_contract_item<'d>(
     package: &CheckedPackage,
     registrations: impl IntoIterator<Item = &'d BackendDescriptor>,
@@ -2285,6 +2353,21 @@ pub(crate) fn routed_contract_item<'d>(
     if let Some(record) = record {
         return Some(record.at_index(index));
     }
+    if claim.origin().role().as_str() == "anchor" && claim.origin().ordinal() == 0 {
+        let checker = package.checker_record();
+        let frame = checker.operation_frame_by_anchor(claim.node().clone())?;
+        let occurrence = OccurrenceKey::new(frame.frame(), frame.frame_origin().clone());
+        let record = checker
+            .requirements()
+            .get_kind(&occurrence, Capability::OperationContract)?;
+        return Some(RequirementItem::operation_contract_clause(
+            index,
+            claim.clone(),
+            record.requirements().extent(),
+            record.result_bound().node(),
+            registry.candidates(Capability::OperationContract, named),
+        ));
+    }
     let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
     let result_bound = package
         .checker_record()
@@ -2297,6 +2380,31 @@ pub(crate) fn routed_contract_item<'d>(
         claim.clone(),
         &extent,
         result_bound,
+        registry.candidates(Capability::OperationContract, named),
+    ))
+}
+
+/// Build the routed operation-contract request from the admitted requirement.
+#[implements("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+pub(crate) fn routed_package_contract_item<'d>(
+    package: &fsl_package::BarePackage<'_>,
+    registrations: impl IntoIterator<Item = &'d BackendDescriptor>,
+    index: RequestIndex,
+    claim: &OccurrenceKey,
+    named: Option<&BackendId>,
+) -> Option<RequirementItem> {
+    let row = fsl_engine_arms::contract_check::package_contract_requirement(package, claim)?;
+    let (record, extent) =
+        crate::analyze::document::package_value::operation_contract_record(package, row)?;
+    let mut registry = Registry::new();
+    for descriptor in registrations {
+        registry.register(descriptor.clone()).ok()?;
+    }
+    Some(RequirementItem::operation_contract_clause(
+        index,
+        claim.clone(),
+        &extent,
+        package.node_key(&record.result_bound)?,
         registry.candidates(Capability::OperationContract, named),
     ))
 }
@@ -2423,7 +2531,7 @@ pub(crate) fn provider_item_over<'a>(
 pub(crate) fn package_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     input: PackageProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -2450,7 +2558,7 @@ pub(crate) fn package_provider_item<'a>(
 pub(crate) fn package_composition_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     input: PackageCompositionProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -2528,6 +2636,45 @@ pub(crate) fn contract_provider_item_over<'a>(
         ProviderWork {
             package: WorkPackage::Checked(package),
             shared,
+            packages,
+            routed,
+            emit,
+            read,
+            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors),
+        },
+    )
+}
+
+/// An operation-contract provider item over the original admitted package bytes.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "retain the negotiated item and admitted subject"
+)]
+#[implements("FR-940-AC-28", "FSpec-FR-331-AC-91")]
+pub(crate) fn package_contract_provider_item<'a>(
+    index: RequestIndex,
+    backend: &BackendId,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
+    (routed, emit, read): (
+        Option<RequirementItem>,
+        EmitLimits,
+        fsl_package_base::V2ReadLimits,
+    ),
+    packages: &'a ModelPackageInput,
+    selection: Result<
+        crate::contract_check::ContractRequest<'a>,
+        fsl_replay::contract_check::ContractSelection,
+    >,
+    universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_provider(
+        index,
+        Some(filament_checked::model::capability::DeclarationFamily::StateModel),
+        Capability::OperationContract,
+        backend.as_str(),
+        ProviderWork {
+            package: WorkPackage::Admitted(admitted),
+            shared: None,
             packages,
             routed,
             emit,
@@ -2775,12 +2922,13 @@ pub(crate) fn settle_items(
         }
     }
     for (engine, package, members) in groups {
-        let Some(provider) = engine.provider() else {
+        if !engine.dispatches_provider() {
             continue;
-        };
+        }
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut indices = Vec::new();
+        let mut selections = Vec::new();
         for (index, work) in &members {
             match (&work.routed, work.selection.target()) {
                 (Some(item), Some(target)) => {
@@ -2792,6 +2940,7 @@ pub(crate) fn settle_items(
                     routed.push(local);
                     targets.push(target);
                     indices.push(*index);
+                    selections.push(&work.selection);
                 }
                 _ => {
                     settled.insert(
@@ -2858,18 +3007,71 @@ pub(crate) fn settle_items(
             }
             continue;
         };
+        let checked = match package {
+            WorkPackage::Admitted(admitted) => Some(admitted.checked),
+            WorkPackage::Checked(_) => source_read.as_ref().map(fsl_package::BarePackage::package),
+        };
+        let entries = if engine.linked_result_provider().is_some() {
+            let dependencies = dependencies
+                .iter()
+                .map(|dependency| {
+                    let document = serde_json::from_slice(&dependency.package).ok()?;
+                    let graph = WireGraph::read_package_bytes(&dependency.package).ok()?;
+                    Some((dependency.identity.as_str(), (document, graph)))
+                })
+                .collect::<Option<BTreeMap<_, _>>>();
+            let Some(dependencies) = dependencies else {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            };
+            let mut premise_budget = first.read.native_join_budget();
+            selections
+                .iter()
+                .map(|selection| {
+                    PreparedEntryValues::read(
+                        selection,
+                        checked,
+                        &graph,
+                        &dependencies,
+                        first.read.work,
+                        &mut premise_budget,
+                        cancel,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let request = ProviderRequest {
             induction: induction::bindings(&targets, &indices, package, source_read.as_ref()),
             dependencies,
             graph,
             package: bytes,
+            admitted_package: checked,
             items: routed,
             targets,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits: engines.options().provider_limits,
+            entries,
         };
-        let answers = provider.settle(&request, cancel, output_admission)?;
+        let answers = match engine.provider() {
+            Some(provider) => provider.settle(&request, cancel, output_admission)?,
+            None => {
+                let Some(provider) = engine.linked_result_provider() else {
+                    continue;
+                };
+                linked_result_answers(
+                    provider.settle(&request, cancel, output_admission),
+                    &request,
+                    engine.id(),
+                    &selections,
+                    checked,
+                )
+            }
+        };
         // Result admission (FR-968 "Result admission"): one answer per routed
         // item, at the item's local index, for the item's kind. An answer
         // list longer than the routed items cannot be aligned, so every item
@@ -2899,7 +3101,11 @@ pub(crate) fn settle_items(
                             .accounting
                             .validate_identity(
                                 local_index,
-                                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                                if answer.disposition.is_some() {
+                                    AccountingSettlement::Disposition
+                                } else {
+                                    AccountingSettlement::Result
+                                },
                             )
                             .is_err() =>
                     {
@@ -2970,10 +3176,1962 @@ pub(crate) fn settle_items(
     Ok(settled)
 }
 
+struct PreparedEntryValues {
+    values: Option<EntryValues>,
+    projection_error: Option<ProofInputError>,
+    rule_premises: Option<Vec<RulePremise>>,
+}
+
+impl PreparedEntryValues {
+    #[implements("FSpec-FR-331-AC-95")]
+    fn read(
+        selection: &ProviderSelection<'_>,
+        package: Option<&filament_contract_model::CheckedPackageV2>,
+        graph: &WireGraph,
+        dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
+        operation_work_limit: u64,
+        premise_budget: &mut filament_contract_model::NativeJoinBudget,
+        cancel: &Cancel,
+    ) -> Self {
+        let mut missing_declaration = None;
+        let values = package.and_then(|package| {
+            entry_values(
+                selection,
+                package,
+                graph,
+                dependencies,
+                operation_work_limit,
+                &mut missing_declaration,
+            )
+        });
+        let rule_premises = package.zip(values.as_ref()).and_then(|(package, values)| {
+            rule_premises(selection, package, graph, values, premise_budget, cancel)
+        });
+        let projection_error = missing_declaration.or_else(|| {
+            if values.is_some() {
+                return None;
+            }
+            let target = selection.target()?;
+            Some(ProofInputError::ProjectionUnavailable(
+                target.claim().clone(),
+            ))
+        });
+        Self {
+            values,
+            projection_error,
+            rule_premises,
+        }
+    }
+}
+
+#[implements("FSpec-FR-331-AC-95")]
+fn linked_proof_scope(
+    selection: &ProviderSelection<'_>,
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    values: &EntryValues,
+    backend: &BackendId,
+) -> Option<Vec<JsonValue>> {
+    use filament_checked::model::observation::Observation;
+    use fsl_replay::contract_check::ContractSubject;
+    use serde_json::json;
+
+    let locus = |node: &NodeKey, role: &str, ordinal: u64| {
+        Some(json!({"node": node_wire(graph, node).ok()?,
+                    "occurrence": {"role": role, "ordinal": ordinal}}))
+    };
+    let mut ranges: Vec<_> = values
+        .values()
+        .iter()
+        .chain(
+            values
+                .preservation()
+                .iter()
+                .flat_map(PreservationEntryValues::parameters),
+        )
+        .filter_map(effective_range)
+        .collect();
+    let mut premises = Vec::new();
+    if let ProviderSelection::Contract(Ok(request), _) = selection {
+        if backend.as_str() == "kani" {
+            let type_node = |context: &filament_exact::EffectiveId| {
+                context_node_id(package, graph, &request.subject.input, context)
+            };
+            let (context, operation) = match request.claim.subject() {
+                ContractSubject::Postcondition {
+                    context, operation, ..
+                } => (
+                    Some(type_node(context)?),
+                    Some((type_node(&operation.0)?, operation.1.clone())),
+                ),
+                ContractSubject::Frame => {
+                    let anchor = checked_frame_anchor(package, graph, request.claim.claim())?;
+                    let bare = fsl_package::BarePackage::new(package);
+                    let (context, name) = bare.operation_anchor(&anchor)?;
+                    (Some(context.clone()), Some((context.clone(), name)))
+                }
+                ContractSubject::Invariant { context, .. } if !values.preservation().is_empty() => {
+                    (Some(type_node(context)?), None)
+                }
+                _ => (None, None),
+            };
+            if let Some(context) = context {
+                for clause in &request.subject.input.state_clauses {
+                    if clause.observation != Observation::Pre
+                        || clause.claim.role().as_str() != "claim"
+                        || type_node(&clause.context).as_ref() != Some(&context)
+                        || !clause.operation.as_ref().is_some_and(|(owner, member)| {
+                            type_node(owner).is_some_and(|owner| {
+                                operation.as_ref().is_some_and(|(declaring, name)| {
+                                    member == name && &owner == declaring
+                                }) || values.preservation().iter().any(|entry| {
+                                    member == entry.binding.operation.as_ref()
+                                        && owner == entry.request_declaring
+                                })
+                            })
+                        })
+                    {
+                        continue;
+                    }
+                    premises.push(json!({"kind": "authored-precondition", "locus":
+                            locus(&clause.identity, clause.claim.role().as_str(), clause.claim.ordinal())?}));
+                }
+            }
+        }
+    }
+    // The reader checks the same canonical ordering within each kind.
+    let canonical_locus = |entry: &JsonValue| entry["locus"].to_string();
+    ranges.sort_by_cached_key(canonical_locus);
+    premises.sort_by_cached_key(canonical_locus);
+    premises.dedup();
+    ranges.extend(premises);
+    Some(ranges)
+}
+
+fn parameter_domain(
+    domain: &fsl_replay::value_check::ParameterDomain,
+    checked_type: &CheckedId,
+) -> EntryValueDomain {
+    use fsl_replay::value_check::ParameterDomain;
+
+    match domain {
+        ParameterDomain::Boolean => EntryValueDomain::Boolean,
+        ParameterDomain::Integers(bounds) => EntryValueDomain::Integer {
+            bounds: bounds.clone(),
+        },
+        ParameterDomain::Unbounded => EntryValueDomain::Integer { bounds: None },
+        ParameterDomain::Values(_) => EntryValueDomain::Other {
+            type_name: "finite-values".to_owned(),
+            type_node: checked_type.clone(),
+        },
+        ParameterDomain::Union(_) => EntryValueDomain::Other {
+            type_name: "union".to_owned(),
+            type_node: checked_type.clone(),
+        },
+        ParameterDomain::Unsupported(_) => EntryValueDomain::Other {
+            type_name: "unsupported".to_owned(),
+            type_node: checked_type.clone(),
+        },
+    }
+}
+
+/// Effective bounded-integer fields assumed from an operation's receiver.
+/// The locus is owned by the field's declaring object type, so inherited and
+/// redefined fields preserve the selected declaration rather than the
+/// operation's context type.
+fn entry_values(
+    selection: &ProviderSelection<'_>,
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
+    operation_work_limit: u64,
+    missing_declaration: &mut Option<ProofInputError>,
+) -> Option<EntryValues> {
+    use filament_contract_model::{CheckedModelFieldsError, CheckedTerm};
+    use fsl_replay::contract_check::ContractSubject;
+
+    if let ProviderSelection::Value(Ok(target)) = selection {
+        let claim = graph.wire_id(target.claim().node()).ok()?;
+        let mut reads = EntryReads::from_term(package, package.term(&claim)?)?;
+        let origin = target.claim().origin();
+        let requirement = package.requirement_items().iter().find(|row| {
+            row.kind == filament_contract_model::CapabilityKind::ValueValidity
+                && row.claim == claim
+                && row.occurrence.ordinal == origin.ordinal()
+                && row.occurrence.role.as_wire() == origin.role().as_str()
+        });
+        if let Some(filament_contract_model::RequirementRecord::ValueValidity(record)) =
+            requirement.and_then(|row| row.record.as_ref())
+        {
+            let mut visited = BTreeSet::new();
+            for guard in package.path_condition(record).iter() {
+                reads.collect(package, package.term(guard.guard)?, &mut visited)?;
+            }
+        }
+        let name = target.function_name().render_dotted();
+        let owner = package.resolved_graph().nodes.iter().find(|node| {
+            matches!(
+                package.node_kind(&node.node_id),
+                Some(filament_contract_model::CheckedNodeKind::Function(_))
+            ) && node
+                .declaration
+                .as_ref()
+                .is_some_and(|decl| decl.qualified_name.join(".") == name)
+        });
+        let mut values = Vec::new();
+        for (position, parameter) in target.parameters().iter().enumerate() {
+            let node = graph.wire_id(&parameter.node()).ok()?;
+            if !reads.parameters.contains_key(&node) {
+                continue;
+            }
+            let declaration = package.parameter_declaration(&node).ok()?;
+            let locus = owner.and_then(|owner| {
+                parameter_locus(package, &node, &owner.node_id, "declaration", 0, true)
+            });
+            let Some(locus) = locus else {
+                *missing_declaration = Some(ProofInputError::MissingDeclaration {
+                    owner: owner.map_or_else(|| claim.clone(), |owner| owner.node_id.clone()),
+                    members: vec![declaration.name.into()],
+                });
+                return None;
+            };
+            let record = checked_entry_type(package, &node)?;
+            let domain = parameter_domain(parameter.domain(), record);
+            append_parameter_values(
+                package,
+                &node,
+                (
+                    EntryValueSlot::Parameter {
+                        name: declaration.name.into(),
+                        position,
+                        anchor: None,
+                        declaration: node.clone(),
+                    },
+                    locus,
+                ),
+                domain,
+                Some(record),
+                Some(&reads),
+                &mut values,
+            )?;
+        }
+        return Some(EntryValues::new(values, Vec::new()));
+    }
+
+    let ProviderSelection::Contract(Ok(request), _) = selection else {
+        return Some(EntryValues::default());
+    };
+    let input = &request.subject.input;
+    let type_node =
+        |context: &filament_exact::EffectiveId| context_node_id(package, graph, input, context);
+    let claim = request.claim.claim();
+    let selected_clause = input
+        .state_clauses
+        .iter()
+        .find(|entry| &entry.identity == claim.node() && &entry.claim == claim.origin());
+    let subject = request.claim.subject();
+    let frame_anchor = if matches!(subject, ContractSubject::Frame) {
+        let anchor = checked_frame_anchor(package, graph, claim)?;
+        let bare = fsl_package::BarePackage::new(package);
+        let (context, name) = bare.operation_anchor(&anchor)?;
+        Some((anchor.clone(), context.clone(), name))
+    } else {
+        None
+    };
+    let (context_id, effective_context) = match subject {
+        ContractSubject::Invariant { context, .. }
+        | ContractSubject::Precondition { context, .. }
+        | ContractSubject::Postcondition { context, .. } => (type_node(context)?, context.clone()),
+        ContractSubject::Frame => {
+            let context_id = frame_anchor.as_ref()?.1.clone();
+            let context = input
+                .types
+                .object_types()
+                .map(|ty| ty.key())
+                .find(|key| type_node(key).as_ref() == Some(&context_id))?;
+            (context_id, context)
+        }
+        _ => return Some(EntryValues::default()),
+    };
+    let (preservation, unbound) = match subject {
+        ContractSubject::Invariant { .. } => invariant_preservation_operations(
+            input,
+            package,
+            graph,
+            dependencies,
+            (&context_id, &effective_context),
+            operation_work_limit,
+            missing_declaration,
+        )?,
+        _ => (Vec::new(), Vec::new()),
+    };
+    let claim_id = graph.wire_id(claim.node()).ok()?;
+    let (reads, parameters) = if matches!(subject, ContractSubject::Frame) {
+        (None, None)
+    } else {
+        let CheckedTerm::Application { arguments, .. } = package.term(&claim_id)? else {
+            return None;
+        };
+        let CheckedTerm::Aggregate { members, .. } = arguments.first()? else {
+            return None;
+        };
+        let reads = match subject {
+            ContractSubject::Precondition { .. } | ContractSubject::Invariant { .. }
+                if preservation.is_empty() =>
+            {
+                Some(EntryReads::from_term(package, arguments.get(2)?)?)
+            }
+            _ => None,
+        };
+        (reads, Some(members))
+    };
+    let fields: Vec<_> = match package.model_object_fields(&context_id) {
+        Ok(fields) => fields
+            .fields()
+            .iter()
+            .map(|field| {
+                Some((
+                    field.declaring_node_id().clone(),
+                    field.name().to_owned(),
+                    checked_member_domain(field.member_type()?)?,
+                ))
+            })
+            .collect::<Option<_>>()?,
+        Err(CheckedModelFieldsError::NotModelObjectType) => input
+            .types
+            .attributes(effective_context.clone())?
+            .iter()
+            .map(|attribute| {
+                let field = attribute.field();
+                let declaring = type_node(&attribute.owner())?;
+                let checked_type = source_field_type(package, &declaring, field.name());
+                Some((
+                    declaring,
+                    field.name().to_owned(),
+                    value_type_domain(field.value_type(), graph, checked_type)?,
+                ))
+            })
+            .collect::<Option<_>>()?,
+        Err(_) => return None,
+    };
+    let mut values = Vec::new();
+    for (declaring, name, domain) in fields {
+        if reads
+            .as_ref()
+            .is_some_and(|reads| !reads.fields.contains(&(declaring.clone(), name.clone())))
+        {
+            continue;
+        }
+        let Some((declaring_type, occurrence, declaration_owner)) =
+            checked_declaration_locus(package, &declaring, dependencies)
+        else {
+            *missing_declaration = Some(ProofInputError::MissingDeclaration {
+                owner: declaring,
+                members: vec![name],
+            });
+            return None;
+        };
+        values.push(EntryValue::new(
+            EntryValueSlot::Field {
+                name: name.clone(),
+                declaring_type,
+            },
+            vec![name],
+            domain,
+            true,
+            declaration_owner,
+            occurrence,
+        ));
+    }
+
+    let operation = match request.claim.subject() {
+        ContractSubject::Postcondition { operation, .. } => Some(operation),
+        ContractSubject::Precondition { .. } => {
+            selected_clause.and_then(|clause| clause.operation.as_ref())
+        }
+        _ => None,
+    };
+    if let Some((declaring, name)) = operation {
+        let anchor = checked_frame_anchor(package, graph, claim)?;
+        let view = fsl_package::BarePackage::new(package);
+        let (anchor_owner, anchor_name) = view.operation_anchor(&anchor)?;
+        if type_node(declaring).as_ref() != Some(anchor_owner) || name != &anchor_name {
+            return None;
+        }
+        let operation = input
+            .operations
+            .declared_by(declaring.clone())
+            .iter()
+            .find(|operation| operation.name() == name)?;
+        let members = parameters?;
+        let offset = 1 + usize::from(selected_clause.is_some_and(|clause| {
+            clause.observation == filament_checked::model::observation::Observation::Post
+                && operation.result().is_some()
+        }));
+        for (position, parameter) in operation.parameters().iter().enumerate() {
+            let filament_contract_model::CheckedTerm::Reference { target } =
+                members.get(offset + position)?
+            else {
+                return None;
+            };
+            let declaration = package.parameter_declaration(target).ok()?;
+            if declaration.name.as_ref() != parameter.0 {
+                return None;
+            }
+            if reads
+                .as_ref()
+                .is_some_and(|reads| !reads.parameters.contains_key(target))
+            {
+                continue;
+            }
+            let parameter_name = declaration.name.as_ref();
+            let domain =
+                value_type_domain(&parameter.1, graph, checked_entry_type(package, target))?;
+            let record = match &parameter.1 {
+                filament_exact::ValueType::Composite(record) => Some(graph.wire_id(record).ok()?),
+                _ => None,
+            };
+            let root_locus = parameter_locus(
+                package,
+                target,
+                &claim_id,
+                claim.origin().role().as_str(),
+                claim.origin().ordinal(),
+                false,
+            );
+            let Some(locus) = root_locus else {
+                *missing_declaration = Some(ProofInputError::MissingDeclaration {
+                    owner: anchor.clone(),
+                    members: vec![parameter_name.to_owned()],
+                });
+                return None;
+            };
+            append_parameter_values(
+                package,
+                target,
+                (
+                    EntryValueSlot::Parameter {
+                        name: parameter_name.to_owned(),
+                        position,
+                        anchor: Some(anchor.clone()),
+                        declaration: target.clone(),
+                    },
+                    locus,
+                ),
+                domain,
+                record.as_ref(),
+                reads.as_ref(),
+                &mut values,
+            )?;
+        }
+    }
+    if let Some((anchor, context, name)) = frame_anchor {
+        let operation = input
+            .operations
+            .declared_by(effective_context)
+            .iter()
+            .find(|operation| operation.name() == name)?;
+        values.extend(operation_entry_parameters(
+            package,
+            graph,
+            &context,
+            &anchor,
+            operation,
+            missing_declaration,
+        )?);
+    }
+    Some(EntryValues::new(values, preservation).with_unbound_operations(unbound))
+}
+
+fn checked_frame_anchor(
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    claim: &OccurrenceKey,
+) -> Option<CheckedId> {
+    use filament_contract_model::{CapabilityKind, CheckedOccurrenceRole, RequirementRecord};
+
+    let node = graph.wire_id(claim.node()).ok()?;
+    if claim.origin().role().as_str() == CheckedOccurrenceRole::Anchor.as_wire() {
+        return Some(node);
+    }
+    let row = package.requirement_items().iter().find(|row| {
+        row.kind == CapabilityKind::OperationContract
+            && row.claim == node
+            && row.occurrence.ordinal == claim.origin().ordinal()
+            && row.occurrence.role.as_wire() == claim.origin().role().as_str()
+    })?;
+    let RequirementRecord::OperationContract(record) = row.record.as_ref()? else {
+        return None;
+    };
+    record.operation.clone()
+}
+
+#[implements("FSpec-FR-331-AC-95")]
+fn invariant_preservation_operations(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
+    context: (&CheckedId, &filament_exact::EffectiveId),
+    operation_work_limit: u64,
+    missing_declaration: &mut Option<ProofInputError>,
+) -> Option<(Vec<PreservationEntryValues>, Vec<Box<str>>)> {
+    use filament_contract_model::CheckedOperationReadErrorCode;
+
+    let (context, effective_context) = context;
+    let root = fsl_package::BarePackage::new(package);
+    let closure = root.dependencies();
+    let census = match package.model_operations(context, operation_work_limit) {
+        Ok(census) => census,
+        Err(error) if error.code == CheckedOperationReadErrorCode::WrongContextKind => {
+            return Some((Vec::new(), Vec::new()));
+        }
+        Err(_) => return None,
+    };
+    let effective = input
+        .operations
+        .effective(input.types, effective_context.clone());
+    let mut operations = Vec::new();
+    let mut unbound = Vec::new();
+    for member in census.operations() {
+        let declaring = member.declaring_node_id();
+        let mut owner_name = package.name();
+        let projected = (|| {
+            let (declaring_type, declaration) = effective.iter().find(|(owner, operation)| {
+                operation.name() == member.name()
+                    && context_node_id(package, graph, input, owner).as_ref() == Some(declaring)
+            })?;
+            let binding = input
+                .contract_operation_owner(declaring_type, member.name())
+                .ok()?;
+            let Some((anchor, true, owner)) = binding else {
+                return Some(None);
+            };
+            owner_name = owner;
+            let (owner_package, owner_graph) = if owner == package.name() {
+                (package, graph)
+            } else {
+                let mut documents = closure
+                    .iter()
+                    .copied()
+                    .filter(|document| document.name() == owner);
+                let document = documents.next()?;
+                if documents.next().is_some() {
+                    return None;
+                }
+                (document, &dependencies.get(owner)?.1)
+            };
+            let anchor = owner_graph.wire_id(&anchor).ok()?;
+            let owning_context = owner_graph.wire_id(&graph.key(context).ok()?).ok()?;
+            let owning_declaring = owner_graph.wire_id(&graph.key(declaring).ok()?).ok()?;
+            let view = fsl_package::BarePackage::new(owner_package);
+            if view.operation_anchor(&anchor).as_ref()
+                != Some(&(&owning_declaring, member.name().to_owned()))
+            {
+                return None;
+            }
+            let (receiver, declaring_object, binding, operation_node) = preservation_binding(
+                owner_package,
+                &owning_context,
+                &owning_declaring,
+                member.name(),
+                &anchor,
+            )?;
+            let parameters = operation_entry_parameters(
+                owner_package,
+                owner_graph,
+                &owning_declaring,
+                &anchor,
+                declaration,
+                missing_declaration,
+            )?;
+            Some(Some(PreservationEntryValues {
+                identity: member.identity().into(),
+                package: owner.into(),
+                request_declaring: declaring.clone(),
+                receiver,
+                declaring: declaring_object,
+                binding,
+                anchor,
+                operation_node,
+                parameters,
+            }))
+        })();
+        match projected {
+            Some(Some(operation)) => operations.push(operation),
+            Some(None) => unbound.push(member.identity().into()),
+            None => {
+                missing_declaration.get_or_insert_with(|| ProofInputError::PreservationOperation {
+                    operation: member.identity().into(),
+                    package: owner_name.into(),
+                });
+                return None;
+            }
+        }
+    }
+    Some((operations, unbound))
+}
+
+#[implements("FSpec-FR-331-AC-95")]
+fn preservation_binding(
+    package: &filament_contract_model::CheckedPackageV2,
+    context: &CheckedId,
+    declaring: &CheckedId,
+    name: &str,
+    anchor: &CheckedId,
+) -> Option<(
+    filament_contract_model::CheckedAbstractionObject,
+    filament_contract_model::CheckedAbstractionObject,
+    filament_contract_model::CheckedAbstractionFrame,
+    CheckedId,
+)> {
+    use filament_contract_model::CheckedTerm;
+
+    let mut objects = BTreeMap::new();
+    let mut frames = BTreeMap::new();
+    for node in &package.resolved_graph().nodes {
+        if let Some(CheckedTerm::AbstractionRelation {
+            objects: mapped_objects,
+            frames: mapped_frames,
+            ..
+        }) = package.term(&node.node_id)
+        {
+            for object in mapped_objects {
+                if objects.insert(&object.type_id, object).is_some() {
+                    return None;
+                }
+            }
+            for frame in mapped_frames {
+                if frames
+                    .insert((&frame.context, frame.operation.as_ref()), frame)
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    let receiver = objects.get(context)?;
+    let declaring_object = objects.get(declaring)?;
+    let binding = frames.get(&(declaring, name))?;
+    let CheckedTerm::OperationAnchorBody(body) = package.term(anchor)? else {
+        return None;
+    };
+    let CheckedTerm::Binding { value, .. } = body.members.get(2)? else {
+        return None;
+    };
+    let CheckedTerm::Reference { target: frame } = value.as_ref() else {
+        return None;
+    };
+    Some((
+        (*receiver).clone(),
+        (*declaring_object).clone(),
+        (*binding).clone(),
+        frame.clone(),
+    ))
+}
+
+#[implements("FSpec-FR-331-AC-95")]
+fn operation_entry_parameters(
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    declaring: &CheckedId,
+    anchor: &CheckedId,
+    operation: &filament_checked::model::operation::OperationDeclaration,
+    missing_declaration: &mut Option<ProofInputError>,
+) -> Option<Vec<EntryValue>> {
+    use filament_contract_model::{CheckedBindingNameKind, CheckedTerm, OperationBody};
+
+    let name = operation.name();
+    let owner = package.operation_body_rows().and_then(|rows| {
+        let mut owners = rows
+            .iter()
+            .filter(|row| &row.declaring == declaring && row.operation.as_ref() == name);
+        let row = owners.next()?;
+        match (&row.body, owners.next()) {
+            (OperationBody::Function { node }, None) => Some(node),
+            _ => None,
+        }
+    });
+    let callable = owner.and_then(|owner| {
+        let CheckedTerm::Aggregate { members, .. } = package.term(owner)? else {
+            return None;
+        };
+        let parameters = members.iter().find_map(|member| match member {
+            CheckedTerm::Binding { name, value, .. }
+                if name.kind() == CheckedBindingNameKind::Parameters =>
+            {
+                match value.as_ref() {
+                    CheckedTerm::Aggregate { members, .. } => Some(members.as_slice()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })?;
+        let body = members.iter().find_map(|member| match member {
+            CheckedTerm::Binding { name, value, .. }
+                if name.kind() == CheckedBindingNameKind::Body =>
+            {
+                match value.as_ref() {
+                    CheckedTerm::Reference { target } => Some(target),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })?;
+        Some((owner, parameters, body))
+    });
+    let body_entry =
+        callable.and_then(|(owner, _, body)| operation_body_entry(package, owner, body));
+    let mut values = Vec::new();
+    for (position, (parameter_name, parameter_type)) in operation.parameters().iter().enumerate() {
+        let binder = callable
+            .and_then(|(_, parameters, _)| parameters.get(position + 1))
+            .and_then(|term| {
+                let CheckedTerm::Reference { target } = term else {
+                    return None;
+                };
+                package.parameter_declaration(target).ok()?;
+                Some(target)
+            });
+        let root_locus = body_entry.zip(binder).and_then(|((declaration, body_start), binder)| {
+            use filament_contract_model::CheckedOccurrenceRole;
+
+            let mut formals = package.source_map().iter().filter(|row| {
+                &row.node_id == binder
+                    && row.role == CheckedOccurrenceRole::Expression
+                    && matches!(row.regions.as_slice(), [region] if region.source == declaration.source
+                        && declaration.start <= region.start && region.end <= body_start)
+            });
+            let formal = formals.next()?;
+            if formals.next().is_some() {
+                return None;
+            }
+            Some(CheckedOccurrence {
+                role: formal.role.clone(),
+                ordinal: formal.ordinal,
+            })
+        });
+        let Some((binder, locus)) = binder.zip(root_locus) else {
+            *missing_declaration = Some(ProofInputError::MissingDeclaration {
+                owner: anchor.clone(),
+                members: vec![parameter_name.clone()],
+            });
+            return None;
+        };
+        let record = match parameter_type {
+            filament_exact::ValueType::Composite(record) => Some(graph.wire_id(record).ok()?),
+            _ => None,
+        };
+        append_parameter_values(
+            package,
+            binder,
+            (
+                EntryValueSlot::Parameter {
+                    name: parameter_name.clone(),
+                    position,
+                    anchor: Some(anchor.clone()),
+                    declaration: binder.clone(),
+                },
+                locus,
+            ),
+            value_type_domain(parameter_type, graph, checked_entry_type(package, binder))?,
+            record.as_ref(),
+            None,
+            &mut values,
+        )?;
+    }
+    Some(values)
+}
+
+/// Find the body expression boundary inside the authored operation-body declaration.
+#[implements("FSpec-FR-331-AC-95")]
+fn operation_body_entry<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    owner: &CheckedId,
+    body: &CheckedId,
+) -> Option<(&'a filament_contract_model::CheckedSourceRegion, u64)> {
+    use filament_contract_model::{CheckedNodeKind, CheckedOccurrenceRole, ValueForm};
+
+    let mut owners = package
+        .source_map()
+        .iter()
+        .filter(|row| &row.node_id == owner);
+    let [declaration] = owners.next()?.regions.as_slice() else {
+        return None;
+    };
+    if owners.next().is_some() {
+        return None;
+    }
+    let body_starts = package
+        .source_map()
+        .iter()
+        .filter(|row| &row.node_id == body && row.role == CheckedOccurrenceRole::Expression)
+        .flat_map(|row| &row.regions)
+        .filter(|region| {
+            region.source == declaration.source
+                && declaration.start < region.start
+                && region.end <= declaration.end
+        })
+        .map(|region| region.start);
+    let body_start =
+        if package.node_kind(body) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
+            // A bare parameter body shares its node with its formal. Its sole
+            // expression read follows the declaration.
+            body_starts.max()?
+        } else {
+            body_starts.min()?
+        };
+    Some((declaration, body_start))
+}
+
+fn parameter_locus(
+    package: &filament_contract_model::CheckedPackageV2,
+    node: &filament_contract_model::CheckedNodeId,
+    owner: &filament_contract_model::CheckedNodeId,
+    owner_role: &str,
+    owner_ordinal: u64,
+    formal_before_body: bool,
+) -> Option<CheckedOccurrence> {
+    use filament_contract_model::CheckedOccurrenceRole;
+    let owner = package.source_map().iter().find(|row| {
+        &row.node_id == owner && row.role.as_wire() == owner_role && row.ordinal == owner_ordinal
+    })?;
+    let matches = |row: &&filament_contract_model::CheckedSourceMapEntry| {
+        &row.node_id == node && row.role == CheckedOccurrenceRole::Expression
+    };
+    let occurrence = if formal_before_body {
+        // Function declarations locate their bodies, while their formals
+        // carry separate source spans. Bound the search by adjacent function
+        // declarations in the same source before joining the shared node.
+        let [body] = owner.regions.as_slice() else {
+            return None;
+        };
+        let previous_end = package
+            .source_map()
+            .iter()
+            .filter(|row| {
+                row.role == CheckedOccurrenceRole::Declaration
+                    && matches!(
+                        package.node_kind(&row.node_id),
+                        Some(filament_contract_model::CheckedNodeKind::Function(_))
+                    )
+            })
+            .flat_map(|row| &row.regions)
+            .filter(|region| region.source == body.source && region.end <= body.start)
+            .map(|region| region.end)
+            .max()
+            .unwrap_or(0);
+        let mut formals = package.source_map().iter().filter(matches).filter(|row| {
+            matches!(row.regions.as_slice(), [region] if region.source == body.source
+                && previous_end <= region.start && region.end <= body.start)
+        });
+        let formal = formals.next()?;
+        formals.next().is_none().then_some(formal)
+    } else {
+        package
+            .source_map()
+            .iter()
+            .filter(matches)
+            .filter(|row| {
+                row.regions.iter().all(|region| {
+                    owner.regions.iter().any(|declaration| {
+                        region.source == declaration.source
+                            && region.start >= declaration.start
+                            && region.end <= declaration.end
+                    })
+                })
+            })
+            .min_by_key(|row| row.ordinal)
+    }?;
+    Some(CheckedOccurrence {
+        role: occurrence.role.clone(),
+        ordinal: occurrence.ordinal,
+    })
+}
+
+fn append_parameter_values(
+    package: &filament_contract_model::CheckedPackageV2,
+    node: &filament_contract_model::CheckedNodeId,
+    entry: (EntryValueSlot, CheckedOccurrence),
+    domain: EntryValueDomain,
+    record: Option<&filament_contract_model::CheckedNodeId>,
+    reads: Option<&EntryReads>,
+    values: &mut Vec<EntryValue>,
+) -> Option<()> {
+    let (slot, locus) = entry;
+    let selected_paths = reads.and_then(|reads| reads.parameters.get(node));
+    let read = |path: &[String]| {
+        selected_paths.is_none_or(|paths| paths.iter().any(|selected| path.starts_with(selected)))
+    };
+    values.push(EntryValue::new(
+        slot.clone(),
+        Vec::new(),
+        domain,
+        read(&[]),
+        package.name(),
+        locus.clone(),
+    ));
+    if let Some(record) = record {
+        append_record_integer_values(
+            package,
+            (&slot, &locus),
+            record,
+            &mut Vec::new(),
+            &mut BTreeSet::new(),
+            &read,
+            values,
+        )?;
+    }
+    Some(())
+}
+
+type CheckedId = filament_contract_model::CheckedNodeId;
+
+#[implements("FSpec-FR-331-AC-95")]
+fn checked_entry_type<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    node: &CheckedId,
+) -> Option<&'a CheckedId> {
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|candidate| &candidate.node_id == node)
+        .map(|candidate| &candidate.semantic_type)
+}
+
+#[derive(Default)]
+struct EntryReads {
+    parameters: BTreeMap<CheckedId, BTreeSet<Vec<String>>>,
+    fields: BTreeSet<(CheckedId, String)>,
+}
+
+impl EntryReads {
+    fn from_term(
+        package: &filament_contract_model::CheckedPackageV2,
+        term: &filament_contract_model::CheckedTerm,
+    ) -> Option<Self> {
+        let mut reads = Self::default();
+        reads.collect(package, term, &mut BTreeSet::new())?;
+        Some(reads)
+    }
+
+    fn collect(
+        &mut self,
+        package: &filament_contract_model::CheckedPackageV2,
+        term: &filament_contract_model::CheckedTerm,
+        visited: &mut BTreeSet<CheckedId>,
+    ) -> Option<()> {
+        use filament_contract_model::{CheckedNodeKind, CheckedTerm};
+        match term {
+            CheckedTerm::Reference { target } if visited.insert(target.clone()) => {
+                if package.parameter_declaration(target).is_ok() {
+                    self.parameters
+                        .entry(target.clone())
+                        .or_default()
+                        .insert(Vec::new());
+                } else {
+                    if matches!(
+                        package.node_kind(target),
+                        Some(CheckedNodeKind::Expression(_) | CheckedNodeKind::Value(_))
+                    ) {
+                        self.collect(package, package.term(target)?, visited)?;
+                    }
+                }
+            }
+            CheckedTerm::Application {
+                operation,
+                arguments,
+                ..
+            } => {
+                if let Some((declaration, name)) = operation.projection_field().ok()? {
+                    let mut path = Vec::new();
+                    if let Some(root) = projection_parameter(package, arguments.first()?, &mut path)
+                    {
+                        if package.parameter_declaration(&root).ok()?.name.as_ref() == "self" {
+                            self.fields.insert(
+                                path.first()
+                                    .cloned()
+                                    .unwrap_or_else(|| (declaration.clone(), name.to_owned())),
+                            );
+                        } else {
+                            let mut members: Vec<_> =
+                                path.into_iter().map(|(_, name)| name).collect();
+                            members.push(name.to_owned());
+                            self.parameters.entry(root).or_default().insert(members);
+                        }
+                        return Some(());
+                    }
+                }
+                for argument in arguments {
+                    self.collect(package, argument, visited)?;
+                }
+            }
+            CheckedTerm::Aggregate { members, .. } => {
+                for member in members {
+                    self.collect(package, member, visited)?;
+                }
+            }
+            CheckedTerm::Binding { value, .. } => self.collect(package, value, visited)?,
+            _ => {}
+        }
+        Some(())
+    }
+}
+
+#[ix_trace_rs::string_edge]
+fn projection_parameter<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    mut term: &'a filament_contract_model::CheckedTerm,
+    path: &mut Vec<(CheckedId, String)>,
+) -> Option<CheckedId> {
+    use filament_contract_model::CheckedTerm;
+
+    let mut visited = BTreeSet::new();
+    loop {
+        match term {
+            CheckedTerm::Reference { target } => {
+                if package.parameter_declaration(target).is_ok() {
+                    path.reverse();
+                    return Some(target.clone());
+                }
+                if !visited.insert(target.clone()) {
+                    return None;
+                }
+                term = package.term(target)?;
+            }
+            CheckedTerm::Application {
+                operation,
+                arguments,
+                ..
+            } => {
+                if let Some((declaring, name)) = operation.projection_field().ok()? {
+                    path.push((declaring.clone(), name.to_owned()));
+                } else if !matches!(
+                    operation.read().ok()?.identity,
+                    "filament.op.model.deref" | "filament.op.state.pre" | "filament.op.state.post"
+                ) {
+                    return None;
+                }
+                term = arguments.first()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn context_node_id(
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    context: &filament_exact::EffectiveId,
+) -> Option<filament_contract_model::CheckedNodeId> {
+    use filament_contract_model::CheckedNodeOwner;
+    if let Some(node) = input
+        .source_package()
+        .and_then(|source| {
+            let checked = source.checked();
+            checked
+                .object_nodes()
+                .get(checked.object_type_key(context)?)
+        })
+        .and_then(|node| graph.wire_id(node).ok())
+    {
+        return Some(node);
+    }
+    let declaring = context.owner_chain().last()?;
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| match node.owner.as_ref() {
+            Some(CheckedNodeOwner::Model { identity, node }) => {
+                identity.as_ref() == declaring.package() && node.as_ref() == declaring.node()
+            }
+            Some(CheckedNodeOwner::Source { .. }) => input.package_owner().is_some_and(|owner| {
+                owner
+                    .package()
+                    .protocol_role_model(&node.node_id)
+                    .ok()
+                    .as_ref()
+                    == Some(context)
+            }),
+            _ => false,
+        })
+        .map(|node| node.node_id.clone())
+}
+
+#[implements("FSpec-FR-331-AC-2")]
+fn entry_value_needs_bound(domain: &EntryValueDomain) -> bool {
+    match domain {
+        EntryValueDomain::Integer { bounds } => bounds.is_none(),
+        EntryValueDomain::Sequence { upper, element, .. } => {
+            upper.is_none() || entry_value_needs_bound(element)
+        }
+        EntryValueDomain::Boolean | EntryValueDomain::Other { .. } => false,
+    }
+}
+
+#[implements("FSpec-FR-331-AC-95")]
+fn effective_range(value: &EntryValue) -> Option<JsonValue> {
+    if !value.read() {
+        return None;
+    }
+    let EntryValueDomain::Integer {
+        bounds: Some(bounds),
+    } = value.domain()
+    else {
+        return None;
+    };
+    let (name, node) = match value.slot() {
+        EntryValueSlot::Parameter {
+            name, declaration, ..
+        } => (name, declaration),
+        EntryValueSlot::Field {
+            name,
+            declaring_type,
+        } => (name, declaring_type),
+    };
+    let mut locus = serde_json::json!({"node": node, "occurrence": value.occurrence()});
+    if name.is_empty() {
+        return None;
+    }
+    let members = match value.slot() {
+        EntryValueSlot::Field { name, .. } if value.members().is_empty() => {
+            std::slice::from_ref(name)
+        }
+        _ => value.members(),
+    };
+    if !members.is_empty() {
+        locus["members"] = serde_json::json!(members);
+    }
+    Some(serde_json::json!({"kind":"effective-range","locus":locus,
+        "lower":bounds.lower().to_string(),"upper":bounds.upper().to_string()}))
+}
+
+fn checked_member_domain(
+    member_type: &filament_contract_model::CheckedMemberType,
+) -> Option<EntryValueDomain> {
+    use filament_contract_model::CheckedMemberType;
+
+    Some(match member_type {
+        CheckedMemberType::Boolean => EntryValueDomain::Boolean,
+        CheckedMemberType::IntRange { lower, upper } => EntryValueDomain::Integer {
+            bounds: Some(
+                filament_exact::IntegerInterval::new((*lower).into(), (*upper).into()).ok()?,
+            ),
+        },
+        CheckedMemberType::Integer => EntryValueDomain::Integer { bounds: None },
+        CheckedMemberType::Collection {
+            bounds, element, ..
+        } => EntryValueDomain::Sequence {
+            lower: bounds.map(|(lower, _)| lower),
+            upper: bounds.map(|(_, upper)| upper),
+            element: Box::new(checked_member_domain(element)?),
+        },
+        CheckedMemberType::Record(node)
+        | CheckedMemberType::Tuple(node)
+        | CheckedMemberType::Variant(node) => EntryValueDomain::Other {
+            type_name: format!("{member_type:?}"),
+            type_node: node.clone(),
+        },
+        _ => return None,
+    })
+}
+
+fn value_type_domain(
+    ty: &filament_exact::ValueType,
+    graph: &WireGraph,
+    checked_type: Option<&CheckedId>,
+) -> Option<EntryValueDomain> {
+    use filament_exact::ValueType;
+
+    Some(match ty {
+        ValueType::Boolean => EntryValueDomain::Boolean,
+        ValueType::Int(bounds) => EntryValueDomain::Integer {
+            bounds: Some(bounds.clone()),
+        },
+        ValueType::Integer => EntryValueDomain::Integer { bounds: None },
+        ValueType::Collection(collection) => {
+            let bound = collection.bound();
+            EntryValueDomain::Sequence {
+                lower: bound.map(|bound| bound.minimum()),
+                upper: bound.map(|bound| bound.maximum()),
+                element: Box::new(value_type_domain(collection.element(), graph, None)?),
+            }
+        }
+        ValueType::Composite(node) => EntryValueDomain::Other {
+            type_name: "Composite".to_owned(),
+            type_node: graph.wire_id(node).ok()?,
+        },
+        other => EntryValueDomain::Other {
+            type_name: format!("{other:?}"),
+            type_node: checked_type?.clone(),
+        },
+    })
+}
+
+/// Read the original type reference of a source-owned object's field.
+#[implements("FSpec-FR-331-AC-95")]
+fn source_field_type<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    owner: &CheckedId,
+    field: &str,
+) -> Option<&'a CheckedId> {
+    use filament_contract_model::CheckedTerm;
+
+    let CheckedTerm::Aggregate { members, .. } = package.term(owner)? else {
+        return None;
+    };
+    let mut bindings = members.iter().filter_map(|member| match member {
+        CheckedTerm::Binding { name, value, .. } if name.as_ref() == field => Some(value.as_ref()),
+        _ => None,
+    });
+    let binding = bindings.next()?;
+    if bindings.next().is_some() {
+        return None;
+    }
+    match binding {
+        CheckedTerm::Reference { target } => Some(target),
+        CheckedTerm::Aggregate { members, .. } => match members.as_slice() {
+            [CheckedTerm::Binding { name, value, .. }] if name.as_ref() == "optional" => {
+                match value.as_ref() {
+                    CheckedTerm::Reference { target } => Some(target),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Add the integer leaves of a selected nested record parameter. The
+/// parameter remains the locus root; each field name is appended in source
+/// order, and a visited declaration set stops recursive record types from
+/// creating unbounded paths.
+fn append_record_integer_values(
+    package: &filament_contract_model::CheckedPackageV2,
+    entry: (&EntryValueSlot, &CheckedOccurrence),
+    record: &filament_contract_model::CheckedNodeId,
+    path: &mut Vec<String>,
+    visited: &mut BTreeSet<filament_contract_model::CheckedNodeId>,
+    read: &impl Fn(&[String]) -> bool,
+    values: &mut Vec<EntryValue>,
+) -> Option<()> {
+    use filament_contract_model::{CheckedMemberType, CheckedModelRecordFieldsError};
+
+    if !visited.insert(record.clone()) {
+        return Some(());
+    }
+    let fields = match package.model_record_fields(record) {
+        Ok(fields) => fields
+            .fields()
+            .iter()
+            .filter_map(|field| {
+                let member = match field.member_type()? {
+                    CheckedMemberType::IntRange { lower, upper } => {
+                        RecordEntryMember::Integer(Some(
+                            filament_exact::IntegerInterval::new((*lower).into(), (*upper).into())
+                                .ok()?,
+                        ))
+                    }
+                    CheckedMemberType::Integer => RecordEntryMember::Integer(None),
+                    CheckedMemberType::Record(nested) => RecordEntryMember::Record(nested.clone()),
+                    _ => return None,
+                };
+                Some((field.name().to_owned(), member))
+            })
+            .collect(),
+        Err(CheckedModelRecordFieldsError::NotModelRecordType) => {
+            source_record_entry_members(package, record)?
+        }
+        Err(_) => return None,
+    };
+    for (name, member) in fields {
+        path.push(name);
+        match member {
+            RecordEntryMember::Integer(bounds) => {
+                values.push(EntryValue::new(
+                    entry.0.clone(),
+                    path.clone(),
+                    EntryValueDomain::Integer { bounds },
+                    read(path),
+                    package.name(),
+                    entry.1.clone(),
+                ));
+            }
+            RecordEntryMember::Record(nested) => {
+                append_record_integer_values(package, entry, &nested, path, visited, read, values)?;
+            }
+        }
+        path.pop();
+    }
+    visited.remove(record);
+    Some(())
+}
+
+enum RecordEntryMember {
+    Integer(Option<filament_exact::IntegerInterval>),
+    Record(CheckedId),
+}
+
+#[ix_trace_rs::string_edge]
+fn source_record_entry_members(
+    package: &filament_contract_model::CheckedPackageV2,
+    record: &CheckedId,
+) -> Option<Vec<(String, RecordEntryMember)>> {
+    use filament_contract_model::{
+        BoundedDomainForm, CheckedLiteralValue, CheckedNodeKind, CheckedTerm, CompositeTypeForm,
+        ScalarTypeForm,
+    };
+
+    let record_kind = CheckedNodeKind::CompositeType(CompositeTypeForm::Record);
+    if package.node_kind(record) != Some(record_kind) {
+        return Some(Vec::new());
+    }
+    let CheckedTerm::Aggregate { members, .. } = package.term(record)? else {
+        return None;
+    };
+    let integer_member = |term: &CheckedTerm, wanted| {
+        let CheckedTerm::Aggregate { members, .. } = term else {
+            return None;
+        };
+        members.iter().find_map(|member| match member {
+            CheckedTerm::Binding { name, value, .. } if name.as_ref() == wanted => {
+                match value.literal_read()?.value {
+                    CheckedLiteralValue::Integer(value) => Some(value),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    };
+    let mut fields = Vec::new();
+    for field in members {
+        let CheckedTerm::Binding { name, value, .. } = field else {
+            return None;
+        };
+        let value = match value.as_ref() {
+            CheckedTerm::Aggregate { members, .. } => match members.as_slice() {
+                [CheckedTerm::Binding { value, .. }] => value.as_ref(),
+                _ => return None,
+            },
+            value => value,
+        };
+        let CheckedTerm::Reference { target } = value else {
+            return None;
+        };
+        let member = match package.node_kind(target)? {
+            CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange) => {
+                let ty = package.term(target)?;
+                RecordEntryMember::Integer(Some(
+                    filament_exact::IntegerInterval::new(
+                        integer_member(ty, "min")?,
+                        integer_member(ty, "max")?,
+                    )
+                    .ok()?,
+                ))
+            }
+            CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => {
+                RecordEntryMember::Integer(None)
+            }
+            kind if kind == record_kind => RecordEntryMember::Record(target.clone()),
+            _ => continue,
+        };
+        fields.push((name.to_string(), member));
+    }
+    Some(fields)
+}
+
+#[implements("FSpec-FR-322-AC-486", "FSpec-FR-331-AC-95")]
+fn checked_declaration_locus<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    node: &'a filament_contract_model::CheckedNodeId,
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
+) -> Option<(CheckedId, CheckedOccurrence, &'a str)> {
+    use filament_contract_model::{CheckedNodeOwner, CheckedOccurrenceRole};
+
+    let semantic_node = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|candidate| &candidate.node_id == node)?;
+    let local = |occurrence: &CheckedOccurrence| (node.clone(), occurrence.clone());
+    let ((declaring_type, occurrence), owner) = match semantic_node.owner.as_ref()? {
+        CheckedNodeOwner::Model { identity, .. } => {
+            // FR-322 gives a domain-document declaration exactly one occurrence.
+            // A domain identity can differ from the document that selected it.
+            if !package
+                .selected_model_packages()
+                .any(|selected| selected == identity.as_ref())
+            {
+                let dependency = dependencies.get(node.package.as_ref())?;
+                let owner = serde_json::to_value(semantic_node.owner.as_ref()?).ok()?;
+                (
+                    dependency_declaration_locus(
+                        dependency,
+                        CheckedOccurrenceRole::Generated,
+                        |candidate| candidate["owner"] == owner,
+                    )?,
+                    node.package.as_ref(),
+                )
+            } else {
+                let [occurrence] = semantic_node.occurrences.as_slice() else {
+                    return None;
+                };
+                if occurrence.role != CheckedOccurrenceRole::Generated || occurrence.ordinal != 0 {
+                    return None;
+                }
+                (local(occurrence), package.name())
+            }
+        }
+        CheckedNodeOwner::Source { .. } => {
+            let owner = serde_json::to_value(semantic_node.owner.as_ref()?).ok()?;
+            let declaration = serde_json::to_value(semantic_node.declaration.as_ref()?).ok()?;
+            if let Some(dependency) = dependencies.get(node.package.as_ref()) {
+                (
+                    dependency_declaration_locus(
+                        dependency,
+                        CheckedOccurrenceRole::Declaration,
+                        |candidate| {
+                            candidate["owner"] == owner && candidate["declaration"] == declaration
+                        },
+                    )?,
+                    node.package.as_ref(),
+                )
+            } else {
+                let mut occurrences = semantic_node
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration);
+                let occurrence = occurrences.next()?;
+                if occurrences.next().is_some() {
+                    return None;
+                }
+                (local(occurrence), package.name())
+            }
+        }
+        CheckedNodeOwner::ModelRoot { .. } => return None,
+    };
+    Some((declaring_type, occurrence, owner))
+}
+
+#[implements("FSpec-FR-322-AC-486", "FSpec-FR-331-AC-95")]
+fn dependency_declaration_locus(
+    (document, graph): &(JsonValue, WireGraph),
+    role: filament_contract_model::CheckedOccurrenceRole,
+    matches_declaration: impl Fn(&JsonValue) -> bool,
+) -> Option<(CheckedId, CheckedOccurrence)> {
+    use filament_contract_model::CheckedNodeId;
+
+    let candidates = document["semantic_graph"]["nodes"].as_array()?;
+    let mut matches = candidates
+        .iter()
+        .filter(|candidate| matches_declaration(candidate));
+    let candidate = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let occurrences = candidate["occurrences"].as_array()?;
+    let occurrence = if role == filament_contract_model::CheckedOccurrenceRole::Generated {
+        let [occurrence] = occurrences.as_slice() else {
+            return None;
+        };
+        (occurrence["role"] == role.as_wire() && occurrence["ordinal"] == 0)
+            .then_some(occurrence)?
+    } else {
+        let mut declarations = occurrences
+            .iter()
+            .filter(|occurrence| occurrence["role"] == role.as_wire());
+        let declaration = declarations.next()?;
+        declarations.next().is_none().then_some(declaration)?
+    };
+    let id: CheckedNodeId = serde_json::from_value(candidate["node_id"].clone()).ok()?;
+    let key = graph.key(&id).ok()?;
+    Some((
+        graph.wire_id(&key).ok()?,
+        serde_json::from_value(occurrence.clone()).ok()?,
+    ))
+}
+
+#[implements("FR-621-AC-37")]
+fn linked_result_answers(
+    stage: Result<JsonValue, ToolFailure>,
+    request: &ProviderRequest<'_>,
+    backend: &BackendId,
+    selections: &[&ProviderSelection<'_>],
+    source: Option<&filament_contract_model::CheckedPackageV2>,
+) -> Vec<ProviderAnswer> {
+    const CONTRACT_VERSION: &str = "filament.backend-provider/v1";
+    const CAPABILITY_VOCABULARY: &str = "filament.capability-kind/v1";
+    const STAGE_MEMBERS: [&str; 7] = [
+        "contract_version",
+        "capability_vocabulary",
+        "dispositions",
+        "artifacts",
+        "results",
+        "counterexamples",
+        "accounting",
+    ];
+    let failures = |failure| {
+        request
+            .items()
+            .iter()
+            .enumerate()
+            .map(|(position, item)| {
+                ProviderAnswer::new(
+                    RequestIndex::new(position),
+                    item.kind(),
+                    ProviderVerdict::ToolFailed { cause: failure },
+                )
+                .expect("provider request indices fit accounting")
+            })
+            .collect()
+    };
+    let Ok(stage) = stage else {
+        return failures(stage.expect_err("the error branch is selected"));
+    };
+    let Some(members) = stage.as_object() else {
+        return failures(ToolFailure::MalformedBody);
+    };
+    let valid_stage = members.len() == STAGE_MEMBERS.len()
+        && STAGE_MEMBERS
+            .iter()
+            .all(|member| members.contains_key(*member))
+        && members.get("contract_version") == Some(&JsonValue::String(CONTRACT_VERSION.to_owned()))
+        && members.get("capability_vocabulary")
+            == Some(&JsonValue::String(CAPABILITY_VOCABULARY.to_owned()))
+        && [
+            "dispositions",
+            "artifacts",
+            "results",
+            "counterexamples",
+            "accounting",
+        ]
+        .iter()
+        .all(|name| members.get(*name).is_some_and(JsonValue::is_array));
+    if !valid_stage {
+        return failures(ToolFailure::MalformedBody);
+    }
+    let counterexamples = members["counterexamples"]
+        .as_array()
+        .expect("array checked");
+    let index = |member: &str| {
+        linked_stage_rows(
+            members[member].as_array().expect("array checked"),
+            request.items().len(),
+        )
+    };
+    let (results, dispositions, accounting) =
+        match (index("results"), index("dispositions"), index("accounting")) {
+            (Ok(results), Ok(dispositions), Ok(accounting)) => (results, dispositions, accounting),
+            (Err(failure), _, _) | (_, Err(failure), _) | (_, _, Err(failure)) => {
+                return failures(failure)
+            }
+        };
+    request
+        .items()
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            let local = RequestIndex::new(position);
+            let kind = item.kind();
+            let result = results.get(&position);
+            let disposition = dispositions.get(&position);
+            let entry_refusal = |refusal| {
+                let received = result
+                    .and_then(|row| row.value.get("result"))
+                    .or_else(|| disposition.and_then(|row| row.value.get("disposition")))
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("invalid-result")
+                    .to_owned();
+                ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+                    .expect("provider request indices fit accounting")
+                    .with_plugin_input(ProviderPluginInput::EntryRefusal { refusal, received })
+            };
+            let defect = |pointer: String, cause| {
+                entry_refusal(fsl_replay::planner::ResultEntryRefusal {
+                    item_index: position,
+                    pointer,
+                    cause,
+                    original_inconclusive: None,
+                })
+            };
+            use fsl_replay::planner::EntryCause;
+            let disposition = match disposition {
+                Some(row) if row.value["disposition"] == "supported" => {
+                    if row
+                        .value
+                        .as_object()
+                        .is_none_or(|members| members.len() != 2)
+                    {
+                        return defect(
+                            format!("/dispositions/{}", row.offset),
+                            EntryCause::UnknownMember,
+                        );
+                    }
+                    None
+                }
+                other => other,
+            };
+            let (entry, settlement) = match (result, disposition) {
+                (Some(result), None) => (result, AccountingSettlement::Result),
+                (None, Some(disposition)) => (disposition, AccountingSettlement::Disposition),
+                (Some(_), Some(disposition)) => {
+                    return defect(
+                        format!("/dispositions/{}/disposition", disposition.offset),
+                        EntryCause::InvalidValue,
+                    )
+                }
+                (None, None) => return defect("/results".to_owned(), EntryCause::MissingMember),
+            };
+            let Some(accounting_row) = accounting.get(&position) else {
+                return defect("/accounting".to_owned(), EntryCause::MissingMember);
+            };
+            let accounting_pointer = || format!("/accounting/{}", accounting_row.offset);
+            let Ok(accounting_record) =
+                AccountingRecord::read_provider(accounting_row.value.clone())
+            else {
+                return defect(accounting_pointer(), EntryCause::InvalidValue);
+            };
+            if accounting_record
+                .validate_identity(local, settlement)
+                .is_err()
+            {
+                return defect(
+                    format!("{}/settled_by", accounting_pointer()),
+                    EntryCause::InvalidValue,
+                );
+            }
+            let tool_unavailable = entry.value["result"] == "unsupported"
+                && entry.value["diagnostic"]["code"] == "unsupported_projection"
+                && entry.value["diagnostic"]["cause"] == "tool-unavailable";
+            if settlement == AccountingSettlement::Result
+                && accounting_record.tool().is_none()
+                && !tool_unavailable
+            {
+                return defect(
+                    format!("{}/tool", accounting_pointer()),
+                    EntryCause::MissingMember,
+                );
+            }
+            let answer = || {
+                ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+                    .expect("provider request indices fit accounting")
+                    .with_accounting(accounting_record)
+            };
+            if settlement == AccountingSettlement::Disposition {
+                let parsed =
+                    match read_linked_disposition(entry.value, request.entry_values(position)) {
+                        Ok(parsed) => parsed,
+                        Err((member, cause)) => {
+                            return defect(
+                                format!("/dispositions/{}{}", entry.offset, member),
+                                cause,
+                            )
+                        }
+                    };
+                let mut answer = answer();
+                answer.disposition = Some(Box::new(parsed));
+                return answer;
+            }
+            let entry = entry.value;
+            if let Err(refusal) = validate_routed_proof(entry, position, backend, kind) {
+                return entry_refusal(refusal);
+            }
+            let read = match fsl_replay::planner::read_result_entry(
+                entry,
+                position,
+                ProviderParty::FirstParty,
+            ) {
+                Ok(read) => read,
+                Err(refusal) => return entry_refusal(refusal),
+            };
+            let failure = |cause| {
+                ProviderAnswer::new(local, kind, ProviderVerdict::ToolFailed { cause })
+                    .expect("provider request indices fit accounting")
+            };
+            if read.backend != *backend || usize::try_from(read.request_index) != Ok(position) {
+                return failure(ToolFailure::UnroutedItem);
+            }
+            if read.kind.as_str() != capability_wire(kind) {
+                return failure(ToolFailure::UnadvertisedKind);
+            }
+            if let Some(scope) = read.scope.as_deref().and_then(JsonValue::as_array) {
+                let prepared = &request.entries[position];
+                let expected = prepared
+                    .values
+                    .as_ref()
+                    .filter(|_| prepared.projection_error.is_none())
+                    .zip(source)
+                    .and_then(|(values, package)| {
+                        linked_proof_scope(
+                            selections[position],
+                            package,
+                            &request.graph,
+                            values,
+                            backend,
+                        )
+                    });
+                let Some(expected) = expected else {
+                    let refusal = fsl_replay::planner::ResultEntryRefusal {
+                        item_index: position,
+                        pointer: "/scope".to_owned(),
+                        cause: fsl_replay::planner::EntryCause::InvalidValue,
+                        original_inconclusive: None,
+                    };
+                    return ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+                        .expect("provider request indices fit accounting")
+                        .with_plugin_input(ProviderPluginInput::EntryRefusal {
+                            refusal,
+                            received: prepared.projection_error.as_ref().map_or_else(
+                                || "unresolved checked entry values".to_owned(),
+                                ToString::to_string,
+                            ),
+                        });
+                };
+                let common = scope
+                    .iter()
+                    .zip(&expected)
+                    .take_while(|(left, right)| left == right)
+                    .count();
+                if common != scope.len() || common != expected.len() {
+                    return entry_refusal(fsl_replay::planner::ResultEntryRefusal {
+                        item_index: position,
+                        pointer: format!("/scope/{common}/locus"),
+                        cause: fsl_replay::planner::EntryCause::InvalidValue,
+                        original_inconclusive: None,
+                    });
+                }
+            }
+            let counterexample = if let Some(counterexample_index) = read.counterexample {
+                let Some(row) = usize::try_from(counterexample_index)
+                    .ok()
+                    .and_then(|index| counterexamples.get(index))
+                else {
+                    return failure(ToolFailure::UnroutedItem);
+                };
+                if row.get("request_index").and_then(JsonValue::as_u64) != Some(read.request_index)
+                    || row.get("backend").and_then(JsonValue::as_str) != Some(backend.as_str())
+                {
+                    return failure(ToolFailure::UnroutedItem);
+                }
+                let Some(body) = row.get("counterexample").filter(|body| body.is_object()) else {
+                    return failure(ToolFailure::MalformedBody);
+                };
+                if kind == Capability::ValueValidity
+                    && fsl_replay::read_plugin_assignments(row).is_err()
+                {
+                    return failure(ToolFailure::MalformedBody);
+                }
+                Some(body.clone())
+            } else {
+                None
+            };
+            let mut answer = answer();
+            answer.linked = Some(Box::new(LinkedResult {
+                entry: read,
+                counterexample,
+            }));
+            answer
+        })
+        .collect()
+}
+
+struct LinkedStageRow<'a> {
+    offset: usize,
+    value: &'a JsonValue,
+}
+
+fn linked_stage_rows(
+    rows: &[JsonValue],
+    item_count: usize,
+) -> Result<BTreeMap<usize, LinkedStageRow<'_>>, ToolFailure> {
+    let mut indexed = BTreeMap::new();
+    for (offset, value) in rows.iter().enumerate() {
+        let index = value
+            .get("request_index")
+            .and_then(JsonValue::as_u64)
+            .ok_or(ToolFailure::MalformedBody)?;
+        let index = usize::try_from(index).map_err(|_| ToolFailure::UnroutedItem)?;
+        if index >= item_count
+            || indexed
+                .insert(index, LinkedStageRow { offset, value })
+                .is_some()
+        {
+            return Err(ToolFailure::UnroutedItem);
+        }
+    }
+    Ok(indexed)
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-2")]
+fn read_linked_disposition(
+    entry: &JsonValue,
+    values: Option<&EntryValues>,
+) -> Result<LinkedDisposition, (&'static str, fsl_replay::planner::EntryCause)> {
+    use fsl_replay::planner::EntryCause;
+
+    let members = entry.as_object().ok_or(("", EntryCause::WrongValueKind))?;
+    let disposition = members
+        .get("disposition")
+        .ok_or(("/disposition", EntryCause::MissingMember))?
+        .as_str()
+        .ok_or(("/disposition", EntryCause::WrongValueKind))?;
+    if members.keys().any(|name| {
+        !matches!(
+            name.as_str(),
+            "request_index" | "disposition" | "diagnostic"
+        )
+    }) {
+        return Err(("", EntryCause::UnknownMember));
+    }
+    if disposition == "requires-bound" {
+        if members.contains_key("diagnostic") {
+            return Err(("/diagnostic", EntryCause::UnknownMember));
+        }
+        let name = values.and_then(|values| {
+            let mut candidates = values
+                .values()
+                .iter()
+                .chain(
+                    values
+                        .preservation()
+                        .iter()
+                        .flat_map(PreservationEntryValues::parameters),
+                )
+                .filter(|value| value.read() && entry_value_needs_bound(value.domain()))
+                .map(|value| match value.slot() {
+                    EntryValueSlot::Parameter { name, .. } if !value.members().is_empty() => {
+                        format!("{name}.{}", value.members().join("."))
+                    }
+                    EntryValueSlot::Parameter { name, .. } | EntryValueSlot::Field { name, .. } => {
+                        name.clone()
+                    }
+                });
+            let name = candidates.next()?;
+            candidates.next().is_none().then_some(name)
+        });
+        return Ok(LinkedDisposition::RequiresBound { name });
+    }
+    if !matches!(disposition, "invalid-request" | "unsupported") {
+        return Err(("/disposition", EntryCause::InvalidValue));
+    }
+    let diagnostic = members
+        .get("diagnostic")
+        .ok_or(("/diagnostic", EntryCause::MissingMember))?
+        .as_object()
+        .ok_or(("/diagnostic", EntryCause::WrongValueKind))?;
+    if diagnostic
+        .keys()
+        .any(|name| !matches!(name.as_str(), "code" | "cause" | "detail"))
+    {
+        return Err(("/diagnostic", EntryCause::UnknownMember));
+    }
+    let text = |name, pointer, separator| {
+        let value = diagnostic
+            .get(name)
+            .ok_or((pointer, EntryCause::MissingMember))?
+            .as_str()
+            .ok_or((pointer, EntryCause::WrongValueKind))?;
+        let valid = value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && value.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == separator
+            })
+            && (separator != b'-' || value.split('-').all(|segment| !segment.is_empty()));
+        if !valid {
+            return Err((pointer, EntryCause::InvalidValue));
+        }
+        Ok(value.to_owned())
+    };
+    let code = text("code", "/diagnostic/code", b'_')?;
+    let cause = text("cause", "/diagnostic/cause", b'-')?;
+    let detail = diagnostic
+        .get("detail")
+        .map(|value| {
+            value
+                .as_object()
+                .cloned()
+                .ok_or(("/diagnostic/detail", EntryCause::WrongValueKind))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let diagnostic = fsl_replay::outcome::ItemDiagnostic::from_provider(code, cause, detail);
+    Ok(if disposition == "unsupported" {
+        LinkedDisposition::Unsupported(diagnostic)
+    } else {
+        LinkedDisposition::InvalidRequest(diagnostic)
+    })
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-95")]
+fn validate_routed_proof(
+    entry: &JsonValue,
+    item_index: usize,
+    backend: &BackendId,
+    kind: Capability,
+) -> Result<(), fsl_replay::planner::ResultEntryRefusal> {
+    use fsl_replay::planner::{EntryCause, ResultEntryRefusal};
+
+    if entry.get("result").and_then(JsonValue::as_str) != Some("proved") {
+        return Ok(());
+    }
+    let required_basis = match (backend.as_str(), kind) {
+        ("kani", Capability::ValueValidity | Capability::OperationContract) => "bounded-proof",
+        ("verus", Capability::OperationContract) => "verus",
+        _ => return Ok(()),
+    };
+    let refusal = |pointer: &str, cause| ResultEntryRefusal {
+        item_index,
+        pointer: pointer.to_owned(),
+        cause,
+        original_inconclusive: None,
+    };
+    let basis = entry
+        .get("basis")
+        .ok_or_else(|| refusal("/basis", EntryCause::MissingMember))?
+        .as_object()
+        .ok_or_else(|| refusal("/basis", EntryCause::WrongValueKind))?;
+    match basis.get("type") {
+        None => return Err(refusal("/basis/type", EntryCause::MissingMember)),
+        Some(JsonValue::String(value)) if value == required_basis => {}
+        Some(JsonValue::String(_)) => return Err(refusal("/basis/type", EntryCause::InvalidValue)),
+        Some(_) => return Err(refusal("/basis/type", EntryCause::WrongValueKind)),
+    }
+    use fsl_replay::Certification;
+    let actual = match entry.get("certification") {
+        None => return Err(refusal("/certification", EntryCause::MissingMember)),
+        Some(JsonValue::String(value)) => match value.as_str() {
+            "uncertified" => Certification::Uncertified,
+            "certified" => Certification::Certified,
+            "trusted" => Certification::Trusted,
+            _ => return Err(refusal("/certification", EntryCause::InvalidValue)),
+        },
+        Some(_) => return Err(refusal("/certification", EntryCause::WrongValueKind)),
+    };
+    if actual != Certification::Uncertified {
+        return Err(refusal(
+            "/certification",
+            EntryCause::CertificationMismatch {
+                expected: Some(Certification::Uncertified),
+                actual,
+            },
+        ));
+    }
+    if entry.get("scope").is_none() {
+        return Err(refusal("/scope", EntryCause::MissingMember));
+    }
+    Ok(())
+}
+
 /// Settle a provider item from its answer: a refusal of its target first,
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
-#[implements("FR-1044-AC-14", "FR-281-AC-27")]
+#[implements("FR-1044-AC-14", "FR-281-AC-27", "FSpec-FR-485-AC-13")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
     settled: Option<Result<ProviderAnswer, Refusal>>,
@@ -3053,6 +5211,82 @@ pub(crate) fn finish(
     let verdict = (answer.verdict, answer.induction);
     let accounting = answer.accounting;
     let cross_check = answer.cross_check;
+    if let Some(disposition) = answer.disposition {
+        use fsl_replay_base::proof_result::TerminalRecord as Observation;
+        let backend = engine.id().clone();
+        let report = match *disposition {
+            LinkedDisposition::RequiresBound { name } => {
+                EngineReport::Refused(Refusal::OperationContractRequiresBound {
+                    finite_bound_available: true,
+                    name,
+                })
+            }
+            LinkedDisposition::Unsupported(diagnostic) => {
+                let record = Observation::disposition_unsupported_by(
+                    index,
+                    Some(backend),
+                    CatalogCode::new("unsupported_projection", "unsupported-construct"),
+                    Default::default(),
+                );
+                EngineReport::Linked(Box::new(crate::analyze::LinkedObservation::disposition(
+                    record, diagnostic,
+                )))
+            }
+            LinkedDisposition::InvalidRequest(diagnostic) => {
+                let record = Observation::disposition_invalid_request_by(
+                    index,
+                    Some(backend),
+                    CatalogCode::new("invalid_capability", "invalid-value"),
+                    Default::default(),
+                );
+                EngineReport::Linked(Box::new(crate::analyze::LinkedObservation::disposition(
+                    record, diagnostic,
+                )))
+            }
+        };
+        return Ok(report.with_accounting(Ok(accounting)));
+    }
+    if let Some(linked) = answer.linked {
+        let LinkedResult {
+            entry,
+            counterexample,
+        } = *linked;
+        if let (Some(request), Some(counterexample)) = (contract, counterexample.as_ref()) {
+            let Ok(document) = serde_json::from_value(counterexample.clone()) else {
+                return Ok(account_report(
+                    ProviderReport::Failed(ToolFailure::MalformedBody),
+                    accounting,
+                ));
+            };
+            if request.claim.bound() {
+                return Ok(crate::analyze::read_contract_item(
+                    index,
+                    engine.id().clone(),
+                    request,
+                    universe_selectors,
+                    &document,
+                    true,
+                    cancel,
+                    output,
+                )?
+                .with_accounting(Ok(accounting)));
+            }
+            if document.bound {
+                return Ok(account_report(
+                    ProviderReport::Failed(ToolFailure::MalformedBody),
+                    accounting,
+                ));
+            }
+        }
+        return Ok(
+            EngineReport::Linked(Box::new(crate::analyze::LinkedObservation::new(
+                entry,
+                index,
+                counterexample,
+            )))
+            .with_accounting(Ok(accounting)),
+        );
+    }
     if let Some(plugin) = answer.plugin {
         return Ok(match plugin {
             ProviderPluginInput::Terminal { value, diagnostic } => {
@@ -3420,6 +5654,7 @@ fn finish_supported(
                     request,
                     universe_selectors,
                     &counterexample,
+                    false,
                     cancel,
                     output,
                 )? {

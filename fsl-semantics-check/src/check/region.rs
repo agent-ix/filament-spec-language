@@ -21,11 +21,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 use fsl_forms::{DeclarationSpans, ExpressionSpans};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
+use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 use ix_trace_rs::implements;
 
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
@@ -254,7 +254,8 @@ fn imported_region<'a>(
         span_at(ParsedOperationClause::source_spans(clause)?, location)?,
     )?;
     let source_declaration = ParsedOperationClause::source_declaration(clause);
-    let Ok(source) = RawSourceRef::new(&source_declaration.package, &source_declaration.node) else {
+    let Ok(source) = RawSourceRef::new(&source_declaration.package, &source_declaration.node)
+    else {
         return None;
     };
     region(&source, None, span)
@@ -761,11 +762,11 @@ impl SourceCheckedGraph {
             .find_map(|((_, candidate), span)| (candidate == origin).then_some(*span))
     }
 
-    /// FR-569: the region of `node`'s `declaration` occurrence when `node` is
-    /// a source operation's body or effective-precondition function: its
-    /// `body` declaration, or the candidate's `operation` member. `None` for
-    /// every other occurrence. Positions inside the function keep the region
-    /// [`Self::region`] gives them (FR-096).
+    /// The authored declaration of an operation body, or the source member
+    /// of an effective-precondition function. The admitted function's own
+    /// occurrence carries this region, including a generated occurrence of
+    /// a body on an imported model operation. Positions inside the function
+    /// keep the region [`Self::region`] gives them (FR-096).
     #[implements("FR-569-AC-6")]
     #[ix_trace_rs::string_edge]
     pub fn clause_declaration_region(
@@ -784,7 +785,7 @@ impl SourceCheckedGraph {
         node: &filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<SourceRegionRef<'a>> {
-        if origin.role().as_str() != "declaration" {
+        if !matches!(origin.role().as_str(), "declaration" | "generated") {
             return None;
         }
         let Origin::Body { index, .. } = self.checked.occurrences().resolve(node, origin)?.origin
@@ -854,15 +855,11 @@ impl SourceCheckedGraph {
         span_at: &mut impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
         if let Some(span) = self.parameter_span(node.clone(), origin) {
-            let function_index = self
-                .function_sources
-                .keys()
-                .copied()
-                .find(|index| self.function_identity_at(*index).as_ref() == Some(node));
-            let source = match function_index {
-                Some(index) => function_source(&self.function_sources, &self.source, index)?,
-                None => &self.source,
+            let location = self.checked.occurrences().resolve(node, origin)?;
+            let Origin::Body { index, .. } = location.origin else {
+                return None;
             };
+            let source = function_source(&self.function_sources, &self.source, index)?;
             let embedding = (source == &self.source)
                 .then_some(self.embedding.as_deref())
                 .flatten();

@@ -576,7 +576,7 @@ fn outcome_text(
             .get("items")
             .and_then(|items| items.get(index))
             .ok_or_else(|| fault("outcome item serialization failed"))?;
-        if let Some(cause) = item_wire.get("cause").filter(|cause| !cause.is_null()) {
+        if let Some(cause) = proof_member(item_wire, "cause") {
             let kind = cause
                 .get("kind")
                 .and_then(serde_json::Value::as_str)
@@ -589,6 +589,9 @@ fn outcome_text(
             let rendered =
                 detail.map_or_else(|| kind.to_owned(), |detail| format!("{kind} ({detail})"));
             writer.unit(|| format!("  cause: {rendered}\n"))?;
+        }
+        for line in proof_evidence_lines(item_wire) {
+            writer.unit(|| line)?;
         }
         for key in ["counterexample", "trace"] {
             if let Some(value) = item_wire.get(key).filter(|value| !value.is_null()) {
@@ -652,6 +655,70 @@ fn outcome_text(
         writer.unit(|| format!("result: {kind}{suffix}\n"))?;
     }
     Ok(())
+}
+
+fn proof_evidence_lines(item: &serde_json::Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(basis) = proof_member(item, "basis")
+        .or_else(|| proof_member(item, "cause").and_then(|cause| cause.get("basis")))
+    {
+        lines.push(format!("  basis: {}\n", canonical_json(basis)));
+    }
+    if let Some(scope) = proof_member(item, "scope") {
+        if let Some(entries) = scope.as_array() {
+            for entry in entries {
+                let kind = entry.get("kind").and_then(serde_json::Value::as_str);
+                let locus = entry
+                    .get("locus")
+                    .map(canonical_json)
+                    .unwrap_or_else(|| String::from("<missing-locus>"));
+                match kind {
+                    Some("effective-range") => {
+                        let lower = entry
+                            .get("lower")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("?");
+                        let upper = entry
+                            .get("upper")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("?");
+                        lines.push(format!("  effective range at {locus}: {lower}..={upper}\n"));
+                    }
+                    Some("authored-precondition") => {
+                        lines.push(format!("  authored premise at {locus}\n"));
+                    }
+                    Some("state-constraint") => {
+                        lines.push(format!(
+                            "  proof holds only where the state constraint at {locus} holds\n"
+                        ));
+                    }
+                    _ => lines.push(format!("  scope: {}\n", canonical_json(entry))),
+                }
+            }
+        } else {
+            lines.push(format!("  scope: {}\n", canonical_json(scope)));
+        }
+    }
+    if let Some(tool) = item
+        .get("accounting")
+        .and_then(|accounting| accounting.get("tool"))
+        .filter(|tool| !tool.is_null())
+    {
+        if let (Some(name), Some(version)) = (
+            tool.get("name").and_then(serde_json::Value::as_str),
+            tool.get("version").and_then(serde_json::Value::as_str),
+        ) {
+            lines.push(format!("  tool: {name} {version}\n"));
+        }
+    }
+    lines
+}
+
+fn proof_member<'a>(item: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    item.get("record")
+        .and_then(|record| record.get(name))
+        .or_else(|| item.get(name))
+        .filter(|value| !value.is_null())
 }
 
 /// Project plain replay outcome data into the inspection edge's ordered JSON shape.

@@ -149,6 +149,23 @@ pub enum ProofBasis {
         /// Number of completed SUCCESS checks.
         success_checks: u32,
     },
+    /// A linked Verus proof of a named Rust function, with the exact verifier
+    /// identity and effective argument vector reported by the Driver.
+    Verus {
+        /// Authored, resolved Rust path components.
+        function: Vec<String>,
+        /// The selected Verus executable and its effective options.
+        tool: VerusProofTool,
+    },
+    /// An FR-331 linked Kani or Verus proof together with the admitted
+    /// assumptions that constrain the proof's scope. The basis serializer
+    /// emits `basis` unchanged; the outcome writer emits `scope` beside it.
+    Linked {
+        /// The underlying Kani or Verus basis.
+        basis: Box<ProofBasis>,
+        /// The admitted FR-331 proof-scope entries.
+        scope: std::sync::Arc<serde_json::Value>,
+    },
     /// Every reachable product state was explored.
     Exhaustive,
     /// Unrolling completed at or beyond the formula's horizon.
@@ -232,6 +249,35 @@ pub enum ProofBasis {
         /// Each applied reduction, in the order symmetry, partial-order.
         reductions: Vec<AppliedReduction>,
     },
+}
+
+/// The verifier details retained by a linked Verus proof basis.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct VerusProofTool {
+    /// The tool name, fixed to `verus` by the result reader.
+    pub name: String,
+    /// The exact version observed by the selected executable probe.
+    pub version: String,
+    /// Effective verifier arguments in order, preserving repeats.
+    pub options: Vec<String>,
+}
+
+impl ProofBasis {
+    /// The retained FR-331 proof scope for a linked Kani or Verus basis.
+    pub fn linked_scope(&self) -> Option<&[serde_json::Value]> {
+        match self {
+            Self::Linked { scope, .. } => scope.as_array().map(Vec::as_slice),
+            _ => None,
+        }
+    }
+
+    /// Share the scope that the linked reader already admitted.
+    pub fn linked_scope_source(&self) -> Option<&std::sync::Arc<serde_json::Value>> {
+        match self {
+            Self::Linked { scope, .. } => Some(scope),
+            _ => None,
+        }
+    }
 }
 
 /// The extremum an exact probabilistic item computes over scheduler choices.
@@ -1194,6 +1240,8 @@ pub enum InconclusiveCause {
     /// `replay_parity`: the counterexample's E9 replay settled
     /// `inconclusive`, so the reason travels with the cause.
     ReplayParity(DisagreementCause),
+    /// A first-party linked entry reported replay disagreement without details.
+    ObservedReplayParity,
     /// The original refinement replay disagreement shared with its native report.
     RetainedRefinementReplayParity(RetainedRefinementReplayParity),
     /// `replay_refused`: the counterexample's E9 replay refused (an
@@ -1202,6 +1250,10 @@ pub enum InconclusiveCause {
     /// (`ReplayRefusal::code`). A fault is never this cause: it settles
     /// [`TerminalValue::Failed`].
     ReplayRefused(Code),
+    /// A first-party linked entry reported replay refusal without details.
+    ObservedReplayRefusal,
+    /// A linked Verus verifier left an operation-contract obligation undischarged.
+    VerusObligationUnproved,
     /// `replay_refused` for a replay read refused by the run's
     /// `replay.input_bytes` bound: the refusal's code
     /// (`stage_limit_exceeded`), its cause (`input-bytes-exceeded`) and the
@@ -1492,6 +1544,7 @@ impl InconclusiveCause {
             Self::CrossCheckDisagreement { .. } => "cross-check-disagreement",
             Self::OpenHistory => "open-history",
             Self::KaniVacuousProof => KANI_VACUOUS_PROOF_KIND,
+            Self::VerusObligationUnproved => "verus-obligation-unproved",
             Self::BoundReached { .. } => "bound-reached",
             Self::InductionNotClosed { .. } => "induction-not-closed",
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
@@ -1508,8 +1561,11 @@ impl InconclusiveCause {
             Self::MappingUndetermined => "mapping-undetermined",
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
-            Self::ReplayParity(_) | Self::RetainedRefinementReplayParity(_) => REPLAY_PARITY_KIND,
+            Self::ObservedReplayParity
+            | Self::ReplayParity(_)
+            | Self::RetainedRefinementReplayParity(_) => REPLAY_PARITY_KIND,
             Self::ReplayRefused(_)
+            | Self::ObservedReplayRefusal
             | Self::ReplayRefusedAtBound { .. }
             | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
             Self::StaleDependency { .. } => "stale-dependency",
@@ -1578,6 +1634,9 @@ impl InconclusiveCause {
             | Self::ProviderAnswerUnconfirmed { .. }
             | Self::ProofNotCertified { .. }
             | Self::RetainedProofNotCertified(_)
+            | Self::ObservedReplayParity
+            | Self::ObservedReplayRefusal
+            | Self::VerusObligationUnproved
             | Self::ProtocolAnalysis(_) => 0,
             Self::SymmetryBroken { population, cause } => {
                 let SymmetryBrokenCause::InitialStatesNotClosed { generator, .. } = cause;
@@ -1770,11 +1829,19 @@ impl TerminalValue {
             Self::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
+            } => Category::Inconclusive,
+            Self::Proved {
+                basis: ProofBasis::Linked { basis, .. },
+                ..
+            } if matches!(basis.as_ref(), ProofBasis::Checks { success_checks: 0 }) => {
+                Category::Inconclusive
             }
-            | Self::Inconclusive(_) => Category::Inconclusive,
+            Self::Inconclusive(_) => Category::Inconclusive,
             Self::Proved {
                 basis:
                     ProofBasis::Checks { .. }
+                    | ProofBasis::Verus { .. }
+                    | ProofBasis::Linked { .. }
                     | ProofBasis::Exhaustive
                     | ProofBasis::ZoneCertified
                     | ProofBasis::BoundedComplete { .. }
@@ -1811,6 +1878,11 @@ impl TerminalValue {
     pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self.proof_basis() {
             Some(ProofBasis::Checks { success_checks: 0 }) => {
+                Some(ReportedInconclusiveCause::KaniVacuousProof)
+            }
+            Some(ProofBasis::Linked { basis, .. })
+                if matches!(basis.as_ref(), ProofBasis::Checks { success_checks: 0 }) =>
+            {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
             _ => None,
@@ -2333,6 +2405,15 @@ impl RecordingObservationStorage {
 }
 
 impl TerminalStorage<std::convert::Infallible> {
+    /// Associate an observation with its request index after joining a routed
+    /// provider batch. Its observed value and evidence remain intact.
+    #[must_use]
+    #[implements("FR-289-AC-3", "FR-968-AC-3")]
+    pub fn for_observed_item(mut self, index: RequestIndex) -> Self {
+        self.request_index = index;
+        self
+    }
+
     test_support_public!(pub(crate),
     /// Build fixture observations without granting settlement authority.
     #[implements("FR-289-AC-3")]

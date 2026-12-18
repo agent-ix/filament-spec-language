@@ -346,6 +346,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         let (records, counterexamples, recording_settlements) =
             analysis::split_records_over_retaining(records, Some(&world.package));
         let mut outcome = analysis::AnalyzeOutcome {
+            linked: Vec::new(),
             records,
             precomputed_outcomes: Default::default(),
             counterexamples,

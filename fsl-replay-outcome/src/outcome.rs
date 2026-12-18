@@ -23,9 +23,7 @@ use self::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
 };
-use self::label::{
-    undefined_reason, ItemLabel, Operation, ResultLimit,
-};
+use self::label::{undefined_reason, ItemLabel, Operation, ResultLimit};
 #[cfg(test)]
 use self::label::{OUTCOME_FORMAT, OUTCOME_SCHEMA_1};
 use self::locus::{OutcomeLocus, WireLocus, WireNode};
@@ -69,10 +67,12 @@ use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 pub(crate) use locus::snapshot_admission_locus;
 
+use filament_semantic_value::catalog::CatalogCoded;
 #[cfg(test)]
 use fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput;
-use filament_semantic_value::catalog::CatalogCoded;
 pub(crate) use fsl_replay_base::outcome::counterexample;
+#[cfg(test)]
+use fsl_replay_base::outcome::recording::read_recording_result_entry;
 use fsl_replay_base::outcome::recording_header;
 use fsl_replay_base::outcome::recording_header::{
     RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue,
@@ -80,23 +80,21 @@ use fsl_replay_base::outcome::recording_header::{
 pub(crate) use fsl_replay_base::outcome::recording_vocabulary;
 use fsl_replay_base::outcome::schema::outcome_schema;
 #[cfg(test)]
-use fsl_replay_base::outcome::recording::read_recording_result_entry;
-use recording_vocabulary::{
-    ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
-    OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
-    PublishedRecording, RecordingConformanceOutput,
-};
-#[cfg(test)]
 use recording_vocabulary::{
     ConformanceClosureOutput, ConformanceMessageBoundOutput, ConformanceProjectionOutput,
     ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput,
     RecordingResultCause,
 };
+use recording_vocabulary::{
+    ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
+    OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
+    PublishedRecording, RecordingConformanceOutput,
+};
 mod proof_basis_funding;
 mod refinement_replay;
-use counterexample::CounterexampleWireError;
 #[cfg(test)]
 use counterexample::task_source_transition_wire;
+use counterexample::CounterexampleWireError;
 #[cfg(test)]
 use fsl_replay_base::outcome::hint;
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
@@ -612,6 +610,13 @@ enum BasisPreparation {
     Funded(Option<ProofBasisOutput>),
 }
 
+fn serialize_proof_scope<S: serde::Serializer>(
+    scope: &Option<std::sync::Arc<serde_json::Value>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    scope.as_deref().serialize(serializer)
+}
+
 impl BasisPreparation {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn for_record<A>(
@@ -910,6 +915,9 @@ impl ItemCause {
                 | InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
                 | InconclusiveCause::KaniVacuousProof
+                | InconclusiveCause::ObservedReplayParity
+                | InconclusiveCause::ObservedReplayRefusal
+                | InconclusiveCause::VerusObligationUnproved
                 | InconclusiveCause::RefutedIgnoringConstraints
                 | InconclusiveCause::MatchUndetermined
                 | InconclusiveCause::VacuousMatch
@@ -1405,6 +1413,9 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     diagnostics: ItemDiagnostics,
     #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<ProofBasisOutput>,
+    /// FSpec FR-331 assumptions retained by a linked Kani or Verus proof.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_proof_scope")]
+    scope: Option<std::sync::Arc<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
@@ -1543,7 +1554,10 @@ struct UnsupportedSelection {
 
 impl OutcomeItemRecord {
     #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
-    fn from_terminal<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>, diagnostic: Option<ItemDiagnostic>) -> Self {
+    fn from_terminal<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
+        diagnostic: Option<ItemDiagnostic>,
+    ) -> Self {
         let settled_by = if record.settled_by_disposition() {
             accounting::AccountingSettlement::Disposition
         } else {
@@ -1615,6 +1629,10 @@ impl<D> OutcomeItem<D> {
             ProofBasisOutput::SharedSource(source) => source.proof_basis(),
             ProofBasisOutput::Backend(_) => None,
         }
+    }
+    /// The linked Kani or Verus proof assumptions, when this item carries them.
+    pub fn scope(&self) -> Option<&serde_json::Value> {
+        self.scope.as_deref()
     }
     /// The existing backend proof basis, when this storage carries one.
     pub fn backend_basis(&self) -> Option<&ReferenceOutput> {
@@ -1756,6 +1774,7 @@ impl<D> OutcomeItem<D> {
             diagnostic,
             diagnostics,
             basis,
+            scope,
             certification,
             cross_check,
             accounting,
@@ -1791,6 +1810,7 @@ impl<D> OutcomeItem<D> {
                 diagnostic,
                 diagnostics,
                 basis,
+                scope,
                 certification,
                 cross_check,
                 accounting,
@@ -1828,6 +1848,7 @@ impl<D> OutcomeItem<D> {
                         diagnostic,
                         diagnostics,
                         basis,
+                        scope,
                         certification,
                         cross_check,
                         accounting,
@@ -3767,7 +3788,9 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 /// native cause or consuming the record's diagnostic fields.
 #[doc(hidden)]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-pub fn cause_value<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Option<serde_json::Value> {
+pub fn cause_value<A>(
+    record: &fsl_replay_base::proof_result::TerminalStorage<A>,
+) -> Option<serde_json::Value> {
     let item = OutcomeItem::terminal_item(record);
     let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
         return None;
@@ -3858,7 +3881,9 @@ impl OutcomeItem {
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn from_terminal<A>(record: &mut fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
+    pub fn from_terminal<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
+    ) -> Self {
         let mut item = Self::terminal_item(record);
         item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         item
@@ -4131,6 +4156,20 @@ impl OutcomeItem {
             }
             None => (None, None),
         };
+        let scope = value
+            .proof_view()
+            .map(|(basis, _)| basis)
+            .or_else(|| match value {
+                TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(
+                    proof,
+                )) => Some(proof.basis()),
+                TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                    basis, ..
+                }) => basis.as_deref(),
+                _ => None,
+            })
+            .and_then(ProofBasis::linked_scope_source)
+            .map(std::sync::Arc::clone);
         let measured = match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(measured(verdict).0),
@@ -4225,6 +4264,7 @@ impl OutcomeItem {
                 record.recording_document_diagnostics().cloned(),
             ),
             basis,
+            scope,
             certification,
             cross_check: value
                 .proof_view()
@@ -4408,6 +4448,21 @@ impl OutcomeItem {
         Ok(Self::admit_terminal_item(item, record, owner)?)
     }
 
+    /// Project an admitted linked provider disposition with its original FR-272 diagnostic.
+    #[implements("FR-621-AC-37")]
+    pub fn from_linked_disposition_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
+        diagnostic: ItemDiagnostic,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let mut item = Self::terminal_item_using(record, owner)?;
+        if let Some(envelope) = &mut item.record {
+            envelope.diagnostic = Some(diagnostic.clone());
+        }
+        item.diagnostic = Some(diagnostic);
+        Ok(Self::admit_terminal_item(item, record, owner)?)
+    }
+
     /// Fund an analyze item's complete wire form while borrowing its original
     /// terminal evidence and diagnostic stream from the same request.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
@@ -4518,6 +4573,7 @@ impl OutcomeItem {
             diagnostic,
             diagnostics: ItemDiagnostics::empty(),
             basis: None,
+            scope: None,
             certification: None,
             cross_check: None,
             accounting: recording_accounting::OutcomeAccounting::from_identity(
@@ -4689,6 +4745,7 @@ impl OutcomeItem {
             diagnostic: None,
             diagnostics: ItemDiagnostics::empty(),
             basis: None,
+            scope: None,
             certification: None,
             cross_check: None,
             accounting: recording_accounting::OutcomeAccounting::from_identity(
@@ -4776,6 +4833,7 @@ impl OutcomeItem {
             count: record.count,
             min_count: record.min_count,
             basis: None,
+            scope: None,
             certification: None,
             cross_check: None,
             accounting: recording_accounting::OutcomeAccounting::empty(),
@@ -5965,7 +6023,10 @@ fn read_outcome_document_owned_in_context(
                 .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
         })?;
     }
-    if let Some(rows) = wire.pointer("/result/results").and_then(serde_json::Value::as_array) {
+    if let Some(rows) = wire
+        .pointer("/result/results")
+        .and_then(serde_json::Value::as_array)
+    {
         for (index, row) in rows.iter().enumerate() {
             refinement_replay::validate_row(row).map_err(|error| {
                 let pointer = match &error {
@@ -6868,11 +6929,17 @@ impl OutcomeDocument {
             ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::PopulationRefused { at, refusal },
             ) => fsl_foundation::diagnostic::kernel_refusal_record(refusal, None).map(|record| {
-                record.fields().iter().map(|(name, value)| {
-                    ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                }).chain(std::iter::once((
-                    "position".to_owned(), serde_json::Value::String(at.index().to_string()),
-                ))).collect()
+                record
+                    .fields()
+                    .iter()
+                    .map(|(name, value)| {
+                        ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                    })
+                    .chain(std::iter::once((
+                        "position".to_owned(),
+                        serde_json::Value::String(at.index().to_string()),
+                    )))
+                    .collect()
             }),
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
@@ -8565,8 +8632,10 @@ mod tests {
         use std::sync::Arc;
 
         let make = || IncompleteCause::TimedOut;
-        let owned =
-            fsl_replay_base::proof_result::TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
+        let owned = fsl_replay_base::proof_result::TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Incomplete(make()),
+        );
         let shared = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::IncompleteShared(Arc::new(make())),
@@ -9165,10 +9234,12 @@ mod tests {
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
-        OutcomeItem::from_terminal(&mut fsl_replay_base::proof_result::TerminalRecord::from_value(
-            RequestIndex::new(index),
-            value,
-        ))
+        OutcomeItem::from_terminal(
+            &mut fsl_replay_base::proof_result::TerminalRecord::from_value(
+                RequestIndex::new(index),
+                value,
+            ),
+        )
     }
 
     /// This fixture funds one retained point; request-owner reuse is exercised

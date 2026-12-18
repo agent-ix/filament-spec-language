@@ -909,12 +909,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
         } else {
             Vec::new()
         };
+        let linked = super::extract_linked_items(&mut settled);
         let (records, counterexamples, recording_settlements, precomputed_outcomes) =
             super::split_records_over_retaining_with_precomputed(settled, Some(package));
         Ok(Staged::new(super::AnalyzeOutcome {
             recording_settlements,
             shared_recording_outputs,
             records,
+            linked,
             precomputed_outcomes,
             diagnostic_items,
             counterexamples,
@@ -1713,7 +1715,7 @@ fn work<'a>(
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
-                    .is_some_and(|engine| engine.provider().is_some())
+                    .is_some_and(super::Engine::dispatches_provider)
             }) {
                 let routed = crate::provider::routed_item(
                     package,
@@ -1803,12 +1805,13 @@ fn work<'a>(
             )
             .unwrap_or_else(absent)
         }
-        None if let Some(backend) = negotiated.disposition.target().filter(|backend| {
-            item.kind == Capability::OperationContract
-                && engines
-                    .get(backend.id())
-                    .is_some_and(|engine| engine.provider().is_some())
-        }) =>
+        Some(ItemForm::Temporal(_)) | None
+            if let Some(backend) = negotiated.disposition.target().filter(|backend| {
+                item.kind == Capability::OperationContract
+                    && engines
+                        .get(backend.id())
+                        .is_some_and(super::Engine::dispatches_provider)
+            }) =>
         {
             let routed = crate::provider::routed_contract_item(
                 package,
@@ -1950,6 +1953,7 @@ fn work<'a>(
         _ => absent(),
     };
     let expected = match &item.form {
+        _ if matches!(built.work, Some(super::ItemWork::Provider(_))) => None,
         _ if matches!(
             item.kind,
             Capability::LocalProjection | Capability::Realizability

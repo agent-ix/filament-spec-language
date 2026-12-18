@@ -24,6 +24,7 @@
 //!
 //! `fsl-analyze::analyze::contract_item` is the only constructor of the arm's work.
 
+mod bound_output;
 mod derive;
 mod report;
 mod selection;
@@ -32,7 +33,7 @@ pub mod manifest;
 mod refinement_arguments;
 pub use derive::ContractTarget;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
-pub use selection::select_package_contract;
+pub use selection::{package_contract_requirement, select_package_contract};
 
 use std::num::NonZeroU64;
 
@@ -306,6 +307,10 @@ pub enum ReceivedContract<E> {
     NotReproduced,
     /// It is bound, and this reader holds no implementation engine.
     ReplayRefused,
+    /// The implementation reader could not decide the supplied execution.
+    Undecided,
+    /// Cancellation stopped reading the supplied execution.
+    Cancelled(filament_exact::CancelCause),
 }
 
 /// Read `received`, the `contract-counterexample` document a provider

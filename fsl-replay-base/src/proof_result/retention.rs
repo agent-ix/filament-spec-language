@@ -124,10 +124,7 @@ impl<A, D> super::TerminalStorage<A, D> {
     /// # Errors
     /// Return the untouched record when the output owner refuses the allocation.
     #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
-    pub fn try_share_value(
-        self,
-        owner: &mut OutputAdmission,
-    ) -> SharedValueResult<Self> {
+    pub fn try_share_value(self, owner: &mut OutputAdmission) -> SharedValueResult<Self> {
         if let TerminalValue::Shared(value) = &self.value {
             let source = Arc::clone(value);
             return Ok((self, source));
@@ -137,7 +134,10 @@ impl<A, D> super::TerminalStorage<A, D> {
         }
         let (parts, original) = self.into_parts();
         let source = Arc::new(original);
-        Ok((parts.with_value(TerminalValue::Shared(Arc::clone(&source))), source))
+        Ok((
+            parts.with_value(TerminalValue::Shared(Arc::clone(&source))),
+            source,
+        ))
     }
 }
 

@@ -200,6 +200,20 @@ pub struct Engine {
     hybrid: Option<std::sync::Arc<dyn fsl_replay::HybridProvider>>,
     /// The byte exchange of an [`Engine::hybrid_process`] engine (FR-750).
     hybrid_exchange: Option<std::sync::Arc<dyn HybridProcessExchange>>,
+    /// A first-party linked verifier that returns complete FR-331 entries.
+    linked_results: Option<std::sync::Arc<dyn LinkedResultProvider>>,
+}
+
+/// A linked verifier's complete FR-331 outcome stage. FSL reads every result
+/// through `read_result_entry`; this boundary never accepts a ReplayResult.
+pub trait LinkedResultProvider: std::fmt::Debug + Send + Sync {
+    /// Run the routed request and return its complete FR-331 outcome stage.
+    fn settle(
+        &self,
+        request: &crate::provider::ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<serde_json::Value, fsl_replay::ToolFailure>;
 }
 
 /// The transport of one process hybrid provider (FR-750, FR-635): it takes
@@ -268,6 +282,7 @@ impl Engine {
             provider: None,
             hybrid: None,
             hybrid_exchange: None,
+            linked_results: None,
         }
     }
 
@@ -299,6 +314,7 @@ impl Engine {
             provider: None,
             hybrid: Some(provider.into()),
             hybrid_exchange: None,
+            linked_results: None,
         })
     }
 
@@ -317,6 +333,7 @@ impl Engine {
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
+            linked_results: None,
         })
     }
 
@@ -335,6 +352,7 @@ impl Engine {
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
+            linked_results: None,
         })
     }
 
@@ -373,6 +391,7 @@ impl Engine {
             provider: None,
             hybrid: None,
             hybrid_exchange: Some(exchange.into()),
+            linked_results: None,
         })
     }
 
@@ -430,8 +449,50 @@ impl Engine {
             provider: Some(provider.into()),
             hybrid: None,
             hybrid_exchange: None,
+            linked_results: None,
             tool,
         })
+    }
+
+    /// A first-party linked verifier whose runner returns the complete
+    /// FR-331 stage. Unlike [`Engine::external`], this route admits bounded
+    /// Kani descriptors; every result is still independently read by FSL.
+    pub fn linked_results(
+        descriptor: BackendDescriptor,
+        tool: BackendTool,
+        provider: Box<dyn LinkedResultProvider>,
+    ) -> Result<Self, LinkedResultRegistrationRefusal> {
+        let cause = if descriptor.origin() != ProviderOrigin::Linked {
+            Some(LinkedResultRegistrationCause::NotLinked)
+        } else if descriptor.party() != fsl_route::ProviderParty::FirstParty {
+            Some(LinkedResultRegistrationCause::NotFirstParty)
+        } else if descriptor.advertises().next().is_none() {
+            Some(LinkedResultRegistrationCause::AbsentKind)
+        } else {
+            None
+        };
+        if let Some(cause) = cause {
+            return Err(LinkedResultRegistrationRefusal {
+                backend: descriptor.id().clone(),
+                cause,
+            });
+        }
+        Ok(Self {
+            descriptor,
+            tool,
+            provider: None,
+            hybrid: None,
+            hybrid_exchange: None,
+            linked_results: Some(provider.into()),
+        })
+    }
+
+    pub(crate) fn linked_result_provider(&self) -> Option<&dyn LinkedResultProvider> {
+        self.linked_results.as_deref()
+    }
+
+    pub(crate) fn dispatches_provider(&self) -> bool {
+        self.provider.is_some() || self.linked_results.is_some()
     }
 
     /// The external provider this engine decides items with, if any.
@@ -586,6 +647,40 @@ impl Engine {
             .collect();
         modes.sort_by_key(|mode| mode.to_wire());
         modes
+    }
+}
+
+/// Why a complete-entry linked verifier cannot be registered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum LinkedResultRegistrationCause {
+    /// The descriptor names a process provider.
+    #[error("not-linked")]
+    NotLinked,
+    /// The descriptor names a third-party provider.
+    #[error("not-first-party")]
+    NotFirstParty,
+    /// The descriptor advertises no kind/mode pair.
+    #[error("absent-kind")]
+    AbsentKind,
+}
+
+/// Registration refusal for a complete-entry linked verifier.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("invalid_capability/{cause}: registration of {backend} refused")]
+pub struct LinkedResultRegistrationRefusal {
+    backend: BackendId,
+    cause: LinkedResultRegistrationCause,
+}
+
+impl LinkedResultRegistrationRefusal {
+    /// Backend whose registration was refused.
+    pub fn backend(&self) -> &BackendId {
+        &self.backend
+    }
+
+    /// Why registration was refused.
+    pub fn cause(&self) -> LinkedResultRegistrationCause {
+        self.cause
     }
 }
 
@@ -1838,6 +1933,7 @@ pub struct AnalyzeOutcome {
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
+    pub(crate) linked: Vec<LinkedDocumentItem>,
     /// Native protocol items admitted before H, keyed by their request index.
     /// The document writer consumes these instead of charging them a second time.
     pub(crate) precomputed_outcomes:
@@ -3157,6 +3253,12 @@ impl AnalyzeOutcome {
                 records: &mut self.records,
                 counterexamples: &self.counterexamples,
                 routes: &std::collections::BTreeMap::new(),
+                linked: project_linked_items(
+                    &mut self.linked,
+                    &std::collections::BTreeMap::new(),
+                    &self.item_diagnostics,
+                    &mut output_admission,
+                )?,
             },
             &mut self.precomputed_outcomes,
             conformance,
@@ -3227,6 +3329,7 @@ pub fn analyze_document_routed<A>(
             records,
             counterexamples,
             routes,
+            linked: Vec::new(),
         },
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
@@ -3240,6 +3343,42 @@ struct RoutedRecordViews<'records, 'counterexamples, 'routes, A> {
     records: &'records mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &'counterexamples [ItemCounterexample],
     routes: &'routes std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    linked: Vec<ProjectedLinkedItem>,
+}
+
+struct ProjectedLinkedItem {
+    outcome: OutcomeItem,
+    stage: OutcomeStage,
+    cancelled: bool,
+}
+
+fn project_linked_items(
+    linked: &mut [LinkedDocumentItem],
+    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Vec<ProjectedLinkedItem>, OutcomeItemError> {
+    linked
+        .iter_mut()
+        .map(|item| {
+            let record = &item.observation.record;
+            let index = record.request_index();
+            let stage = item_stage(record, &[], routes.get(&index).copied(), false);
+            let cancelled = matches!(
+                record.value().incomplete_cause(),
+                Some(IncompleteCause::Cancelled { .. })
+            );
+            let outcome = item
+                .observation
+                .outcome_item(output_admission)?
+                .with_outcome_diagnostics(diagnostics.get(&index).cloned().unwrap_or_default());
+            Ok(ProjectedLinkedItem {
+                outcome,
+                stage,
+                cancelled,
+            })
+        })
+        .collect()
 }
 
 #[implements("FR-621-AC-42")]
@@ -3293,10 +3432,11 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         records,
         counterexamples,
         routes,
+        linked,
     } = views;
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
     // item, which the 512 KiB stack cannot hold.
-    let mut items = Vec::with_capacity(records.len());
+    let mut items = Vec::with_capacity(records.len() + linked.len());
     let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
         let index = record.request_index();
@@ -3332,12 +3472,22 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         }
     }
     // FR-286: a cancelled request names no stage.
-    let cancelled = records.iter().any(|record| {
+    let mut cancelled = records.iter().any(|record| {
         matches!(
             record.value().incomplete_cause(),
             Some(IncompleteCause::Cancelled { .. })
         )
     });
+    if !linked.is_empty() {
+        for item in linked {
+            if stage_rank(item.stage) >= stage_rank(stage) {
+                stage = item.stage;
+            }
+            cancelled |= item.cancelled;
+            items.push(item.outcome);
+        }
+        items.sort_by_key(OutcomeItem::request_index);
+    }
     Ok(OutcomeDocument::settled(
         Operation::Analyze,
         (!cancelled).then_some(stage),
@@ -3879,6 +4029,7 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    Linked(Box<LinkedObservation>),
     /// A native protocol item already settled by the shared producer path.
     Settled(Box<AnalyzeRecord>),
     /// Actual route parameters captured before their original report is consumed.
@@ -4260,6 +4411,10 @@ pub struct AnalyzeItem<'a> {
     /// The built native work may generate RA load-buffering diagnostics.
     diagnostic_grant_required: bool,
 }
+
+#[cfg(test)]
+#[path = "provider/frame_scope_tests.rs"]
+mod frame_scope_tests;
 
 impl<'a> AnalyzeItem<'a> {
     /// Mark only the actual native work built for the selected protocol.
@@ -4878,8 +5033,96 @@ pub struct MissingTerminalDiagnostic {
 pub enum AnalysisSettlement<Record = Box<TerminalRecord>> {
     /// An FR-331 terminal record.
     Terminal(Record),
+    /// A linked verifier's result observed through the FR-331 reader.
+    Linked(Box<LinkedObservation>),
     /// A record settled by a disposition.
     Disposed(Disposed),
+}
+
+/// A routed linked-verifier observation and its associated stage counterexample.
+#[derive(Debug)]
+pub struct LinkedObservation {
+    record: Box<fsl_replay_base::proof_result::TerminalRecord>,
+    counterexample: Option<serde_json::Value>,
+    diagnostic: Option<serde_json::Value>,
+    limit_reached: Option<fsl_replay::planner::LimitFacts>,
+    disposition: Option<fsl_replay::outcome::ItemDiagnostic>,
+}
+
+impl LinkedObservation {
+    pub(crate) fn new(
+        entry: fsl_replay::planner::ResultEntry,
+        request_index: RequestIndex,
+        counterexample: Option<serde_json::Value>,
+    ) -> Self {
+        Self {
+            record: Box::new(entry.record.for_observed_item(request_index)),
+            counterexample,
+            diagnostic: entry.diagnostic,
+            limit_reached: entry.limit_reached,
+            disposition: None,
+        }
+    }
+
+    pub(crate) fn disposition(
+        record: fsl_replay_base::proof_result::TerminalRecord,
+        diagnostic: fsl_replay::outcome::ItemDiagnostic,
+    ) -> Self {
+        Self {
+            record: Box::new(record),
+            counterexample: None,
+            diagnostic: None,
+            limit_reached: None,
+            disposition: Some(diagnostic),
+        }
+    }
+
+    fn outcome_item(
+        &mut self,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<OutcomeItem, OutcomeItemError> {
+        if let Some(diagnostic) = self.disposition.take() {
+            return OutcomeItem::from_linked_disposition_using(
+                &mut self.record,
+                diagnostic,
+                output_owner,
+            );
+        }
+        OutcomeItem::from_analyze_using(
+            &mut self.record,
+            self.counterexample.take(),
+            None,
+            output_owner,
+        )
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct LinkedDocumentItem {
+    observation: Box<LinkedObservation>,
+    accounting: Box<
+        Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+    >,
+}
+
+pub(crate) fn extract_linked_items(records: &mut Vec<AnalyzeRecord>) -> Vec<LinkedDocumentItem> {
+    records
+        .extract_if(.., |record| {
+            matches!(record.settlement, AnalysisSettlement::Linked(_))
+        })
+        .map(|record| match record.settlement {
+            AnalysisSettlement::Linked(observation) => LinkedDocumentItem {
+                observation,
+                accounting: record.accounting,
+            },
+            AnalysisSettlement::Terminal(_) | AnalysisSettlement::Disposed(_) => {
+                unreachable!("extraction selects linked observations")
+            }
+        })
+        .collect()
 }
 
 impl<Record> AnalyzeRecord<Record> {
@@ -4890,7 +5133,7 @@ impl<Record> AnalyzeRecord<Record> {
     pub fn terminal_holder(&self) -> Option<&Record> {
         match &self.settlement {
             AnalysisSettlement::Terminal(record) => Some(record),
-            AnalysisSettlement::Disposed(_) => None,
+            AnalysisSettlement::Linked(_) | AnalysisSettlement::Disposed(_) => None,
         }
     }
 
@@ -4951,6 +5194,7 @@ impl<Record> AnalyzeRecord<Record> {
             AnalysisSettlement::Terminal(original) => {
                 AnalysisSettlement::Terminal(convert(original))
             }
+            AnalysisSettlement::Linked(linked) => AnalysisSettlement::Linked(linked),
             AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
         };
         AnalyzeRecord {
@@ -5129,6 +5373,7 @@ impl<Record> AnalyzeRecord<Record> {
                     ));
                 }
             },
+            AnalysisSettlement::Linked(linked) => AnalysisSettlement::Linked(linked),
             AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
         };
         Ok(AnalyzeRecord {
@@ -5195,7 +5440,10 @@ impl AnalyzeRecord {
             AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
-            AnalysisSettlement::Terminal(_) => {
+            AnalysisSettlement::Linked(linked) if linked.record.settled_by_disposition() => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            AnalysisSettlement::Terminal(_) | AnalysisSettlement::Linked(_) => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Result
             }
         };
@@ -5289,6 +5537,23 @@ impl AnalyzeRecord {
                     }
                 }
                 self.settlement = AnalysisSettlement::Terminal(record);
+                certified
+            }
+            AnalysisSettlement::Linked(mut linked) => {
+                let certified = match linked.record.require_certified(output_owner) {
+                    Ok(record) => {
+                        let certified = record.value().certification()
+                            == Some(fsl_replay::Certification::Certified);
+                        linked.record = record;
+                        certified
+                    }
+                    Err((original, failure)) => {
+                        linked.record = original;
+                        self.settlement = AnalysisSettlement::Linked(linked);
+                        return Err((Box::new(self), failure));
+                    }
+                };
+                self.settlement = AnalysisSettlement::Linked(linked);
                 certified
             }
             AnalysisSettlement::Disposed(disposition) => {
@@ -5554,7 +5819,7 @@ impl AnalyzeRecord {
     pub fn terminal(&self) -> Option<&TerminalRecord> {
         match &self.settlement {
             AnalysisSettlement::Terminal(terminal) => Some(terminal.as_ref()),
-            AnalysisSettlement::Disposed(_) => None,
+            AnalysisSettlement::Linked(_) | AnalysisSettlement::Disposed(_) => None,
         }
     }
 
@@ -5625,6 +5890,7 @@ impl AnalyzeRecord {
         let wire = self.spell(package).transpose();
         let terminal = match &mut self.settlement {
             AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
+            AnalysisSettlement::Linked(linked) => return Some(linked.outcome_item(output_owner)),
             AnalysisSettlement::Disposed(_) => return None,
         };
         Some(
@@ -6005,7 +6271,10 @@ pub fn aggregate(
             return Err(AggregateGap::Unexpected(record.request_index));
         }
         if settled
-            .insert(record.request_index, record.terminal().is_some())
+            .insert(
+                record.request_index,
+                !matches!(record.settlement, AnalysisSettlement::Disposed(_)),
+            )
             .is_some()
         {
             return Err(AggregateGap::Duplicate(record.request_index));
@@ -6028,7 +6297,7 @@ pub fn aggregate(
 /// record settled by a disposition is written from that disposition and its
 /// diagnostic, as FR-281 states.
 pub fn terminal_records(records: Vec<AnalyzeRecord>) -> Vec<TerminalRecord> {
-    records.into_iter().map(into_terminal).collect()
+    records.into_iter().filter_map(into_terminal).collect()
 }
 
 /// The terminal records of `records` and, for each `refuted` one, its one
@@ -6085,6 +6354,9 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
     let mut recording_settlements = Vec::new();
     let mut precomputed_outcomes = std::collections::BTreeMap::new();
     for mut record in records {
+        if matches!(record.settlement, AnalysisSettlement::Linked(_)) {
+            continue;
+        }
         if let Some(outcome) = record.precomputed_outcome.take() {
             precomputed_outcomes.insert(record.request_index, outcome);
         }
@@ -6143,7 +6415,7 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
     )
 }
 
-fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
+fn into_terminal(record: AnalyzeRecord) -> Option<TerminalRecord> {
     terminal_from_settlement(record.request_index, record.settlement)
 }
 
@@ -6158,7 +6430,8 @@ fn into_terminal_with_recording(
         recording_owner,
         ..
     } = record;
-    let terminal = terminal_from_settlement(request_index, settlement);
+    let terminal = terminal_from_settlement(request_index, settlement)
+        .expect("the native split visits only native terminals and dispositions");
     let retained = recording_owner.map(|owner| RecordingSettlement {
         native_prefixes: owner.native_prefixes,
         counterexample_owner: owner.counterexample_owner,
@@ -6176,9 +6449,10 @@ fn into_terminal_with_recording(
 fn terminal_from_settlement(
     request_index: RequestIndex,
     settlement: AnalysisSettlement,
-) -> TerminalRecord {
+) -> Option<TerminalRecord> {
     match settlement {
-        AnalysisSettlement::Terminal(terminal) => *terminal,
+        AnalysisSettlement::Terminal(terminal) => Some(*terminal),
+        AnalysisSettlement::Linked(_) => None,
         AnalysisSettlement::Disposed(disposed) => {
             let detail = disposed
                 .diagnostic
@@ -6192,7 +6466,7 @@ fn terminal_from_settlement(
                     "runtime_invariant",
                     "established-invariant-broken",
                 ));
-            match disposed.kind {
+            Some(match disposed.kind {
                 DispositionKind::RequiresBound | DispositionKind::Unsupported => {
                     TerminalRecord::disposition_unsupported_by(
                         request_index,
@@ -6207,7 +6481,7 @@ fn terminal_from_settlement(
                     diagnostic,
                     detail,
                 ),
-            }
+            })
         }
     }
 }
@@ -6235,6 +6509,7 @@ mod terminal_from_settlement_tests {
                 diagnostic: diagnostic(),
             }),
         ));
+        let refusal = refusal.expect("a disposition projects to a native record");
         assert_eq!(refusal.backend(), Some(&backend));
         assert!(refusal.settled_by_disposition());
 
@@ -6993,6 +7268,9 @@ fn settle(
             }
             settled
         }),
+        EngineReport::Linked(linked) => {
+            boxed_arm(|| record(AnalysisSettlement::Linked(linked), None))
+        }
         EngineReport::Contract(report) => boxed_arm(|| {
             let (settled_record, counterexample, original_refusal) = *report;
             let mut settled = record(terminal(settled_record), None);

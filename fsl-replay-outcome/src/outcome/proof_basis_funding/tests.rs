@@ -5,15 +5,15 @@
 //! inflate FR-331-AC-87's unrelated semantic-incomplete diagnostic evidence.
 
 use super::*;
+use filament_exact::{Integer, Rational};
+use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+use fsl_foundation::RequestIndex;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
+use fsl_replay_base::proof_result::TerminalRecord;
+use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::proof_result::{
     BoundsExploration, BoundsMethod, Certification, InconclusiveCause,
 };
-use fsl_foundation::RequestIndex;
-use fsl_replay_base::proof_result::TerminalRecord;
-use fsl_replay_base::proof_result::{TerminalValue};
-use filament_exact::{Integer, Rational};
-use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
 
 fn owner(work_units: u64, output_bytes: u64) -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
@@ -148,6 +148,79 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
 }
 
 #[test]
+fn linked_verus_projection_funds_basis_and_retains_scope_at_the_exact_limit() {
+    use fsl_replay_base::proof_result::VerusProofTool;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let scope = Arc::new(json!([{
+        "kind": "effective-range",
+        "locus": {"node": {"package": "fixture", "path": ["operation", "parameter"], "ordinal": 0},
+                  "occurrence": {"role": "parameter", "ordinal": 0}},
+        "lower": "0", "upper": "1000000000000000000000"
+    }]));
+    let verus = ProofBasis::Verus {
+        function: vec!["fixture".to_owned(), "checked_operation".to_owned()],
+        tool: VerusProofTool {
+            name: "verus".to_owned(),
+            version: "2026.12.17".to_owned(),
+            options: vec![
+                "--rlimit".to_owned(),
+                "400".to_owned(),
+                "--rlimit".to_owned(),
+            ],
+        },
+    };
+    let expected = serde_json::to_value(&verus).unwrap();
+    let record = || {
+        Box::new(TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::Linked {
+                    basis: Box::new(verus.clone()),
+                    scope: Arc::clone(&scope),
+                },
+                certification: Certification::Uncertified,
+            },
+        ))
+    };
+    let project = |withheld, output: &mut OutputAdmission| {
+        let mut record = record();
+        if withheld {
+            record = record.require_certified(output).map_err(|(_, failure)| {
+                fsl_replay_base::result::CauseCodecError::OutputAdmission(failure)
+            })?;
+        }
+        OutcomeItem::from_terminal_using(&mut record, output)
+    };
+    for withheld in [false, true] {
+        let mut measured = owner(1_000_000, 1_000_000);
+        project(withheld, &mut measured).unwrap();
+        let (units, bytes) = (measured.work_units(), measured.output_bytes());
+        assert!(bytes > 0);
+        let mut exact = owner(units, bytes);
+        let item = project(withheld, &mut exact).unwrap();
+        assert!(std::ptr::eq(item.scope().unwrap(), scope.as_ref()));
+        assert_eq!((exact.work_units(), exact.output_bytes()), (units, bytes));
+        let wire = serde_json::to_value(&item).unwrap();
+        assert_eq!(&wire["scope"], scope.as_ref());
+        let basis = if withheld {
+            &wire["cause"]["basis"]
+        } else {
+            &wire["basis"]
+        };
+        assert_eq!(basis, &expected);
+        let mut short = owner(units, bytes - 1);
+        assert!(matches!(
+            project(withheld, &mut short),
+            Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
+                OutputAdmissionFailure::OutputBytes { limit, .. }
+            )) if limit == bytes - 1
+        ));
+    }
+}
+
+#[test]
 fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensions() {
     use fsl_replay_base::model_check::state_graph::WitnessSource;
     let cases = [
@@ -184,7 +257,8 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
         (
             "closed-form",
             ProofBasis::ClosedForm {
-                analysis: fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis::FixedPriorityRta,
+                analysis:
+                    fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis::FixedPriorityRta,
             },
         ),
         (
@@ -196,15 +270,19 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
                 )
                 .unwrap(),
                 jumps: 19,
-                exhaustive: [fsl_replay_base::proof_result::bound_dimension::BoundDimension::Jumps, fsl_replay_base::proof_result::bound_dimension::BoundDimension::Time]
-                    .into_iter()
-                    .collect(),
+                exhaustive: [
+                    fsl_replay_base::proof_result::bound_dimension::BoundDimension::Jumps,
+                    fsl_replay_base::proof_result::bound_dimension::BoundDimension::Time,
+                ]
+                .into_iter()
+                .collect(),
             },
         ),
         (
             "inductive-solver",
             ProofBasis::InductiveSolver {
-                method: fsl_replay_base::proof_result::solver_basis::SolverMethod::InductiveEnclosure,
+                method:
+                    fsl_replay_base::proof_result::solver_basis::SolverMethod::InductiveEnclosure,
             },
         ),
         (

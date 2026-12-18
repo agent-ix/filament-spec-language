@@ -852,7 +852,7 @@ fn lower_in_order(
                     parameters: &signature.parameters,
                     parameter_spans: function_parameter_spans
                         .get(index)
-                        .and_then(|spans| spans.as_deref()),
+                        .map_or(&[], Vec::as_slice),
                     result: &signature.result,
                     body: body.body.root(),
                     body_slots: &body.slot_names,

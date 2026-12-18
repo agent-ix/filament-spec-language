@@ -312,15 +312,30 @@ fn check_item(
 }
 
 #[implements("FR-262-AC-14", "FR-968-AC-3", "FSpec-FR-483-AC-3")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settlement retains the original provider route and subject"
+)]
 pub(crate) fn read_item(
     index: RequestIndex,
     backend: fsl_foundation::BackendId,
     request: ContractRequest<'_>,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
+    linked: bool,
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    if !linked && request.claim.bound() {
+        return Ok(contract_refused(
+            index,
+            backend,
+            ContractRefusal::Unsupported(
+                request.claim.form(),
+                fsl_replay::contract_check::ContractCheckUnsupported::NoImplementationEngine,
+            ),
+        ));
+    }
     complete_item(
         index,
         request,
