@@ -34,8 +34,7 @@ One trait in layer 5 (`fsl-eval`, module `execution`) holds every execution
 backend (ADR-029 EB-1):
 
 - `ExecutionBackend::prepare(&self, package: &CheckedPackage, entries:
-  &[EntrySelection], limits: &PrepareLimits, meter: &mut PrepareMeter,
-  cancel: &Cancel)` returns
+  &[EntrySelection], meter: &mut PrepareMeter)` returns
   `Result<Self::Prepared, PrepareFailure>`. An entry the backend cannot run
   is recorded inside `Self::Prepared` as unsupported for that entry only.
 - `PreparedEntries::unsupported(&self) -> &[(EntrySelection,
@@ -66,7 +65,7 @@ The seam's types:
 | Clause input | `&AdmittedObservations`: the observations FR-106 admitted for the named clause (FR-109's `admit` stage), as `evaluate_clause` takes them. A clause reads its objects and values from them and takes no `ObjectEnvironment`. Observations admitted for another clause return the `CallFailure::Input(ObservationsMismatch)` `evaluate_clause` returns. |
 | `CallLimits` | `session: SessionLimits`, the live-occurrence bound of one application. The `PreparedCall` separately carries the caller's live `Meter` and cumulative `SuppliedRun` (FR-277), which retain accounting and helper spend across calls. `evaluate` takes the existing meter alone: its input is already admitted, so no supplied-value phase applies. |
 | `PrepareLimits` | `compile_work_units: u64` and `code_bytes: u64`: the translation work and the generated code size one `prepare` may use. Published defaults 16777216 units and 67108864 bytes; setting names `prepare.compile_work_units` and `prepare.code_bytes` (FR-277). The interpreter translates nothing and charges neither. The counters and charge points are in "Prepare charges" below. |
-| `PrepareMeter` | One caller-owned meter initialized with `PrepareMeter::new(&PrepareLimits, &Cancel)` for the same `prepare` request. `prepare` receives it with those exact limits and cancellation handle. It alone enforces `compile_work_units` and `code_bytes`; the backend and injected generator charge that same meter and create no additional counter or independent bound check. |
+| `PrepareMeter` | One meter constructed by `fsl-eval::execute` from that request's `ExecuteLimits::prepare` and `Cancel`. It carries those exact limits and the same cancellation handle; `ExecutionBackend::prepare` and an injected generator receive only this meter. It alone enforces `compile_work_units` and `code_bytes`; no backend or generator creates another counter, copies the bounds or receives separate limits or cancellation inputs. |
 | `PackageAbi` | An opaque, equality-comparable identity returned by the checked-package owner for the admitted `CheckedPackage`. The same value is passed through AOT generation and retained with its prepared artifact. Its representation is owner-defined. |
 | `PrepareFailure` | `Limit(LimitExceeded)`, naming the `PrepareLimits` field, its configured value and the counter reached; `Cancelled(CancelCause)`; `AbiMismatch`, when the built artifact does not retain the checked package's same-run `PackageAbi`; `Fault(InternalFault)`. It fails the whole `prepare` and has no per-entry variant. |
 | `UnsupportedEntry` | `backend: ExecutionBackendChoice` (FR-296), the backend that did not run the entry, and `cause: UnsupportedCause`. |
@@ -74,8 +73,11 @@ The seam's types:
 | `UntranslatableConstruct` | `ExpressionForm(name)`: a checked expression form the backend does not translate, by its ADR-012 form name (`literal`, `name`, `operator`, `let`, `if`, `call`, `record`, `collection`, or the owning family's form name); `ValueType(ValueType)`: a checked value type the backend has no representation for; or `Operation(NodeKey)`: the node key of a checked operation the backend does not implement. |
 
 Beside its admission, fault and cancellation arms, `CallFailure` has
-`Unsupported(UnsupportedEntry)` and `Limit(PrepareLimitReached)`; `Limit`
-comes only from `prepare` (FR-279). `CallFailure` lives in the `filament-eval`
+`Unsupported(UnsupportedEntry)`, `Limit(PrepareLimitReached)` and
+`AbiMismatch`; `Limit` and `AbiMismatch` come only from `prepare` (FR-279).
+`CallFailure::AbiMismatch` is the typed propagation of
+`PrepareFailure::AbiMismatch` and has no additional payload.
+`CallFailure` lives in the `filament-eval`
 leaf, which depends on no FSL crate (FR-401), so its arm cannot hold
 `fsl-foundation`'s `LimitExceeded` and its `Locus`.
 `PrepareLimitReached { setting, bound, actual }` is the leaf's own,
@@ -92,16 +94,17 @@ outcome (ADR-013 O-16), so it is a `CallFailure` arm and never an
 
 ### Prepare charges
 
-The caller initializes one `PrepareMeter` from the same `PrepareLimits` and
-`Cancel` it passes to `prepare`. The backend passes those exact limits, the
-same meter and cancellation handle to the injected generator. The meter is the
-only enforcement of those bounds; limits describe its configuration and do
-not authorize a second counter or bound check.
+`fsl-eval::execute` initializes exactly one `PrepareMeter` from its
+`ExecuteLimits::prepare` and caller's `Cancel`, then passes only that meter to
+the selected backend's `prepare`. For AOT, `fsl-aot` passes the same meter to
+the injected generator. The meter is the only source and enforcement of the
+preparation bounds and cancellation state.
 `prepare` charges `compile_work_units` one unit for each checked node of a
 selected entry's body that the backend translates, before it translates that
-node. It charges `code_bytes` the byte length of each block of generated
-code, or of the built artifact for AOT, before it keeps that block. At each
-of those charges it polls `&Cancel` (FR-276): a cancelled handle returns
+node. It charges `code_bytes` once for each generated block's exact byte
+length before retaining that block, including an AOT artifact when the
+generator returns it as one block. Retaining or assembling already charged
+blocks adds no charge. At each charge the meter polls its `Cancel` (FR-276): a cancelled handle returns
 `PrepareFailure::Cancelled` with the handle's cause at that charge. A charge
 that would exceed its bound is not admitted and returns
 `PrepareFailure::Limit` with the counter the charge would have reached. A
