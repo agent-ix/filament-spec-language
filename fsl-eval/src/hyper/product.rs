@@ -48,7 +48,7 @@ use crate::automaton::{
     PropertyAutomaton, StateId,
 };
 use crate::hyper::copy_swap::{CopySwap, CopySwapInputs};
-use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
+use crate::hyper::joint::{cartesian_iter, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepLabel, StepMatch};
 use crate::hyper::witness::{Partner, WitnessMember, WitnessSet};
 use crate::simulation::model::{
@@ -855,7 +855,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
             })
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
-        for components in cartesian(&lists) {
+        for components in cartesian_iter(&lists) {
             if self.cut(&components)? {
                 self.boundary.set(self.boundary.get().saturating_add(1));
                 continue;

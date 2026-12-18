@@ -362,7 +362,7 @@ impl<'r, 's> Joint<'r, 's> {
             .systems
             .first()
             .is_some_and(|system| system.accounting_policy() == AccountingPolicy::V2);
-        for choice in cartesian(options) {
+        for choice in cartesian_iter(options) {
             let (steps, posts): (Vec<ComponentStep>, Vec<ModelSimState>) =
                 choice.into_iter().unzip();
             let step = HyperTransition(steps);
@@ -381,8 +381,11 @@ impl<'r, 's> Joint<'r, 's> {
             }
             candidates.push((order.clone(), step, posts, (order, identity)));
         }
-        candidates.sort_by(|left, right| left.0.cmp(&right.0));
         if successor {
+            // Successor policy ranks ties by the tuple of canonical post-state
+            // keys after transition identity. The legacy stable sort on only
+            // `order` intentionally remains unchanged below.
+            candidates.sort_by(|left, right| left.3.cmp(&right.3));
             candidates = first_by_identity(
                 candidates
                     .into_iter()
@@ -391,6 +394,8 @@ impl<'r, 's> Joint<'r, 's> {
                         (candidate, identity)
                     }),
             );
+        } else {
+            candidates.sort_by(|left, right| left.0.cmp(&right.0));
         }
         Ok(candidates
             .into_iter()
@@ -414,18 +419,59 @@ impl<'r, 's> Joint<'r, 's> {
 /// lists: the last list varies fastest. No list gives no tuple but the empty
 /// one; an empty list gives none.
 pub fn cartesian<T: Clone>(lists: &[Vec<T>]) -> Vec<Vec<T>> {
-    lists.iter().fold(vec![Vec::new()], |tuples, list| {
-        tuples
-            .into_iter()
-            .flat_map(|tuple| {
-                list.iter().map(move |element| {
-                    let mut next = tuple.clone();
-                    next.push(element.clone());
-                    next
-                })
-            })
-            .collect()
-    })
+    cartesian_iter(lists).collect()
+}
+
+/// Lazily visit every tuple. Product callers can now perform admission and
+/// limit checks as each tuple is consumed instead of allocating the complete
+/// Cartesian set as an intermediate value.
+pub(super) fn cartesian_iter<T: Clone>(lists: &[Vec<T>]) -> CartesianIter<'_, T> {
+    CartesianIter {
+        lists,
+        indices: vec![0; lists.len()],
+        first: true,
+        done: lists.iter().any(Vec::is_empty),
+    }
+}
+
+pub(super) struct CartesianIter<'a, T> {
+    lists: &'a [Vec<T>],
+    indices: Vec<usize>,
+    first: bool,
+    done: bool,
+}
+
+impl<T: Clone> Iterator for CartesianIter<'_, T> {
+    type Item = Vec<T>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        if !self.first {
+            let mut cursor = self.indices.len();
+            loop {
+                if cursor == 0 {
+                    self.done = true;
+                    return None;
+                }
+                cursor -= 1;
+                self.indices[cursor] += 1;
+                if self.indices[cursor] < self.lists[cursor].len() {
+                    break;
+                }
+                self.indices[cursor] = 0;
+            }
+        }
+        self.first = false;
+        Some(
+            self.lists
+                .iter()
+                .zip(&self.indices)
+                .map(|(list, index)| list[*index].clone())
+                .collect(),
+        )
+    }
 }
 
 #[cfg(test)]

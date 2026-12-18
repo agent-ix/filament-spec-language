@@ -45,7 +45,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
 use crate::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
-use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
+use crate::hyper::joint::{cartesian_iter, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
@@ -175,7 +175,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             })
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
-        for components in cartesian(&lists) {
+        for components in cartesian_iter(&lists) {
             let reading = self.joint.reading(&components)?;
             let property = self.read(None, &reading)?;
             let state = HyperState::new(components, property);

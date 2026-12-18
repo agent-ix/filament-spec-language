@@ -48,7 +48,7 @@ use super::refinement_protocol::{
     },
     subject::{with_bound_systems, with_source_abstract_world},
 };
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Charge, ChargePoint, Meter};
 use fsl_foundation::budget::AccountingPolicy;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
@@ -501,6 +501,8 @@ fn check_opened(
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         fingerprint_key_inputs: 0,
         meter: simulation.limits.meter,
+        policy,
+        route_meter: Meter::new(simulation.limits.meter),
         max_candidates: simulation.limits.expansion.max_candidates,
         cancel,
         retained: request
@@ -755,6 +757,8 @@ struct Run<'r, 'a> {
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
     meter: filament_exact::ScalarLimits,
+    policy: AccountingPolicy,
+    route_meter: Meter,
     max_candidates: u64,
     cancel: &'r Cancel,
     /// The item's `analysis.retained_bytes` allowance.
@@ -782,6 +786,22 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    fn route_charge(&mut self, point: ChargePoint) -> Result<(), End> {
+        if self.policy == AccountingPolicy::V1 {
+            return Ok(());
+        }
+        self.route_meter
+            .charge(Charge::new(point))
+            .map_err(|incomplete| {
+                Self::stopped(
+                    ModelCheckLimit::EvaluationMeter {
+                        counter: incomplete.limit_kind,
+                    },
+                    meter_bound(&self.meter, incomplete.limit_kind),
+                )
+            })
+    }
+
     #[implements("FR-141-AC-18")]
     fn concrete_key(&self, state: &ConcreteState) -> Result<Vec<u8>, End> {
         let (key, _) = Self::encoding(match state {
@@ -2471,11 +2491,13 @@ impl Run<'_, '_> {
             Refused::Storage(error) => End::Refusal(ModelCheckRefusal::SpillStorage(error)),
         })?;
         for (index, state) in initial {
+            self.route_charge(ChargePoint::GraphExpand)?;
             let key = self.concrete_key(&state)?;
             let (state, candidate) = state.split();
             let verdict = self.abstract_initial(index, &state)?;
             let (mut position, _) = self.judge(verdict, None, None, index, &key)?;
             position.concrete_protocol = candidate;
+            self.route_charge(ChargePoint::GraphResultRetain)?;
             let at = self.create(key, state, position, 0, None, index)?;
             let mut cursor = index;
             loop {
@@ -2742,9 +2764,11 @@ impl Run<'_, '_> {
                 delay: None,
             });
             let initial_index = self.nodes[at].initial_index;
+            self.route_charge(ChargePoint::GraphEdge)?;
             let (mut position, taken) =
                 self.judge(verdict, Some(at), step.clone(), initial_index, &key)?;
             position.concrete_protocol = candidate;
+            self.route_charge(ChargePoint::GraphResultRetain)?;
             let post = self.create(
                 key,
                 state,

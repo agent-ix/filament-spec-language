@@ -501,6 +501,7 @@ pub fn check_model_relation_input_with_policy(
     }
 
     let mut positions = vec![0usize; edges.len()];
+    let mut route_meter = Meter::new(request.meter);
     loop {
         if stats.relation_tuples >= request.limits.max_relation_tuples {
             return Ok(ModelRelationOutcome::Stopped {
@@ -605,9 +606,9 @@ pub fn check_model_relation_input_with_policy(
         stats.relation_tuples = stats.relation_tuples.checked_add(1).ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
         })?;
-        let evaluation = request
-            .evaluator
-            .evaluate_model_relation(
+        let evaluation = if policy == AccountingPolicy::V1 {
+            let mut meter = Meter::new(request.meter);
+            request.evaluator.evaluate_model_relation(
                 request.relation,
                 ModelRelationTuple {
                     transitions: &transitions,
@@ -615,9 +616,21 @@ pub fn check_model_relation_input_with_policy(
                     pre: &pre,
                     post: &post,
                 },
-                &mut Meter::new(request.meter),
+                &mut meter,
             )
-            .map_err(ModelRelationRefusal::Fault)?;
+        } else {
+            request.evaluator.evaluate_model_relation(
+                request.relation,
+                ModelRelationTuple {
+                    transitions: &transitions,
+                    results: &results,
+                    pre: &pre,
+                    post: &post,
+                },
+                &mut route_meter,
+            )
+        }
+        .map_err(ModelRelationRefusal::Fault)?;
         match evaluation {
             fsl_eval::value::ModelRelationEvaluation::Holds => {}
             fsl_eval::value::ModelRelationEvaluation::Refuted => {

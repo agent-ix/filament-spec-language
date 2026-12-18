@@ -1612,6 +1612,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                         form: &self.form,
                         timed,
                         digital: false,
+                        policy: AccountingPolicy::V1,
                         #[cfg(feature = "test-support")]
                         alter: self.alter,
                     },

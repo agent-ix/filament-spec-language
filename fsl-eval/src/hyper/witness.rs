@@ -40,7 +40,7 @@ use filament_semantic_value::catalog::InternalFault;
 use crate::automaton::{
     translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
-use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
+use crate::hyper::joint::{cartesian_iter, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
@@ -366,10 +366,10 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         }
         let existential = numbered;
         let mut initial = Vec::new();
-        for components in cartesian(&universal) {
+        for components in cartesian_iter(&universal) {
             let mut members = Collected::new();
             let mut undefined = None;
-            for tuple in cartesian(&existential) {
+            for tuple in cartesian_iter(&existential) {
                 let (indices, states): (Vec<u32>, Vec<ModelSimState>) = tuple.into_iter().unzip();
                 let mut joint = components.clone();
                 joint.extend(states.iter().cloned());

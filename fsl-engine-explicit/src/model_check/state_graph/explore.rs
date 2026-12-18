@@ -882,6 +882,11 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
+            // This transition is admitted by the transition budget. Charge it
+            // before asking whether its target can be admitted by max_states;
+            // otherwise an edge that reaches the state limit disappears from
+            // the stopped run's evidence and accounting.
+            walk.transitions += 1;
             let admission = admit_candidate(
                 known,
                 &identity,
@@ -949,7 +954,6 @@ impl Exploration<'_, '_, '_> {
                     return Err(fault("state-graph-does-not-retain-existing-candidates"));
                 }
             };
-            walk.transitions += 1;
             if !walk.path_only {
                 walk.graph.edges.push(GraphEdge {
                     source: StateGraphNodeIndex(at),
