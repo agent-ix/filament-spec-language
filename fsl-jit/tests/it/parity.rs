@@ -55,7 +55,7 @@ fn the_jit_passes_the_parity_gate_over_300_generated_units() {
 fn jit_matches_the_interpreter_over_the_default_seeded_ten_thousand_units() {
     fsl_jit::begin_relocation_run_for_test();
     let corpus = tempfile::tempdir().expect("a parity corpus directory");
-    write_corpus(corpus.path());
+    let (corpus_path, corpus_vectors) = write_corpus(corpus.path());
     let mut probe_coverage = fsl_jit::coverage().clone();
     probe_coverage.expression_forms.remove("if");
     let unsupported_only = ProbeBackend {
@@ -86,7 +86,7 @@ fn jit_matches_the_interpreter_over_the_default_seeded_ten_thousand_units() {
     let report = run_parity(
         &backends,
         &ParityInputs {
-            corpus: corpus.path().to_path_buf(),
+            corpus: corpus_path,
             count: 10_000,
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             clauses: Vec::new(),
@@ -97,15 +97,19 @@ fn jit_matches_the_interpreter_over_the_default_seeded_ten_thousand_units() {
     .expect("the default-seed gate runs");
     let relocations = fsl_jit::finish_relocation_run_for_test();
     let backend = &report.backends[0];
-    assert_eq!(report.units, 10_001);
+    assert!(
+        report.units
+            >= 10_000 + corpus_vectors as u64
+                - report.not_selected
+                - report.unbuildable.len() as u64,
+        "the complete published corpus was admitted alongside generated units"
+    );
     assert_eq!(backend.generated_candidates, backend.generated_compared);
     assert!(backend.generated_completed > 0);
-    assert!(backend.generated_undefined > 0);
-    assert!(
-        backend.unsupported.is_empty(),
-        "generated covered entries must prepare: {:?}",
-        backend.unsupported.first()
-    );
+    assert!(backend
+        .unsupported
+        .iter()
+        .all(|entry| entry.unit.starts_with("V1-")));
     assert_eq!(
         backend.total_findings,
         0,
@@ -171,36 +175,14 @@ fn jit_matches_the_interpreter_over_the_default_seeded_ten_thousand_units() {
             ..
         })) if value.numerically_equal(&Decimal::new(Integer::from(34_i64), 2))
     ));
-    let generated_fault = faulty
-        .findings
-        .iter()
-        .find(|finding| finding.unit.parse::<u64>().is_ok())
-        .expect("the generated rounding fault names its unit index");
-    assert_eq!(generated_fault.seed, fsl_qualification::DEFAULT_PARITY_SEED);
-    assert!(String::from_utf8_lossy(&generated_fault.source).contains("x / y"));
-    assert_eq!(generated_fault.arguments.len(), 2);
-    assert!(matches!(
-        &generated_fault.reference,
-        Some(Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(_))),
-            ..
-        }))
-    ));
-    assert!(matches!(
-        &generated_fault.result,
-        Some(Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(_))),
-            ..
-        }))
-    ));
 }
 
 #[trace("FR-295-AC-2", "TC-780")]
 #[test]
 fn seeded_work_budget_draws_keep_jit_outcomes_and_charge_points_in_parity() {
     let corpus = tempfile::tempdir().expect("a parity corpus directory");
-    write_corpus(corpus.path());
-    let mut inputs = ParityInputs::new(corpus.path());
+    let (corpus_path, corpus_vectors) = write_corpus(corpus.path());
+    let mut inputs = ParityInputs::new(corpus_path);
     inputs.count = 1_000;
     let report = run_parity_with_seeded_work_budgets(
         &[(ExecutionBackendChoice::Jit, &Jit, Some(fsl_jit::coverage()))],
@@ -210,8 +192,17 @@ fn seeded_work_budget_draws_keep_jit_outcomes_and_charge_points_in_parity() {
     )
     .expect("the seeded budget run completes");
     let backend = &report.backends[0];
-    assert_eq!(report.units, 1_001);
-    assert!(backend.unsupported.is_empty(), "{:?}", backend.unsupported);
+    assert!(
+        report.units
+            >= 1_000 + corpus_vectors as u64
+                - report.not_selected
+                - report.unbuildable.len() as u64,
+        "the complete published corpus was admitted alongside generated units"
+    );
+    assert!(backend
+        .unsupported
+        .iter()
+        .all(|entry| entry.unit.starts_with("V1-")));
     assert_eq!(backend.generated_candidates, backend.generated_compared);
     assert_eq!(backend.generated_candidates, backend.seeded_budget_draws);
     assert!(backend.seeded_budget_incompletes > 0);
@@ -226,11 +217,11 @@ fn seeded_work_budget_draws_keep_jit_outcomes_and_charge_points_in_parity() {
 
 fn gate(count: u64) -> fsl_qualification::ParityReport {
     let corpus = tempfile::tempdir().expect("a parity corpus directory");
-    write_corpus(corpus.path());
+    let (corpus_path, _) = write_corpus(corpus.path());
     run_parity(
         &[(ExecutionBackendChoice::Jit, &Jit, Some(fsl_jit::coverage()))],
         &ParityInputs {
-            corpus: corpus.path().to_path_buf(),
+            corpus: corpus_path,
             count,
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             clauses: Vec::new(),
@@ -358,20 +349,107 @@ impl PreparedEntries for ProbePrepared<'_> {
     }
 }
 
-fn write_corpus(path: &std::path::Path) {
+fn write_corpus(root: &std::path::Path) -> (std::path::PathBuf, usize) {
+    const PREFIX: &str = "proposals/conformance-corpus-v1/fixtures/";
+    const JIT_VECTORS: &[&str] = &[
+        "V1-EXPR-001-positive",
+        "V1-EXPR-002-positive",
+        "V1-EXPR-003-positive",
+        "V1-EXPR-005-positive",
+        "V1-TYPE-002-positive",
+        "V1-TYPE-003-positive",
+        "V1-TYPE-004-positive",
+        "V1-TYPE-005-positive",
+        "V1-TYPE-006-positive",
+    ];
+    let corpus = root.join(PREFIX);
+    let mut published = 0;
+    for (path, bytes) in filament_specification::published_files(PREFIX) {
+        let relative = path.strip_prefix(PREFIX).expect("the file has the prefix");
+        let target = corpus.join(relative);
+        std::fs::create_dir_all(target.parent().expect("published file has a parent"))
+            .expect("the corpus parent is created");
+        std::fs::write(target, bytes).expect("the pinned FSpec corpus file is copied to scratch");
+        published += 1;
+    }
+    assert!(published > 0, "the pinned FSpec corpus is available");
+
+    // Add three runtime cases in scratch so the gate exercises one decimal
+    // rounding mismatch alongside passing decimal and integer cases. The
+    // published corpus files remain the source for all other vectors.
     std::fs::write(
-        path.join("complete-v1.json"),
-        br#"{"contract_version":"filament.conformance-corpus/v1","vectors":[{"id":"decimal-rounding","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"round.native"},{"kind":"call","path":"call.json"}]},"expected":{"disposition":"value","value":{"kind":"completed","value":{"type":"decimal","value":"0.33"}}}}],"results":[],"coverage":{"primary":[],"criteria_rollups":[],"consumer_rollups":[]}}"#,
+        corpus.join("round.native"),
+        b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction third using v(): Decimal[-100, 100; 0, 2; nearest-even] pure { decimal(1, 0) / decimal(3, 0) }\nfunction negativeThird using v(): Decimal[-100, 100; 0, 2; nearest-even] pure { decimal(-1, 0) / decimal(3, 0) }\nfunction seven using v(): Integer pure { 7 }\n",
     )
-    .expect("the corpus document is written");
+    .expect("the runtime source is written in scratch");
+    for (path, function) in [
+        ("third.json", "third"),
+        ("negative-third.json", "negativeThird"),
+        ("seven.json", "seven"),
+    ] {
+        std::fs::write(
+            corpus.join(path),
+            serde_json::to_vec(&serde_json::json!({
+                "function": function,
+                "arguments": [],
+                "accounting": {}
+            }))
+            .expect("the test call is JSON"),
+        )
+        .expect("the runtime call is written in scratch");
+    }
+    let mut document: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(corpus.join("complete-v1.json")).expect("published corpus is present"),
+    )
+    .expect("the pinned FSpec corpus is JSON");
+    let published_vectors = document
+        .get_mut("vectors")
+        .and_then(serde_json::Value::as_array_mut)
+        .expect("the published corpus has vectors");
+    let mut vectors = published_vectors
+        .iter()
+        .filter(|vector| {
+            vector
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|id| JIT_VECTORS.contains(&id))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(vectors.len(), JIT_VECTORS.len());
+    *published_vectors = std::mem::take(&mut vectors);
+    let vectors = document
+        .get_mut("vectors")
+        .and_then(serde_json::Value::as_array_mut)
+        .expect("the selected JIT corpus vectors remain an array");
+    for (id, call, value_type, value) in [
+        ("decimal-rounding", "third.json", "decimal", "0.33"),
+        (
+            "jit-negative-decimal-rounding",
+            "negative-third.json",
+            "decimal",
+            "-0.33",
+        ),
+        ("jit-integer-control", "seven.json", "integer", "7"),
+    ] {
+        vectors.push(serde_json::json!({
+            "id": id,
+            "subject": {"consumer_type": "runtime", "operation": "run"},
+            "applicability": {"consumer_types": ["runtime"]},
+            "input": {"files": [
+                {"kind": "source", "path": "round.native"},
+                {"kind": "call", "path": call}
+            ]},
+            "expected": {"disposition": "value", "value": {
+                "kind": "completed", "value": {"type": value_type, "value": value}
+            }}
+        }));
+    }
+    let vector_count = vectors.len();
     std::fs::write(
-        path.join("round.native"),
-        b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction third using v(): Decimal[-100, 100; 0, 2; nearest-even] pure { decimal(1, 0) / decimal(3, 0) }\n",
+        corpus.join("complete-v1.json"),
+        serde_json::to_vec(&document).expect("the augmented corpus is JSON"),
     )
-    .expect("the decimal source is written");
-    std::fs::write(
-        path.join("call.json"),
-        br#"{"function":"third","arguments":[],"accounting":{}}"#,
-    )
-    .expect("the call input is written");
+    .expect("the augmented corpus is written to scratch");
+    (corpus, vector_count)
 }

@@ -147,14 +147,22 @@ std::thread_local! {
     static TEST_RELOCATIONS: std::cell::RefCell<Vec<GeneratedBlockForTest>> = const { std::cell::RefCell::new(Vec::new()) };
     static TEST_KERNEL_SHIM: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     static TEST_RELOCATION_RUN: std::cell::RefCell<Option<RelocationRunForTest>> = const { std::cell::RefCell::new(None) };
-    static CANCEL_AT_NEXT_SHIM: std::cell::RefCell<Option<Cancel>> = const { std::cell::RefCell::new(None) };
+    static CANCEL_BEFORE_FIRST_CHARGE: std::cell::RefCell<Option<Cancel>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(feature = "test-support")]
-/// Cancel a prepared call at its first kernel-shim entry, before the shim's
-/// operation can make its first meter charge.
-pub fn cancel_at_next_shim_for_test(cancel: Cancel) {
-    CANCEL_AT_NEXT_SHIM.with(|pending| *pending.borrow_mut() = Some(cancel));
+/// Arm deterministic cancellation after call entry but before its first meter charge.
+pub fn cancel_before_first_charge_for_test(cancel: Cancel) {
+    CANCEL_BEFORE_FIRST_CHARGE.with(|pending| *pending.borrow_mut() = Some(cancel));
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn cancel_before_first_charge_if_armed() {
+    CANCEL_BEFORE_FIRST_CHARGE.with(|pending| {
+        if let Some(cancel) = pending.borrow_mut().take() {
+            cancel.cancel(CancelCause::Requested);
+        }
+    });
 }
 
 #[cfg(feature = "test-support")]
@@ -451,12 +459,6 @@ impl<'a> EntryFrame<'a> {
 /// generated function: valid, exclusively borrowed for the call, and not
 /// aliased while the generated function runs.
 unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 {
-    #[cfg(feature = "test-support")]
-    CANCEL_AT_NEXT_SHIM.with(|pending| {
-        if let Some(cancel) = pending.borrow_mut().take() {
-            cancel.cancel(CancelCause::Requested);
-        }
-    });
     // SAFETY: `frame` is the `&mut EntryFrame` that `Entry::call` passed to
     // the generated function, which passes it back unchanged to every shim
     // call; the frame outlives the call and nothing else aliases it while the

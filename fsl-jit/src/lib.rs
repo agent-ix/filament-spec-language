@@ -31,8 +31,9 @@ pub use prepared::{CallableEntry, Jit, PreparedJit};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use exec::{
-    begin_relocation_run_for_test, cancel_at_next_shim_for_test, finish_relocation_run_for_test,
-    GeneratedBlockForTest, RelocationForTest, RelocationRunForTest, RelocationsForTest,
+    begin_relocation_run_for_test, cancel_before_first_charge_for_test,
+    finish_relocation_run_for_test, GeneratedBlockForTest, RelocationForTest, RelocationRunForTest,
+    RelocationsForTest,
 };
 
 #[cfg(feature = "test-support")]

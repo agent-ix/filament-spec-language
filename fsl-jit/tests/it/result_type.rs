@@ -2,6 +2,7 @@
 //! A function whose body proves a narrower integer range than its declared
 //! result type still prepares and runs like the interpreter (QSL-4195).
 
+use filament_checked::node::NodeKind;
 use ix_trace_rs::trace;
 
 use crate::common::{
@@ -91,7 +92,9 @@ fn narrower_integer_body_uses_declared_result_type_without_changing_charges() {
 fn a_wider_body_refuses_linked_but_checks_its_result_at_runtime_under_kernel() {
     let text = "language \"ix:native\" edition \"1-draft\";\n\
                 profile v = \"filament.value.complete/v1\";\n\
-                function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n";
+                function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n\
+                function broad using v(a: Int[0, 100]): Int[0, 100] pure { a }\n\
+                function too_wide_call using v(a: Int[0, 100]): Int[0, 9] pure { broad(a) }\n";
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &parser_context,
@@ -124,35 +127,49 @@ fn a_wider_body_refuses_linked_but_checks_its_result_at_runtime_under_kernel() {
         &fsl_eval::value::S6aRewardEvaluator,
     );
     let refusals = checked.expect_err("Linked cannot prove the wider body fits its result");
+    assert_eq!(refusals.len(), 2);
     assert!(
-        matches!(
-            refusals.as_slice(),
-            [refusal]
-                if matches!(
-                    refusal.cause.as_ref(),
-                    fsl_semantics::check::CheckCause::Unproved(
-                        fsl_semantics::check::Obligation::Range { .. }
-                    )
-                )
-        ),
+        refusals.iter().all(|refusal| matches!(
+            refusal.cause.as_ref(),
+            fsl_semantics::check::CheckCause::Unproved(
+                fsl_semantics::check::Obligation::Range { .. }
+            )
+        )),
         "Linked must refuse the result with an unproved range obligation: {refusals:?}"
     );
 
     let package = package_of_mode(
-        "function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n",
+        "function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n\
+         function broad using v(a: Int[0, 100]): Int[0, 100] pure { a }\n\
+         function too_wide_call using v(a: Int[0, 100]): Int[0, 9] pure { broad(a) }\n",
         filament_semantic_value::checking::CheckMode::Kernel,
     );
-    let prepared = prepare(&package, &["too_wide"]);
+    let graph = package.checker_record().checked();
+    let functions = graph.functions();
+    let callable = functions
+        .callable("too_wide_call")
+        .expect("the call entry is checked");
+    let body = functions
+        .function_by_identity(callable.identity())
+        .expect("the call body is retained")
+        .body();
+    assert!(
+        matches!(body.kind(), NodeKind::Coerce(..)),
+        "the checked wider result reaches the JIT through its Coerce node"
+    );
+    let prepared = prepare(&package, &["too_wide", "too_wide_call"]);
     assert!(unsupported_names(&prepared).is_empty());
     for argument in [5, 10] {
         let arguments = [int(argument)];
-        let expected = interpreted(&package, "too_wide", &arguments, UNLIMITED);
-        let actual = jitted(&prepared, "too_wide", &arguments, UNLIMITED);
-        assert_eq!(actual.result, expected.result, "too_wide({argument})");
-        assert_eq!(
-            actual.charges, expected.charges,
-            "too_wide({argument}) charges"
-        );
+        for function in ["too_wide", "too_wide_call"] {
+            let expected = interpreted(&package, function, &arguments, UNLIMITED);
+            let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result, "{function}({argument})");
+            assert_eq!(
+                actual.charges, expected.charges,
+                "{function}({argument}) charges"
+            );
+        }
     }
 }
 

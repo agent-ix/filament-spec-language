@@ -109,43 +109,50 @@ fn the_published_coverage_lists_the_value_floor() {
 /// A checked form outside the translator is listed by the shared coverage
 /// classifier; preparing it does not prevent other selected entries from
 /// compiling.
-#[trace("TC-1381")]
+#[trace("TC-1381", "FR-560-AC-4")]
 #[test]
 fn an_unlisted_case_form_is_reported_without_running_generated_code() {
-    // The same selected callable is supported before its body is replaced by
-    // an outside form. This checks the per-entry refusal boundary rather than
-    // merely proving that some unrelated entry is unsupported.
-    let supported = package_of("function area using v(): Integer pure { 7 }\n");
-    let supported_prepared = prepare(&supported, &["area"]);
-    assert!(supported_prepared.unsupported().is_empty());
-    assert!(matches!(
-        jitted_call(&supported_prepared, "area", &[]),
-        Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))),
-            ..
-        }) if value == Integer::from(7_i64)
-    ));
+    // Generate covered entries, run each one, then replace only that entry's
+    // body with an unlisted form and verify its exact per-entry refusal.
+    for value in 0..8_i64 {
+        let next = value + 1;
+        let supported_body = format!("if true then {value} else {next}");
+        let supported_source = format!(
+            "union Shape {{ Empty, Number(Integer), }}\n\
+             function area using v(): Integer pure {{ {supported_body} }}\n\
+             function seven using v(): Integer pure {{ 7 }}\n"
+        );
+        let supported = package_of(&supported_source);
+        let supported_prepared = prepare(&supported, &["area", "seven"]);
+        assert!(supported_prepared.unsupported().is_empty());
+        assert!(matches!(
+            jitted_call(&supported_prepared, "area", &[]),
+            Ok(Evaluation {
+                outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(actual))),
+                ..
+            }) if actual == Integer::from(value)
+        ));
 
-    let package = package_of(
-        "union Shape { Empty, Number(Integer), }\n\
-         function area using v(): Integer pure { case Shape::Number(3) { Shape::Number(n): n; Shape::Empty: 0; } }\n\
-         function seven using v(): Integer pure { 7 }\n",
-    );
-    let prepared = prepare(&package, &["area", "seven"]);
-    assert_eq!(unsupported_names(&prepared), vec!["area".to_owned()]);
-    let (_, unsupported) = &prepared.unsupported()[0];
-    assert!(matches!(
-        &unsupported.cause,
-        UnsupportedCause::Untranslatable {
-            construct: UntranslatableConstruct::ExpressionForm(form),
-            ..
-        } if form == "case"
-    ));
-    assert!(matches!(
-        jitted_call(&prepared, "area", &[]),
-        Err(CallFailure::Unsupported(_))
-    ));
-    assert!(jitted_call(&prepared, "seven", &[]).is_ok());
+        let outside_body =
+            format!("case Shape::Number({value}) {{ Shape::Number(n): n; Shape::Empty: {next}; }}");
+        let outside_source = supported_source.replace(&supported_body, &outside_body);
+        let package = package_of(&outside_source);
+        let prepared = prepare(&package, &["area", "seven"]);
+        assert_eq!(unsupported_names(&prepared), vec!["area".to_owned()]);
+        let (_, unsupported) = &prepared.unsupported()[0];
+        assert!(matches!(
+            &unsupported.cause,
+            UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::ExpressionForm(form),
+                ..
+            } if form == "case"
+        ));
+        assert!(matches!(
+            jitted_call(&prepared, "area", &[]),
+            Err(CallFailure::Unsupported(_))
+        ));
+        assert!(jitted_call(&prepared, "seven", &[]).is_ok());
+    }
 }
 
 /// These quantified forms are outside this backend's published coverage. The

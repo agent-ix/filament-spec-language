@@ -68,13 +68,31 @@ struct Compiled {
 /// The control uses the entry within the borrow:
 ///
 /// ```
+/// use filament_exact::{Cancel, Meter, ScalarLimits};
 /// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
+/// use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+/// use fsl_semantics::model::object_environment::ObjectEnvironment;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-568-AC-2")]
 /// fn within(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
-///     let _ = entry.name();
+///     let cancel = Cancel::new();
+///     let mut meter = Meter::new(ScalarLimits {
+///         integer_bits: u64::MAX,
+///         decimal_digits: u64::MAX,
+///         scale_expansion: u64::MAX,
+///         text_input_bytes: u64::MAX,
+///         text_scalars: u64::MAX,
+///         normalized_scalars: u64::MAX,
+///         unit_edges: u64::MAX,
+///         value_occurrences: u64::MAX,
+///         work_units: u64::MAX,
+///         result_units: u64::MAX,
+///         projection_bytes: u64::MAX,
+///     });
+///     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
+///     let _ = entry.call(&[], &ObjectEnvironment::default(), &mut meter, &mut run, &cancel);
 ///     drop(prepared);
 /// }
 /// ```
@@ -651,6 +669,8 @@ impl<'p> PreparedJit<'p> {
         )?;
         let initial_live_occurrences = frame_occurrences(arguments);
         // FR-401: the scheduler charges `function.call` before the body.
+        #[cfg(feature = "test-support")]
+        crate::exec::cancel_before_first_charge_if_armed();
         if let Err(denied) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
             if let Some(cause) = cancel.tripped() {
                 return Err(CallFailure::Cancelled(cause));

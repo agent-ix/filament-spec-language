@@ -1212,19 +1212,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                         // declaration's result type.
                         ty = result_ty;
                     }
-                    (Ty::Int(..), Ty::Int(result_low, result_high)) => {
-                        let target = IntegerInterval::new(
-                            Integer::from(result_low),
-                            Integer::from(result_high),
-                        )
-                        .map_err(|_| fault("jit-integer-result-interval-is-ordered"))?;
-                        result = emitter.shim_call_typed(
-                            body,
-                            OpKind::Coerce(target),
-                            (result, ty),
-                            (zero, result_ty),
-                        );
-                        ty = result_ty;
+                    (Ty::Int(..), Ty::Int(..)) => {
+                        return Err(fault("jit-function-result-range-is-checked").into());
                     }
                     (Ty::Int(..), Ty::Opaque) => {
                         result = emitter.shim_call_typed(

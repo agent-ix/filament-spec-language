@@ -245,7 +245,7 @@ fn cancellation_after_entry_start_is_observed_at_its_first_meter_charge() {
     let package = package_of("function add using v(a: Integer): Integer pure { a + 1 }\n");
     let prepared = prepare(&package, &["add"]);
     let cancel = Cancel::new();
-    fsl_jit::cancel_at_next_shim_for_test(cancel.clone());
+    fsl_jit::cancel_before_first_charge_for_test(cancel.clone());
     let entry = crate::common::name("add");
     let arguments = [Value::Integer(Integer::from(1_i64))];
     let environment = Default::default();

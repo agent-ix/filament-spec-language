@@ -2142,13 +2142,8 @@ impl CompileStop {
 }
 
 fn compile_unit(source: &[u8], path: &str, cancel: &Cancel) -> Result<CheckedUnit, CompileStop> {
-    compile_sources_with_mode(
-        &[(path.to_owned(), source.to_vec())],
-        &[],
-        Some(CheckMode::Kernel),
-        cancel,
-    )
-    .map(|compiled| compiled.checked)
+    compile_sources_with_models(&[(path.to_owned(), source.to_vec())], &[], cancel)
+        .map(|compiled| compiled.checked)
 }
 
 fn compile_sources_with_models(
@@ -2518,9 +2513,9 @@ impl ProgramGenerator {
         let (typed_declaration, typed_arguments) = match index % 7 {
             0 => (
                 format!(
-                    "function {typed_name} using v(x: Decimal[-100, 100; 0, 2; nearest-even], y: Decimal[-100, 100; 0, 2; nearest-even]): Decimal[-100, 100; 0, 2; nearest-even] pure {{ x / y }}\n"
+                    "function {typed_name} using v(x: Decimal[-100, 100; 0, 2; nearest-even], y: Decimal[1, 100; 0, 2; nearest-even]): Decimal[-100, 100; 0, 2; nearest-even] pure {{ x / y }}\n"
                 ),
-                [(-9_i64, 3_i64), (9, 3), (-1, 0), (1, 3)]
+                [(-9_i64, 3_i64), (9, 3), (-1, 1), (1, 3)]
                     .into_iter()
                     .map(|(x, y)| {
                         vec![
