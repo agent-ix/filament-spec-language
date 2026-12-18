@@ -26,9 +26,12 @@ ADR-011 FB-11.
 The checked package and selected entries; the injected generator; an explicit
 toolchain identity (executable, version, target and build options);
 `PrepareLimits`, the caller's preparation cancellation handle, per-call
-limits, admitted inputs and evaluation cancellation. `fsl-eval::execute`
-constructs one `PrepareMeter` from its `ExecuteLimits::prepare` and that
-cancellation handle before calling the selected backend.
+limits, admitted inputs and evaluation cancellation. Under FR-294, the owner
+of each prepare constructs exactly one meter from that invocation's limits
+and cancellation. `fsl-eval::execute` owns the runtime prepare and uses its
+`ExecuteLimits::prepare`; the FR-563 parity runner owns each parity prepare
+and uses the FR-294 defaults. The backend and injected generator receive only
+that meter.
 
 When a caller invokes FR-294 `prepare` for a checked package, `fsl-aot` SHALL
 obtain the opaque, equality-comparable `PackageAbi` from the crate that
@@ -53,9 +56,10 @@ CallFailure from the framed child response.
   identity, target and options SHALL yield equal executable bytes before
   relocation and call-input-dependent state, excluding no timestamps or
   paths unless the toolchain canonicalizes them before publication.
-- `fsl-eval::execute` SHALL construct exactly one `PrepareMeter` from the
-  request's `PrepareLimits` and `Cancel` and pass only that meter to the
-  backend.
+- The owner of each prepare invocation SHALL construct exactly one
+  `PrepareMeter` from its exact `PrepareLimits` and `Cancel` and pass only
+  that meter to the backend. For runtime execution the owner is
+  `fsl-eval::execute`; for parity it is the FR-563 runner.
 - When `fsl-aot` calls its generator, the generator SHALL charge the same meter
   once per translated node and once per generated block using each block's
   exact byte length before retaining it; assembling or retaining already
@@ -100,7 +104,7 @@ CallFailure from the framed child response.
 | FR-1059-AC-2 | With the fixture's translated-node count N and total generated-block bytes B, prepare succeeds at N and B and returns FR-294 `PrepareFailure::Limit` at N−1 and B−1 naming the reached counter. Each generated block contributes its exact byte length once before retention. | Test |
 | FR-1059-AC-3 | Calls at zero, exact and one-under semantic work limits match the interpreter's outcome, charge point, typed cause, location and losses. Capture reproduces the same ordered charges across the child boundary; cancelling during evaluation reaps the child and returns cancellation without a result. | Test |
 | FR-1059-AC-4 | Fixture children with truncated or duplicate frames, wrong entry identity, an out-of-range charge total or an unexpected exit each yield Fault and no value; ordinary Undefined and Incomplete frames retain their interpreter payload. Dependency inspection finds no Driver, CG or IR edge in fsl-aot or its FSL qualification path. | Test |
-| FR-1059-AC-5 | `fsl-eval::execute` constructs one meter from the request's limits and cancellation handle, and an instrumented fixture verifies that the same meter reaches the backend and generator. The generator charges each translated node and each generated block's exact byte length once before translation or retention; counters equal N and B at success, with no second counter or copied limits/cancellation inputs. | Test |
+| FR-1059-AC-5 | `fsl-eval::execute` constructs one meter from the runtime request's limits and cancellation handle, and an instrumented fixture verifies that the same meter reaches the backend and generator. For a parity prepare, the FR-563 runner constructs the meter from FR-294's default prepare limits and its run cancellation handle, and the same meter reaches the backend and generator. The generator charges each translated node and each generated block's exact byte length once before translation or retention; counters equal N and B at success, with no second counter or copied limits/cancellation inputs. | Test |
 | FR-1059-AC-6 | Cancellation after a fixed translated-node prefix returns `PrepareFailure::Cancelled` with no prepared artifact and no logical evaluation stop. | Test |
 | FR-1059-AC-7 | Cancellation during toolchain build returns `PrepareFailure::Cancelled`, leaves no prepared artifact and no live child. | Test |
 | FR-1059-AC-8 | A prepared entry retains the same-run package owner's `PackageAbi`. A built artifact carrying a different ABI returns `PrepareFailure::AbiMismatch` before child invocation; the matching ABI invokes the child. | Test |
