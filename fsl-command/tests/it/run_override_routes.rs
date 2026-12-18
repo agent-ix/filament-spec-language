@@ -5,8 +5,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use fsl_command::command::{self, RequestOverrides, RunError, RunResult};
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_command::command::{self, RequestOverrides, RunCause, RunError, RunResult};
+use fsl_foundation::diagnostic::{JsonPointer, Locus};
+use fsl_foundation::{AccountingSetting, Setting, SettingName};
+use fsl_replay::spine::CompileRefusal;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -24,17 +26,29 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
         always holds(s.bins <= 6)\n\
     }\n";
 
+const SAMPLE_RECORDS: &str =
+    "{\"observation\":{\"sample\":{\"bins\":{\"integer\":\"2\"}}}}\n{\"end\":true}\n";
+
 /// A directory holding the program, a record stream that only ends, and a
 /// batch `native-monitor/1` request over them with `members` added.
 fn monitor_request(members: Value) -> (tempfile::TempDir, PathBuf) {
+    monitor_request_with_input(members, Some("records.jsonl"))
+}
+
+fn monitor_request_with_input(
+    members: Value,
+    records: Option<&str>,
+) -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("load.fsl"), SOURCE).unwrap();
-    std::fs::write(directory.path().join("records.jsonl"), "{\"end\":true}\n").unwrap();
     let mut request = json!({"format": "native-monitor/1", "request": {
         "models": [], "program": {"source": {"file": "load.fsl", "authority": "monitor-contracts",
             "identity": "load", "document": "LoadMonitor", "formal_revision": 1}},
-        "clauses": [{"name": "StaysLow"}], "trace": {"kind": "finite"},
-        "records": "records.jsonl"}});
+        "clauses": [{"name": "StaysLow"}], "trace": {"kind": "finite"}}});
+    if let Some(records) = records {
+        std::fs::write(directory.path().join(records), "{\"end\":true}\n").unwrap();
+        request["request"]["records"] = json!(records);
+    }
     for (name, member) in members.as_object().unwrap() {
         request["request"][name] = member.clone();
     }
@@ -64,26 +78,58 @@ fn refusal(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Value {
 /// run with the caller's `s3.nodes` at 4, returns `stage_limit_exceeded` with
 /// bound 4, count 5 and setting `s3.nodes`.
 #[test]
-#[trace("FR-255-AC-32")]
+#[trace("FR-255-AC-2", "FR-255-AC-32")]
 fn a_monitor_run_applies_the_callers_stage_limit() {
-    let (_directory, path) = monitor_request(json!({}));
-    let control = run(&path, &RequestOverrides::default()).expect("the control run completes");
-    assert_eq!(control.exit_code, 0);
-
-    let limits = std::collections::BTreeMap::from([(Setting::S3Nodes, 4)]);
-    let envelope = refusal(
+    let (directory, path) = monitor_request(json!({}));
+    std::fs::write(directory.path().join("records.jsonl"), SAMPLE_RECORDS).unwrap();
+    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 1000)]);
+    let control = run(
         &path,
         &RequestOverrides {
-            limits: Some(&limits),
+            accounting: Some(&accounting),
             ..Default::default()
         },
-    );
-    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
-    let text = envelope.to_string();
-    assert!(
-        text.contains("S3 node limit 4 reached (5)") && text.contains("--limit s3.nodes=<n>"),
-        "{envelope}"
-    );
+    )
+    .expect("the control run completes with room for evaluation");
+    assert_eq!(control.exit_code, 0);
+
+    let language_name = SOURCE
+        .find("\"ix:native\"")
+        .expect("the second source token");
+    let last_literal = SOURCE.find("1 }\n").expect("the fifth expression node");
+    for (setting, bound, start, width) in [
+        (Setting::S1Tokens, 1, language_name, "\"ix:native\"".len()),
+        (Setting::S3Nodes, 4, last_literal, 1),
+    ] {
+        let limits = BTreeMap::from([(setting, bound)]);
+        let error = run(
+            &path,
+            &RequestOverrides {
+                limits: Some(&limits),
+                accounting: Some(&accounting),
+                ..Default::default()
+            },
+        )
+        .expect_err("an ample runtime allowance cannot fund a stage");
+        let envelope = error.value().expect("a refusal envelope");
+        assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
+        assert!(envelope.to_string().contains(setting.name()), "{envelope}");
+        let RunCause::Spine(failure) = &error.cause else {
+            panic!("expected a checked stage cause, got {error:?}");
+        };
+        let CompileRefusal::Limit(denied) = &failure.refusal else {
+            panic!("expected a typed stage limit, got {failure:?}");
+        };
+        assert_eq!(denied.setting(), setting);
+        assert_eq!(denied.configured_bound(), bound);
+        assert_eq!(denied.actual(), u128::from(bound) + 1);
+        let Some(Locus::Region(region)) = denied.locus() else {
+            panic!("expected a source region, got {denied:?}");
+        };
+        assert_eq!(failure.path, "load.fsl");
+        assert_eq!(usize::try_from(region.start()).unwrap(), start);
+        assert_eq!(usize::try_from(region.end()).unwrap(), start + width);
+    }
 }
 
 /// FR-255 Behavior 15: the caller's clocks reach the monitor's compile, a
@@ -207,15 +253,13 @@ fn a_monitor_run_refuses_an_override_it_cannot_apply() {
 #[trace("FR-255-AC-39")]
 fn a_monitor_run_applies_the_callers_accounting_counter() {
     let (directory, path) = monitor_request(json!({}));
-    std::fs::write(
-        directory.path().join("records.jsonl"),
-        "{\"observation\":{\"sample\":{\"bins\":{\"integer\":\"2\"}}}}\n{\"end\":true}\n",
-    )
-    .unwrap();
+    std::fs::write(directory.path().join("records.jsonl"), SAMPLE_RECORDS).unwrap();
+    let limits = BTreeMap::from([(Setting::S1Tokens, 1000), (Setting::S3Nodes, 1000)]);
     let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
     let result = run(
         &path,
         &RequestOverrides {
+            limits: Some(&limits),
             accounting: Some(&accounting),
             ..Default::default()
         },
@@ -224,4 +268,105 @@ fn a_monitor_run_applies_the_callers_accounting_counter() {
     let document = result.value.to_string();
     assert_eq!(result.exit_code, 22, "{document}");
     assert!(document.contains(r#""limit":"work_units""#), "{document}");
+}
+
+#[test]
+#[trace("FR-255-AC-24")]
+fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
+    use command::{CommandLimits, MonitorPreparation, MonitorPreparationLimits, PreparationBound};
+    let (_directory, path) = monitor_request_with_input(
+        json!({"target": {
+            "counter": "tick",
+            "unit": "step",
+            "width_bits": 16,
+            "uncertainty": {"kind": "rational", "numerator": "0", "denominator": "1"},
+            "max_event_rate": null,
+            "max_reading_gap": 1
+        }}),
+        None,
+    );
+    let operand = path.to_string_lossy().into_owned();
+    let pointer = JsonPointer::root().key("request").key("target");
+    let locus = Locus::Input {
+        operand: operand.clone(),
+        member: None,
+        pointer: Some(pointer.clone()),
+    };
+    let options = fsl_analyze::provider::ProviderOptions::default();
+    for (work, storage, runtime, denied) in [
+        (1, 2, 1000, Some(PreparationBound::Work)),
+        (2, 1, 1000, Some(PreparationBound::Storage)),
+        (2, 2, 0, None),
+    ] {
+        let mut caller = CommandLimits::monitor(MonitorPreparationLimits { work, storage });
+        caller
+            .set(SettingName::Stage(Setting::MonitorMaxActivations), 8)
+            .unwrap();
+        caller
+            .set(
+                SettingName::Accounting(AccountingSetting::WorkUnits),
+                runtime,
+            )
+            .unwrap();
+        let mut prepare = |_: &fsl_package::CheckedPackage,
+                           target: &fsl_replay::MonitorTarget,
+                           caller: &CommandLimits| {
+            assert_eq!(target.counter, "tick");
+            let bounds = caller.preparation();
+            for (kind, bound) in [
+                (PreparationBound::Work, bounds.work),
+                (PreparationBound::Storage, bounds.storage),
+            ] {
+                if bound < 2 {
+                    return Err(Box::new(RunCause::from(
+                        bounds.refusal(kind, 2).at(locus.clone()),
+                    )));
+                }
+            }
+            Ok(())
+        };
+        let mut records_read = 0;
+        let records = SAMPLE_RECORDS.lines().map(|record| {
+            records_read += 1;
+            Ok(record.as_bytes().to_vec())
+        });
+        let result = command::monitor_with_target_preparer(
+            &path,
+            records,
+            &mut |_| {},
+            command::MonitorProviders {
+                negotiate: &Fr290,
+                providers: Vec::new(),
+                options: &options,
+            },
+            command::RunLimits::default(),
+            MonitorPreparation::new(&caller, &mut prepare),
+            &filament_exact::Cancel::new(),
+        );
+        if let Some(bound) = denied {
+            let error = result.expect_err("preparation refuses before opening the stream");
+            assert_eq!(records_read, 0);
+            let envelope = error.value().expect("a refusal envelope");
+            assert_eq!(envelope["code"], "stage_limit_exceeded");
+            assert_eq!(
+                envelope["details"]["kind"],
+                bound.setting().kind().catalog_cause()
+            );
+            assert_eq!(envelope["details"]["setting"], bound.setting().name());
+            assert_eq!(envelope["details"]["bound"], "1");
+            assert_eq!(envelope["details"]["actual"], "2");
+            let document = error.outcome_document();
+            let [diagnostic] = document.diagnostics() else {
+                panic!("expected one preparation diagnostic, got {error}");
+            };
+            assert_eq!(
+                diagnostic.locus(),
+                Some(&fsl_replay::OutcomeLocus::from(&locus))
+            );
+        } else {
+            let summary = result.expect("an admitted plan reaches the live runtime allowance");
+            assert!(records_read > 0);
+            assert_eq!(summary.exit_code, 22);
+        }
+    }
 }

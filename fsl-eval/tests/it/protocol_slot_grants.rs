@@ -94,6 +94,51 @@ fn a_cancelled_child_continuation_retains_its_fixed_pending_position() {
 }
 
 #[test]
+#[trace("FR-262-AC-16")]
+fn straight_line_entries_stop_at_the_first_unpaid_span() {
+    let root = event(EventKind::Span, 0, 0);
+    let second = event(EventKind::Span, 1, 65);
+    let continuation = event(EventKind::FunctionCall, 2, 66);
+    for allowance in [1, 2, 3] {
+        let mut selected = account(
+            ScalarLimits {
+                work_units: allowance,
+                ..UNLIMITED
+            },
+            root.clone(),
+        );
+        let mut cursor = selected.cursor();
+        let mut spans = CheckedSpanCursor::for_body(SearchPolicy::Successor, root.locus.clone())
+            .expect("the successor policy uses scalar spans");
+        spans
+            .enter_with_grant(&mut cursor, &site(1), || second.clone())
+            .expect("the first span fits");
+        for entry in 2..=64 {
+            spans
+                .enter_with_grant(&mut cursor, &site(entry), || {
+                    panic!("entry {entry} must stay in the paid span")
+                })
+                .expect("the paid span covers the entry");
+        }
+        assert_eq!(cursor.snapshot().consumed(LimitKind::WorkUnits), Some(1));
+
+        let result = spans.enter_with_grant(&mut cursor, &site(65), || continuation.clone());
+        if allowance == 1 {
+            let Err(AdmissionResult::Denied(stop)) = result else {
+                panic!("the second span must deny on work, got {result:?}");
+            };
+            assert_eq!(stop.event, second);
+            assert_eq!(stop.denied.counter, Counter::Work);
+            assert_eq!(stop.paid, cursor.snapshot());
+            assert_eq!(cursor.snapshot().consumed(LimitKind::WorkUnits), Some(1));
+        } else {
+            result.expect("the second span fits");
+            assert_eq!(cursor.snapshot().consumed(LimitKind::WorkUnits), Some(2));
+        }
+    }
+}
+
+#[test]
 #[trace("FR-262-AC-17")]
 fn dispatch_checks_candidate_size_then_pays_once_before_the_selected_call() {
     let first = event(EventKind::Dispatch, 0, 10);

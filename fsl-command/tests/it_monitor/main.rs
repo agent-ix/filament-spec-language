@@ -28,3 +28,5 @@ mod monitor_plan_vectors;
 mod monitor_protocol_stream;
 #[path = "../it/negotiation.rs"]
 mod negotiation;
+#[path = "../it/run_override_routes.rs"]
+mod run_override_routes;

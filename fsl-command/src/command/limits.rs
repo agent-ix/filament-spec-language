@@ -17,7 +17,7 @@ use fsl_analyze::monitor::{
     MonitorLimits, DEFAULT_MAX_WINDOW_VALUES, DEFAULT_RETAINED_IDENTITIES,
     DEFAULT_RETAINED_POSITIONS,
 };
-use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{AccountingLimits, CallerLimits};
@@ -172,6 +172,13 @@ pub struct PreparationRefusal {
 }
 
 impl PreparationRefusal {
+    /// Retain the original locus of the preparation charge when it is known.
+    #[must_use]
+    pub fn at(mut self, locus: Locus) -> Self {
+        self.exceeded = self.exceeded.at(Some(locus));
+        self
+    }
+
     /// FSL's typed limit outcome: the setting, its kind, the configured bound
     /// and the count the refused step would have reached.
     #[must_use]
@@ -185,10 +192,14 @@ impl std::fmt::Display for PreparationRefusal {
         let setting = self.exceeded.setting().name();
         write!(
             formatter,
-            "monitor preparation reached `{setting}` (bound {}, needed {}); raise it with `--limit {setting}=<n>`",
+            "monitor preparation reached `{setting}` (bound {}, needed {})",
             self.exceeded.configured_bound(),
             self.exceeded.actual()
-        )
+        )?;
+        if let Some(locus) = self.exceeded.locus() {
+            write!(formatter, " at {locus}")?;
+        }
+        write!(formatter, "; raise it with `--limit {setting}=<n>`")
     }
 }
 
