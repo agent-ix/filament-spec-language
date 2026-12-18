@@ -1447,12 +1447,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// vertex, guard part or covering candidate.
     #[implements("FR-239-AC-9")]
     pub(super) fn live_work(&self) -> Result<(), Halt> {
-        let bound = match (self.policy, self.limits.max_check_work) {
-            (_, Some(bound)) => bound,
-            (SearchPolicy::V1, None) => return self.poll(),
-            (SearchPolicy::Successor, None) => self.budget.held_bound(
-                fsl_foundation::held_setting!(Setting::ZoneCheckMaxCheckWork),
-            ),
+        let Some(bound) = self.limits.max_check_work else {
+            return self.poll();
         };
         self.budget
             .charge(Setting::ZoneCheckMaxCheckWork, 1)
