@@ -15,15 +15,14 @@ use serde_json::{json, Value};
 
 use crate::negotiation::Fr290;
 
-/// A finite monitor program holding `1 + 1 + 1`, which is five expression
-/// nodes.
+/// A finite monitor program calling `f`, whose body holds `1 + 1 + 1`.
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile t = \"filament.temporal.infinite-trace/v1\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     record Load { bins: Int[0, 15]; }\n\
     function f using v(): Integer pure { 1 + 1 + 1 }\n\
     temporal StaysLow using t over (s: Load) clock \"steps\" on origin {\n\
-        always holds(s.bins <= 6)\n\
+        always holds(f() + s.bins <= 6)\n\
     }\n";
 
 const SAMPLE_RECORDS: &str =
@@ -385,7 +384,8 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
             }
             if runtime == 0 {
                 // The closed v1 monitor event preserves the budget fields.
-                // Inspect the source point through the direct checked API.
+                // The clause calls the same checked function, so inspect its
+                // source point through the direct checked API.
                 assert_direct_checked_work_denial(package);
             }
             Ok(())
