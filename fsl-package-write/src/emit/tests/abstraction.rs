@@ -406,7 +406,7 @@ fn emit_source_abstraction() -> Emitted {
         operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
             n to "count" means Integer,
             m to "limit" means Integer
-        ) result means M::Metadata { member to "base_field"; };;
+        ) result means M::Metadata { member to "base_field"; };
     }"#)
 }
 
@@ -1090,7 +1090,7 @@ fn source_value_view_rejects_explicit_rename_to_an_identity_member() {
         population M::configs to "state::configs";
         operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
             n to "n" means Integer, m to "m" means Integer
-        ) result means Integer;;
+        ) result means Integer;
     }"#;
     let refusals = checked_with_abstraction(source)
         .expect_err("`member` renamed to `other` collides with synthesized `other`");
@@ -1130,7 +1130,7 @@ fn source_value_view_accepts_tuple_positions_as_rust_fields() {
             population M::configs to "state::configs";
             operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
                 n to "n" means Integer, m to "m" means Integer
-            ) result means M::Metadata { member to "member"; other to "other"; };;
+            ) result means M::Metadata { member to "member"; other to "other"; };
         }"#,
     );
     let read = emitted.read();
@@ -1165,7 +1165,7 @@ fn source_value_view_requires_rust_identifiers_for_named_record_members() {
         population M::configs to "state::configs";
         operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
             n to "n" means Integer, m to "m" means Integer
-        ) result means Integer;;
+        ) result means Integer;
     }"#;
     let refusals = checked_with_abstraction(record_source)
         .expect_err("a named record target is a Rust identifier, not tuple index syntax");

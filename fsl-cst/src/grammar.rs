@@ -3720,7 +3720,7 @@ fn abstraction(g: &mut Grammar) {
             x(";"),
         ]),
     );
-    g.insert(P::ResultView, s(vec![x("result"), r(P::ValueView), x(";")]));
+    g.insert(P::ResultView, s(vec![x("result"), r(P::ValueView)]));
     guarantee(g);
     induction(g);
     composition(g);
