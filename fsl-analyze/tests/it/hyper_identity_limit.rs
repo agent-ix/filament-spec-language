@@ -50,6 +50,7 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
         meter: UNLIMITED,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel: &cancel,
     })
     .expect("projected product");

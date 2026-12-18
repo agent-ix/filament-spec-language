@@ -35,14 +35,16 @@ use fsl_analyze::model_check::{
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
     BodySense, CheckedHyperLetters, CheckedStepMatch, HyperFinding, HyperInputs, HyperLetters,
-    HyperProduct, HyperReconstruction, HyperState, HyperTransition, MatchIncomplete, MatchReading,
-    ParameterBinding, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
+    HyperProduct, HyperReconstruction, HyperState, HyperTransition, HyperWorkAdmission,
+    MatchIncomplete, MatchReading, ParameterBinding, Property, StepLabel, StepMatch, WitnessInputs,
+    WitnessProduct,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_eval::simulation::ExplorationLimits;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::CheckedPackage;
@@ -1129,6 +1131,64 @@ impl World {
     }
 }
 
+/// Deny the first canonical tuple through the same product transition route
+/// used by the explicit hyper engine.
+#[trace("FSpec-FR-184-AC-3", "FSpec-FR-621-AC-37")]
+#[test]
+fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
+    struct OneTuple(std::cell::Cell<u64>);
+
+    impl HyperWorkAdmission for OneTuple {
+        fn admit_tuple(&self) -> Result<(), u64> {
+            let admitted = self.0.get();
+            self.0.set(admitted + 1);
+            if admitted == 0 { Ok(()) } else { Err(1) }
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let seams = world.seams();
+    let cancel = Cancel::new();
+    let instance = instance();
+    let work = OneTuple(std::cell::Cell::new(0));
+    let mut product = HyperProduct::new(HyperInputs {
+        systems: vec![&system; world.extra.clause.quantifiers().len()],
+        instance: &instance,
+        body: world.extra.evaluator_clause.formula(),
+        profile: world.extra.evaluator_clause.profile(),
+        sense: BodySense::Negated,
+        letters: &seams,
+        matcher: None,
+        max_automaton_states: u64::MAX,
+        meter: UNLIMITED,
+        work_admission: &work,
+        cancel: &cancel,
+        copy_swap: None,
+        key_generators: Vec::new(),
+        constraint: None,
+    })
+    .expect("automaton admits");
+    product.start().expect("initial product admits");
+    let initial = product
+        .initial_iter()
+        .next()
+        .expect("one initial state")
+        .expect("initial state is infallible");
+    assert!(product.successors(&initial).is_err());
+    assert!(matches!(
+        product.take_halt(),
+        Some(fsl_eval::hyper::HyperProductHalt::Work(1))
+    ));
+}
+
 /// The seams to the vault world's atoms and `match` conjuncts: the clause's
 /// checked nodes, evaluated through the one clause evaluator over the
 /// world's package (FR-487).
@@ -1404,6 +1464,7 @@ impl World {
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
             meter: UNLIMITED,
+            work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
             cancel: &cancel,
             copy_swap: None,
             key_generators: Vec::new(),
@@ -1489,6 +1550,7 @@ impl World {
             max_automaton_states: u64::MAX,
             max_witness_set: u64::MAX,
             meter: UNLIMITED,
+            work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
             cancel: &cancel,
         })
         .expect("the body translates to a safety automaton");

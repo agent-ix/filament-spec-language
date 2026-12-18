@@ -55,11 +55,11 @@ use crate::simulation::model::{
     ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
 };
 use crate::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation,
-    StateKey, SymmetryGroup, TransitionSystem,
+    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation, StateKey,
+    SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::UndefinedCause;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The property component of a product state.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -646,6 +646,8 @@ pub enum HyperProductHalt {
     },
     /// An atom's evaluation exhausted the meter.
     Meter(filament_exact::LimitKind),
+    /// The request-owned coarse work allowance rejected a canonical tuple.
+    Work(u64),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.
@@ -702,6 +704,8 @@ pub struct HyperInputs<'r, 's> {
     pub max_automaton_states: u64,
     /// The budget of each atom or `μ_U` evaluation.
     pub meter: ScalarLimits,
+    /// The request owner charged once for each canonical tuple generated.
+    pub work_admission: &'r dyn super::joint::HyperWorkAdmission,
     /// The run's cancellation handle.
     pub cancel: &'r Cancel,
     /// The clause's copy group when the product canonicalises under it
@@ -816,6 +820,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 },
                 automaton.atoms().to_vec(),
                 inputs.meter,
+                inputs.work_admission,
                 inputs.cancel,
             ),
             automaton: RefCell::new(automaton),
@@ -855,7 +860,8 @@ impl<'r, 's> HyperProduct<'r, 's> {
             })
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
-        for components in cartesian_iter(&lists) {
+        let mut tuples = cartesian_iter(&lists);
+        while let Some(components) = tuples.try_next(|| self.joint.admit_joint_tuple())? {
             if self.cut(&components)? {
                 self.boundary.set(self.boundary.get().saturating_add(1));
                 continue;

@@ -4,6 +4,22 @@ use super::*;
 use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 
 #[test]
+fn stopped_runtime_invariant_keeps_internal_failure_category_and_diagnostic() {
+    let diagnostic = filament_semantic_value::catalog::CatalogCode::new(
+        "runtime_invariant",
+        "established-invariant-broken",
+    );
+    let record = ProofResult::incomplete(
+        RequestIndex::new(0),
+        BackendId::new("en-1"),
+        IncompleteCause::RuntimeInvariant(diagnostic),
+    );
+    assert_eq!(record.category(), Category::InternalFailure);
+    assert_eq!(record.diagnostic(), Some(diagnostic));
+    assert_eq!(ItemLabel::of(record.value()), ItemLabel::Failed);
+}
+
+#[test]
 #[trace("FR-621-AC-43")]
 fn weak_access_failure_writes_raw_shape_and_omits_absent_transition() {
     let failure = WeakAccessFailure {

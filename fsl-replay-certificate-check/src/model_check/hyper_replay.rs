@@ -1101,6 +1101,7 @@ fn witness_exhausted(
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel: replay.cancel,
     }) {
         Ok(product) => product,

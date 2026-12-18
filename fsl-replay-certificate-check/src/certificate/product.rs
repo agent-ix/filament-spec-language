@@ -869,6 +869,7 @@ impl<'r, 's> Product<'r, 's> {
                     matcher: has_universal_match(evaluator_clause).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
                     meter,
+                    work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
                     cancel,
                     copy_swap,
                     key_generators: Vec::new(),
@@ -894,6 +895,7 @@ impl<'r, 's> Product<'r, 's> {
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
                 meter,
+                work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
                 cancel,
             })
             .map(Self::Witness),
@@ -907,6 +909,7 @@ impl<'r, 's> Product<'r, 's> {
                 matcher: has_universal_match(evaluator_clause).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter,
+                work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
                 cancel,
             })
             .map(Self::Projected),
@@ -1009,6 +1012,7 @@ fn product_stop(
                 ModelCheckLimit::EvaluationMeter { counter },
                 crate::meter_bound(&request.meter, counter),
             ),
+            HyperProductHalt::Work(limit) => stopped(ModelCheckLimit::I2WorkUnits, limit),
             HyperProductHalt::Cancelled(source) => {
                 ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
             }

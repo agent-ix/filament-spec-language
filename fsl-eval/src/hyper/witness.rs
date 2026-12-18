@@ -211,6 +211,8 @@ pub struct WitnessInputs<'r, 's> {
     pub max_witness_set: u64,
     /// The budget of each atom or `μ` evaluation.
     pub meter: ScalarLimits,
+    /// The request owner charged once for each canonical tuple generated.
+    pub work_admission: &'r dyn super::joint::HyperWorkAdmission,
     /// The run's cancellation handle.
     pub cancel: &'r Cancel,
 }
@@ -311,6 +313,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 },
                 atoms,
                 inputs.meter,
+                inputs.work_admission,
                 inputs.cancel,
             ),
             universal: inputs.universal,
@@ -366,10 +369,14 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         }
         let existential = numbered;
         let mut initial = Vec::new();
-        for components in cartesian_iter(&universal) {
+        let mut universal_tuples = cartesian_iter(&universal);
+        while let Some(components) = universal_tuples.try_next(|| self.joint.admit_joint_tuple())? {
             let mut members = Collected::new();
             let mut undefined = None;
-            for tuple in cartesian_iter(&existential) {
+            let mut existential_tuples = cartesian_iter(&existential);
+            while let Some(tuple) =
+                existential_tuples.try_next(|| self.joint.admit_joint_tuple())?
+            {
                 let (indices, states): (Vec<u32>, Vec<ModelSimState>) = tuple.into_iter().unzip();
                 let mut joint = components.clone();
                 joint.extend(states.iter().cloned());

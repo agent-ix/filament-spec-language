@@ -31,7 +31,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
@@ -106,30 +105,6 @@ pub(super) fn state_graph_item<'a>(
     form: &TemporalItem,
     method: Option<&str>,
 ) -> Option<AnalyzeItem<'a>> {
-    state_graph_item_under_policy(
-        analysis,
-        binding,
-        limits,
-        provision,
-        key,
-        index,
-        form,
-        method,
-        AccountingPolicy::V1,
-    )
-}
-
-pub(super) fn state_graph_item_under_policy<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    provision: &'a SourceProvision,
-    key: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    method: Option<&str>,
-    policy: AccountingPolicy,
-) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let claim = package
         .checked()
@@ -167,7 +142,6 @@ pub(super) fn state_graph_item_under_policy<'a>(
                         form: &form,
                         timed: backend == crate::zone_check::manifest::BACKEND_ID,
                         digital,
-                        policy,
                         #[cfg(feature = "test-support")]
                         alter: None,
                     },
@@ -192,7 +166,6 @@ struct Run<'r, 'a> {
     form: &'r TemporalItem,
     timed: bool,
     digital: bool,
-    policy: AccountingPolicy,
     /// Alters an instance's evidence before its replay, so that a test can
     /// make one instance's replay disagree.
     #[cfg(feature = "test-support")]
@@ -259,7 +232,6 @@ fn run_with_accounting(
     let Ok(system) = ModelSystem::new(read.simulation()) else {
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
-    let system = system.with_accounting_policy(read.policy);
     let mut model_limits = form.limits;
     if let Some(samples) = form.witness_samples {
         model_limits.witness_samples = samples;
@@ -310,11 +282,10 @@ fn run_with_accounting(
         let clocks = request.temporal_clock_selections.clone();
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
-        let run = crate::model_check::check_state_graph_under_policy(
+        let run = crate::model_check::check_state_graph_with_accounting(
             request,
             owner,
             cancel,
-            read.policy,
             Some(accounting),
         )
         .map_err(StateGraphPipelineRefusal::Engine)?;
@@ -1612,7 +1583,6 @@ impl<'a> PackageStateGraphSubject<'a> {
                         form: &self.form,
                         timed,
                         digital: false,
-                        policy: AccountingPolicy::V1,
                         #[cfg(feature = "test-support")]
                         alter: self.alter,
                     },

@@ -2326,6 +2326,12 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
             fsl_foundation::RequestIndex::new(0),
             AccountingSettlement::Result,
         );
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
         let result = fsl_engine_explicit::model_check::check_refinement_with_accounting(
             RefinementCheckRequest {
                 concrete_protocol_binding: None,
@@ -2344,6 +2350,7 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
                 retained: None,
             },
             &cancel,
+            &mut output_owner,
             &mut accounting,
         );
         let core = accounting.unwrap();
@@ -4591,12 +4598,11 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
     );
 }
 
-/// The successor policy settles a truncated refinement product as incomplete,
-/// even when one explored copy has already produced useful witness state.
+/// A truncated refinement product is incomplete even when an explored copy
+/// has already produced useful witness state.
 #[trace("FR-621-AC-37", "FR-148-AC-15")]
 #[test]
-fn successor_policy_refinement_budget_exhaustion_has_no_partial_proof() {
-    use fsl_foundation::budget::AccountingPolicy;
+fn refinement_budget_exhaustion_has_no_partial_proof() {
     use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 
     let world = World::with(
@@ -4612,7 +4618,13 @@ fn successor_policy_refinement_budget_exhaustion_has_no_partial_proof() {
         fsl_foundation::RequestIndex::new(0),
         AccountingSettlement::Result,
     );
-    let outcome = fsl_engine_explicit::model_check::check_refinement_with_policy(
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1,
+            output_bytes: u64::MAX,
+        },
+    );
+    let outcome = fsl_engine_explicit::model_check::check_refinement_with_accounting(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
             fingerprint: None,
@@ -4630,7 +4642,7 @@ fn successor_policy_refinement_budget_exhaustion_has_no_partial_proof() {
             retained: None,
         },
         &Cancel::new(),
-        AccountingPolicy::V2,
+        &mut output_owner,
         &mut accounting,
     )
     .expect("the abstract protocol subject is admitted");
@@ -4650,4 +4662,126 @@ fn successor_policy_refinement_budget_exhaustion_has_no_partial_proof() {
         "successor exhaustion must not produce a partial proof: {:?}",
         outcome.safety
     );
+}
+
+/// Shared work denial happens before the nested abstract protocol step.
+#[trace("FR-148-AC-15", "FR-621-AC-37")]
+#[test]
+fn refinement_shared_work_exhaustion_precedes_nested_step() {
+    let world = World::with(
+        Variant {
+            peek: false,
+            ..Variant::CAS
+        },
+        &cas_twice(false, false),
+    );
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        },
+    );
+    let mut accounting = ItemAccounting::new(
+        fsl_foundation::RequestIndex::new(0),
+        AccountingSettlement::Result,
+    );
+    let outcome = fsl_engine_explicit::model_check::check_refinement_with_accounting(
+        RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: Some(protocol_binding(&world)),
+            max_depth: Some(0),
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+        &mut output_owner,
+        &mut accounting,
+    )
+    .expect("the abstract protocol subject is admitted");
+
+    assert!(matches!(
+        outcome.safety,
+        SafetyOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::I2WorkUnits,
+                value: 0
+            }),
+            stats: fsl_replay::RunStats {
+                product_edges: 0,
+                ..
+            }
+        }
+    ));
+}
+
+/// One admitted edge consumes exactly one owner work unit; the following edge
+/// stops before its nested protocol step and retains the admitted edge count.
+#[trace("FSpec-FR-148-AC-15", "FSpec-FR-621-AC-37")]
+#[test]
+fn refinement_shared_work_exact_fit_stops_before_the_next_nested_step() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::with(
+        Variant {
+            peek: false,
+            ..Variant::CAS
+        },
+        &cas_twice(false, false),
+    );
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1,
+            output_bytes: u64::MAX,
+        },
+    );
+    let mut accounting = ItemAccounting::new(
+        fsl_foundation::RequestIndex::new(0),
+        AccountingSettlement::Result,
+    );
+    let outcome = fsl_engine_explicit::model_check::check_refinement_with_accounting(
+        RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: Some(protocol_binding(&world)),
+            max_depth: Some(0),
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+        &mut output_owner,
+        &mut accounting,
+    )
+    .expect("the abstract protocol subject is admitted");
+    assert!(matches!(
+        outcome.safety,
+        SafetyOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::I2WorkUnits,
+                value: 1
+            }),
+            stats: fsl_replay::RunStats {
+                product_edges: 1,
+                ..
+            }
+        }
+    ));
 }

@@ -1834,6 +1834,34 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
     assert_eq!(result.graph.open.len(), 2);
 }
 
+/// State-graph exploration records a transition admitted before its novel
+/// target is refused by `max_states`.
+#[trace("FSpec-FR-167-AC-2", "FSpec-FR-126-AC-26")]
+#[test]
+fn state_graph_counts_the_admitted_edge_at_the_state_boundary() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let request = world.request(
+        AB,
+        vec![world.item("ReachesTwo")],
+        max_states(no_samples(), 1),
+    );
+
+    let result = run(request, &mut graph_output_owner);
+
+    assert_eq!(result.graph.nodes.len(), 1);
+    assert_eq!(result.graph.stats.edges, 1);
+    crate::state_graph::assert_end_fields(
+        &result.graph.end,
+        &stopped_at(ModelCheckLimit::MaxStates, 1),
+        &mut graph_output_owner,
+    );
+}
+
 /// FR-167-AC-2: a postcondition with no value at candidate `versionNumber`
 /// 2 leaves its predecessor open, `UndecidedSuccessor`, and every other
 /// reachable node is still expanded and closed.

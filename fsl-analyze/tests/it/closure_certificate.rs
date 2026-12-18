@@ -2842,6 +2842,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
         meter: UNLIMITED,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel: &cancel,
     })
     .expect("projected product");

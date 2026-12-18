@@ -88,11 +88,10 @@ pub use graph::{
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 #[doc(hidden)]
-pub use hyper::{check_hyper_capturing_reductions, check_hyper_under_policy};
+pub use hyper::check_hyper_capturing_reductions;
 #[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
 #[doc(hidden)]
-pub use hyper::check_single_existential_under_policy;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     SingleExistentialRequest, SingleExistentialRun,
@@ -112,10 +111,10 @@ pub use reduce::{
     ClosureRefusal, InstanceGroup, TableForm,
 };
 #[doc(hidden)]
-pub use refine::{check_refinement_with_accounting, check_refinement_with_policy};
+pub use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 #[doc(hidden)]
-pub use relation::{check_model_relation_input_with_accounting, check_model_relation_input_with_policy};
+pub use relation::check_model_relation_input_with_accounting;
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
@@ -123,8 +122,7 @@ pub use relation::{
 pub use request::{RequestRefusal, SubjectContext};
 pub(crate) use scc::component_visits;
 pub use state_graph::{
-    check_state_graph, check_state_graph_under_policy, check_state_graph_with_accounting,
-    ExploredStateGraph, GraphEdge, GraphNode,
+    check_state_graph, check_state_graph_with_accounting, ExploredStateGraph, GraphEdge, GraphNode,
     GraphStats, PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest,
     StateGraphRun,
 };

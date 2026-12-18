@@ -613,6 +613,7 @@ impl IncompleteCause {
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
+            Self::RuntimeInvariant(_) => "established-invariant-broken",
             Self::PrecisionBudget { .. } => "precision-budget",
             Self::IdleTailUndecided(_) => crate::result::terminal_data::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
@@ -659,6 +660,7 @@ impl IncompleteCauseExt for IncompleteCause {
             | Self::RouteUnavailableRegionMdp
             | Self::PrecisionBudget { .. }
             | Self::IdleTailUndecided(_) => 0,
+            Self::RuntimeInvariant(_) => 0,
         }
     }
 }
@@ -1792,6 +1794,12 @@ impl TerminalValue {
             Self::Refuted => Category::Violation,
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
+            Self::Incomplete(IncompleteCause::RuntimeInvariant(_)) => Category::InternalFailure,
+            Self::IncompleteShared(cause)
+                if matches!(cause.as_ref(), IncompleteCause::RuntimeInvariant(_)) =>
+            {
+                Category::InternalFailure
+            }
             Self::Incomplete(_) | Self::IncompleteShared(_) => Category::Incomplete,
             Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
                 Category::InternalFailure
@@ -3413,7 +3421,14 @@ impl<A> TerminalStorage<A> {
     /// The diagnostic a `failed` record carries, when its settlement names
     /// one.
     pub fn diagnostic(&self) -> Option<CatalogCode> {
-        self.diagnostic
+        self.diagnostic.or_else(|| match &self.value {
+            TerminalValue::Incomplete(IncompleteCause::RuntimeInvariant(code)) => Some(*code),
+            TerminalValue::IncompleteShared(cause) => match cause.as_ref() {
+                IncompleteCause::RuntimeInvariant(code) => Some(*code),
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     /// Whether a request disposition settled this record, so no backend
@@ -3458,6 +3473,7 @@ impl<A> TerminalStorage<A> {
                 | TerminalValue::Incomplete(
                     IncompleteCause::TimedOut
                     | IncompleteCause::ResourceExhausted
+                    | IncompleteCause::RuntimeInvariant(_)
                     | IncompleteCause::Cancelled { .. }
                     | IncompleteCause::LimitReached { required: None, .. },
                 )

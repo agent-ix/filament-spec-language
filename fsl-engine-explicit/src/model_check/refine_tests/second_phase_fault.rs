@@ -8,24 +8,31 @@
 fn a_second_phase_fault_is_a_refusal_carrying_the_fault_and_no_outcome() {
     let world = World::new(&cas_refines_counter());
     let cancel = Cancel::new();
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
     let outcome = check_with(
         request(&world),
         &cancel,
         abstract_classes,
-        AccountingPolicy::V1,
+        &mut output_owner,
         None,
     )
-        .expect("the refinement is checked");
+    .expect("the refinement is checked");
     assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
     assert!(outcome.liveness.is_some());
 
-    let Err(ModelCheckRefusal::Fault(fault)) = check_with(
-        request(&world),
-        &cancel,
-        failing,
-        AccountingPolicy::V1,
-        None,
-    )
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
+    let Err(ModelCheckRefusal::Fault(fault)) =
+        check_with(request(&world), &cancel, failing, &mut output_owner, None)
     else {
         panic!("the second phase's fault is a refusal");
     };

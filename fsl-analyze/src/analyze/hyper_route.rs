@@ -13,7 +13,6 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelSimulationRequest, ModelSystem,
 };
 use fsl_foundation::RequestIndex;
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest, IncompleteCause,
@@ -26,9 +25,9 @@ use super::instance_records::{single_existential_item, undecided};
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::model_check::{
-    alias_provisions, alias_system, check_hyper_under_policy, manifest, HyperCheckRequest,
-    check_single_existential_under_policy,
-    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
+    alias_provisions, alias_system, check_hyper_capturing_reductions,
+    check_single_existential_capturing, manifest, HyperCheckRequest, ModelRelationOutcome,
+    ModelRelationRefusal, ModelRelationStats,
 };
 
 pub(super) type AccountingCapture = Result<ItemAccounting, AccountingError>;
@@ -40,6 +39,7 @@ pub(super) fn search_parameters(
 ) {
     super::accounting::update(accounting, |core| {
         core.set_limit("max_candidates", simulation.limits.expansion.max_candidates)?;
+        core.set_limit("work_units", simulation.limits.meter.work_units)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
             core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
@@ -63,28 +63,6 @@ pub(super) fn hyper_item<'a>(
     key: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
-) -> Option<AnalyzeItem<'a>> {
-    hyper_item_under_policy(
-        analysis,
-        binding,
-        limits,
-        provision,
-        key,
-        index,
-        form,
-        AccountingPolicy::V1,
-    )
-}
-
-pub(super) fn hyper_item_under_policy<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    provision: &'a super::SourceProvision,
-    key: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    policy: AccountingPolicy,
 ) -> Option<AnalyzeItem<'a>> {
     let clause = analysis
         .package
@@ -187,7 +165,6 @@ pub(super) fn hyper_item_under_policy<'a>(
                                 provision,
                                 binding: &binding,
                                 accounting: &mut accounting,
-                                policy,
                             },
                             output_admission,
                         );
@@ -200,7 +177,7 @@ pub(super) fn hyper_item_under_policy<'a>(
                     );
                     let used_reductions = std::cell::Cell::new(false);
                     let search = limits.effective_model_check_search();
-                    let outcome = match crate::model_check::check_hyper_under_policy(
+                    let outcome = match crate::model_check::check_hyper_capturing_reductions(
                         HyperCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -224,7 +201,7 @@ pub(super) fn hyper_item_under_policy<'a>(
                             retained: Some(&retained),
                         },
                         cancel,
-                        policy,
+                        output_admission,
                         &used_reductions,
                         &mut accounting,
                     ) {
@@ -351,7 +328,6 @@ struct SingleControl<'a, 'capture> {
     provision: &'a super::SourceProvision,
     binding: &'a SubjectBinding<'a>,
     accounting: &'capture mut AccountingCapture,
-    policy: AccountingPolicy,
 }
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
@@ -380,7 +356,6 @@ fn single(
         provision,
         binding,
         accounting,
-        policy,
     } = control;
     let mut budgets = form.limits;
     if let Some(samples) = form.witness_samples {
@@ -392,7 +367,7 @@ fn single(
     };
     search_parameters(accounting, &simulation, None);
     let search = limits.effective_model_check_search();
-    let run = match check_single_existential_under_policy(
+    let run = match check_single_existential_capturing(
         crate::model_check::SingleExistentialRequest {
             fingerprint: search.fingerprint,
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -407,7 +382,6 @@ fn single(
         },
         output_owner,
         cancel,
-        policy,
         Some(accounting),
     ) {
         Ok(run) => run,
@@ -641,21 +615,6 @@ pub(super) fn relation_item<'a>(
     form: &TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<AnalyzeItem<'a>> {
-    relation_item_under_policy(
-        analysis, binding, limits, key, index, form, shared, AccountingPolicy::V1,
-    )
-}
-
-pub(super) fn relation_item_under_policy<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    key: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    shared: Option<crate::provider::Shared<'_>>,
-    policy: AccountingPolicy,
-) -> Option<AnalyzeItem<'a>> {
     let checked = analysis.package.checked().step_relation(key)?;
     let relation = match shared {
         Some(shared) => (|| {
@@ -715,7 +674,6 @@ pub(super) fn relation_item_under_policy<'a>(
                     limits,
                     &relation,
                     &form,
-                    policy,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,
@@ -739,7 +697,6 @@ fn run_relation(
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
     form: &TemporalItem,
-    policy: AccountingPolicy,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {
@@ -783,7 +740,7 @@ fn run_relation(
             }
         } else {
             let search = limits.effective_model_check_search();
-            let outcome = match crate::model_check::check_model_relation_input_with_policy(
+            let outcome = match crate::model_check::check_model_relation_input_with_accounting(
                 crate::model_check::ModelRelationInput {
                     fingerprint: search.fingerprint,
                     spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -801,7 +758,7 @@ fn run_relation(
                     meter: limits.subject.meter,
                 },
                 cancel,
-                policy,
+                output_admission,
                 Some(&mut accounting),
             ) {
                 Ok(outcome) => outcome,
@@ -859,6 +816,14 @@ fn run_relation(
                         form.limits.max_relation_tuples,
                     )?;
                 }
+                if stopped.is_some_and(|stop| {
+                    stop.limit == fsl_replay::ModelCheckLimit::I2WorkUnits
+                }) {
+                    core.set_limit(
+                        fsl_replay::ModelCheckLimit::I2WorkUnits.as_str(),
+                        limits.subject.meter.work_units,
+                    )?;
+                }
                 super::accounting::reached(core, stopped)
             });
             let counts = |stats: ModelRelationStats| RunStats {
@@ -895,12 +860,24 @@ fn run_relation(
                     stats: counts(stats),
                 },
                 ModelRelationOutcome::Stopped {
+                    cause,
                     limit,
                     count,
                     stats,
                 } => HyperOutcome::Stopped {
-                    cause: match cancel.cause() {
-                        Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
+                    cause: match (cause, cancel.cause()) {
+                        (Some(cause), _)
+                            if cause
+                                == filament_semantic_value::catalog::CatalogCode::new(
+                                    "runtime_invariant",
+                                    "established-invariant-broken",
+                                ) =>
+                        {
+                            IncompleteCause::RuntimeInvariant(cause)
+                        }
+                        (None, Some(source)) if limit.is_none() => {
+                            IncompleteCause::Cancelled { source }
+                        }
                         _ => IncompleteCause::ResourceExhausted,
                     },
                     limit,
@@ -1040,7 +1017,6 @@ impl<'a> PackageRelationSubject<'a> {
                     self.limits,
                     &self.relation,
                     &self.form,
-                    AccountingPolicy::V1,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,

@@ -125,20 +125,6 @@ pub struct SingleExistentialRequest<'a> {
     pub meter: ScalarLimits,
 }
 
-fn expansion_stop_under_policy(
-    stop: &ExpansionStop,
-    budgets: Budgets,
-    policy: fsl_foundation::budget::AccountingPolicy,
-) -> Result<Halt, ModelCheckRefusal> {
-    if stop.is_internal_failure() && policy == fsl_foundation::budget::AccountingPolicy::V2 {
-        return Ok(Halt {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: None,
-        });
-    }
-    expansion_stop(stop, budgets, policy)
-}
-
 /// What one HP-5 run returns.
 #[derive(Debug)]
 pub struct SingleExistentialRun {
@@ -178,24 +164,6 @@ pub fn check_single_existential_capturing(
     cancel: &Cancel,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    check_single_existential_under_policy(
-        request,
-        output_owner,
-        cancel,
-        fsl_foundation::budget::AccountingPolicy::V1,
-        accounting,
-    )
-}
-
-/// Internal route entry for the accounting contract selected by the caller.
-#[doc(hidden)]
-pub fn check_single_existential_under_policy(
-    request: SingleExistentialRequest<'_>,
-    output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    policy: fsl_foundation::budget::AccountingPolicy,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
@@ -218,7 +186,6 @@ pub fn check_single_existential_under_policy(
     };
     let system =
         ModelSystem::for_hyper_alias(request.subject.simulation.clone(), clause, alias.as_str())
-            .map(|system| system.with_accounting_policy(policy))
             .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
     // An empty claim lists no instance; the run then carries none and its
@@ -360,6 +327,18 @@ struct Run<'r, 'a, 'capture> {
     output_owner: RefCell<&'r mut OutputAdmission>,
     phase0_started: bool,
     accounting: Option<RefCell<&'capture mut Result<ItemAccounting, AccountingError>>>,
+}
+
+impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_, '_> {
+    fn admit_tuple(&self) -> Result<(), u64> {
+        match self.output_owner.borrow_mut().admit_work(1) {
+            Ok(()) => Ok(()),
+            Err(fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. }) => Err(limit),
+            Err(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }) => {
+                Err(u64::MAX)
+            }
+        }
+    }
 }
 
 impl<'a> Run<'_, 'a, '_> {
@@ -683,14 +662,7 @@ impl<'a> Run<'_, 'a, '_> {
         for state in candidate.states.get(entry..).into_iter().flatten() {
             let expansion = match self.system.successors(state) {
                 Ok(expansion) => expansion,
-                Err(stop) => {
-                    return expansion_stop_under_policy(
-                        &stop,
-                        self.budgets,
-                        self.system.accounting_policy(),
-                    )
-                    .map(Err)
-                }
+                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             };
             // A contract conjunction with no value, or undecided, leaves what
             // the state enables unknown: the loop is not shown fair.
@@ -851,6 +823,7 @@ impl<'a> Run<'_, 'a, '_> {
             matcher: None,
             max_automaton_states: limits.max_automaton_states,
             meter: self.request.meter,
+            work_admission: self,
             cancel: self.cancel,
             copy_swap: None,
             key_generators: Vec::new(),
@@ -1007,15 +980,12 @@ impl<'a> Run<'_, 'a, '_> {
             .take_halt()
             .ok_or_else(|| fault("a-stopped-expansion-recorded-its-halt"))?;
         let halt = match halt {
-            ProductHalt::Expansion { stop, .. } => expansion_stop_under_policy(
-                &stop,
-                self.budgets,
-                self.system.accounting_policy(),
-            )?,
+            ProductHalt::Expansion { stop, .. } => expansion_stop(&stop, self.budgets)?,
             ProductHalt::Meter(counter) => stopped(
                 ModelCheckLimit::EvaluationMeter { counter },
                 meter_bound(&self.request.meter, counter),
             ),
+            ProductHalt::Work(limit) => stopped(ModelCheckLimit::I2WorkUnits, limit),
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
@@ -1030,7 +1000,7 @@ impl<'a> Run<'_, 'a, '_> {
                 if stop.is_internal_failure() =>
             {
                 Halt {
-                    cause: IncompleteCause::ResourceExhausted,
+                    cause: IncompleteCause::RuntimeInvariant(stop.cause),
                     limit: None,
                 }
             }
@@ -1762,12 +1732,7 @@ fn decide_closed(
                     BTreeSet::new(),
                 ),
                 ClosedStop::Expansion(stop) => (
-                    expansion_stop_under_policy(
-                        &stop,
-                        budgets,
-                        system.accounting_policy(),
-                    )?
-                    .into_end(output_owner)?,
+                    expansion_stop(&stop, budgets)?.into_end(output_owner)?,
                     BTreeSet::new(),
                 ),
             };

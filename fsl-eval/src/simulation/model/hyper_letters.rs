@@ -32,7 +32,7 @@ use super::ModelEvaluator;
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::hyper::{HyperLetters, HyperSlot, ParameterBinding};
 use crate::model_subject::{AtomStop, ModelInstance};
-use crate::simulation::{AccountingPolicy, ExpansionStop, StateKey};
+use crate::simulation::{ExpansionStop, StateKey};
 use crate::temporal::AtomReading;
 
 /// A component's observation of the state it was last read at.
@@ -64,12 +64,8 @@ pub struct CheckedHyperLetters<'s, 'a> {
 }
 
 impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
-    fn call_failure(&self, failure: CallFailure) -> AtomStop {
-        let successor = self
-            .systems
-            .iter()
-            .any(|system| system.accounting_policy() == AccountingPolicy::V2);
-        call_failure_stop(failure, successor)
+    fn call_failure(&self, _failure: CallFailure) -> AtomStop {
+        call_failure_stop()
     }
 
     /// The letters of `clause`, evaluated through `package`, over `systems`,
@@ -256,41 +252,22 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
     }
 }
 
-fn call_failure_stop(failure: CallFailure, successor: bool) -> AtomStop {
-    if successor {
-        return AtomStop::Unobservable(ExpansionStop {
-            allocation_requested: None,
-            cause: BROKEN,
-            limit: None,
-        });
-    }
-    match failure {
-        CallFailure::Fault(internal) => AtomStop::Fault(internal),
-        _ => crate::model_subject::atom_stop("hyper-letters", "the-evaluation-is-admitted"),
-    }
+fn call_failure_stop() -> AtomStop {
+    AtomStop::Unobservable(ExpansionStop {
+        allocation_requested: None,
+        cause: BROKEN,
+        limit: None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use filament_eval::CallFailure;
-    use filament_semantic_value::catalog::InternalFault;
-
     use super::call_failure_stop;
     use crate::model_subject::AtomStop;
 
     #[test]
-    fn in_search_call_fault_stops_only_under_successor_policy() {
-        let v1 = call_failure_stop(
-            CallFailure::Fault(InternalFault::new("fixture", "call-failed")),
-            false,
-        );
-        assert!(matches!(v1, AtomStop::Fault(_)));
-
-        let successor = call_failure_stop(
-            CallFailure::Fault(InternalFault::new("fixture", "call-failed")),
-            true,
-        );
-        let AtomStop::Unobservable(stop) = successor else {
+    fn in_search_call_failure_is_a_stopped_internal_failure() {
+        let AtomStop::Unobservable(stop) = call_failure_stop() else {
             panic!("successor search retains an in-search failure as a stop");
         };
         assert!(stop.is_internal_failure());

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain terminal-result data shared by engine owners.
 
-use filament_exact::{CancelCause, Integer, LimitKind, Rational};
 use crate::limits::statistical_limits::StatisticalLimit;
+use filament_exact::{CancelCause, Integer, LimitKind, Rational};
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request
@@ -221,6 +221,8 @@ pub enum IncompleteCause {
     },
     /// The run exhausted a configured resource bound before completing.
     ResourceExhausted,
+    /// The run stopped because an admitted runtime invariant was broken.
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
     /// FR-127: an EN-1 run reached one of its named limits before it
     /// completed its method: the limit, the value it was set to, and so the
     /// request member that raises it ([`ModelCheckLimit::setting`]).

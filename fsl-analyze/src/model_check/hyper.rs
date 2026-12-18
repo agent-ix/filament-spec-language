@@ -9,7 +9,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{Combined, HyperOutcome, InstanceRecordStep, InstanceVerdict};
-use fsl_foundation::budget::AccountingPolicy;
 use ix_trace_rs::implements;
 
 use super::{HyperCheckRequest, ModelCheckRefusal};
@@ -34,50 +33,18 @@ pub fn check_hyper(
 pub(crate) fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     used: &Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     fsl_engine_explicit::model_check::check_hyper_capturing_reductions(
         request,
         cancel,
+        output_owner,
         used,
         accounting,
         combine_instances,
         encode_product_key,
-    )
-}
-
-pub(crate) fn check_hyper_under_policy(
-    request: HyperCheckRequest<'_>,
-    cancel: &Cancel,
-    policy: AccountingPolicy,
-    used: &Cell<bool>,
-    accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> Result<HyperOutcome, ModelCheckRefusal> {
-    fsl_engine_explicit::model_check::check_hyper_under_policy(
-        request,
-        cancel,
-        policy,
-        Some(used),
-        Some(accounting),
-        combine_instances,
-        encode_product_key,
-    )
-}
-
-pub(crate) fn check_single_existential_under_policy(
-    request: fsl_engine_explicit::model_check::SingleExistentialRequest<'_>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
-    policy: AccountingPolicy,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<fsl_engine_explicit::model_check::SingleExistentialRun, ModelCheckRefusal> {
-    fsl_engine_explicit::model_check::check_single_existential_under_policy(
-        request,
-        output_owner,
-        cancel,
-        policy,
-        accounting,
     )
 }
 

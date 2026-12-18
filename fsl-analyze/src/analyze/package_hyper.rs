@@ -230,6 +230,7 @@ impl<'a> PackageHyperSubject<'a> {
                     retained: Some(&retained),
                 },
                 cancel,
+                output_admission,
                 &used_reductions,
                 &mut accounting,
             ) {
@@ -449,7 +450,10 @@ impl<'a> PackageHyperSubject<'a> {
             } else {
                 None
             };
-            let refuted = matches!(settled.record.value().native_value(), TerminalValue::Refuted);
+            let refuted = matches!(
+                settled.record.value().native_value(),
+                TerminalValue::Refuted
+            );
             let proved = matches!(
                 settled.record.value().native_value(),
                 TerminalValue::Proved { .. }

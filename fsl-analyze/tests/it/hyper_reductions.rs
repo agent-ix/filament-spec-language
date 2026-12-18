@@ -7,7 +7,12 @@
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::model_check::ModelCheckRefusal;
+use fsl_eval::hyper::{HyperLetters, ParameterBinding};
+use fsl_eval::model_subject::AtomStop;
+use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::temporal::AtomReading;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
     AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
@@ -22,6 +27,26 @@ use crate::hyper_world::{key, non_interference, opaque, Vault, World, EQUAL_INPU
 
 /// The two vaults `v` and `w` of one initial state.
 const TWO_VAULTS: [(&str, (i64, i64)); 2] = [("v", (0, 0)), ("w", (1, 0))];
+
+struct RuntimeInvariantLetters;
+
+impl HyperLetters for RuntimeInvariantLetters {
+    fn atom(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+        _instance: &[ParameterBinding],
+        _states: &[&ModelSimState],
+        _meter: &mut filament_exact::Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        Err(AtomStop::Unobservable(
+            fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
+                cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                limit: None,
+            },
+        ))
+    }
+}
 
 /// The initial states of `keys`, each holding every vault with one secret:
 /// closed under every renaming of the keys.
@@ -685,6 +710,43 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
         "{result:?}"
     );
     assert_eq!(result.stats().product_edges, 0);
+}
+
+/// A runtime invariant raised by a checked atom is a typed stopped internal
+/// failure with the product's counts, not a refusal or resource exhaustion.
+#[trace("FSpec-FR-184-AC-3", "FSpec-FR-331-AC-74")]
+#[test]
+fn hyper_runtime_invariant_keeps_its_stop_cause_and_counts() {
+    let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], FINITE_PAIR);
+    let seams = world.seams();
+    let letters = RuntimeInvariantLetters;
+    let result = fsl_analyze::model_check::check_hyper(
+        fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            clause: &world.extra.clause,
+            evaluator_clause: &world.extra.evaluator_clause,
+            subjects: vec![world.subject()],
+            letters: &letters,
+            matcher: &seams,
+            limits: ModelCheckLimits::default(),
+            meter: UNLIMITED,
+            reductions: Reductions::default(),
+            retained: None,
+            max_depth: None,
+        },
+        &Cancel::new(),
+    )
+    .expect("the invariant stop is an outcome");
+    assert!(matches!(
+        &result,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::RuntimeInvariant(cause),
+            limit: None,
+            ..
+        } if *cause == CatalogCode::new("runtime_invariant", "established-invariant-broken")
+    ));
+    assert_eq!(result.stats().product_states, 0);
 }
 
 const FINITE_PAIR: &str = "hyper Bounded using ep over behaviours (v: V::Vault) \

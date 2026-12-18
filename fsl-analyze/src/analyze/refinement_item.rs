@@ -24,7 +24,6 @@ use fsl_engine_kernel::model_check::refinement_kernel::subject::RefinementSystem
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -40,7 +39,7 @@ use super::items::{model_refusal, model_settlement_refusal};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::model_check::{check_refinement_with_policy, RefinementCheckRequest};
+use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
 
 mod package;
 pub use package::read_package_refinement;
@@ -72,18 +71,6 @@ pub(super) fn refinement_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
-) -> Option<AnalyzeItem<'a>> {
-    refinement_item_under_policy(analysis, binding, limits, claim, index, form, AccountingPolicy::V1)
-}
-
-pub(super) fn refinement_item_under_policy<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    claim: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    policy: AccountingPolicy,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
@@ -138,7 +125,6 @@ pub(super) fn refinement_item_under_policy<'a>(
                     abstract_initial,
                     &form,
                     &limits,
-                    policy,
                     super::ItemControl {
                         cancel,
                         output_owner,
@@ -172,7 +158,6 @@ fn run(
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
-    policy: AccountingPolicy,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {
@@ -190,6 +175,7 @@ fn run(
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
         core.set_limit("max_candidates", concrete.limits.expansion.max_candidates)?;
+        core.set_limit("work_units", concrete.limits.meter.work_units)?;
         core.set_limit(
             "max_states",
             u64::try_from(form.limits.limits.max_states)
@@ -231,7 +217,7 @@ fn run(
         } else {
             None
         };
-        let checked = check_refinement_with_policy(
+        let checked = check_refinement_with_accounting(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,
                 spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -249,7 +235,7 @@ fn run(
                 retained: Some(&retained),
             },
             cancel,
-            policy,
+            output_owner,
             &mut accounting,
         );
         let outcome = match checked {
@@ -617,7 +603,6 @@ impl<'a> PackageRefinementSubject<'a> {
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
                     &self.limits,
-                    AccountingPolicy::V1,
                     super::ItemControl {
                         cancel,
                         output_owner,

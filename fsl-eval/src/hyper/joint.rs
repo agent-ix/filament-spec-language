@@ -21,13 +21,31 @@ use crate::hyper::seam::{
 };
 use crate::model_subject::AtomStop;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
-use crate::simulation::{AccountingPolicy, ExpansionStop, TransitionSystem};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use crate::simulation::{ExpansionStop, TransitionSystem};
 use crate::temporal::{AtomReading, UndefinedCause};
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// `resource_exhausted`/`insufficient-next-charge`, the code of an expansion
 /// that stopped; [`HyperProductHalt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
+
+/// Request-owned coarse work admission for canonical product tuples.
+pub trait HyperWorkAdmission {
+    /// Admit one tuple before generating it.
+    fn admit_tuple(&self) -> Result<(), u64>;
+}
+
+/// Unbounded work admission for direct product callers without a request owner.
+pub struct UnlimitedHyperWorkAdmission;
+
+impl HyperWorkAdmission for UnlimitedHyperWorkAdmission {
+    fn admit_tuple(&self) -> Result<(), u64> {
+        Ok(())
+    }
+}
+
+pub static UNLIMITED_HYPER_WORK_ADMISSION: UnlimitedHyperWorkAdmission =
+    UnlimitedHyperWorkAdmission;
 
 fn first_by_identity<T, K: Ord>(items: impl IntoIterator<Item = (T, K)>) -> Vec<T> {
     let mut seen = BTreeSet::new();
@@ -93,6 +111,7 @@ pub(super) struct Joint<'r, 's> {
     atoms: Vec<FormulaNodeId>,
     readings: RefCell<BTreeMap<Vec<crate::simulation::StateKey>, Reading>>,
     meter: ScalarLimits,
+    output_owner: &'r dyn HyperWorkAdmission,
     cancel: &'r Cancel,
     halt: RefCell<Option<HyperProductHalt>>,
 }
@@ -104,6 +123,7 @@ impl<'r, 's> Joint<'r, 's> {
         seams: Seams<'r>,
         atoms: Vec<FormulaNodeId>,
         meter: ScalarLimits,
+        output_owner: &'r dyn HyperWorkAdmission,
         cancel: &'r Cancel,
     ) -> Self {
         Self {
@@ -113,6 +133,7 @@ impl<'r, 's> Joint<'r, 's> {
             atoms,
             readings: RefCell::new(BTreeMap::new()),
             meter,
+            output_owner,
             cancel,
             halt: RefCell::new(None),
         }
@@ -358,49 +379,37 @@ impl<'r, 's> Joint<'r, 's> {
             Vec<ModelSimState>,
             (Vec<u8>, Vec<Vec<u8>>),
         )> = Vec::new();
-        let successor = self
-            .systems
-            .first()
-            .is_some_and(|system| system.accounting_policy() == AccountingPolicy::V2);
-        for choice in cartesian_iter(options) {
+        let mut tuples = cartesian_iter(options);
+        while let Some(choice) = tuples.try_next(|| self.admit_joint_tuple())? {
             let (steps, posts): (Vec<ComponentStep>, Vec<ModelSimState>) =
                 choice.into_iter().unzip();
             let step = HyperTransition(steps);
             let order = self.order(&step)?;
             let mut identity = Vec::with_capacity(posts.len());
-            if successor {
-                for (system, post) in self.systems.iter().zip(&posts) {
-                    let key = system.canonical_state_key(post).map_err(|_| {
-                        self.record(HyperProductHalt::Fault(InternalFault::new(
-                            "hyper-product",
-                            "a-joint-successor-has-a-canonical-key",
-                        )))
-                    })?;
-                    identity.push(key.as_bytes().to_vec());
-                }
+            for (system, post) in self.systems.iter().zip(&posts) {
+                let key = system
+                    .canonical_state_key(post)
+                    .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))?;
+                identity.push(key.as_bytes().to_vec());
             }
             candidates.push((order.clone(), step, posts, (order, identity)));
         }
-        if successor {
-            // Successor policy ranks ties by the tuple of canonical post-state
-            // keys after transition identity. The legacy stable sort on only
-            // `order` intentionally remains unchanged below.
-            candidates.sort_by(|left, right| left.3.cmp(&right.3));
-            candidates = first_by_identity(
-                candidates
-                    .into_iter()
-                    .map(|candidate| {
-                        let identity = candidate.3.clone();
-                        (candidate, identity)
-                    }),
-            );
-        } else {
-            candidates.sort_by(|left, right| left.0.cmp(&right.0));
-        }
+        candidates.sort_by(|left, right| left.3.cmp(&right.3));
+        candidates = first_by_identity(candidates.into_iter().map(|candidate| {
+            let identity = candidate.3.clone();
+            (candidate, identity)
+        }));
         Ok(candidates
             .into_iter()
             .map(|(_, step, posts, _)| (step, posts))
             .collect())
+    }
+
+    pub(super) fn admit_joint_tuple(&self) -> Result<(), ExpansionStop> {
+        self.poll()?;
+        self.output_owner
+            .admit_tuple()
+            .map_err(|limit| self.record(HyperProductHalt::Work(limit)))
     }
 
     /// The canonical encoding that orders a joint step among its siblings.
@@ -474,17 +483,15 @@ impl<T: Clone> Iterator for CartesianIter<'_, T> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::first_by_identity;
-
-    #[test]
-    fn successor_product_keeps_the_first_exact_transition_and_state_tuple() {
-        let kept = first_by_identity([
-            ("first", (b"step".to_vec(), vec![b"state".to_vec()])),
-            ("repeat", (b"step".to_vec(), vec![b"state".to_vec()])),
-            ("different-state", (b"step".to_vec(), vec![b"other".to_vec()])),
-        ]);
-        assert_eq!(kept, ["first", "different-state"]);
+impl<T: Clone> CartesianIter<'_, T> {
+    pub(super) fn try_next(
+        &mut self,
+        before: impl FnOnce() -> Result<(), ExpansionStop>,
+    ) -> Result<Option<Vec<T>>, ExpansionStop> {
+        if self.done {
+            return Ok(None);
+        }
+        before()?;
+        Ok(self.next())
     }
 }

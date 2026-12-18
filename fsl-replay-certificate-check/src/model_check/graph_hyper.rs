@@ -950,6 +950,7 @@ fn replay_product_trap(
         matcher: None,
         max_automaton_states,
         meter: accounting,
+        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
         cancel,
         copy_swap: None,
         key_generators: Vec::new(),
@@ -1375,6 +1376,7 @@ fn graph_halt_result(
             ModelCheckLimit::EvaluationMeter { counter },
             accounting_value(accounting, counter),
         )),
+        HyperProductHalt::Work(limit) => Some((ModelCheckLimit::I2WorkUnits, limit)),
         HyperProductHalt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
         HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause))
         | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {

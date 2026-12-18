@@ -5,7 +5,6 @@
 
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::{Cancel, Meter, ScalarLimits};
-use fsl_foundation::budget::AccountingPolicy;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -17,6 +16,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Outcome, StateKey, SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -26,6 +26,7 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::check::{not_simulated, BOUND_POSITIONS};
@@ -53,6 +54,7 @@ fn operation_name(
 struct RelationSystem<'s, 'a> {
     system: &'s ModelSystem<'a>,
     cancel: &'s Cancel,
+    stop: RefCell<Option<ExpansionStop>>,
 }
 
 impl TransitionSystem for RelationSystem<'_, '_> {
@@ -68,7 +70,12 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     }
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.system.generated_initial()
+        self.system.generated_initial().map(|initial| {
+            initial.map_err(|stop| {
+                self.stop.replace(Some(stop));
+                stop
+            })
+        })
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -79,7 +86,19 @@ impl TransitionSystem for RelationSystem<'_, '_> {
         &self,
         state: &Self::State,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        self.system.relation_successors(state, self.cancel)
+        match self.system.relation_successors(state, self.cancel) {
+            Ok(expansion) => Ok(expansion),
+            Err(stop) => {
+                self.stop.replace(Some(stop));
+                Err(stop)
+            }
+        }
+    }
+}
+
+impl RelationSystem<'_, '_> {
+    fn take_stop(&self) -> Option<ExpansionStop> {
+        self.stop.borrow_mut().take()
     }
 }
 
@@ -201,6 +220,8 @@ pub enum ModelRelationOutcome {
     },
     /// A graph or tuple budget stopped the check.
     Stopped {
+        /// Original cause for a component expansion stop.
+        cause: Option<filament_semantic_value::catalog::CatalogCode>,
         /// The reached request limit, when applicable.
         limit: Option<ReachedLimit>,
         /// Number of tuples at the tuple budget, when applicable.
@@ -281,7 +302,11 @@ pub fn check_model_relation_input(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    check_model_relation_input_with_accounting(request, cancel, None)
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    });
+    check_model_relation_input_with_accounting(request, cancel, &mut output_owner, None)
 }
 
 /// Resolve and validate one alias before entering its graph. A rejected
@@ -324,19 +349,7 @@ fn relation_subject<'a>(
 pub fn check_model_relation_input_with_accounting(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    check_model_relation_input_with_policy(request, cancel, AccountingPolicy::V1, accounting)
-}
-
-/// Run a relation product under the route's selected accounting contract.
-#[implements("FR-621-AC-37")]
-#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
-#[doc(hidden)]
-pub fn check_model_relation_input_with_policy(
-    request: ModelRelationInput<'_>,
-    cancel: &Cancel,
-    policy: AccountingPolicy,
+    output_owner: &mut OutputAdmission,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
@@ -355,11 +368,11 @@ pub fn check_model_relation_input_with_policy(
     let mut stats = ModelRelationStats::default();
     let mut bounded_depth = None;
     for (subject, expected) in request.subjects.iter().zip(aliases) {
-        let system = relation_subject(request.relation, subject, expected)?
-            .with_accounting_policy(policy);
+        let system = relation_subject(request.relation, subject, expected)?;
         let relation_system = RelationSystem {
             system: &system,
             cancel,
+            stop: RefCell::new(None),
         };
         let spill = match super::graph::admit_spill(
             request.spill_memory_ceiling_bytes,
@@ -369,6 +382,7 @@ pub fn check_model_relation_input_with_policy(
             Ok(spill) => spill,
             Err(value) => {
                 return Ok(ModelRelationOutcome::Stopped {
+                    cause: None,
                     limit: Some(ReachedLimit {
                         limit: ModelCheckLimit::SpillMemoryBytes,
                         value,
@@ -405,6 +419,7 @@ pub fn check_model_relation_input_with_policy(
         stats.transitions = stats
             .transitions
             .saturating_add(u64::try_from(graph.graph.edges().len()).unwrap_or(u64::MAX));
+        let component_stop = relation_system.take_stop();
         match graph.outcome {
             Outcome::Exhaustive(_) => {}
             Outcome::BoundReached { depth, .. } => {
@@ -420,6 +435,7 @@ pub fn check_model_relation_input_with_policy(
                     }
                 };
                 return Ok(ModelRelationOutcome::Stopped {
+                    cause: None,
                     limit: Some(ReachedLimit {
                         limit,
                         value: u64::try_from(value).unwrap_or(u64::MAX),
@@ -430,20 +446,54 @@ pub fn check_model_relation_input_with_policy(
             }
             Outcome::Cancelled { .. } => {
                 return Ok(ModelRelationOutcome::Stopped {
+                    cause: None,
                     limit: None,
                     count: None,
                     stats,
                 });
             }
-            Outcome::Stopped { .. } => {
-                if cancel.cause().is_some() {
+            Outcome::Stopped { cause, .. } => {
+                if let Some(stop) = component_stop {
+                    if let Some(requested) = stop.allocation_requested {
+                        return Err(ModelRelationRefusal::Model(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
+                                .into(),
+                        ));
+                    }
+                    let limit = match stop.limit {
+                        Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => {
+                            Some(ReachedLimit {
+                                limit: ModelCheckLimit::EvaluationMeter { counter },
+                                value: fsl_replay_base::model_check::limits::meter_bound(
+                                    &subject.simulation.limits.meter,
+                                    counter,
+                                ),
+                            })
+                        }
+                        Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates) => Some(
+                            ReachedLimit {
+                                limit: ModelCheckLimit::MaxCandidates,
+                                value: u64::try_from(
+                                    subject.simulation.limits.expansion.max_candidates,
+                                )
+                                .unwrap_or(u64::MAX),
+                            },
+                        ),
+                        None => None,
+                    };
                     return Ok(ModelRelationOutcome::Stopped {
-                        limit: None,
+                        cause: Some(stop.cause),
+                        limit,
                         count: None,
                         stats,
                     });
                 }
-                return Ok(ModelRelationOutcome::Undecided { stats });
+                return Ok(ModelRelationOutcome::Stopped {
+                    cause: Some(cause),
+                    limit: None,
+                    count: None,
+                    stats,
+                });
             }
         }
         systems.push(system);
@@ -501,10 +551,10 @@ pub fn check_model_relation_input_with_policy(
     }
 
     let mut positions = vec![0usize; edges.len()];
-    let mut route_meter = Meter::new(request.meter);
     loop {
         if stats.relation_tuples >= request.limits.max_relation_tuples {
             return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
                 limit: Some(ReachedLimit {
                     limit: ModelCheckLimit::MaxRelationTuples,
                     value: request.limits.max_relation_tuples,
@@ -523,6 +573,25 @@ pub fn check_model_relation_input_with_policy(
                 &graphs[execution_subjects[index]].edges()[choices[*position]]
             })
             .collect();
+        if cancel.poll() {
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: None,
+                count: None,
+                stats,
+            });
+        }
+        if let Err(OutputAdmissionFailure::Work { limit, .. }) = output_owner.admit_work(1) {
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::I2WorkUnits,
+                    value: limit,
+                }),
+                count: Some(stats.relation_tuples.saturating_add(1)),
+                stats,
+            });
+        }
         let pre_observations: Vec<fsl_eval::simulation::model::StateObservation> = chosen
             .iter()
             .enumerate()
@@ -531,6 +600,7 @@ pub fn check_model_relation_input_with_policy(
                 let system = RelationSystem {
                     system: &systems[subject_index],
                     cancel,
+                    stop: RefCell::new(None),
                 };
                 graphs[subject_index]
                     .state_at(&system, edge.source)
@@ -551,6 +621,7 @@ pub fn check_model_relation_input_with_policy(
                 let system = RelationSystem {
                     system: &systems[subject_index],
                     cancel,
+                    stop: RefCell::new(None),
                 };
                 graphs[subject_index]
                     .state_at(&system, edge.target)
@@ -606,9 +677,10 @@ pub fn check_model_relation_input_with_policy(
         stats.relation_tuples = stats.relation_tuples.checked_add(1).ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
         })?;
-        let evaluation = if policy == AccountingPolicy::V1 {
-            let mut meter = Meter::new(request.meter);
-            request.evaluator.evaluate_model_relation(
+        let mut evaluation_meter = Meter::new(request.meter);
+        let evaluation = request
+            .evaluator
+            .evaluate_model_relation(
                 request.relation,
                 ModelRelationTuple {
                     transitions: &transitions,
@@ -616,21 +688,9 @@ pub fn check_model_relation_input_with_policy(
                     pre: &pre,
                     post: &post,
                 },
-                &mut meter,
+                &mut evaluation_meter,
             )
-        } else {
-            request.evaluator.evaluate_model_relation(
-                request.relation,
-                ModelRelationTuple {
-                    transitions: &transitions,
-                    results: &results,
-                    pre: &pre,
-                    post: &post,
-                },
-                &mut route_meter,
-            )
-        }
-        .map_err(ModelRelationRefusal::Fault)?;
+            .map_err(ModelRelationRefusal::Fault)?;
         match evaluation {
             fsl_eval::value::ModelRelationEvaluation::Holds => {}
             fsl_eval::value::ModelRelationEvaluation::Refuted => {
@@ -852,7 +912,11 @@ fn exact_state_key(
     cancel: &Cancel,
     id: super::ProductStateId,
 ) -> Result<StateKey, InternalFault> {
-    let retained_system = RelationSystem { system, cancel };
+    let retained_system = RelationSystem {
+        system,
+        cancel,
+        stop: RefCell::new(None),
+    };
     let state = graph
         .state_at(&retained_system, id)
         .map_err(|_| InternalFault::new("S6a", "relation-state-reconstructs"))?;

@@ -630,13 +630,12 @@ pub(super) struct Budgets {
     pub(super) max_candidates: u64,
 }
 
-/// The stop for an expansion or predicate stop: a named budget stops the
-/// run naming the budget, a broken invariant refuses, any other stop stops
-/// it with no named limit.
+/// The stop for expansion or predicate evaluation: a named budget stops the
+/// run naming the budget, a broken invariant remains a typed stopped cause,
+/// and any other stop is an unnamed resource stop.
 pub(super) fn expansion_stop(
     stop: &ExpansionStop,
     budgets: Budgets,
-    policy: fsl_foundation::budget::AccountingPolicy,
 ) -> Result<Halt, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
         return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
@@ -650,15 +649,10 @@ pub(super) fn expansion_stop(
             ModelCheckLimit::MaxCandidates,
             budgets.max_candidates,
         )),
-        None if stop.is_internal_failure()
-            && policy == fsl_foundation::budget::AccountingPolicy::V2 =>
-        {
-            Ok(Halt {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: None,
-            })
-        }
-        None if stop.is_internal_failure() => Err(fault("state-graph-expansion-invariant")),
+        None if stop.is_internal_failure() => Ok(Halt {
+            cause: IncompleteCause::RuntimeInvariant(stop.cause),
+            limit: None,
+        }),
         None => Ok(Halt {
             cause: IncompleteCause::ResourceExhausted,
             limit: None,
@@ -692,25 +686,7 @@ pub fn check_state_graph(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_under_policy(
-        request,
-        output_owner,
-        cancel,
-        fsl_foundation::budget::AccountingPolicy::V1,
-        None,
-    )
-}
-
-/// Check one graph under the caller-selected internal accounting policy.
-#[doc(hidden)]
-pub fn check_state_graph_under_policy(
-    request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    policy: fsl_foundation::budget::AccountingPolicy,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_with_policy(request, output_owner, cancel, policy, accounting)
+    check_state_graph_with_accounting(request, output_owner, cancel, None)
 }
 
 /// Whether the item's claim is a `possible` claim.
@@ -729,22 +705,6 @@ pub fn check_state_graph_with_accounting(
     cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_with_policy(
-        request,
-        output_owner,
-        cancel,
-        fsl_foundation::budget::AccountingPolicy::V1,
-        accounting,
-    )
-}
-
-fn check_state_graph_with_policy(
-    request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    policy: fsl_foundation::budget::AccountingPolicy,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<StateGraphRun, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -756,7 +716,6 @@ fn check_state_graph_with_policy(
     };
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = ModelSystem::new(request.subject.simulation)
-        .map(|system| system.with_accounting_policy(policy))
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
@@ -1362,5 +1321,34 @@ mod fingerprint_tests {
         assert_eq!(fingerprint_bits, 64);
         assert_eq!(fingerprint_seed, [0xab; 32]);
         assert_eq!(fingerprint_key_inputs, 17);
+    }
+}
+
+#[cfg(test)]
+mod stop_attribution_tests {
+    use super::{expansion_stop, Budgets};
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::ExpansionStop;
+
+    #[test]
+    fn runtime_invariant_remains_a_typed_stopped_cause() {
+        let cause = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+        let stop = ExpansionStop {
+            allocation_requested: None,
+            cause,
+            limit: None,
+        };
+        let halt = expansion_stop(
+            &stop,
+            Budgets {
+                meter: filament_exact::ScalarLimits::default(),
+                max_candidates: u64::MAX,
+            },
+        )
+        .expect("runtime invariant is a stopped result");
+        assert!(
+            matches!(&halt.cause, fsl_replay_base::result::terminal_data::IncompleteCause::RuntimeInvariant(found) if *found == cause)
+        );
+        assert_eq!(halt.limit, None);
     }
 }

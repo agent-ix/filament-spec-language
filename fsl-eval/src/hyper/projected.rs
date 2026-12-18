@@ -75,6 +75,8 @@ pub struct ProjectedInputs<'r, 's> {
     pub max_automaton_states: u64,
     /// The budget of each atom or `μ_U` evaluation.
     pub meter: ScalarLimits,
+    /// The request owner charged once for each canonical tuple generated.
+    pub work_admission: &'r dyn super::joint::HyperWorkAdmission,
     /// The run's cancellation handle.
     pub cancel: &'r Cancel,
 }
@@ -146,6 +148,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
                 },
                 atoms,
                 inputs.meter,
+                inputs.work_admission,
                 inputs.cancel,
             ),
             monitor: RefCell::new(monitor),
@@ -175,7 +178,8 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             })
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
-        for components in cartesian_iter(&lists) {
+        let mut tuples = cartesian_iter(&lists);
+        while let Some(components) = tuples.try_next(|| self.joint.admit_joint_tuple())? {
             let reading = self.joint.reading(&components)?;
             let property = self.read(None, &reading)?;
             let state = HyperState::new(components, property);
