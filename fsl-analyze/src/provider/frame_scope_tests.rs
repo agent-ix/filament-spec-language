@@ -640,8 +640,8 @@ profile m = "filament.model.complete/v1";
 model Queue = "test/counter";
 body Increment using m on Queue::Counter::inc(n) { n >= 0 }
 abstraction CounterImpl using m {
-  type Queue::Counter to "implementation::Counter" { value to "value"; };
-  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n");
+  type Queue::Counter to "implementation::Counter" { value to "value" means Int[0, 3]; };
+  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n" means Int[0, 3]);
 }
 "#;
     const ROOT: &str = r#"language "ix:native" edition "1-draft";
@@ -934,7 +934,7 @@ protocol Update using p over (input: Queue::Counter) on origin {
   finish End as (outcome: Boolean) { true };
 }
 abstraction CounterImpl using m {
-  type Queue::Counter to "implementation::Counter" { value to "value"; };
+  type Queue::Counter to "implementation::Counter" { value to "value" means Int[0, 3]; };
   operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" ();
   operation Queue::Counter::reset to "implementation::Counter::reset" receiver "self" ();
 }
