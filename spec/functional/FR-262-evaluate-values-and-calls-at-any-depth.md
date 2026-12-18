@@ -323,6 +323,45 @@ Clock construction's three-root behavior is
 Admission, normalization, supplied-value phases, diagnostic generation and
 verdict exploration keep their existing separate owners and limits.
 
+### Successor evaluation accounting
+
+When the caller selects `filament.value.accounting/v2` at Begin, the
+evaluator SHALL bind the entered session to that account and its checked
+cursor for the lifetime of the session. All nested applications, including
+host transitions, reborrow the same account. A fresh execution requires an
+explicit new account. An unsupported policy or a reachable host binding
+without the selected policy capability SHALL refuse before any body runs or
+any grant is committed. Use admitted checked target metadata under the
+existing admission and preparation limits to validate capability.
+
+After admitting arguments left to right, the scheduler SHALL grant one
+checked call at the root body location or nested call site before checking
+the live count or binding arguments. A post-grant live-occurrence denial
+ends the application at that call and leaves its grant paid. Return, yield,
+frame bookkeeping and delivery of a child value add no grant. A resumed
+body uses the continuation it saved and pays only for subsequently reached
+events. A body fixes the next cancellation locus from its admitted checked
+continuation before each grant that it proposes. The scheduler fixes that
+locus at a boundary that it operates.
+
+The evaluator records scalar spans in the reached checked order before
+optimization. A span admits at most 64 checked scalar node entries. Its
+first span anchors at the checked body or expression root. Each later span
+anchors at its own next reached checked entry. End a span before a call or
+traversal boundary, at a checked branch or short-circuit decision, when
+64 entries are reached, or when its body stops. Restart at the selected
+continuation. Apply the selected policy's S, R, P and bulk gates inside the
+reached operator, under their own applicability and order. Backend lowering
+retains boundary and continuation metadata even when it removes or folds
+checked operations. A skipped arm pays no span or other reached-work charge.
+
+The evaluator SHALL return the selected policy's descriptor and paid prefix
+on denial with no partial value. The scope owner observes cancellation and
+reports it under [FR-276](FR-276-cancel-a-lifecycle-operation.md). A typed
+allocation failure keeps its owning cause and leaves the account readable.
+References above to `Meter`, `function.call` and the v1 incomplete record
+continue to govern the v1 path and its exact-stop criteria.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -341,6 +380,9 @@ verdict exploration keep their existing separate owners and limits.
 | FR-262-AC-12 | Begin of the admitted `g(x: Int[0, 9], y: Int[0, 9]): Boolean` with arguments `3` and `4`, and Begin of a checked expression with those two parameter values, each return `CallFailure::Cancelled` with no session, all of the meter's consumed counters zero and no `function.call` charge recorded, in two runs: the meter's installed handle cancelled with `Requested` before Begin (cause `Requested`); and the meter's handle tripping with `Deadline` at the supplied-value run's first poll point for the second argument (cause `Deadline`). With no handle cancelled, both Begins return a session; with a meter that has no installed handle, both Begins return a session. This criterion binds `filament-eval`'s Begin with contract admission only; the pre-admitted Begin, which `fsl-eval`'s `call`, `evaluate` and `call_supplied` use, is FR-401-AC-9's. | Test (TC-1191) |
 | FR-262-AC-13 | Begin of an own callable and of an imported dependency callable obtains each callable's checked body root `Location` from its declaring checked graph. After successful Begin, cancelling the meter's installed handle before the first `function.call` charge returns a terminal incomplete evaluation whose `location` is exactly that graph's checked body root location, with no admitted charge and no body invocation; a work-limit denial at that charge has the same location. An admitted callable whose closure cannot return that location makes Begin return `CallFailure::Fault` with stage `filament-eval`, invariant `root-call-site-absent`, no session or charge, and an open registry. Begin has no caller-supplied location parameter; nested child requests continue to use their own `site`. | Test |
 | FR-262-AC-14 | An ordinary checked expression whose original native Integer operation needs heap storage evaluates to the same original numeric value with the same complete Meter charge log and live-occurrence usage under the no-quota policy. Arming the original thread-local failing allocator at that native allocation returns its original typed physical failure and requested size, with earlier admitted charges retained and no fabricated limit or semantic refusal; disarming permits identical retry. The policy adds no byte counter, debit, cancellation poll or allocator request. The corresponding Clock expression and three-root failures are checked under FR-1040-AC-13. | Test |
+| FR-262-AC-15 | A v2-capable host yields after a paid transition, then calls an interpreted child and resumes once with its value. A v1-only reachable binding instead refuses during capability admission with zero spend. An explicit fresh retry starts at the initial grant. | Test |
+| FR-262-AC-16 | With 65 reached scalar entries between charged boundaries, the exact v2 allowance completes and one short denies at the 65th entry, with the body root as the first span's anchor. For a selected branch the corresponding one-short run names the entry to that arm, and the skipped arm consumes nothing. The reference and folded execution report the same checked stop. | Test |
+| FR-262-AC-17 | A v2 checked dispatch grants before selection and a separate call grants before binding the selected body. With ample work but a short live allowance the call grant stays paid and the stopped frame never binds. | Test |
 
 ## Dependencies
 

@@ -71,6 +71,16 @@ results and cyclic/diamond graphs. Mutation controls remove individual charge
 sites and require the exact-boundary case to fail. A sufficient retry after
 exhaustion returns the same value with a fresh meter and unchanged inputs.
 
+### Selected evaluation policy
+
+For `filament.value.accounting/v2`, the caller-owned account funds the
+whole reached S6a scope, including nested applications, and admits each
+counter using the applicable successor setting and units. Composing
+evaluation does not reset spend or the cursor. A caller can explicitly
+begin a fresh scope using a fresh account. Physical polling has no logical
+debit. The v1 evidence below applies to an account under its original
+identity.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -79,6 +89,7 @@ exhaustion returns the same value with a fresh meter and unchanged inputs.
 | NFR-009-AC-2 | For each applicable charged dimension, the independently counted exact case completes and the one-short case stops before the denied operation, retaining successful usage only and no completed partial value. | Test (TC-137, TC-131, TC-1073) |
 | NFR-009-AC-3 | A counter overflow (a charge that would carry a consumed counter past `u64::MAX`) and a charge denied for a reason other than a configured limit (the stand-in for an allocator refusal) reached by a checked-term call each return the meter's incomplete record naming the affected counter and charge point, with no completed value and no wrapped or saturated count; no caller classifies either from diagnostic text. | Test (TC-137) |
 | NFR-009-AC-4 | Re-evaluation starts with a fresh meter, leaves the checked package and immutable environment unchanged, and returns the same result and usage when inputs and effective limits are equal; sequential protocol slots share one meter as FR-390 requires. | Test (TC-137, TC-1073, TC-142) |
+| NFR-009-AC-5 | With v2, composing two admitted operations under one account bounds their combined prefix. Running the same operations with an explicitly fresh account for each uses the original allowance for each operation. | Test |
 
 ## Dependencies
 

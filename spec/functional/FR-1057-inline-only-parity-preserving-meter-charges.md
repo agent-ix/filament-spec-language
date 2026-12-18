@@ -43,6 +43,14 @@ The admitted charge or the existing typed stop, with interpreter parity.
   the stable cell is available and its compatibility is checked. No local
   mirror of private owner counters is permitted.
 
+### Successor accounting parity
+
+Where a backend admits `filament.value.accounting/v2`, its charge
+capture SHALL preserve the checked event order, descriptors, amounts and
+fixed pending cancellation locations of the reference route. Physical polls
+and instructions omitted by optimization add no logical event. Preserve
+the existing v1 charge-capture comparison for v1.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -50,6 +58,7 @@ The admitted charge or the existing typed stop, with interpreter parity.
 | FR-1057-AC-1 | For each generated charge kind, inline and ordinary owner charging admit identical totals at zero, exact limit and one-under-limit; amount or accumulated-count overflow yields the owner's typed stop and never wraps to an admitted charge. | Test |
 | FR-1057-AC-2 | Capturing a recursive, quantifier and arithmetic call yields the interpreter's ordered charge trace, causes, locations and stop points. Enabling capture or injected denial invokes the owner slow path; pending cancellation is observed at the same charge as ordinary charging, including an otherwise successful add-and-compare. | Test |
 | FR-1057-AC-3 | The generated charge layout comes from the owner's stable interface, each pointer is call-borrowed and the backend has no private-Meter offsets or counter mirror; without that interface all charges use the ordinary kernel shims and parity remains unchanged. | Inspection |
+| FR-1057-AC-4 | For an explicitly selected v2 call, the reference and admitting compiled backend report the same located first denial. A cancellation injected at the same canonical grant yields the same next pending descriptor and paid prefix even when the backends poll at different physical points before the next grant. | Test |
 
 ## Dependencies
 

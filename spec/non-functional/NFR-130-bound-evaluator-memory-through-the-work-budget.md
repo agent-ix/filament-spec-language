@@ -96,6 +96,19 @@ resident set (`VmHWM`) by the consumed `work_units` and by the live-occurrence
 high-water count. A run-level test drives the same function through the
 `run` operation with raised and default limits.
 
+### Successor memory ownership
+
+For `filament.value.accounting/v2`, keep the live-occurrence limit and
+pre-bind denial after the call grant. The live-occurrence envelope covers
+structural frames, handles and pending-value metadata plus admitted inputs.
+Independent semantic-size and named storage gates bound other retained
+state. Oversized evaluation-owned capacity is admitted through the
+successor policy before allocation. The v1 bytes-per-work-unit argument and
+its original qualification remain specific to v1. The successor memory
+qualification must establish the combined live and separately funded
+capacity envelope on the representation it admits before the evaluator
+claims that qualification.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -105,6 +118,7 @@ high-water count. A run-level test drives the same function through the
 | NFR-130-AC-3 | Through the `run` operation, `d` called with `n = 1000000` and `accounting.work_units` raised to `100000000000` under the default `evaluation.live_occurrences` (1048576; each frame holds two occurrences) stops with exit 22 and the outcome `{"kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "1048576", "setting": "evaluation.live_occurrences"}`; with `call.evaluation.live_occurrences` 4000000 the same call completes with `0`. | Test (TC-2164) |
 | NFR-130-AC-4 | Through the `run` operation under default limits, `d` called with `n = 1000` completes with `0`; with `call.evaluation.live_occurrences` 0 it stops incomplete at its first call, because zero is a real limit; a `call.evaluation` with `live_occurrences` `-1`, `1.5` or `"x"`, or with an unknown member, refuses `invalid-request` at stage `request`, exit 20, naming the member. | Test (TC-2165) |
 | NFR-130-AC-5 | An application whose root frame holds 3 live occurrences calls a function whose frame holds 4, and that function calls one whose frame holds 4, under an `evaluation.live_occurrences` limit of 10. Whether the root is an interpreted function or a registered host body, the application stops `incomplete` at the third call with the limit 10 and the count 7 reached before it, and the two outcomes are equal; with the middle frame holding 3 both complete, reaching 10. | Test (TC-3124) |
+| NFR-130-AC-6 | Under v2 with ample work, a call that would exceed the live-occurrence bound stops before binding and keeps the granted call unit in the prefix. Retrying with a fresh account and sufficient live allowance succeeds. | Test |
 
 ## Dependencies
 

@@ -909,6 +909,26 @@ value; check 6 does not apply to it.
 - The evaluator SHALL read no path, environment variable, clock or search
   location.
 
+### Successor accounting across slots
+
+When a consumer selects `filament.value.accounting/v2` for a protocol
+scope, the checked entry SHALL accept a borrow of the caller's v2 account.
+All reached slots of that scope reborrow that same account in the protocol's
+canonical order. Slot projection, supplied-value admission and frame
+preparation keep their owning limits. Nested function calls and checked
+traversals pay only for events under the selected policy. Saving a slot
+continuation or re-entering the evaluator to resume it leaves the paid
+prefix and ordinal intact.
+
+A work denial in a slot reports its first denied descriptor, configured
+bound, paid prefix and attempted increment under the selected policy. It
+returns no slot value. Native checked and admitted-reader projections use
+the same checked occurrence when recorded by both. If the admitted reader
+has no source occurrence at a boundary, use its admitted route position.
+A fresh retry begins with a new explicitly selected account. These rules
+extend the protocol boundary for v2. The earlier `Meter` contract and exact
+charge-point sequence continue to govern v1.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -988,6 +1008,8 @@ value; check 6 does not apply to it.
 | FR-390-AC-73 | The source route evaluates every slot of E-S, and view creation over fixture E is unaffected and its slots evaluate. With every row admitted and no IR witness kind in the lock, view creation over E-S returns `ViewFailure::Unsupported` with `MissingSelectedJoin` at the `Node` locus of the `step` anchor reference of `Refund` and creates no view, so no slot of E-S evaluates on the reader or bytes route | Test (TC-1407) |
 | FR-390-AC-74 | Over a `repeat` with an invariant and a variant, the checked `repeat` records both and carries no proof result for either, and the checked package exposes no slot for `proof.invariant` or `proof.variant`. | Test (TC-663) |
 | FR-390-AC-75 | Over the emitted-and-admitted TC-1070 fixture E with its `Refunds` activation guard replaced by each guard of TC-1070's Rational reader vectors R1 to R4, the guard completes the same `true` value, outcome, losses and charge log through the reader view as through the checked package: R1 reads the bounded `Rational` literals `rational(1, 2)`, `rational(0, 1)` and `rational(1, 1)` and holds only if `0 < 1/2 < 1`, so a literal truncated to an integer fails it; R2 divides two `Rational` operands to the non-integer `1/2`; R3 divides the integer operands of `1 / x` under the expected type `Rational[0, 1; 1, 9]` to the non-integer `1/2`; R4 is the integer `div` of `7 div 2 = 3` and `-7 div 2 = -3` under the truncating law. R2 and R3 share the catalog identity `filament.op.rational.div` and are told apart by operand type. This bounds the vectors to that one slot and these four expressions and does not extend AC-28's listed slots. | Test (TC-1070) |
+| FR-390-AC-76 | Two ordered slots that each complete under a v2 allowance when run with fresh accounts deny at the second slot's first unpaid checked location when they share that allowance. Denial returns no second value, keeps the first slot's spend, and reports its descriptor and ordinal. Raising the bound to the exact sum completes. | Test |
+| FR-390-AC-77 | The checked source and admitted reader routes with identical location information give the same exact and one-short v2 results and first denied descriptors. A fresh retry of the denied slot begins from zero and can complete within the original allowance. | Test |
 
 ## Dependencies
 

@@ -140,6 +140,19 @@ repair remain outside this scope. Protocol relationships remain first-class
 relationship declarations from the domain package; they do not become fields
 merely to reuse `reaches`.
 
+### Successor reference traversal checkpoints
+
+Under `filament.value.accounting/v2`, the evaluator SHALL grant each
+reached dereference, lookup, navigation hop and population occurrence in
+checked traversal order. Reachability SHALL charge the first expansion of
+each reached full storage identity and each examined adjacency in authored
+order. An examined duplicate adjacency still pays. A reached identity
+already scheduled or expanded is not expanded again. Reachability remains
+positive-length. Admitting a growth allocation, a checked semantic size
+or a retained result uses the respective capacity, size or retention gate
+before its effect. A physical lookup cache may skip work only if it can
+replay the reference events through the first denial or cancellation.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -152,6 +165,7 @@ merely to reuse `reaches`.
 | FR-047-AC-6 | In the field-edge form `reaches(a, b, field)`, an absent optional slot and an empty edge sequence have no outgoing edge, and a sequence edge has one edge per element in order; only `Ref(T)`, `Option(Ref(T))` and ordered `Seq(Ref(T),N)` edges are admitted by this profile, and a set, bag, optional sequence or scalar edge refuses `ill_typed`/`operator-ineligible` at the `reaches`. | Test (TC-130) |
 | FR-047-AC-7 | Zero, exact, one-step-insufficient and above-default requests under `filament.value.accounting/v1` exercise `accounting.value_occurrences` for graph expansion, `accounting.work_units` for edge inspection and `accounting.result_units` for the result, using FR-255's settings; they distinguish completed true/false results from the owning typed resource-limit outcome, and a sufficient retry starts fresh and returns the same Boolean with deterministic usage. | Test (TC-131) |
 | FR-047-AC-8 | On the checked route, the ConfigVersion fixtures keep their original source and model identities, with no finite numeric maximum, replacement parent relation or graph selection added, and give the `parent` member no graph semantics: an update that keeps the child's `parent` evaluates true; an update that rewrites it is refused at admission with `frame_violation`, because the frame forbids the write; a `parent` naming no row is refused at admission with `dangling_reference`. Each refusal reports the stage `Admit` and the catalog code, gives no Boolean and is not an evaluation outcome. | Test (TC-131) |
+| FR-047-AC-9 | With v2, a cyclic graph with repeated adjacencies checks each distinct reached expansion once and the reached adjacencies in checked order. Warm and cold runs under the same short allowance agree on the denied event and locus, with no partial result. | Test |
 
 ## Dependencies
 

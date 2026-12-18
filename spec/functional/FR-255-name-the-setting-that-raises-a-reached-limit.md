@@ -954,6 +954,23 @@ catalog projection.
     one per member type inspected for overlap. It SHALL also charge
     membership comparisons before performing them.
 
+### Settings for successor evaluation
+
+When a route selects `filament.value.accounting/v2`, its supported
+`accounting.*` names and bound types are those in the selected policy.
+`accounting.work_units` counts successor grants as defined by that policy.
+A v1 work quantity or captured oracle is never interpreted under v2.
+Route, stage, live-occurrence and named storage caps remain independent.
+The selected revision of the accounting definition determines event order
+and record shape. The setting names identify counters, not policy selection.
+
+S1, S3, model normalization, monitor preparation and backend preparation
+retain their own settings and typed outcomes at their respective
+handoffs. A short execution allowance does not deny owning stage work. A
+standalone export uses its own export allowance and admits no execution
+override. Its incomplete cause follows [FR-1015](FR-1015-request-an-export-and-write-the-export-outcome.md)
+and does not attach a runtime location.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1030,6 +1047,7 @@ catalog projection.
 | FR-255-AC-70 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
 | FR-255-AC-71 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
 | FR-255-AC-72 | For checked navigation and completion on a document without imports, a control request with the default limits succeeds. A separate request with `accounting.work_units=0` stops at the first positive output work charge, and one with `emit.output_bytes=0` stops at the first positive native materialization charge. Each current answer carries the original typed output denial, bound and consumed count 0, the positive requested amount, and the exact request point. The catalog names the corresponding setting and attempted count. A stale receipt exposes no denial or applicable payload. | Test (TC-720) |
+| FR-255-AC-73 | For the S1, S3, model normalization, monitor and backend preparation handoffs, a short stage allowance with ample execution names the stage's setting and its existing typed stop. With the stage admitted and a short v2 execution allowance, denial names the accounting setting at the checked execution event. The preparation debit is absent from the execution prefix. | Test |
 
 ## Status
 
