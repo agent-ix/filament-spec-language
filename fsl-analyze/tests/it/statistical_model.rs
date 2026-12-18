@@ -1167,6 +1167,52 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
     );
 }
 
+/// FR-101 and FR-191: sample traces with one successor, multiple successors,
+/// an undefined observation, and a terminal state keep the same result and
+/// provenance when the physical worker batch width changes.
+#[trace("FR-101-AC-4", "FR-191-AC-8")]
+#[test]
+fn sampled_positions_are_independent_of_physical_batch_width() {
+    let compare_widths = |world: &World, claim: &str| {
+        let limits = StatisticalLimits::default();
+        let reference = run_workers(world, claim, StatisticalMethod::Okamoto, limits, 4, 1)
+            .expect("the serial sample reference runs");
+        for workers in [2, 4, 64] {
+            let parallel =
+                run_workers(world, claim, StatisticalMethod::Okamoto, limits, 4, workers)
+                    .expect("the requested worker width runs the same sample route");
+            assert_eq!(
+                format!("{parallel:?}").as_bytes(),
+                format!("{reference:?}").as_bytes(),
+                "claim={claim}, workers={workers}"
+            );
+        }
+    };
+
+    let singleton = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(n.healthy) ] }";
+    compare_widths(
+        &World::new(&prob_world::health(
+            "self.healthy = pre(self.healthy)",
+            "true: 1",
+            false,
+            singleton,
+        )),
+        "One",
+    );
+
+    let multiple = "probabilistic Multiple using ev on M over (c: M::Coin) under Even on origin \
+         with alpha 0.01, beta 0.01, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
+    compare_widths(&World::new(&prob_world::coin(multiple)), "Multiple");
+
+    let terminal = "probabilistic Terminal using ev on M over (p: M::Proc) under Even on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(p.done or not p.done) ] }";
+    compare_widths(&World::new(&prob_world::process(terminal)), "Terminal");
+}
+
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
 /// supported worker count.
 #[trace("FR-191-AC-8", "TC-1417")]
