@@ -880,6 +880,7 @@ fn deliveries_captures_and_instances_are_charged_on_their_counters() {
     assert_eq!(usage, [4, 2, 2, 2]);
 }
 
+#[trace("FR-524-AC-26", "FR-523-AC-9")]
 #[test]
 fn accounting_admits_simultaneous_activations_in_arrival_order() {
     let env = env(EACH, ONE_CAPTURE);

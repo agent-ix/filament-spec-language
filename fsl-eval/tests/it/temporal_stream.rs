@@ -116,6 +116,7 @@ fn corpus(profile: &str, activation: &str, body: &str, len: u32) {
 const ORIGIN: &str = "on origin";
 const EACH: &str = "on each (q: Counter)";
 
+#[trace("FR-820-AC-3", "FR-276-AC-7")]
 #[test]
 fn accounting_cancellation_leaves_the_stream_pending() {
     struct FalseAtom;

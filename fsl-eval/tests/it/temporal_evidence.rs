@@ -870,6 +870,7 @@ fn formula_nodes_counts_distinct_reachable_nodes() {
     assert_eq!(work.future_reach, 5);
 }
 
+#[trace("FR-523-AC-9", "FR-276-AC-7")]
 #[test]
 fn accounting_retains_the_paid_prefix_at_the_pending_visit() {
     let limits = TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::Positions, 1);

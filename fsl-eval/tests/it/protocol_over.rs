@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits};
+use filament_exact::{Cancel, EffectiveId, OriginalDeclarationKey, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -15,6 +15,7 @@ use fsl_eval::simulation::protocol::{
     over_reference, ProtocolSystem, Reachable, ResolvedMemory, Sc, StepKind,
 };
 use fsl_eval::simulation::{Location, TransitionSystem};
+use fsl_foundation::budget::Budget;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -233,6 +234,32 @@ fn accounting_repeated_protocol_slots_share_the_item_work() {
     assert_eq!(second - first, first - before);
     expand();
     assert_eq!(spent() - second, second - first);
+
+    let first_call_work = first - before;
+    let mut one_call = METER;
+    one_call.work_units = first_call_work;
+    let budget = Budget::from_settings(
+        &fsl_foundation::IntakeLimits::default(),
+        one_call,
+        &Cancel::new(),
+    );
+    let limited = system(&fixture).with_slot_budget(&budget);
+    let limited_state = limited.initial_iter().next().unwrap().unwrap();
+    let admitted = limited.successors(&limited_state).expect("the paid slot fits");
+    assert!(admitted
+        .successors
+        .iter()
+        .any(|(transition, _)| transition.kind() == StepKind::Event));
+    assert_eq!(budget.work_scope().consumed_work(), first_call_work);
+    let denied = limited.successors(&limited_state);
+    assert!(match denied {
+        Err(_) => true,
+        Ok(expanded) => !expanded
+            .successors
+            .iter()
+            .any(|(transition, _)| transition.kind() == StepKind::Event),
+    });
+    assert_eq!(budget.work_scope().consumed_work(), first_call_work);
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {

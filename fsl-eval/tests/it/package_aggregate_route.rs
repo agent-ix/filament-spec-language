@@ -414,6 +414,7 @@ fn denied_aggregate_window_visit_keeps_counters_at_the_successful_prefix() {
     );
 }
 
+#[trace("FR-523-AC-15", "FR-516-AC-50")]
 #[test]
 fn successor_accounting_keeps_window_visits_in_the_call_scope() {
     with_routes(
