@@ -1989,7 +1989,7 @@ fn run_timed(
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-621-AC-37")]
-pub(super) fn on_each_window_document(
+fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,

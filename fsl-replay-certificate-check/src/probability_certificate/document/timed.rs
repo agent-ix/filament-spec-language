@@ -9867,7 +9867,11 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<super::super::ProbabilityWitnessReplay, super::super::ProbabilityWitnessError> {
     use super::super::{ProbabilityWitnessError as Error, ProbabilityWitnessReplay as Replay};
+    use fsl_eval::simulation::model::ClauseOutcome;
+    use fsl_foundation::budget::AccountingPolicy;
+
     let unsupported = || Error::Graph(ExactProbabilityGraphError::UnsupportedClaimForm);
+    let successor = system.accounting_policy() == AccountingPolicy::V2;
     let from_document = |error: ProbabilityDocumentError| match error {
         ProbabilityDocumentError::Limit { limit, bound, .. } => Error::Limit {
             limit: limit.model_limit(),
@@ -9877,6 +9881,13 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
         }
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
+        ProbabilityDocumentError::Accounting(stop) if successor => {
+            Error::Build(Box::new(crate::ExactProbBuildIssue::Predicate(
+                ClauseOutcome::Incomplete(*stop),
+            )))
+        }
+        ProbabilityDocumentError::Build(issue) if successor => Error::Build(issue),
+        ProbabilityDocumentError::Subject(failure) if successor => Error::Subject(failure),
         _ => unsupported(),
     };
     if let Some(query) = elapsed::query(claim) {
