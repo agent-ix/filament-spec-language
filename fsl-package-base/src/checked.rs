@@ -181,9 +181,9 @@ impl EmittedPackage {
         self.bytes.as_slice()
     }
 
-    /// The accounting definition selected by these bytes.
-    pub fn accounting_policy(&self) -> &'static str {
-        filament_contract_model::ACCOUNTING_POLICY
+    /// The fixed accounting identity carried by these bytes.
+    pub fn accounting_identity(&self) -> &'static str {
+        filament_contract_model::ACCOUNTING_IDENTITY
     }
 
     /// The package name these bytes declare.

@@ -619,9 +619,9 @@ pub struct V2Read {
 }
 
 impl V2Read {
-    /// The policy authenticated by the package's own carrier and lock.
-    pub fn accounting_policy(&self) -> &str {
-        self.admitted.accounting_policy()
+    /// The accounting identity authenticated by the package's root member.
+    pub fn accounting_identity(&self) -> &str {
+        self.admitted.accounting_identity()
     }
 }
 
@@ -671,7 +671,7 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
 /// `evidence` supplies selected domain package documents, admitted
 /// dependency packages and supported features. The caller supplies the
 /// package's expected library name from its manifest or import declaration.
-#[implements("FR-096-AC-28", "FR-096-AC-29", "FR-096-AC-31")]
+#[implements("FR-096-AC-28", "FR-096-AC-29", "FR-096-AC-31", "FR-096-AC-32")]
 pub fn read_checked_package_at(
     bytes: &[u8],
     identity: LibraryName,

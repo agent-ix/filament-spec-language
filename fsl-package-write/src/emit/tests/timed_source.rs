@@ -253,8 +253,8 @@ fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
         filament_contract_model::CHECKED_PACKAGE
     );
     assert_eq!(
-        reread.accounting_policy(),
-        filament_contract_model::ACCOUNTING_POLICY
+        reread.accounting_identity(),
+        filament_contract_model::ACCOUNTING_IDENTITY
     );
     assert_eq!(reread.lock(), base.lock());
     assert_eq!(TimedModelNodes::from_admitted(&reread).unwrap(), typed);

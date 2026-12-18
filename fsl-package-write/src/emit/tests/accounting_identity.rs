@@ -2,7 +2,7 @@
 
 use super::*;
 use filament_contract_model::{
-    CheckedPackageLimit, CheckedPackageReadResult, CheckedPackageRefusalCause, ACCOUNTING_POLICY,
+    CheckedPackageLimit, CheckedPackageReadResult, CheckedPackageRefusalCause, ACCOUNTING_IDENTITY,
     CHECKED_PACKAGE,
 };
 use fsl_foundation::diagnostic::StageFailure;
@@ -12,12 +12,13 @@ use fsl_foundation::Setting;
 /// artifact-byte ceilings.
 #[trace("FR-096-AC-10", "FR-096-AC-26", "FR-096-AC-28")]
 #[test]
-fn accounting_policy_round_trips_and_preserves_independent_limits() {
+fn accounting_identity_round_trips_and_preserves_independent_limits() {
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
     let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
     let wire = raw_wire(&emission);
     assert_eq!(wire["contract_version"], CHECKED_PACKAGE);
-    assert_eq!(wire["accounting_policy"], ACCOUNTING_POLICY);
+    assert_eq!(wire["accounting_identity"], ACCOUNTING_IDENTITY);
+    assert!(wire.get("accounting_policy").is_none());
     assert_eq!(
         wire["lock"],
         serde_json::to_value(&emission.package().identity().lock).unwrap()
@@ -36,7 +37,7 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
         .map(fsl_foundation::diagnostic::Staged::into_value)
     };
     let admitted = fsl_read(exact).unwrap();
-    assert_eq!(admitted.accounting_policy(), ACCOUNTING_POLICY);
+    assert_eq!(admitted.accounting_identity(), ACCOUNTING_IDENTITY);
     assert_eq!(admitted.effective_limits, exact);
     let CheckedPackageReadResult::Admitted(ir) =
         filament_contract_model::CheckedPackage::read(bytes, exact.for_ir(), emission.evidence())
@@ -44,7 +45,7 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
         panic!("the same package must admit directly in Contract IR");
     };
     assert_eq!(ir.as_ref(), admitted.admitted.as_ref());
-    assert_eq!(ir.accounting_policy(), ACCOUNTING_POLICY);
+    assert_eq!(ir.accounting_identity(), ACCOUNTING_IDENTITY);
     assert_eq!(ir.lock(), &emission.package().identity().lock);
     let StageFailure::Limit(stop) =
         fsl_read(exact.with_artifact_bytes(bytes.len() - 1)).unwrap_err()
@@ -71,7 +72,7 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
 
 #[trace("FR-096-AC-29")]
 #[test]
-fn accounting_policy_refuses_invalid_package_bindings() {
+fn accounting_identity_refuses_invalid_package_bindings() {
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
     let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
     let known_good = raw_wire(&emission);
@@ -91,9 +92,9 @@ fn accounting_policy_refuses_invalid_package_bindings() {
     for (label, value, cause) in cases {
         let mut wire = known_good.clone();
         if let Some(value) = value {
-            wire["accounting_policy"] = value;
+            wire["accounting_identity"] = value;
         } else {
-            wire.as_object_mut().unwrap().remove("accounting_policy");
+            wire.as_object_mut().unwrap().remove("accounting_identity");
         }
         let bytes = wire_bytes(&wire).unwrap();
         let read = crate::read::read_checked_package_at(
@@ -114,21 +115,21 @@ fn accounting_policy_refuses_invalid_package_bindings() {
         else {
             panic!("{label} accounting binding has an artifact locus: {refusal:?}");
         };
-        assert_eq!(pointer.as_str(), "/accounting_policy");
+        assert_eq!(pointer.as_str(), "/accounting_identity");
     }
 }
 
 #[trace("FR-096-AC-31")]
 #[test]
-fn accounting_policy_refuses_a_lock_selection_even_when_the_root_agrees() {
+fn accounting_identity_refuses_a_lock_selection_even_when_the_root_agrees() {
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
     let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
     let mut wire = raw_wire(&emission);
-    assert_eq!(wire["accounting_policy"], ACCOUNTING_POLICY);
+    assert_eq!(wire["accounting_identity"], ACCOUNTING_IDENTITY);
     assert_eq!(wire["lock"]["profile_selections"], json!([]));
     wire["lock"]["profile_selections"] = json!([{
         "role": "execution_accounting",
-        "definition": {"authority": "agent-ix", "identity": ACCOUNTING_POLICY},
+        "definition": {"authority": "agent-ix", "identity": ACCOUNTING_IDENTITY},
     }]);
     let bytes = wire_bytes(&wire).unwrap();
     let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
@@ -153,9 +154,52 @@ fn accounting_policy_refuses_a_lock_selection_even_when_the_root_agrees() {
     assert_eq!(pointer.as_str(), "/lock/profile_selections/0/role");
 }
 
+#[trace("FR-096-AC-29", "FR-096-AC-32")]
+#[test]
+fn accounting_identity_refuses_the_retired_root_member() {
+    use filament_contract_model::CheckedPackageRefusalCode as Code;
+
+    let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
+    let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
+    let mut with_old_member = raw_wire(&emission);
+    assert_eq!(with_old_member["accounting_identity"], ACCOUNTING_IDENTITY);
+    with_old_member["accounting_policy"] = json!(ACCOUNTING_IDENTITY);
+    let mut old_member_only = with_old_member.clone();
+    old_member_only
+        .as_object_mut()
+        .unwrap()
+        .remove("accounting_identity");
+    for (wire, code, pointer) in [
+        (with_old_member, Code::UnknownMember, "/accounting_policy"),
+        (old_member_only, Code::MalformedWire, "/accounting_identity"),
+    ] {
+        let bytes = wire_bytes(&wire).unwrap();
+        let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
+            &bytes,
+            library(),
+            emission.artifact_identity().clone(),
+            V2ReadLimits::fixture(),
+            emission.evidence(),
+        ) else {
+            panic!("the retired root member must refuse at {pointer}");
+        };
+        let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
+            panic!("retain the strict reader's refusal: {refusal:?}");
+        };
+        assert_eq!(ir.code, code);
+        let Some(fsl_foundation::diagnostic::Locus::Artifact {
+            pointer: actual, ..
+        }) = refusal.locus()
+        else {
+            panic!("the retired root member has an artifact locus: {refusal:?}");
+        };
+        assert_eq!(actual.as_str(), pointer);
+    }
+}
+
 #[trace("FR-096-AC-30")]
 #[test]
-fn accounting_policy_refuses_invalid_dependencies_before_admission() {
+fn accounting_identity_refuses_invalid_dependencies_before_admission() {
     let first_dependency_name = "test/accounting-a";
     let dependency_name = "test/accounting-b";
     let (_, root_source) =
@@ -188,12 +232,12 @@ fn accounting_policy_refuses_invalid_dependencies_before_admission() {
     .expect("the reader admits the actual linked root and dependency");
     for identity in [library(), first_id.clone(), dependency_id.clone()] {
         let package = admitted.package(&identity).expect("closure package");
-        assert_eq!(package.accounting_policy(), ACCOUNTING_POLICY);
+        assert_eq!(package.accounting_identity(), ACCOUNTING_IDENTITY);
     }
 
     for (member, value) in [
         ("contract_version", "filament.checked-package/v2"),
-        ("accounting_policy", "filament.value.accounting/v99"),
+        ("accounting_identity", "filament.value.accounting/v99"),
     ] {
         let mut wire = raw_wire(child);
         wire[member] = json!(value);

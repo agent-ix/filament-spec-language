@@ -1827,7 +1827,7 @@ mod tests {
 
     #[trace("FSpec-FR-322-AC-309", "FR-096-AC-27")]
     #[test]
-    fn accounting_policy_survives_monitor_entry_rekey() {
+    fn accounting_identity_survives_monitor_entry_rekey() {
         let changed = rekeyed_final(
             "function init using v(x: Integer): Integer pure { x + 1 }\n\
              function on_event using v(x: Integer): Integer pure { x + 2 }\n\
@@ -1841,8 +1841,8 @@ mod tests {
             "filament.checked-package/v3"
         );
         assert_eq!(
-            changed.final_package.accounting_policy(),
-            filament_contract_model::ACCOUNTING_POLICY
+            changed.final_package.accounting_identity(),
+            filament_contract_model::ACCOUNTING_IDENTITY
         );
     }
 

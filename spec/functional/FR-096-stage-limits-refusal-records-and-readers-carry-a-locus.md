@@ -412,7 +412,7 @@ fields are `actual`, the contract version IR read, and `expected`,
 The I2 reader admits only the current `filament.checked-package/v3` format.
 The S4 emitter and every package rekeyer write the current format and bind
 the package to the single accounting definition
-`filament.value.accounting/v2` in its required root member. That member
+`filament.value.accounting/v2` in its required root `accounting_identity` member. That member
 identifies the accounting definition used by the artifact.
 The lock selection vocabulary has no accounting role. A package carrying
 an `execution_accounting` lock selection refuses at that role member.
@@ -468,12 +468,13 @@ to raise a limit. The reader's `body_incomplete` record remains unchanged.
 | FR-096-AC-23 | For a call that `CheckedPackage::call` admits over a checked function of integer, rational, decimal or collection type, every completed outcome carries a value inside the checked type of the call node, and no outcome is an `InternalFault` with code `runtime_invariant`; each outcome is completed, undefined or a typed refusal. | Test (TC-3207) |
 | FR-096-AC-24 | For each package-read consumer in `fsl-package`, `fsl-replay`, `fsl-analyze` and `fsl-command`, an injected `HostAllocationFailed` after the reader admits the requested allocation ends as a host/internal failure whose message includes the stage and requested size; it produces no package refusal or package record and does not tell the user to raise a limit. The existing `body_incomplete` outcome and its closed record shape are unchanged. | Test |
 | FR-096-AC-25 | For each otherwise-unused source `record`, `tuple` or `union` declaration whose member type closure contains `Float32[...]` or `Float64[...]`, lowering and package emission succeed, and every generated occurrence required to emit its declared type metadata has a non-empty source-map region covering that declaration's name. The generated occurrence does not refuse as `UnlocatedOccurrence`. | Test (TC-1091) |
-| FR-096-AC-26 | A package written by S4 has the current contract version and `accounting_policy: filament.value.accounting/v2`. | Test |
+| FR-096-AC-26 | A package written by S4 has the current contract version and `accounting_identity: filament.value.accounting/v2`. | Test |
 | FR-096-AC-27 | Rekeying an admitted package preserves its current contract version, fixed accounting identity and lock. | Test |
 | FR-096-AC-28 | Contract IR and I2 admit the same artifact with the same lock and graph. | Test |
-| FR-096-AC-29 | The I2 reader refuses an absent, malformed or different root accounting identity at `/accounting_policy`. | Test |
+| FR-096-AC-29 | The I2 reader refuses an absent, malformed or different root accounting identity at `/accounting_identity`. | Test |
 | FR-096-AC-30 | A closure with a foreign-version or invalidly bound dependency refuses before any new package is published. | Test |
 | FR-096-AC-31 | Given a current emitted package with the fixed root accounting identity, adding an `execution_accounting` row to its lock's `profile_selections` causes an I2 refusal retaining Contract IR's `MalformedWire` code at `/lock/profile_selections/{i}/role`. | Test |
+| FR-096-AC-32 | Given a current emitted package with its fixed root accounting identity, adding an `accounting_policy` member causes an I2 refusal retaining Contract IR's `UnknownMember` code at `/accounting_policy`. | Test |
 
 The fourth
 no-region case (a span the map splits) is backed directly against the

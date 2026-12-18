@@ -135,7 +135,7 @@ fn jcs(value: &Value) -> Vec<u8> {
 /// A structurally valid `filament.checked-package/v3` envelope with one graph node.
 fn valid_envelope(lock: &Value) -> Value {
     json!({
-        "accounting_policy": filament_contract_model::ACCOUNTING_POLICY,
+        "accounting_identity": filament_contract_model::ACCOUNTING_IDENTITY,
         "capability_report": [],
         "contract_version": CHECKED_PACKAGE,
         "diagnostics": diagnostics(),
