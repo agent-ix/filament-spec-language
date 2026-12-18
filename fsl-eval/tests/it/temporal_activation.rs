@@ -13,14 +13,14 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::Meter;
+use filament_exact::{LimitKind, Meter};
 use fsl_eval::temporal::evidence::SubjectOccurrence;
 use fsl_eval::temporal::evidence::{
     activate, evaluate_temporal_evidence, ActivationInput, ActivationRow, ActivationState,
     ActivationStop, CaptureFact, CapturedValue, CompletenessRecord, EvaluatedEvidence, Evicted,
     EvidenceCounter, EvidenceIncomplete, EvidencePosition, EvidenceRef, EvidenceRequest,
-    EvidenceSubject, ExecutionDisposition, ExecutionOrigin, FaultKind, FaultSubject, Indeterminate,
-    InstanceState, NonValueKind, ObligationKey, Payload, Receipt, Relation,
+    EvidenceStop, EvidenceSubject, ExecutionDisposition, ExecutionOrigin, FaultKind, FaultSubject,
+    Indeterminate, InstanceState, NonValueKind, ObligationKey, Payload, Receipt, Relation,
     SemanticTriggerIdentity, TemporalEvidenceLimits, TemporalEvidenceSettlement, TriggerDelivery,
     TriggerEvidence, TriggerRecord, TriggerScope, Truth,
 };
@@ -878,6 +878,41 @@ fn deliveries_captures_and_instances_are_charged_on_their_counters() {
     // Two deliveries and two captures are four visits; two instances; two
     // captures retained; the captures are two of the visited units.
     assert_eq!(usage, [4, 2, 2, 2]);
+}
+
+#[test]
+fn accounting_admits_simultaneous_activations_in_arrival_order() {
+    let env = env(EACH, ONE_CAPTURE);
+    let shape = ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause));
+    let obligation = env.obligation();
+    let arrivals = input(vec![
+        delivery("t1", "r1", "p", &["5"]),
+        delivery("t2", "r2", "p", &["5"]),
+    ]);
+    let limits = TemporalEvidenceLimits::default();
+    let mut meter = unlimited();
+    let mut call = CallMeter::new(
+        limits.with_ceiling(EvidenceCounter::EvaluationSteps, 2),
+        &mut meter,
+    );
+    assert!(matches!(
+        activate(&shape, &obligation, arrivals.clone(), &mut call),
+        Err(ActivationStop::Stop(EvidenceStop::Limit(stop)))
+            if stop.counter == EvidenceCounter::EvaluationSteps && stop.value == 2
+    ));
+    assert_eq!(call.usage().get(EvidenceCounter::Instances), 1);
+    assert_eq!(call.meter().consumed(LimitKind::WorkUnits), 2);
+
+    let mut retry = unlimited();
+    let mut call = CallMeter::new(
+        limits.with_ceiling(EvidenceCounter::EvaluationSteps, 4),
+        &mut retry,
+    );
+    let complete = activate(&shape, &obligation, arrivals, &mut call).unwrap();
+    assert_eq!(complete.instances.len(), 2);
+    assert_eq!(complete.instances[0].identity.as_bytes(), b"t1");
+    assert_eq!(complete.instances[1].identity.as_bytes(), b"t2");
+    assert_eq!(call.meter().consumed(LimitKind::WorkUnits), 4);
 }
 
 #[trace(

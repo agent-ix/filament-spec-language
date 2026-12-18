@@ -43,7 +43,9 @@ pub use binding::{
     MismatchedDimension, TraceBinding, ADMIT_STAGE,
 };
 pub use call::{evaluate_temporal_evidence, matches_result_identity, EvaluatedEvidence};
-pub use counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
+pub use counters::{
+    CallMeter, ClauseStop, EvidenceCancellation, EvidenceEvent, EvidenceStop, LimitReached, Visit,
+};
 pub use identity::{
     IdentityBuilder, IdentityMember, InputIdentity, MemberEncoder, MemberFault, ResultIdentity,
 };

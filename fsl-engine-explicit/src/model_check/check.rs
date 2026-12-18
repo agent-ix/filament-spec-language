@@ -1521,12 +1521,14 @@ pub fn check_protocol_with_accounting(
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let retained = published_budget(&request.subject.model, cancel);
     let constraint = request.constraint;
-    check_protocol_finalizing_with_accounting(
+    check_protocol_under(
         request,
         constraint,
         &Reductions::default(),
-        cancel,
-        &retained,
+        SearchControl {
+            cancel,
+            retained: &retained,
+        },
         &mut OutcomeOnly,
         Some(accounting),
     )
@@ -1761,6 +1763,24 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
     cancel: &Cancel,
     retained: &Budget,
     finalizer: &mut F,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> F::Output {
+    check_protocol_under(
+        request,
+        constraint,
+        reductions,
+        SearchControl { cancel, retained },
+        finalizer,
+        accounting,
+    )
+}
+
+fn check_protocol_under<F: ProtocolFinalizer>(
+    request: ProtocolCheckRequest<'_>,
+    constraint: Option<&str>,
+    reductions: &Reductions,
+    control: SearchControl<'_>,
+    finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> F::Output {
     let reads = super::cycle_reads::of_item(&request.item);
@@ -1769,7 +1789,7 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
         constraint,
         reductions,
         &reads,
-        SearchControl { cancel, retained },
+        control,
         finalizer,
         accounting.as_deref_mut(),
     ) {
@@ -1783,6 +1803,13 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 struct SearchControl<'a> {
     cancel: &'a Cancel,
     retained: &'a Budget,
+}
+
+impl SearchControl<'_> {
+    fn workers(self, _requested: usize) -> usize {
+        // Shared slot work enters in reference cursor order.
+        1
+    }
 }
 
 #[implements("FR-226-AC-13", "FR-621-AC-37")]
@@ -1982,7 +2009,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         empty,
         no_initial,
         limits: request.limits,
-        workers: request.workers,
+        workers: control.workers(request.workers),
         max_depth: request.max_depth,
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
@@ -2022,7 +2049,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
                     )
                     .with_max_live_instances(live_instances)
-                    .with_step_reads(reads);
+                    .with_step_reads(reads)
+                    .with_slot_budget(retained);
                 let outcome =
                     protocol_run.decide(&system, automaton, bound, accounting.as_deref_mut());
                 finalizer.prepared_with_accounting(outcome, system, accounting)
@@ -2049,7 +2077,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                             request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
                         )
                         .with_max_live_instances(live_instances)
-                        .with_step_reads(reads);
+                        .with_step_reads(reads)
+                        .with_slot_budget(retained);
                     let outcome = protocol_run.decide(
                         &system,
                         automaton,
@@ -2080,7 +2109,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_step_reads(reads);
+                        .with_step_reads(reads)
+                        .with_slot_budget(retained);
                     let outcome = protocol_run.decide(
                         &system,
                         automaton,
@@ -2301,7 +2331,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_step_reads(reads);
+                        .with_step_reads(reads)
+                        .with_slot_budget(retained);
                     let outcome = super::liveness::check_protocol(
                         subject,
                         &system,
@@ -2310,7 +2341,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         request.temporal_clock_selections,
                         request.max_depth,
                         super::liveness::ProtocolLivenessOptions {
-                            workers: request.workers,
+                            workers: control.workers(request.workers),
                             limits: request.limits,
                             fingerprint: request.fingerprint,
                             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
@@ -2354,7 +2385,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_step_reads(reads);
+                        .with_step_reads(reads)
+                        .with_slot_budget(retained);
                     let outcome = super::liveness::check_protocol(
                         subject,
                         &system,
@@ -2363,7 +2395,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         request.temporal_clock_selections,
                         request.max_depth,
                         super::liveness::ProtocolLivenessOptions {
-                            workers: request.workers,
+                            workers: control.workers(request.workers),
                             limits: request.limits,
                             fingerprint: request.fingerprint,
                             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
@@ -2402,7 +2434,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 let system = system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
-                    .with_step_reads(reads);
+                    .with_step_reads(reads)
+                    .with_slot_budget(retained);
                 let outcome = super::liveness::check_protocol(
                     subject,
                     &system,
@@ -2411,7 +2444,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     request.temporal_clock_selections,
                     request.max_depth,
                     super::liveness::ProtocolLivenessOptions {
-                        workers: request.workers,
+                        workers: control.workers(request.workers),
                         limits: request.limits,
                         fingerprint: request.fingerprint,
                         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,

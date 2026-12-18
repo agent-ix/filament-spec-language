@@ -113,7 +113,10 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     ))),
                 };
             }
-            if matches!(preparation.model.prepared_precheck_context(), Some(Ok(None))) {
+            if matches!(
+                preparation.model.prepared_precheck_context(),
+                Some(Ok(None))
+            ) {
                 return Ok((context_unavailable(), None));
             }
             // Route, real endpoints/OVER domain and any published context

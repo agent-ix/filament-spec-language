@@ -301,7 +301,9 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
-            LetterStop::PopulationRefused { at, refusal } => Self::Refused(TemporalRefusal::PopulationRefused { at, refusal }),
+            LetterStop::PopulationRefused { at, refusal } => {
+                Self::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+            }
             LetterStop::NativeConstruction(outcome) => {
                 Self::Refused(TemporalRefusal::NativeConstruction(outcome))
             }
@@ -404,7 +406,10 @@ impl Evaluator<'_> {
     }
 
     fn origin_stamp(&mut self, position: usize) -> Result<Rational, Stop> {
-        let stamp = self.stamps.get(position).ok_or_else(|| broken("position-has-a-stamp"))?;
+        let stamp = self
+            .stamps
+            .get(position)
+            .ok_or_else(|| broken("position-has-a-stamp"))?;
         if self.fund_plan_word {
             plan_funding::copy_stamp(stamp, self.meter)
         } else {
@@ -412,15 +417,29 @@ impl Evaluator<'_> {
         }
     }
 
-    fn difference(&mut self, position: usize, origin: &Rational, future: bool) -> Result<Rational, Stop> {
-        let stamp = self.stamps.get(position).ok_or_else(|| broken("position-has-a-stamp"))?;
-        let (left, right) = if future { (stamp, origin) } else { (origin, stamp) };
+    fn difference(
+        &mut self,
+        position: usize,
+        origin: &Rational,
+        future: bool,
+    ) -> Result<Rational, Stop> {
+        let stamp = self
+            .stamps
+            .get(position)
+            .ok_or_else(|| broken("position-has-a-stamp"))?;
+        let (left, right) = if future {
+            (stamp, origin)
+        } else {
+            (origin, stamp)
+        };
         self.subtract(left, right)
     }
 
     fn subtract(&mut self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
         if self.fund_plan_word {
-            plan_funding::number(self.meter, |mut fund| left.sub_with_funding(right, &mut fund))
+            plan_funding::number(self.meter, |mut fund| {
+                left.sub_with_funding(right, &mut fund)
+            })
         } else {
             Ok(left.sub(right))
         }
@@ -430,10 +449,15 @@ impl Evaluator<'_> {
         if !self.fund_plan_word {
             return Ok(window.reaches(offset));
         }
-        let Some((limit, closed)) = window.0.and_then(|w| w.upper().map(|upper| (upper, w.upper_closed()))) else {
+        let Some((limit, closed)) = window
+            .0
+            .and_then(|w| w.upper().map(|upper| (upper, w.upper_closed())))
+        else {
             return Ok(true);
         };
-        let order = plan_funding::number(self.meter, |mut fund| offset.compare_with_funding(limit, &mut fund))?;
+        let order = plan_funding::number(self.meter, |mut fund| {
+            offset.compare_with_funding(limit, &mut fund)
+        })?;
         Ok(order.is_lt() || (closed && order.is_eq()))
     }
 
@@ -444,7 +468,9 @@ impl Evaluator<'_> {
         let Some(interval) = window.0 else {
             return Ok(true);
         };
-        let order = plan_funding::number(self.meter, |mut fund| offset.compare_with_funding(interval.lower(), &mut fund))?;
+        let order = plan_funding::number(self.meter, |mut fund| {
+            offset.compare_with_funding(interval.lower(), &mut fund)
+        })?;
         Ok(order.is_gt() || (interval.lower_closed() && order.is_eq()))
     }
 
@@ -501,7 +527,11 @@ impl Evaluator<'_> {
             return self.future_past_the_trace(tail, here, window, guard, witness, dual, acc, held);
         }
         // A position past the prefix has a stamp of at least the last one.
-        let last_index = self.stamps.len().checked_sub(1).ok_or_else(|| broken("trace-not-empty"))?;
+        let last_index = self
+            .stamps
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| broken("trace-not-empty"))?;
         let last = self.difference(last_index, &here, true)?;
         let through_remainder = match self.trace_through {
             Some(through) if self.fund_plan_word => {
@@ -550,8 +580,12 @@ impl Evaluator<'_> {
             let base = self.stamp(copy)?;
             let stamp = if self.fund_plan_word {
                 let base = &self.stamps[copy];
-                let amount = plan_funding::number(self.meter, |mut fund| tail.delay.mul_with_funding(&count, &mut fund))?;
-                plan_funding::number(self.meter, |mut fund| base.add_with_funding(&amount, &mut fund))?
+                let amount = plan_funding::number(self.meter, |mut fund| {
+                    tail.delay.mul_with_funding(&count, &mut fund)
+                })?;
+                plan_funding::number(self.meter, |mut fund| {
+                    base.add_with_funding(&amount, &mut fund)
+                })?
             } else {
                 base.add(&tail.delay.mul(&count))
             };
@@ -571,18 +605,15 @@ impl Evaluator<'_> {
             // window once `loop_len` consecutive positions were: positions
             // that share a stamp are separate classes, so a stamp-based test
             // would stop early.
-            in_window = if inside {
-                in_window + 1
-            } else {
-                0
-            };
+            in_window = if inside { in_window + 1 } else { 0 };
             if acc == Tri::True || held == Tri::False || in_window >= tail.loop_len {
                 return Ok(acc.flip(dual));
             }
             copy += 1;
             if copy == len {
                 copy = first;
-                repetition = repetition.checked_add(1)
+                repetition = repetition
+                    .checked_add(1)
                     .ok_or(Stop::Refused(TemporalRefusal::TraceTooLong))?;
             }
         }
@@ -702,7 +733,9 @@ fn read_atoms<L: TemporalLetters>(
                 read.population_refusal = Some((at, refusal));
                 return Ok(read);
             }
-            Err(LetterStop::Refused) => return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at })),
+            Err(LetterStop::Refused) => {
+                return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at }))
+            }
             Err(stop) => return Err(stop.into()),
         }
         for atom in atom_indices(formula) {
@@ -753,7 +786,10 @@ fn read_atoms<L: TemporalLetters>(
 }
 
 fn atom_indices(formula: &CheckedFormula) -> impl Iterator<Item = usize> + '_ {
-    formula.nodes().iter().enumerate()
+    formula
+        .nodes()
+        .iter()
+        .enumerate()
         .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .map(|(index, _)| index)
 }
@@ -848,7 +884,8 @@ mod through_funding_tests {
             true,
             rational(1, 1),
             true,
-        ).expect("valid interval");
+        )
+        .expect("valid interval");
         let window = Window(Some(&interval));
         for (through, complete) in [
             (rational(1, 2), false),
@@ -884,9 +921,9 @@ mod through_funding_tests {
             true,
             rational(1, 1),
             true,
-        ).expect("valid interval");
-        let mut limits: ScalarLimits =
-            *Meter::new(crate::test_support::scalar_limits()).limits();
+        )
+        .expect("valid interval");
+        let mut limits: ScalarLimits = *Meter::new(crate::test_support::scalar_limits()).limits();
         limits.work_units = 0;
         let mut meter = Meter::new(limits);
         assert!(matches!(
@@ -896,12 +933,16 @@ mod through_funding_tests {
 
         let cancel = filament_exact::Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let mut meter = Meter::new(crate::test_support::scalar_limits()).with_cancel(cancel.clone());
+        let mut meter =
+            Meter::new(crate::test_support::scalar_limits()).with_cancel(cancel.clone());
         assert!(matches!(
             evaluator(&mut meter).complete_by(Window(Some(&interval)), &rational(1, 1)),
             Err(Stop::Incomplete(_)),
         ));
-        assert_eq!(cancel.tripped(), Some(filament_exact::CancelCause::Requested));
+        assert_eq!(
+            cancel.tripped(),
+            Some(filament_exact::CancelCause::Requested)
+        );
     }
 }
 
@@ -968,8 +1009,12 @@ fn evaluate_formula_at<L: TemporalLetters>(
     let values = if activation {
         match plan_funding::table(formula.nodes().len(), stamps.len(), meter) {
             Ok(values) => values,
-            Err(Stop::Incomplete(incomplete)) => return Ok(TemporalOutcome::Incomplete(incomplete)),
-            Err(Stop::FamilyIncomplete(cause)) => return Ok(TemporalOutcome::FamilyIncomplete(cause)),
+            Err(Stop::Incomplete(incomplete)) => {
+                return Ok(TemporalOutcome::Incomplete(incomplete))
+            }
+            Err(Stop::FamilyIncomplete(cause)) => {
+                return Ok(TemporalOutcome::FamilyIncomplete(cause))
+            }
             Err(Stop::Refused(refusal)) => return Err(refusal),
         }
     } else {

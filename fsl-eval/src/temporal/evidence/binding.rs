@@ -8,11 +8,11 @@
 //! `temporal_bindings` row of its declaration (FR-515, FR-050). The
 //! comparison substitutes, widens, defaults and nearest-matches nothing.
 
-use filament_semantic_value::catalog::CatalogCode;
 use filament_contract_model::{
     CheckedArtifactRef, CheckedNodeId, CheckedSelection, ClockConfiguration, ClockExactNumber,
     TemporalBinding,
 };
+use filament_semantic_value::catalog::CatalogCode;
 
 /// The stage a refused binding is reported at.
 pub const ADMIT_STAGE: &str = "admit";

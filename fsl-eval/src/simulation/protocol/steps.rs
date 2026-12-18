@@ -1596,7 +1596,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .into_iter()
                 .map(|label| Value::Boolean(is_completed(label)))
                 .collect();
-            let mut meter = self.model.fresh_meter();
+            let mut meter = self.slot_meter();
             let evaluation = self
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut meter)

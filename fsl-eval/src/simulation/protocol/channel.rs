@@ -215,7 +215,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 fifo: None,
             }));
         };
-        let mut meter = self.model.fresh_meter();
+        let mut meter = self.slot_meter();
         let outcome = match key {
             ChannelKey::Source(body) => {
                 let observation = self.model.observation_of(observed)?;

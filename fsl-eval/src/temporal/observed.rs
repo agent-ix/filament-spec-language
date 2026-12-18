@@ -263,7 +263,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             match super::letters::enter_position(letters, at, meter) {
                 Ok(()) => {}
                 Err(LetterStop::Refused) => return Err(TemporalRefusal::ConditionRefused { at }),
-                Err(LetterStop::PopulationRefused { at, refusal }) => return Err(TemporalRefusal::PopulationRefused { at, refusal }),
+                Err(LetterStop::PopulationRefused { at, refusal }) => {
+                    return Err(TemporalRefusal::PopulationRefused { at, refusal })
+                }
                 Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                 Err(LetterStop::Incomplete(incomplete)) => {
                     return Ok(TemporalOutcome::Incomplete(incomplete));
@@ -278,7 +280,8 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                 Err(LetterStop::Window(refusal)) => return Err(TemporalRefusal::Window(refusal)),
                 Err(LetterStop::WindowLimit(_)) => {
                     return Err(TemporalRefusal::Fault(InternalFault::new(
-                        "temporal.timed", "position-has-no-window-aggregate",
+                        "temporal.timed",
+                        "position-has-no-window-aggregate",
                     )));
                 }
             }
@@ -296,7 +299,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::Refused) => {
                         return Err(TemporalRefusal::ConditionRefused { at });
                     }
-                    Err(LetterStop::PopulationRefused { at, refusal }) => return Err(TemporalRefusal::PopulationRefused { at, refusal }),
+                    Err(LetterStop::PopulationRefused { at, refusal }) => {
+                        return Err(TemporalRefusal::PopulationRefused { at, refusal })
+                    }
                     Err(LetterStop::Incomplete(incomplete)) => {
                         return Ok(TemporalOutcome::Incomplete(incomplete));
                     }
@@ -334,7 +339,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::Refused) => {
                         return Err(TemporalRefusal::ConditionRefused { at });
                     }
-                    Err(LetterStop::PopulationRefused { at, refusal }) => return Err(TemporalRefusal::PopulationRefused { at, refusal }),
+                    Err(LetterStop::PopulationRefused { at, refusal }) => {
+                        return Err(TemporalRefusal::PopulationRefused { at, refusal })
+                    }
                     Err(LetterStop::Incomplete(incomplete)) => {
                         return Ok(TemporalOutcome::Incomplete(incomplete));
                     }
@@ -1173,7 +1180,9 @@ impl TemporalLetters for ObservedLetters<'_> {
         }
         let slot = || represented_slot(self.trace, position.index());
         let objects = match self.positions {
-            ObservedPositions::Objects { environments, .. } => slot().and_then(|slot| environments.get(slot)),
+            ObservedPositions::Objects { environments, .. } => {
+                slot().and_then(|slot| environments.get(slot))
+            }
             ObservedPositions::ObjectTape { tape, from, .. } => slot()
                 .and_then(|slot| u64::try_from(slot).ok()?.checked_add(from))
                 .and_then(|slot| match tape.entry(slot) {
@@ -1184,11 +1193,17 @@ impl TemporalLetters for ObservedLetters<'_> {
         }
         .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-            self.clause.identity().clone(), self.clause.claim().clone(),
+            self.clause.identity().clone(),
+            self.clause.claim().clone(),
         );
         check_position_population(
-            self.package, self.clause.clause(), self.clause.identity(),
-            Some(&claim), objects, position, &mut self.stopped,
+            self.package,
+            self.clause.clause(),
+            self.clause.identity(),
+            Some(&claim),
+            objects,
+            position,
+            &mut self.stopped,
         )
     }
 
@@ -1588,10 +1603,7 @@ impl ObservedLetters<'_> {
 }
 
 /// The fault codes of a capture's initializer, as [`HOLDS_CODES`].
-const CAPTURE_CODES: [&str; 2] = [
-    "capture-initializer-call-failed",
-    CAPTURE_COMPLETES_VALUE,
-];
+const CAPTURE_CODES: [&str; 2] = ["capture-initializer-call-failed", CAPTURE_COMPLETES_VALUE];
 const CAPTURE_COMPLETES_VALUE: &str = "capture-initializer-completes-a-value";
 
 /// One capture's initializer as a predicate of the clause evaluator.
@@ -2119,14 +2131,19 @@ fn check_position_population(
     position: TemporalPosition,
     stopped: &mut Option<HoldsStop>,
 ) -> Result<(), LetterStop> {
-    if let Some(refusal) = evaluator.temporal_population_refusal(clause, key, claim, &|_, population| {
-        objects.population_size_by_declaration(population)
-    })? {
+    if let Some(refusal) =
+        evaluator.temporal_population_refusal(clause, key, claim, &|_, population| {
+            objects.population_size_by_declaration(population)
+        })?
+    {
         *stopped = Some(HoldsStop::Refused {
             at: position,
             evaluation: population_refusal_evaluation(refusal.clone()),
         });
-        return Err(LetterStop::PopulationRefused { at: position, refusal });
+        return Err(LetterStop::PopulationRefused {
+            at: position,
+            refusal,
+        });
     }
     Ok(())
 }
@@ -2483,10 +2500,17 @@ impl TemporalLetters for PackageLetters<'_> {
         };
         let objects = represented_slot(self.trace, position.index())
             .and_then(|slot| environments.get(slot))
-            .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
+            .ok_or_else(|| {
+                InternalFault::new("temporal.observed", "position-has-an-environment")
+            })?;
         check_position_population(
-            self.evaluator, self.clause, self.key, self.context.map(|context| context.claim),
-            objects, position, &mut self.stopped,
+            self.evaluator,
+            self.clause,
+            self.key,
+            self.context.map(|context| context.claim),
+            objects,
+            position,
+            &mut self.stopped,
         )
     }
 
@@ -2850,7 +2874,11 @@ struct PackageWindowLetters<'a> {
 
 impl TemporalLetters for PackageWindowLetters<'_> {
     fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
-        if self.valuations.silent_from.is_some_and(|first| position.index() >= first) {
+        if self
+            .valuations
+            .silent_from
+            .is_some_and(|first| position.index() >= first)
+        {
             return Ok(());
         }
         self.inner.begin_position(position)
@@ -3285,12 +3313,14 @@ pub fn letters_valuation<L: TemporalLetters>(
     for index in 0..unrolled {
         let position = TemporalPosition::new(index);
         if index < len {
-            super::letters::enter_position(letters, position, meter).map_err(|stop| match stop {
-                LetterStop::PopulationRefused { at, refusal } => {
-                    ValuationStop::Refused(TemporalRefusal::PopulationRefused { at, refusal })
-                }
-                other => ValuationStop::Letter(other),
-            })?;
+            super::letters::enter_position(letters, position, meter).map_err(
+                |stop| match stop {
+                    LetterStop::PopulationRefused { at, refusal } => {
+                        ValuationStop::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+                    }
+                    other => ValuationStop::Letter(other),
+                },
+            )?;
             let row = atoms
                 .iter()
                 .map(|atom| letters.atom(*atom, position, meter))

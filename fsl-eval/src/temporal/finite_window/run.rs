@@ -78,7 +78,11 @@ enum Stop {
     /// this position (FR-327 "Refused condition").
     /// The atom class for a refused `holds` condition, or `None` for an
     /// `on each` guard or a capture.
-    ConditionRefused(TemporalPosition, Option<usize>, Option<filament_exact::Refusal>),
+    ConditionRefused(
+        TemporalPosition,
+        Option<usize>,
+        Option<filament_exact::Refusal>,
+    ),
     Refused(TemporalRefusal),
 }
 
@@ -88,7 +92,9 @@ impl Stop {
     fn at(stop: LetterStop, at: TemporalPosition, atom_class: Option<usize>) -> Self {
         match stop {
             LetterStop::Refused => Self::ConditionRefused(at, atom_class, None),
-            LetterStop::PopulationRefused { refusal, .. } => Self::ConditionRefused(at, None, Some(refusal)),
+            LetterStop::PopulationRefused { refusal, .. } => {
+                Self::ConditionRefused(at, None, Some(refusal))
+            }
             other => other.into(),
         }
     }
@@ -110,7 +116,9 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
-            LetterStop::PopulationRefused { at, refusal } => Self::Refused(TemporalRefusal::PopulationRefused { at, refusal }),
+            LetterStop::PopulationRefused { at, refusal } => {
+                Self::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+            }
             LetterStop::NativeConstruction(outcome) => {
                 Self::Refused(TemporalRefusal::NativeConstruction(outcome))
             }

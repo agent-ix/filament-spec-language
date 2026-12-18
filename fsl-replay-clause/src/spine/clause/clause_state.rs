@@ -70,11 +70,11 @@ use super::NativeConstructionFailure;
 use super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, TemporalVerdict,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::progress::{
     ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLowerBoundary,
 };
-use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, LateInputs, OverObject, TimedObservation, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
@@ -372,7 +372,12 @@ pub struct ClauseState<'a> {
     objects: snapshot::SnapshotRead,
     /// The decisive atom of a snapshot state's activation violated for
     /// good, once its descent found it.
-    snapshot_cache: RefCell<Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>>,
+    snapshot_cache: RefCell<
+        Option<(
+            u64,
+            Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+        )>,
+    >,
     /// FR-820: what the report's runs admitted of the trace and the ledger.
     admission: RefCell<CarriedAdmission>,
     /// FR-820: what FR-504's open-scope runs admitted of the trace.
@@ -419,7 +424,10 @@ pub struct ClauseMark {
     window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     open_window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     objects: snapshot::SnapshotRead,
-    snapshot_cache: Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>,
+    snapshot_cache: Option<(
+        u64,
+        Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+    )>,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
 }
@@ -526,8 +534,12 @@ fn index_reference(index: u64) -> DocumentRef {
 fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
     if let ClauseDisposition::TemporalRefusal(
         fsl_replay_spine::spine::TemporalTraceRefusal::PopulationRefused { position, refusal },
-    ) = &report.disposition {
-        return Err(ClauseRefusal::PopulationRefused { position: *position, refusal: refusal.clone() });
+    ) = &report.disposition
+    {
+        return Err(ClauseRefusal::PopulationRefused {
+            position: *position,
+            refusal: refusal.clone(),
+        });
     }
     match report.disposition.take_native_construction() {
         Some(failure) => Err(ClauseRefusal::NativeConstruction(failure)),
@@ -659,7 +671,15 @@ impl<'a> ClauseState<'a> {
                         exhausted = Some(incomplete);
                         None
                     }
-                    Ok(Err(StreamStop::PopulationRefused { at, refusal })) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+                    Ok(Err(StreamStop::Cancelled { cause, .. })) => {
+                        return Err(ClauseRefusal::Cancelled(cause))
+                    }
+                    Ok(Err(StreamStop::PopulationRefused { at, refusal })) => {
+                        return Err(ClauseRefusal::PopulationRefused {
+                            position: at.index(),
+                            refusal,
+                        })
+                    }
                     Err(_) => return Err(refusal::fault("infinite-trace-clause-streams")),
                 }
             }
@@ -680,7 +700,15 @@ impl<'a> ClauseState<'a> {
                         exhausted = Some(incomplete);
                         None
                     }
-                    Ok(Err(StreamStop::PopulationRefused { at, refusal })) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+                    Ok(Err(StreamStop::Cancelled { cause, .. })) => {
+                        return Err(ClauseRefusal::Cancelled(cause))
+                    }
+                    Ok(Err(StreamStop::PopulationRefused { at, refusal })) => {
+                        return Err(ClauseRefusal::PopulationRefused {
+                            position: at.index(),
+                            refusal,
+                        })
+                    }
                     Err(_) => None,
                 }
             }
@@ -1070,7 +1098,15 @@ impl<'a> ClauseState<'a> {
                     cancelled(cancel)?;
                     exhausted = Some(incomplete);
                 }
-                Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+                Err(StreamStop::Cancelled { cause, .. }) => {
+                    return Err(ClauseRefusal::Cancelled(cause))
+                }
+                Err(StreamStop::PopulationRefused { at, refusal }) => {
+                    return Err(ClauseRefusal::PopulationRefused {
+                        position: at.index(),
+                        refusal,
+                    })
+                }
             }
         }
         let mut held_text = None;
@@ -1345,7 +1381,15 @@ impl<'a> ClauseState<'a> {
                 ))
             }
             Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
-            Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+            Err(StreamStop::Cancelled { cause, .. }) => {
+                return Err(ClauseRefusal::Cancelled(cause))
+            }
+            Err(StreamStop::PopulationRefused { at, refusal }) => {
+                return Err(ClauseRefusal::PopulationRefused {
+                    position: at.index(),
+                    refusal,
+                })
+            }
         }
         Ok(())
     }
@@ -1786,7 +1830,15 @@ impl<'a> ClauseState<'a> {
         let cache = match self.drop_unread_window_samples(assertion, seen, &report, meter) {
             Ok(replacements) => Ok(replacements),
             Err(StreamStop::Incomplete(incomplete)) => Err(incomplete),
-            Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+            Err(StreamStop::Cancelled { cause, .. }) => {
+                return Err(ClauseRefusal::Cancelled(cause))
+            }
+            Err(StreamStop::PopulationRefused { at, refusal }) => {
+                return Err(ClauseRefusal::PopulationRefused {
+                    position: at.index(),
+                    refusal,
+                })
+            }
             Err(StreamStop::NativeConstruction(outcome)) => {
                 return Err(ClauseRefusal::NativeConstruction(
                     NativeConstructionFailure::from_outcome(*outcome),
@@ -2959,7 +3011,8 @@ mod tests {
     #[test]
     fn enum_decimal_and_timestamp_captures_round_trip() {
         let package = package();
-        let variant = VariantId::new(fsl_replay_base::test_support::fixture_node(7), "busy").expect("a variant has a name");
+        let variant = VariantId::new(fsl_replay_base::test_support::fixture_node(7), "busy")
+            .expect("a variant has a name");
         let values = [
             Value::Enum(EnumMember::new(variant, 1)),
             Value::Decimal(Decimal::new(Integer::from(-1250_i64), 2)),

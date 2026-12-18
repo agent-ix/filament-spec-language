@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits};
+use filament_exact::{Cancel, EffectiveId, OriginalDeclarationKey, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -14,7 +14,8 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     over_reference, ProtocolSystem, Reachable, ResolvedMemory, Sc, StepKind,
 };
-use fsl_eval::simulation::Location;
+use fsl_eval::simulation::{Location, TransitionSystem};
+use fsl_foundation::budget::Budget;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -200,6 +201,40 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
     ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+}
+
+#[test]
+fn accounting_repeated_protocol_slots_share_the_item_work() {
+    let source = SOURCE.replace(
+        "as (ready: M::Flag) { true }",
+        "as (ready: M::Flag) { view.total + 1 > view.total }",
+    );
+    let fixture = fixture_of(
+        &source,
+        &tc1070::document(),
+        json!({"total": {"integer": "5"}}),
+    );
+    let budget = Budget::from_settings(
+        &fsl_foundation::IntakeLimits::default(),
+        METER,
+        &Cancel::new(),
+    );
+    let system = system(&fixture).with_slot_budget(&budget);
+    let state = system.initial_iter().next().unwrap().unwrap();
+    let spent = || budget.work_scope().consumed_work();
+    let before = spent();
+    let expand = || {
+        let expanded = system.successors(&state).unwrap();
+        assert!(expanded
+            .successors
+            .iter()
+            .any(|(transition, _)| transition.kind() == StepKind::Event));
+    };
+    expand();
+    let first = spent();
+    assert!(first > before, "the fixture reaches a paid protocol slot");
+    expand();
+    assert_eq!(spent() - first, first - before);
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {

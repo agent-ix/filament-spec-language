@@ -467,10 +467,17 @@ impl TemporalLetters for PackageLetters<'_> {
         };
         let objects = represented_slot(self.trace, position.index())
             .and_then(|slot| environments.get(slot))
-            .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
+            .ok_or_else(|| {
+                InternalFault::new("temporal.observed", "position-has-an-environment")
+            })?;
         check_position_population(
-            self.evaluator, self.clause, self.key, self.context.map(|context| context.claim),
-            objects, position, &mut self.stopped,
+            self.evaluator,
+            self.clause,
+            self.key,
+            self.context.map(|context| context.claim),
+            objects,
+            position,
+            &mut self.stopped,
         )
     }
 

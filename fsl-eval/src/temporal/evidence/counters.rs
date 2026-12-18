@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-523: the per-call counters and the meter they sit in front of.
+//! FR-523: per-call counters for temporal evidence visits.
 //!
-//! [`CallMeter`] is what a temporal evidence call charges instead of the
-//! bare [`Meter`]: every unit of work names the counters it spends, each
-//! counter is charged before the meter, and a charge any counter refuses is
-//! not performed, raises nothing and leaves the meter's charge log as it
-//! was. One call has one [`CallMeter`], so the counters are per call; the
-//! [`Meter`] under it is the caller's and may be shared by several calls,
-//! whose charges it accumulates.
+//! [`CallMeter`] owns route counters and polls the caller's cancellation
+//! handle before admitting each visit. The evaluator meter remains available
+//! for scalar and semantic operations.
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
+use filament_exact::{CancelCause, Meter};
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
 
@@ -38,16 +34,63 @@ pub struct LimitReached {
 /// Why a charge of the call was refused. Neither carries a truth value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvidenceStop {
+    /// The caller cancelled before the pending evidence event was paid.
+    Cancelled(EvidenceCancellation),
     /// One of the thirteen counters reached its ceiling.
     Limit(LimitReached),
-    /// Every counter admitted the charge and the meter denied the
-    /// `temporal.visit` charge (FR-327), so the stop is at that charge point.
-    Meter {
-        /// The meter's denial, with its charge point.
-        incomplete: Incomplete,
-        /// The opaque identity of the assessed instance.
-        instance: Option<Box<[u8]>>,
-    },
+}
+
+/// The pending event of an interrupted evidence call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EvidenceEvent {
+    /// The next canonical visit and its kind.
+    Visit(Visit),
+    /// The completed work is awaiting evidence retention and publication.
+    Settlement,
+}
+
+/// Cancellation carries the paid prefix without a proposed counter charge.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvidenceCancellation {
+    /// The caller's original cancellation cause.
+    pub cause: CancelCause,
+    /// The event awaiting admission.
+    pub pending: EvidenceEvent,
+    /// The zero-based ordinal of the next visit in this call.
+    pub next_visit: u64,
+    /// The route visits already admitted by this call.
+    pub consumed_work: u64,
+    /// The assessed instance, when the visit belongs to one.
+    pub instance: Option<Box<[u8]>>,
+}
+
+fn cancelled(
+    cause: CancelCause,
+    pending: EvidenceEvent,
+    next_visit: u64,
+    instance: &Option<Box<[u8]>>,
+) -> EvidenceStop {
+    EvidenceStop::Cancelled(EvidenceCancellation {
+        cause,
+        pending,
+        next_visit,
+        consumed_work: next_visit,
+        instance: instance.clone(),
+    })
+}
+
+fn observed_cancellation(
+    meter: &Meter,
+    pending: EvidenceEvent,
+    next_visit: u64,
+    instance: &Option<Box<[u8]>>,
+) -> Option<EvidenceStop> {
+    let cancel = meter.cancel()?;
+    if cancel.poll() {
+        let cause = cancel.tripped()?;
+        return Some(cancelled(cause, pending, next_visit, instance));
+    }
+    None
 }
 
 /// One unit of work that is charged at `temporal.visit` (FR-523 "Counters").
@@ -114,6 +157,7 @@ pub struct CallMeter<'m> {
     limits: TemporalEvidenceLimits,
     usage: EvidenceUsage,
     instance: Option<Box<[u8]>>,
+    visits: u64,
 }
 
 impl<'m> CallMeter<'m> {
@@ -124,6 +168,7 @@ impl<'m> CallMeter<'m> {
             limits,
             usage: EvidenceUsage::default(),
             instance: None,
+            visits: 0,
         }
     }
 
@@ -198,47 +243,74 @@ impl<'m> CallMeter<'m> {
         Ok(())
     }
 
-    /// Charge one unit of `visit`: the counters it spends, then the meter's
-    /// `temporal.visit` charge point.
+    /// Admit one route visit after cancellation and counter preflight.
     ///
     /// # Errors
     ///
     /// [`EvidenceStop::Limit`] when a counter refuses, naming it, and
-    /// [`EvidenceStop::Meter`] when every counter admitted the unit and the
-    /// meter denied it. A refused unit leaves every counter and the meter as
-    /// they were: the operation is not performed.
+    /// A refused unit leaves every counter as it was: the operation is not
+    /// performed.
     pub fn visit(&mut self, visit: Visit) -> Result<(), EvidenceStop> {
-        let next = self
-            .admit(visit.spends().iter().map(|counter| (*counter, 1)))
-            .map_err(EvidenceStop::Limit)?;
-        self.meter
-            .charge(Charge::new(ChargePoint::TemporalVisit))
-            .map_err(|incomplete| EvidenceStop::Meter {
-                incomplete,
-                instance: self.instance.clone(),
-            })?;
-        self.usage = next;
-        Ok(())
+        let next = self.admit(visit.spends().iter().map(|counter| (*counter, 1)));
+        Self::commit_visit(
+            &mut self.visits,
+            &mut self.usage,
+            &self.instance,
+            visit,
+            next,
+            self.meter,
+        )
     }
 
-    /// Admit a visit against an evaluator-owned meter, committing counters
-    /// only after that meter admits the same unit.
+    /// Admit an evaluator visit through this call's route counters.
     pub(super) fn visit_with_meter(
         &mut self,
         visit: Visit,
+        _meter: &mut Meter,
+    ) -> Result<(), EvidenceStop> {
+        self.visit(visit)
+    }
+
+    fn commit_visit(
+        visits: &mut u64,
+        usage: &mut EvidenceUsage,
+        instance: &Option<Box<[u8]>>,
+        visit: Visit,
+        next: Result<EvidenceUsage, LimitReached>,
         meter: &mut Meter,
     ) -> Result<(), EvidenceStop> {
-        let next = self
-            .admit(visit.spends().iter().map(|counter| (*counter, 1)))
-            .map_err(EvidenceStop::Limit)?;
-        meter
-            .charge(Charge::new(ChargePoint::TemporalVisit))
-            .map_err(|incomplete| EvidenceStop::Meter {
-                incomplete,
-                instance: self.instance.clone(),
-            })?;
-        self.usage = next;
+        if let Some(stop) =
+            observed_cancellation(meter, EvidenceEvent::Visit(visit), *visits, instance)
+        {
+            return Err(stop);
+        }
+        let next = next.map_err(EvidenceStop::Limit)?;
+        *usage = next;
+        *visits = visits.saturating_add(1);
         Ok(())
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        charges: &[(EvidenceCounter, u64)],
+    ) -> Result<(), EvidenceStop> {
+        if let Some(stop) = observed_cancellation(
+            self.meter,
+            EvidenceEvent::Settlement,
+            self.visits,
+            &self.instance,
+        ) {
+            return Err(stop);
+        }
+        self.charge(charges).map_err(EvidenceStop::Limit)
+    }
+
+    pub(super) fn retain_support(&mut self, retained: usize) -> Result<(), EvidenceStop> {
+        let next = u64::try_from(retained)
+            .ok()
+            .and_then(|count| count.checked_add(1))
+            .ok_or_else(|| EvidenceStop::Limit(self.reached(EvidenceCounter::Support)))?;
+        self.settle(&[(EvidenceCounter::Support, next)])
     }
 
     /// Admit the clause before any instance is assessed (FR-523 "Tick
