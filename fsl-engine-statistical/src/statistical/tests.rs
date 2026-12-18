@@ -356,6 +356,7 @@ fn fixed(sample: Result<Sample, SampleHalt>) -> Fixed {
 struct ReversedBatch {
     width: usize,
     fail_trace: Option<u64>,
+    sample: Sample,
 }
 
 impl BehaviourSampler for ReversedBatch {
@@ -370,7 +371,7 @@ impl BehaviourSampler for ReversedBatch {
             return Err(SampleHalt::AutomatonStates { value: 1 });
         }
         Ok(Drawn {
-            sample: Sample::Event(true),
+            sample: self.sample.clone(),
             steps: Vec::new(),
             end: None,
         })
@@ -424,12 +425,67 @@ fn a_reversed_later_sample_error_is_discarded_after_the_decision() {
         &mut ReversedBatch {
             width,
             fail_trace: Some(decision_draws),
+            sample: Sample::Event(true),
         },
         &Cancel::new(),
     )
     .expect("the later sample halt is beyond the committed decision");
     let actual = completed(actual);
     assert_eq!(actual, reference);
+}
+
+/// FR-191-AC-6: retained witnesses belong to the committed logical prefix,
+/// even when the sampler reports each physical batch in reverse order.
+#[trace("FR-191-AC-6")]
+#[test]
+fn reversed_batches_preserve_retained_witnesses_across_logical_widths() {
+    let claim = p95();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let make_request = |workers| SampledRequest {
+        workers,
+        limits,
+        max_witnesses: 3,
+        ..request(&claim, &tests, StatisticalMethod::Sprt, &sampler)
+    };
+    let reference = completed(
+        check_sampled(
+            make_request(1),
+            &mut ReversedBatch {
+                width: 1,
+                fail_trace: None,
+                sample: Sample::Event(false),
+            },
+            &Cancel::new(),
+        )
+        .expect("the serial deterministic sample decides"),
+    );
+    assert!(!reference.witnesses.is_empty());
+
+    for width in [2, 4, 7] {
+        let actual = completed(
+            check_sampled(
+                make_request(width),
+                &mut ReversedBatch {
+                    width,
+                    fail_trace: None,
+                    sample: Sample::Event(false),
+                },
+                &Cancel::new(),
+            )
+            .expect("the reversed logical batch settles"),
+        );
+        assert_eq!(actual, reference, "logical width={width}");
+        assert_eq!(
+            actual.witnesses, reference.witnesses,
+            "logical width={width}"
+        );
+    }
 }
 
 /// A bounded event's automaton over its state limit stops the run on that
