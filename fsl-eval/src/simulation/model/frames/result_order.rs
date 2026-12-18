@@ -48,10 +48,27 @@ impl Admission<'_> {
             .map_err(|_| self.stop())
     }
 
-    fn capacity(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+    pub(in crate::simulation::model) fn capacity(
+        &mut self,
+        bytes: u64,
+    ) -> Result<(), ReservationDenied> {
         for _ in 0..bytes.div_ceil(CAPACITY_BLOCK) {
             self.charge(ChargePoint::OrderingArithmetic)?;
         }
+        Ok(())
+    }
+
+    pub(in crate::simulation::model) fn reference_capacity(
+        &mut self,
+        remaining: &mut u64,
+        mut bytes: u64,
+    ) -> Result<(), ReservationDenied> {
+        while bytes > *remaining {
+            bytes -= *remaining;
+            self.charge(ChargePoint::OrderingArithmetic)?;
+            *remaining = CAPACITY_BLOCK;
+        }
+        *remaining -= bytes;
         Ok(())
     }
 
@@ -80,6 +97,14 @@ impl Admission<'_> {
         &mut self.meter
     }
 
+    pub(in crate::simulation::model) fn cancel_handle(&self) -> Cancel {
+        self.cancel.clone()
+    }
+
+    pub(in crate::simulation::model) fn record_incomplete(&mut self, denied: Incomplete) {
+        self.denied.get_or_insert(denied);
+    }
+
     pub(in crate::simulation::model) fn admits(
         &mut self,
         value_type: &filament_exact::ValueType,
@@ -101,7 +126,10 @@ impl Admission<'_> {
             .map_err(|error| key_stop(error, self))
     }
 
-    fn fund(&mut self, request: ValueFundingRequest) -> Result<(), ReservationDenied> {
+    pub(in crate::simulation::model) fn fund(
+        &mut self,
+        request: ValueFundingRequest,
+    ) -> Result<(), ReservationDenied> {
         match request {
             ValueFundingRequest::Work { units } => self.work(units),
             ValueFundingRequest::Reserve { bytes } => self.reserve(bytes),
@@ -110,7 +138,7 @@ impl Admission<'_> {
         }
     }
 
-    fn stop(&self) -> ExpansionStop {
+    pub(in crate::simulation::model) fn stop(&self) -> ExpansionStop {
         super::super::walk::exhausted(ExpansionLimit::EvaluationMeter(
             self.denied
                 .as_ref()
@@ -127,6 +155,10 @@ impl Reservation for Admission<'_> {
         // The key writer requests its entire next workspace block before
         // allocating. Bill the request, independently of allocator rounding.
         self.capacity(u64::try_from(bytes).map_err(|_| ReservationDenied)?)
+    }
+
+    fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.work(units)
     }
 }
 
@@ -154,6 +186,41 @@ impl ModelKeyBudget for Admission<'_> {
                 self.denied = Some(denied);
                 ReservationDenied
             })
+    }
+}
+
+// The borrowed key encoder reports its canonical arena, cursor and byte
+// storage before the native allocation. Only that reference envelope
+// contributes capacity grants, even when the allocator grows early.
+struct OrderKeyBudget<'a, 'meter> {
+    admission: &'a mut Admission<'meter>,
+    capacity_remaining: u64,
+}
+
+impl Reservation for OrderKeyBudget<'_, '_> {
+    fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+        if self.admission.cancel.poll() {
+            Err(ReservationDenied)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl IntegerDecimalBudget for OrderKeyBudget<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.admission.work(units)
+    }
+}
+
+impl ModelKeyBudget for OrderKeyBudget<'_, '_> {
+    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+        self.admission.integer(value)
+    }
+
+    fn reference_key_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        self.admission
+            .reference_capacity(&mut self.capacity_remaining, bytes)
     }
 }
 
@@ -236,16 +303,39 @@ pub(in crate::simulation::model) fn with_admission<T, E>(
 }
 
 #[implements("FR-120-AC-36")]
+#[cfg(test)]
 pub(super) fn admitted(
     walk: &Walk<'_, '_>,
     count: u128,
-    values: impl Iterator<Item = Result<Value, ExpansionStop>>,
+    mut values: impl Iterator<Item = Result<Value, ExpansionStop>>,
 ) -> Result<Vec<Value>, ExpansionStop> {
     with_admission(
         walk.system,
         walk.cancel.as_ref(),
         |stop| walk.record_scalar_stop(stop),
-        |admission| order(walk.system, admission, count, values),
+        |admission| {
+            order(walk.system, admission, count, |_, _| {
+                values.next().ok_or_else(|| super::stop(BROKEN))?
+            })
+        },
+    )
+}
+
+#[implements("FR-120-AC-36")]
+pub(super) fn admitted_domain(
+    walk: &Walk<'_, '_>,
+    domain: &super::Domain,
+) -> Result<Vec<Value>, ExpansionStop> {
+    with_admission(
+        walk.system,
+        walk.cancel.as_ref(),
+        |stop| walk.record_scalar_stop(stop),
+        |admission| {
+            let count = domain.len_for_order(admission)?;
+            order(walk.system, admission, count, |ordinal, admission| {
+                domain.nth_for_order(ordinal as u128, admission)
+            })
+        },
     )
 }
 
@@ -254,7 +344,7 @@ pub(super) fn order(
     system: &ModelSystem<'_>,
     admission: &mut Admission<'_>,
     count: u128,
-    mut values: impl Iterator<Item = Result<Value, ExpansionStop>>,
+    mut value_at: impl FnMut(usize, &mut Admission<'_>) -> Result<Value, ExpansionStop>,
 ) -> Result<Vec<Value>, ExpansionStop> {
     if count > RESULT_ORDER_LIMIT {
         return Err(super::stop(EXHAUSTED));
@@ -268,12 +358,16 @@ pub(super) fn order(
     admission.reserve_slots(&mut keyed, count, ORDER_SLOT_BYTES)?;
     for ordinal in 0..count {
         admission.visit()?;
-        let value = values.next().ok_or_else(|| super::stop(BROKEN))??;
+        let value = value_at(ordinal, admission)?;
+        let mut key_budget = OrderKeyBudget {
+            admission: &mut *admission,
+            capacity_remaining: 0,
+        };
         let bytes = super::super::encode::bounded::value_bytes(
             &value,
             system.typing(),
             system.identity_limits(),
-            &mut SingleOwnerRunBudget::new(admission),
+            &mut SingleOwnerRunBudget::new(&mut key_budget),
             &cancel,
         )
         .map_err(|error| key_stop(error, admission))?;
@@ -300,7 +394,10 @@ pub(super) fn order(
     Ok(ordered)
 }
 
-fn key_stop(error: ModelKeyError, admission: &Admission<'_>) -> ExpansionStop {
+pub(in crate::simulation::model) fn key_stop(
+    error: ModelKeyError,
+    admission: &Admission<'_>,
+) -> ExpansionStop {
     match error {
         ModelKeyError::Denied | ModelKeyError::Cancelled(_) => admission.stop(),
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => allocation(requested),
@@ -330,9 +427,16 @@ mod tests {
             None,
             |_| {},
             |admission| {
-                assert!(admission.reserve(513).is_err());
+                let mut budget = OrderKeyBudget {
+                    admission,
+                    capacity_remaining: 0,
+                };
+                budget
+                    .reserve(65_536)
+                    .expect("native allocation permission doesn't debit reference work");
+                assert!(budget.reference_key_storage(513).is_err());
                 assert_eq!(
-                    admission.stop().limit,
+                    budget.admission.stop().limit,
                     Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
                 );
                 Ok::<(), ExpansionStop>(())
@@ -358,16 +462,49 @@ mod tests {
         assert_eq!(scope.consumed_work(), 1);
         assert_eq!(output.capacity(), 0);
     }
+
+    #[trace("FR-120-AC-36")]
+    #[test]
+    fn singleton_result_domain_funds_the_nested_rank_before_materialization() {
+        use filament_exact::{CollectionKind, CollectionType, ValueType};
+        let world = World::new(&world::link());
+        let mut system = world.system();
+        let mut limits = system.meter_limits();
+        limits.work_units = 256;
+        let scope = WorkScope::new(limits);
+        system.probability_work = Some(scope.clone());
+        let domain = super::super::Domain::Sequence {
+            collection: CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
+            element: Box::new(super::super::Domain::Listed(vec![Value::Boolean(false)])),
+            min: 1024,
+            max: 1024,
+        };
+        let stopped = with_admission(
+            &system,
+            None,
+            |_| {},
+            |admission| {
+                assert_eq!(domain.len_for_order(admission)?, 1);
+                domain.nth_for_order(0, admission)
+            },
+        )
+        .expect_err("one result still needs every nested rank and construction grant");
+        assert_eq!(
+            stopped.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(scope.consumed_work(), 256);
+    }
 }
 
-fn allocation(requested: usize) -> ExpansionStop {
+pub(in crate::simulation::model) fn allocation(requested: usize) -> ExpansionStop {
     ExpansionStop {
         allocation_requested: Some(requested),
         ..super::stop(EXHAUSTED)
     }
 }
 
-fn funding_stop(
+pub(in crate::simulation::model) fn funding_stop(
     error: IdentityCopyError<ReservationDenied>,
     admission: &Admission<'_>,
 ) -> ExpansionStop {

@@ -29,6 +29,12 @@ pub(super) use copy::{
 /// the kernel's documented work schedule. This scope does not budget model
 /// interpretation or the separate transition-identity encoder.
 pub trait ModelKeyBudget: IntegerDecimalBudget {
+    /// Admit canonical reference storage before the encoder initializes
+    /// a logical buffer entry. Native allocation permission remains separate.
+    fn reference_key_storage(&mut self, _bytes: u64) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+
     /// Permit the original native allocation request. The default retains the
     /// caller's existing capacity policy and cancellation/denial behavior.
     /// A diagnostic owner supplies physical permission without billing capacity

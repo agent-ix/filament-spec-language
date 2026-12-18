@@ -24,8 +24,8 @@ use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::{Enc, Typing};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
-mod prepared;
 mod admission;
+mod prepared;
 use admission::OutputPurpose;
 pub use prepared::ModelKeyEncoder;
 use prepared::{FragmentKey, Fragments, OrderBytes};
@@ -68,6 +68,13 @@ impl IntegerDecimalBudget for AdmittedBudget<'_> {
     }
 }
 impl ModelKeyBudget for AdmittedBudget<'_> {
+    fn reference_key_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        match self {
+            Self::Existing(budget) => budget.reference_key_storage(bytes),
+            Self::Run(budget) => budget.reference_key_storage(bytes),
+            Self::Emitted(budget) => budget.reference_key_storage(bytes),
+        }
+    }
     #[implements("FR-226-AC-13")]
     fn preserve_key_failure(&mut self, original: ModelKeyError) -> ModelKeyError {
         match self {
@@ -146,6 +153,23 @@ impl<'a> Scope<'a> {
 
     #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
+        // The reference encoder uses four eight-byte words per arena or
+        // traversal record. Its monotone cursor appends a record per item,
+        // regardless of native stack reuse or allocator growth.
+        self.reserve_reference(values, extra, 32)
+    }
+
+    fn reserve_reference<T>(
+        &self,
+        values: &mut Vec<T>,
+        extra: usize,
+        slot_bytes: u64,
+    ) -> Result<(), ModelKeyError> {
+        self.reference_storage(
+            u64::try_from(extra)?
+                .checked_mul(slot_bytes)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
         let needed = values
             .len()
             .checked_add(extra)
@@ -168,6 +192,17 @@ impl<'a> Scope<'a> {
                 .map_err(|_| EncodingRefusal::Allocation { requested: bytes })?;
         }
         Ok(())
+    }
+
+    fn reference_storage(&self, bytes: u64) -> Result<(), ModelKeyError> {
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
+        admission
+            .budget
+            .borrow_mut()
+            .reference_key_storage(bytes)
+            .map_err(|_| ModelKeyError::Denied)
     }
 
     #[implements("FR-226-AC-13")]
@@ -257,7 +292,7 @@ impl<'a> Scope<'a> {
                 }
             }
         }
-        self.reserve(output, bytes.len())?;
+        self.reserve_reference(output, bytes.len(), 1)?;
         output.extend_from_slice(bytes);
         Ok(())
     }
@@ -477,10 +512,14 @@ impl filament_canonical::Reservation for Provision<'_, '_> {
 struct DecimalProvision<'s, 'a>(&'s Scope<'a>);
 impl filament_exact::Reservation for DecimalProvision<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.admit(bytes).map_err(|error| {
-            self.0.refuse(error);
-            ReservationDenied
-        })
+        // Decimal conversion requests canonical byte and u32-limb blocks.
+        self.0
+            .reference_storage(u64::try_from(bytes).map_err(|_| ReservationDenied)?)
+            .and_then(|()| self.0.admit(bytes))
+            .map_err(|error| {
+                self.0.refuse(error);
+                ReservationDenied
+            })
     }
 }
 impl IntegerDecimalBudget for DecimalProvision<'_, '_> {
@@ -583,6 +622,9 @@ fn write_arena_using<S: Sink + ?Sized>(
                         writer.integer(i128::from(*value))?;
                     }
                     ArenaNode::Object(members) => {
+                        scope
+                            .reference_storage(32)
+                            .map_err(|error| scope.refuse(error))?;
                         writer.begin_object()?;
                         let extra = members
                             .len()
@@ -693,6 +735,9 @@ fn write_arena_using<S: Sink + ?Sized>(
                         }
                     }
                     ArenaNode::Array(members) => {
+                        scope
+                            .reference_storage(32)
+                            .map_err(|error| scope.refuse(error))?;
                         writer.begin_array()?;
                         let extra = members
                             .len()
@@ -1006,6 +1051,7 @@ impl StructuralSink for Bounded<'_, '_> {
         let mut text = String::new();
         self.scope.initialize(source.len())?;
         if !source.is_empty() {
+            self.scope.reference_storage(u64::try_from(source.len())?)?;
             self.scope.admit(source.len())?;
             text.try_reserve_exact(source.len())
                 .map_err(|_| EncodingRefusal::Allocation {
@@ -1075,7 +1121,9 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 impl ValueSink for Bounded<'_, '_> {
     #[implements("FR-120-AC-4", "FR-120-AC-42")]
     fn empty_map(&mut self) -> Result<(), Self::Error> {
-        if self.prepared(FragmentKey::EmptyMap, |nested| projection::project_empty_map(nested))? {
+        if self.prepared(FragmentKey::EmptyMap, |nested| {
+            projection::project_empty_map(nested)
+        })? {
             return Ok(());
         }
         projection::project_empty_map(self)

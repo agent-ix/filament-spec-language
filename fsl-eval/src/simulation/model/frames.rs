@@ -3019,12 +3019,11 @@ impl Run<'_, '_, '_> {
                         None => None,
                     }
                     .ok_or_else(|| stop(BROKEN))?;
-                    result_order::order(
-                        system,
-                        admission,
-                        values.len() as u128,
-                        values.into_iter().map(Ok),
-                    )
+                    let count = values.len() as u128;
+                    let mut values = values.into_iter();
+                    result_order::order(system, admission, count, |_, _| {
+                        values.next().ok_or_else(|| stop(BROKEN))
+                    })
                 },
             )?;
             return Ok(Some(OrderedResults::Ordinary(values)));
@@ -3039,12 +3038,7 @@ impl Run<'_, '_, '_> {
             let order = self.walk.diagnostic_result_order(&domain, count)?;
             return Ok(Some(OrderedResults::Diagnostic(Box::new(domain), order)));
         }
-        if domain.len() > RESULT_ORDER_LIMIT {
-            return Err(stop(EXHAUSTED));
-        }
-        let count = domain.len();
-        let candidates = (0..count).map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)));
-        let values = result_order::admitted(self.walk, count, candidates)?;
+        let values = result_order::admitted_domain(self.walk, &domain)?;
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
