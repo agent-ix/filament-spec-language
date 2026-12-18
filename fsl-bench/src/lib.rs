@@ -52,6 +52,7 @@ pub mod check;
 pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
+#[cfg(feature = "command-bench")]
 pub mod external_examples;
 pub mod format_idempotent;
 #[cfg(any(feature = "test-support", test))]
@@ -69,8 +70,10 @@ pub mod prop;
 // protocol round-trip tests enable it through `test-support`.
 #[cfg(any(feature = "test-support", test))]
 pub mod protocol_source;
+#[cfg(feature = "command-bench")]
 pub mod prove;
 pub mod recursion;
+#[cfg(feature = "command-bench")]
 pub mod request_intake;
 pub mod rss;
 // Fuzz-only harness: the `snapshot_json` fuzz target enables it through

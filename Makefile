@@ -308,7 +308,7 @@ endif
 ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo fmt --all -- --check
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked --workspace --all-targets -- -D warnings
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-workspace --locked --workspace --exclude fsl-analyze
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-workspace --locked --workspace --exclude fsl-analyze --features fsl-bench/command-bench
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --lib
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it --test it_package --test it_oracle --test it_monitor_protocol --test qsl_3680_timed_windows --test it_refinement_cx1
 	RUST_MIN_STACK=16777216 CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked -p fsl-analyze --test it_model_check
@@ -814,8 +814,8 @@ arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-
 # Not part of `ci:`
 # -- timing is not a pass/fail gate.
 BENCH_ARGS ?=
-BENCH_AXES := parser checker cst model evaluator evaluator_kernel text_cluster mc frame_candidates reach key en4 package performance_cases
-BENCH_GENERIC_AXES := $(filter-out evaluator_kernel package performance_cases,$(BENCH_AXES))
+BENCH_AXES := parser checker cst model evaluator evaluator_kernel evaluator_jit text_cluster mc frame_candidates reach key en4 package performance_cases
+BENCH_GENERIC_AXES := $(filter-out evaluator_kernel evaluator_jit package performance_cases,$(BENCH_AXES))
 BENCH_PACKAGE_FILTER := $(filter package/emit package/read replay/request,$(BENCH_ARGS))
 BENCH_PACKAGE_A_BENCH_TARGET ?= target/package-a-bench
 BENCH_PACKAGE_B_BENCH_TARGET ?= target/package-b-bench
@@ -830,7 +830,7 @@ else
 BENCH_PACKAGE_REPORT := report-axis $(BENCH_PACKAGE_FILTER)
 endif
 
-.PHONY: bench bench-probe bench-package-ab $(addprefix bench-,$(BENCH_AXES))
+.PHONY: bench bench-probe bench-package-ab bench-jit-parity $(addprefix bench-,$(BENCH_AXES))
 
 bench: $(addprefix bench-,$(BENCH_AXES))
 
@@ -838,27 +838,35 @@ $(addprefix bench-,$(BENCH_GENERIC_AXES)): bench-%:
 	cargo bench --locked -p fsl-bench --bench $* -- $(BENCH_ARGS)
 
 bench-package:
-	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- start
+	cargo run --locked -p fsl-bench --features command-bench --bin fsl-bench-package-report -- start
 	cargo bench --locked -p fsl-bench --bench package -- $(BENCH_ARGS)
-	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 1
-	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 10
-	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 100
-	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- $(BENCH_PACKAGE_REPORT)
+	cargo run --locked --release -p fsl-bench --features counters,command-bench --bin fsl-bench-probe -- package replay/request 1
+	cargo run --locked --release -p fsl-bench --features counters,command-bench --bin fsl-bench-probe -- package replay/request 10
+	cargo run --locked --release -p fsl-bench --features counters,command-bench --bin fsl-bench-probe -- package replay/request 100
+	cargo run --locked -p fsl-bench --features command-bench --bin fsl-bench-package-report -- $(BENCH_PACKAGE_REPORT)
 
 bench-performance_cases:
-	FSL_BENCH_EXAMPLES_ROOT="$(BENCH_EXAMPLES_ROOT)" cargo bench --locked -j 4 -p fsl-bench --bench performance_cases -- $(BENCH_ARGS)
+	FSL_BENCH_EXAMPLES_ROOT="$(BENCH_EXAMPLES_ROOT)" cargo bench --locked -j 4 -p fsl-bench --features command-bench --bench performance_cases -- $(BENCH_ARGS)
 
 bench-package-ab:
-	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
-	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- run-ab "$(BENCH_PACKAGE_A_BENCH_TARGET)" "$(BENCH_PACKAGE_B_BENCH_TARGET)" "$(BENCH_PACKAGE_A_PROBE_TARGET)" "$(BENCH_PACKAGE_B_PROBE_TARGET)" "$(BENCH_PACKAGE_A_RESULTS)" "$(BENCH_PACKAGE_B_RESULTS)"
+	cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- start
+	cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- run-ab "$(BENCH_PACKAGE_A_BENCH_TARGET)" "$(BENCH_PACKAGE_B_BENCH_TARGET)" "$(BENCH_PACKAGE_A_PROBE_TARGET)" "$(BENCH_PACKAGE_B_PROBE_TARGET)" "$(BENCH_PACKAGE_A_RESULTS)" "$(BENCH_PACKAGE_B_RESULTS)"
 
 bench-evaluator_kernel:
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- start
 	cargo bench --locked -p fsl-bench --bench evaluator_kernel -- $(BENCH_ARGS)
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- report -- $(BENCH_ARGS)
 
+bench-evaluator_jit:
+	cargo run --locked -j 4 -p fsl-bench --features jit --bin fsl-bench-jit-report -- start
+	cargo bench --locked -j 4 -p fsl-bench --features jit --bench evaluator_jit -- $(BENCH_ARGS)
+	cargo run --locked -j 4 -p fsl-bench --features jit --bin fsl-bench-jit-report -- report
+
+bench-jit-parity:
+	cargo run --release --locked -j 4 -p fsl-bench --features jit-parity --bin fsl-bench-jit-parity
+
 # One process per `check`/`eval` size: peak RSS is process-wide.
-BENCH_PROBE := cargo run --locked --release -q -p fsl-bench --bin fsl-bench-probe --
+BENCH_PROBE := cargo run --locked --release -q -p fsl-bench --features command-bench --bin fsl-bench-probe --
 bench-probe:
 	$(BENCH_PROBE) parse
 	$(BENCH_PROBE) cst

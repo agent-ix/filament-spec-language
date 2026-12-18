@@ -12,7 +12,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 # The generator and the S1-to-S4 driver, built and tested by `make ci`.
-fsl-bench = { path = "../fsl-bench", features = ["test-support"] }
+fsl-bench = { path = "../fsl-bench", features = ["test-support", "command-bench"] }
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
