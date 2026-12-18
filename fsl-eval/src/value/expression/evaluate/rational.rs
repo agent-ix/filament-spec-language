@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Rational operation selection after evaluation of the child expressions.
 use super::{
-    evaluate_rational_arithmetic, invariant, outcome_into_stop, ArithmeticOperator, Halt, Integer,
-    Machine, Meter, NodeSource, Rational, RationalArithmetic, Stop, Value,
+    evaluate_rational_arithmetic, outcome_into_stop, ArithmeticOperator, Halt, Integer, Machine,
+    Meter, NodeSource, Rational, RationalArithmetic, Stop,
 };
 
 pub(super) trait Operands {
@@ -21,10 +21,7 @@ impl<'a, N: NodeSource<'a>> Operands for Machine<'a, '_, N> {
     }
 
     fn rational(&mut self) -> Result<Rational, Halt> {
-        match self.pop()? {
-            Value::Rational(value) => Ok(value),
-            _ => Err(invariant("rational-value-expected")),
-        }
+        self.pop_rational()
     }
 
     fn meter(&mut self) -> &mut Meter {
