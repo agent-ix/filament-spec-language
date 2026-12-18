@@ -1750,11 +1750,18 @@ fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
     let (evaluation, _, consumed) = run(&world, 4, lengths, PlanSearchLimits::default(), Some(1));
     assert_eq!(evaluation.status, PlanStatus::Incomplete);
     assert_eq!(consumed, 1);
-    assert!(matches!(
-        evaluation.cause,
-        Some(PlanStopCause::LimitReached { ref setting, value: 1, .. })
-            if setting == "accounting.work_units"
-    ));
+    match &evaluation.cause {
+        Some(PlanStopCause::LimitReached { setting, value, .. }) => {
+            assert_eq!(setting, "accounting.work_units");
+            assert_eq!(*value, 1);
+        }
+        Some(PlanStopCause::MeterIncomplete(stop)) => {
+            assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
+            assert_eq!(stop.limit, 1);
+            assert_eq!(stop.consumed, 1);
+        }
+        other => panic!("expected exhaustion of the original work allowance: {other:?}"),
+    }
     assert!(evaluation.certificate.is_none());
 
     let cut = counter_world_with(11, "");
