@@ -1285,7 +1285,7 @@ fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
 /// `declaration_records`, even though the walk would pass
 /// `ancestor_steps` 5. With records unlimited, the walk reaches that
 /// ceiling and stops at the ancestor-edge ceiling.
-#[trace("TC-434", "FR-255-AC-45")]
+#[trace("TC-434", "FR-255-AC-46")]
 #[test]
 fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
     let chain = deep_chain_with_wide_root(10, 0);
@@ -1310,13 +1310,8 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
                 denial.setting(),
                 fsl_foundation::Setting::ModelDeclarationRecords
             );
-            // For a fresh package's record-admission pass, the attempted size
-            // is the one-based position in the producer's declaration order.
-            let position = usize::try_from(denial.actual()).expect("a fixture record position");
-            assert_eq!(
-                chain.records[position - 1].key(),
-                &DeclarationKey::fixture("model.C010")
-            );
+            assert_eq!(denial.limit(), 10);
+            assert_eq!(denial.actual(), 11);
         }
         other => panic!("expected Incomplete(DeclarationRecords), got {other:?}"),
     }

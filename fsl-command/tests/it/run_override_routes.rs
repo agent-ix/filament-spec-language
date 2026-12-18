@@ -265,13 +265,70 @@ fn a_monitor_run_applies_the_callers_accounting_counter() {
         },
     )
     .expect("an exhausted budget settles, it does not refuse");
-    let document = result.value.to_string();
+    let document = serde_json::to_value(result.value).expect("the monitor run is JSON");
     assert_eq!(result.exit_code, 22, "{document}");
-    assert!(document.contains(r#""limit":"work_units""#), "{document}");
+    assert_monitor_work_denial(document["events"].as_array().expect("monitor events"));
+}
+
+fn assert_monitor_work_denial(events: &[Value]) {
+    let settled: Vec<_> = events
+        .iter()
+        .filter(|event| event["settled"] == true)
+        .collect();
+    let [event] = settled.as_slice() else {
+        panic!("expected one settled clause, got {events:?}");
+    };
+    assert_eq!(event["clause"], "StaysLow");
+    assert_eq!(event["category"], "incomplete");
+    assert_eq!(
+        event["disposition"]["outcome"],
+        json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": "0",
+            "setting": "accounting.work_units"
+        })
+    );
+}
+
+fn assert_direct_checked_work_denial(package: &fsl_package::CheckedPackage) {
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{ChargePoint, LimitKind, Meter, Outcome};
+    use fsl_eval::value::CheckedPackageEvaluation;
+
+    let mut meter = Meter::new(fsl_replay::spine::default_accounting(0));
+    let stopped = package
+        .call(
+            &fsl_foundation::QualifiedName::unqualified("f").unwrap(),
+            Vec::new(),
+            &Default::default(),
+            &mut meter,
+        )
+        .expect("the direct checked call returns its incomplete record");
+    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = stopped.outcome else {
+        panic!("expected a checked work denial, got {:?}", stopped.outcome);
+    };
+    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(record.limit, 0);
+    assert_eq!(record.consumed, 0);
+    assert_eq!(record.charge_point, ChargePoint::FunctionCall);
+    let location = stopped
+        .location
+        .expect("the checked stop retains its location");
+    let region = package
+        .checker_record()
+        .region(&location)
+        .expect("the call stop resolves in the declaring checked graph");
+    let start = SOURCE.find("1 + 1 + 1").expect("f's checked body");
+    assert_eq!(usize::try_from(region.start()).unwrap(), start);
+    assert_eq!(
+        usize::try_from(region.end()).unwrap(),
+        start + "1 + 1 + 1".len()
+    );
 }
 
 #[test]
-#[trace("FR-255-AC-24")]
+#[trace("FR-255-AC-24", "FR-255-AC-39")]
 fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
     use command::{CommandLimits, MonitorPreparation, MonitorPreparationLimits, PreparationBound};
     let (_directory, path) = monitor_request_with_input(
@@ -297,6 +354,7 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
         (1, 2, 1000, Some(PreparationBound::Work)),
         (2, 1, 1000, Some(PreparationBound::Storage)),
         (2, 2, 0, None),
+        (2, 2, 1000, None),
     ] {
         let mut caller = CommandLimits::monitor(MonitorPreparationLimits { work, storage });
         caller
@@ -308,7 +366,7 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
                 runtime,
             )
             .unwrap();
-        let mut prepare = |_: &fsl_package::CheckedPackage,
+        let mut prepare = |package: &fsl_package::CheckedPackage,
                            target: &fsl_replay::MonitorTarget,
                            caller: &CommandLimits| {
             assert_eq!(target.counter, "tick");
@@ -323,6 +381,11 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
                     )));
                 }
             }
+            if runtime == 0 {
+                // The closed v1 monitor event preserves the budget fields.
+                // Inspect the source point through the direct checked API.
+                assert_direct_checked_work_denial(package);
+            }
             Ok(())
         };
         let mut records_read = 0;
@@ -330,10 +393,11 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
             records_read += 1;
             Ok(record.as_bytes().to_vec())
         });
+        let mut events = Vec::new();
         let result = command::monitor_with_target_preparer(
             &path,
             records,
-            &mut |_| {},
+            &mut |event| events.push(event.as_value().clone()),
             command::MonitorProviders {
                 negotiate: &Fr290,
                 providers: Vec::new(),
@@ -346,6 +410,7 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
         if let Some(bound) = denied {
             let error = result.expect_err("preparation refuses before opening the stream");
             assert_eq!(records_read, 0);
+            assert!(events.is_empty());
             let envelope = error.value().expect("a refusal envelope");
             assert_eq!(envelope["code"], "stage_limit_exceeded");
             assert_eq!(
@@ -366,7 +431,14 @@ fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
         } else {
             let summary = result.expect("an admitted plan reaches the live runtime allowance");
             assert!(records_read > 0);
-            assert_eq!(summary.exit_code, 22);
+            if runtime == 0 {
+                assert_eq!(summary.exit_code, 22);
+                assert_monitor_work_denial(&events);
+            } else {
+                assert_eq!(summary.exit_code, 0);
+                assert!(!events.is_empty());
+                assert!(events.iter().all(|event| event["category"] != "incomplete"));
+            }
         }
     }
 }

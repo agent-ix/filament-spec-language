@@ -817,7 +817,7 @@ impl ExecuteSelection {
     }
 }
 
-#[implements("FR-255-AC-73")]
+#[implements("FR-279-AC-4")]
 fn prepare_selection<'p>(
     package: &'p CheckedPackage,
     selection: &ExecuteSelection,

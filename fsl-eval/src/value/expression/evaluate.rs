@@ -1134,18 +1134,20 @@ enum EdgeTargets<'a> {
 }
 
 impl<'a> EdgeTargets<'a> {
-    fn iter(self) -> impl Iterator<Item = &'a ObjectReference> {
+    #[implements("FR-047-AC-6")]
+    fn iter(self) -> impl Iterator<Item = Result<&'a ObjectReference, Halt>> {
         let (single, sequence) = match self {
             Self::Empty => (None, &[][..]),
             Self::Single(reference) => (Some(reference), &[][..]),
             Self::Sequence(sequence) => (None, sequence),
         };
-        single.into_iter().chain(sequence.iter().filter_map(|value| {
-            match value {
-                Value::Reference(reference) => Some(reference),
-                _ => None,
-            }
-        }))
+        single
+            .into_iter()
+            .map(Ok)
+            .chain(sequence.iter().map(|value| match value {
+                Value::Reference(reference) => Ok(reference),
+                _ => Err(invariant("edge-reference-element-expected")),
+            }))
     }
 }
 
@@ -6939,6 +6941,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let mut found = false;
         'walk: while let Some(current) = queue.pending.pop_front() {
             for next in self.edge_targets(node, &current, edge)?.iter() {
+                let next = next?;
                 charge_named(self.meter, ChargePoint::GraphEdge)?;
                 if next == target {
                     found = true;
@@ -7078,7 +7081,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Self::slot_edge_targets(field, slot)
     }
 
-    /// The references an admitted `slot` of the edge field `field` holds.
+    /// Borrow a slot whose elements have passed input admission. Inspect
+    /// only the outer shape here, so consumers can stop after the first edge.
+    #[implements("FR-047-AC-6")]
     fn slot_edge_targets<'o>(
         field: &FieldDeclaration,
         slot: &'o FieldValue,
@@ -7096,11 +7101,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             ValueType::Collection(collection) if collection.kind() == CollectionKind::Sequence => {
                 match slot {
                     FieldValue::Present(Value::Collection(collection)) => {
-                        let elements = collection.elements();
-                        if elements.iter().any(|value| !matches!(value, Value::Reference(_))) {
-                            return Err(invariant("edge-reference-element-expected"));
-                        }
-                        Ok(EdgeTargets::Sequence(elements))
+                        Ok(EdgeTargets::Sequence(collection.elements()))
                     }
                     _ => Err(invariant("edge-sequence-slot-invalid")),
                 }

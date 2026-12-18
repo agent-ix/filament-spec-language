@@ -1416,7 +1416,9 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
             .attribute(storage.checked().scope().types(), &reference(), &field)
             .unwrap()
             .clone();
-        let fault = match CheckedMachine::slot_edge_targets(declared.field(), &slot) {
+        let fault = match CheckedMachine::slot_edge_targets(declared.field(), &slot)
+            .and_then(|targets| targets.iter().try_for_each(|target| target.map(|_| ())))
+        {
             Err(Halt::Fault(fault)) => fault,
             _ => panic!("producer was not reached: {identifier}"),
         };

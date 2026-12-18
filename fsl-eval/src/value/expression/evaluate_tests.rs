@@ -1520,8 +1520,8 @@ mod tests {
         };
         let targets = |field: &FieldDeclaration, slot: &FieldValue| {
             CheckedMachine::slot_edge_targets(field, slot)
+                .and_then(|targets| targets.iter().map(|target| target.cloned()).collect())
                 .ok()
-                .map(|targets| targets.iter().cloned().collect::<Vec<_>>())
         };
 
         let optional = FieldDeclaration::new("next", edge_type.clone(), Presence::Optional);

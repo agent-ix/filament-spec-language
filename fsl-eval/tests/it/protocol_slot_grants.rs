@@ -29,7 +29,7 @@ fn account(limits: ScalarLimits, first: EventDescriptor) -> SelectedAccount {
 }
 
 #[test]
-#[trace("FR-390-AC-76", "FR-390-AC-77", "NFR-009-AC-5")]
+#[trace("NFR-009-AC-5")]
 fn successive_slot_borrows_keep_the_paid_prefix_for_the_next_span() {
     let limits = ScalarLimits {
         work_units: 1,
