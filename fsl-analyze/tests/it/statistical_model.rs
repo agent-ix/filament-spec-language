@@ -657,7 +657,8 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     );
     assert_eq!(*statistical_value, low);
     assert!(statistical_required.is_none());
-    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = statistical.value()
+    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) =
+        statistical.value()
     else {
         panic!(
             "the work-unit stop remains incomplete: {:?}",
@@ -1032,6 +1033,70 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
         .completed
         .chunks(4)
         .all(|batch| batch[0] == *batch.iter().max().expect("nonempty batch")));
+}
+
+/// FR-191: an error from a speculative sample after the decision locus is
+/// discarded, even when that sample occupies the same physical batch.
+#[trace("FR-191-AC-8", "FR-191-AC-6")]
+#[test]
+fn a_worker_error_beyond_the_decision_is_discarded() {
+    let comparison_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut comparison_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&comparison_limits);
+    let world = service();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let sequential = run_workers(&world, "P95", StatisticalMethod::Sprt, limits, 0, 1)
+        .expect("the one-worker reference reaches a decision");
+    let StatisticalOutcome::Completed(reference) = &sequential else {
+        panic!("the fixture must decide within its sample bound: {sequential:?}");
+    };
+    let decision_draws = reference.basis.draws;
+    assert!(decision_draws > 0);
+
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let width = (2..=available.min(16))
+        .find(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
+        .expect("a supported batch width places the next trace inside the decision batch");
+    let error_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed_error_started = Arc::clone(&error_started);
+    let actual = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: width,
+            sampler: sampler(),
+            limits,
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |trace, event| {
+            if trace == decision_draws
+                && event == fsl_analyze::statistical::ModelSampleEvent::Started
+            {
+                observed_error_started.store(true, Ordering::Release);
+                panic!("injected speculative worker failure beyond the decision prefix");
+            }
+        },
+    )
+    .expect("the later speculative worker failure does not replace the decision");
+
+    assert!(error_started.load(Ordering::Acquire));
+    assert_statistical_outcome_fields(&actual, &sequential, &mut comparison_owner);
+    assert_eq!(
+        format!("{actual:?}").as_bytes(),
+        format!("{sequential:?}").as_bytes(),
+        "only the committed trace prefix contributes to the verdict"
+    );
 }
 
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
