@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::mem::size_of;
 use std::num::NonZeroUsize;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 use ix_trace_rs::implements;
 
@@ -20,10 +20,15 @@ enum Slot<D, T> {
     Abandoned,
 }
 
+struct ParentSlot<D, T> {
+    state: Mutex<Slot<D, T>>,
+    ready: Condvar,
+}
+
 /// A single admitted writer. Its descriptor and reserved workspace are
 /// committed to this parent until the coordinator consumes its result.
 pub(super) struct ParentWriter<'a, D, T> {
-    slot: &'a Mutex<Slot<D, T>>,
+    slot: &'a ParentSlot<D, T>,
     ordinal: usize,
     descriptor: D,
     scratch_bytes: usize,
@@ -45,9 +50,10 @@ impl<D, T> ParentWriter<'_, D, T> {
     /// Publish privately, to this parent's reserved slot. The caller's
     /// producer must retain no more than the granted scratch capacity.
     pub(super) fn complete(self, result: T) {
-        let mut slot = self.slot.lock().expect("frontier slot lock");
+        let mut slot = self.slot.state.lock().expect("frontier slot lock");
         debug_assert!(matches!(*slot, Slot::Writing));
         *slot = Slot::Ready(result);
+        self.slot.ready.notify_one();
     }
 }
 
@@ -56,9 +62,10 @@ impl<D, T> Drop for ParentWriter<'_, D, T> {
         // Holding the borrow through destruction fences a writer even if
         // it never produces a result. A completed slot remains private and
         // ready; an abandoned one cannot be restarted or mistaken for ready.
-        let mut slot = self.slot.lock().expect("frontier slot lock");
+        let mut slot = self.slot.state.lock().expect("frontier slot lock");
         if matches!(*slot, Slot::Writing) {
             *slot = Slot::Abandoned;
+            self.slot.ready.notify_one();
         }
     }
 }
@@ -100,7 +107,7 @@ impl FrontierAdmission {
 /// slots, active writer handles, and the parent producer's staging/sort bytes.
 pub(super) struct FrontierWindow<'admission, D, T> {
     _admission: &'admission mut FrontierAdmission,
-    slots: Vec<Mutex<Slot<D, T>>>,
+    slots: Vec<ParentSlot<D, T>>,
     first: usize,
     next_start: Cell<usize>,
     next_commit: Cell<usize>,
@@ -109,7 +116,7 @@ pub(super) struct FrontierWindow<'admission, D, T> {
 
 impl<'admission, D, T> FrontierWindow<'admission, D, T> {
     fn slot_overhead(descriptor_heap_bytes: usize) -> usize {
-        size_of::<Mutex<Slot<D, T>>>()
+        size_of::<ParentSlot<D, T>>()
             .saturating_add(size_of::<ParentWriter<'_, D, T>>())
             .saturating_add(descriptor_heap_bytes)
     }
@@ -157,7 +164,7 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
             }
             let actual_slot_bytes = slots
                 .capacity()
-                .saturating_mul(size_of::<Mutex<Slot<D, T>>>());
+                .saturating_mul(size_of::<ParentSlot<D, T>>());
             let active_overhead = width.saturating_mul(
                 size_of::<ParentWriter<'_, D, T>>().saturating_add(descriptor_heap_bytes),
             );
@@ -180,11 +187,10 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
         } else {
             (scratch_bytes - overhead) / width
         };
-        slots.extend(
-            descriptors
-                .take(width)
-                .map(|descriptor| Mutex::new(Slot::Queued(descriptor))),
-        );
+        slots.extend(descriptors.take(width).map(|descriptor| ParentSlot {
+            state: Mutex::new(Slot::Queued(descriptor)),
+            ready: Condvar::new(),
+        }));
         Ok(Self {
             _admission: admission,
             slots,
@@ -195,12 +201,16 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
         })
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
     /// Issue the next start in order, at most once per reserved slot. Even
     /// if a later worker finishes, it cannot admit work past this window.
     pub(super) fn start_next(&self) -> Option<ParentWriter<'_, D, T>> {
         let index = self.next_start.get();
         let slot = self.slots.get(index)?;
-        let mut state = slot.lock().expect("frontier slot lock");
+        let mut state = slot.state.lock().expect("frontier slot lock");
         let Slot::Queued(descriptor) = std::mem::replace(&mut *state, Slot::Writing) else {
             unreachable!("a frontier slot starts once")
         };
@@ -217,9 +227,25 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
     /// parent can cross the cursor.
     #[implements("FR-101-AC-16", "FR-101-AC-18")]
     pub(super) fn take_next(&self) -> Option<(usize, T)> {
+        self.take_at_cursor(false)
+    }
+
+    /// Wait for the canonical cursor, even when another parent is ready.
+    /// Abandonment wakes the coordinator so a failed writer cannot strand it.
+    pub(super) fn wait_next(&self) -> Option<(usize, T)> {
+        self.take_at_cursor(true)
+    }
+
+    fn take_at_cursor(&self, wait: bool) -> Option<(usize, T)> {
         let index = self.next_commit.get();
         let slot = self.slots.get(index)?;
-        let mut state = slot.lock().expect("frontier slot lock");
+        let mut state = slot.state.lock().expect("frontier slot lock");
+        if wait {
+            state = slot
+                .ready
+                .wait_while(state, |state| matches!(state, Slot::Writing))
+                .expect("frontier slot lock");
+        }
         if !matches!(*state, Slot::Ready(_)) {
             return None;
         }
@@ -270,7 +296,7 @@ mod tests {
         assert!(batch.start_next().is_none());
         assert!(
             fixed
-                + batch.slots.capacity() * size_of::<Mutex<Slot<u64, u64>>>()
+                + batch.slots.capacity() * size_of::<ParentSlot<u64, u64>>()
                 + 2 * (size_of::<ParentWriter<'_, u64, u64>>() + minimum)
                 <= limit
         );

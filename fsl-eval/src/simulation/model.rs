@@ -7103,12 +7103,25 @@ pub fn explore_model(
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
     crate::simulation::not_simulated::check_requires_bound(&roots, system.types, position_limit)?;
+    // Shared evaluator entitlements and test-cut records have a canonical
+    // owner today. They cannot be consumed by speculative parents before
+    // ordered grant settlement is available for those routes.
+    let workers = if system.shares_evaluation_meter()
+        || system.diagnostic_budget.is_some()
+        || system.probability_work.is_some()
+        || system.max_value_bits.load(std::sync::atomic::Ordering::Relaxed) != 0
+    {
+        std::num::NonZeroUsize::MIN
+    } else {
+        std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
+    };
     explore(
         system,
         limits,
         identity_limits(),
         None,
         system.successor_order(),
+        workers,
         poll,
     )
 }

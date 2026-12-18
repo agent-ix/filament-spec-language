@@ -4,6 +4,7 @@
 
 use std::any::Any;
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use filament_canonical::Encode;
@@ -22,6 +23,7 @@ use crate::simulation::order::{expand_under_scratch, sort_initial, Expanded, Suc
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
+use crate::simulation::window::FrontierAdmission;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
@@ -543,7 +545,9 @@ pub struct Exploration<F> {
 
 /// One queued, not-yet-expanded discovered state.
 struct Queued<S> {
-    state: QueuedState<S>,
+    // The payload moves into the admitted private slot when this parent
+    // starts. Its key and position stay here until canonical commitment.
+    state: Option<QueuedState<S>>,
     key: StateKey,
     depth: usize,
 }
@@ -566,19 +570,29 @@ impl<S> QueuedState<S> {
     }
 
     #[implements("FR-101-AC-21")]
-    fn restore<System>(self, system: &System) -> Result<S, ExpansionStop>
+    fn with_restored<System, R>(
+        &self,
+        system: &System,
+        use_state: impl FnOnce(&S) -> R,
+    ) -> Result<R, ExpansionStop>
     where
         System: TransitionSystem<State = S>,
     {
         match self {
-            Self::Packed(payload) => system.restore_packed_state(&payload).unwrap_or_else(|| {
-                Err(ExpansionStop {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                })
-            }),
-            Self::Original(state) => Ok(state),
+            Self::Packed(payload) => {
+                let state = system.restore_packed_state(payload).unwrap_or_else(|| {
+                    Err(ExpansionStop {
+                        allocation_requested: None,
+                        cause: CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        ),
+                        limit: None,
+                    })
+                })?;
+                Ok(use_state(&state))
+            }
+            Self::Original(state) => Ok(use_state(state)),
         }
     }
 }
@@ -594,8 +608,9 @@ fn frontier_of<S>(head: StateKey, queue: &VecDeque<Queued<S>>) -> Frontier {
 /// order, coalescing states only when their full key bytes are equal.
 ///
 /// With `max_depth = Some(k)`, states at depth `>= k` are not expanded.
-/// `poll` is called once per state the engine attempts to expand; returning
-/// `true` cancels the run before that state is touched.
+/// `poll` is called before each canonical parent is committed. Returning
+/// `true` cancels the run before accepting any result from that parent.
+/// Already-started private workers are drained without publishing their work.
 ///
 /// `explore_request` is the public entry that calls this; a caller reaches
 /// `explore` only through it, so the requires-bound check always runs first.
@@ -604,45 +619,208 @@ fn frontier_of<S>(head: StateKey, queue: &VecDeque<Queued<S>>) -> Frontier {
 ///
 /// The construction refusal or an encoding failure reached during the walk.
 #[implements("FR-101-AC-13")]
-pub(super) fn explore<S: TransitionSystem>(
+pub(super) fn explore<S>(
     system: &S,
     limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
     order: SuccessorOrder<S::State>,
+    workers: NonZeroUsize,
     poll: impl FnMut() -> bool,
-) -> Result<Exploration<S::Finding>, NotSimulated> {
-    let mut admission = super::window::FrontierAdmission::new(std::num::NonZeroUsize::MIN);
-    let mut parent_ordinal = 0usize;
-    explore_with(system, limits, identity, max_depth, poll, |system, state| {
-        // The frontier admits one parent at a time. A parallel caller
-        // divides each fresh headroom snapshot by its active window.
-        let parent_scratch = current_backend_scratch_headroom().unwrap_or(0);
-        let window = match admission.reserve(
-            parent_ordinal,
-            parent_scratch,
-            1,
-            0,
-            std::iter::once(state),
-        ) {
-            Ok(window) => window,
-            Err(stop) => return Ok(Expanded::Stopped(stop)),
+) -> Result<Exploration<S::Finding>, NotSimulated>
+where
+    S: TransitionSystem + Sync,
+    S::State: Send,
+    S::TransitionId: Send,
+    S::Finding: Send,
+{
+    let mut admission = FrontierAdmission::new(workers);
+    explore_with(
+        system,
+        limits,
+        identity,
+        max_depth,
+        poll,
+        |system, run, poll| {
+            // A batch contains only parents from the same breadth-first level.
+            // Their queue entries remain visible in canonical order throughout
+            // speculation, even as ownership of the payloads moves to writers.
+            let depth = run.queue.front().expect("ready parent").depth;
+            let ready = run
+                .queue
+                .iter()
+                .take(workers.get())
+                .take_while(|parent| parent.depth == depth)
+                .count();
+            let descriptors = run
+                .queue
+                .iter_mut()
+                .take(ready)
+                .map(|parent| parent.state.take().expect("a queued parent starts once"));
+            let parent_scratch = current_backend_scratch_headroom().unwrap_or(0);
+            let window = match admission.reserve(
+                run.committed_parents,
+                parent_scratch,
+                2 * std::mem::size_of::<Expansion<S::TransitionId, S::State, S::Finding>>(),
+                0,
+                descriptors,
+            ) {
+                Ok(window) => window,
+                Err(stop) => return run.commit(system, Ok(Ok(Expanded::Stopped(stop)))),
+            };
+            let expand = |state: &S::State, scratch_bytes| {
+                expand_under_scratch(system, state, identity, order, scratch_bytes)
+            };
+            if window.len() == 1 {
+                let writer = window.start_next().expect("reserved one parent");
+                debug_assert_eq!(writer.ordinal(), run.committed_parents);
+                let result = writer
+                    .descriptor()
+                    .with_restored(system, |state| expand(state, writer.scratch_bytes()));
+                writer.complete(result);
+                let (ordinal, result) = window.take_next().expect("serial completion is ready");
+                debug_assert_eq!(ordinal, run.committed_parents);
+                return run.commit(system, result);
+            }
+            std::thread::scope(|scope| {
+                for position in 0..window.len() {
+                    let writer = window.start_next().expect("reserved parent");
+                    debug_assert_eq!(writer.ordinal(), run.committed_parents + position);
+                    scope.spawn(move || {
+                        let result = writer
+                            .descriptor()
+                            .with_restored(system, |state| expand(state, writer.scratch_bytes()));
+                        writer.complete(result);
+                    });
+                }
+                for position in 0..window.len() {
+                    if position != 0 && poll() {
+                        return Ok(Some(run.cancelled()));
+                    }
+                    let (ordinal, result) = window.wait_next().expect("started parent completed");
+                    debug_assert_eq!(ordinal, run.committed_parents);
+                    if let Some(outcome) = run.commit(system, result)? {
+                        return Ok(Some(outcome));
+                    }
+                }
+                Ok(None)
+            })
+        },
+    )
+}
+
+type ParentExpansion<S> = Result<
+    Result<
+        Expanded<
+            <S as TransitionSystem>::TransitionId,
+            <S as TransitionSystem>::State,
+            <S as TransitionSystem>::Finding,
+        >,
+        EncodingRefusal,
+    >,
+    ExpansionStop,
+>;
+
+/// The coordinator's committed breadth-first state. Workers never access it.
+struct ExplorationRun<S: TransitionSystem> {
+    queue: VecDeque<Queued<S::State>>,
+    visited: StateKeySet,
+    stats: Stats,
+    limits: ExplorationLimits,
+    committed_parents: usize,
+    findings: Vec<StateFindings<S::Finding>>,
+}
+
+impl<S: TransitionSystem> ExplorationRun<S> {
+    fn frontier(&self) -> Frontier {
+        self.queue.iter().map(|parent| parent.key.clone()).collect()
+    }
+
+    fn cancelled(&self) -> Outcome {
+        Outcome::Cancelled {
+            stats: self.stats,
+            frontier: self.frontier(),
+            cause: CANCELLED_CAUSE,
+        }
+    }
+
+    /// Accept a parent's canonical successor prefix. A distinct edge spends
+    /// one transition even if its target is already known. Only the first
+    /// committed discovery of a key queues the target. If a limit interrupts
+    /// this parent its findings stay private and its key leads the frontier.
+    fn commit(
+        &mut self,
+        system: &S,
+        result: ParentExpansion<S>,
+    ) -> Result<Option<Outcome>, NotSimulated> {
+        let Queued { key, depth, .. } = self.queue.pop_front().expect("ready parent");
+        let expanded = match result {
+            Ok(result) => result?,
+            Err(stop) => {
+                return Ok(Some(Outcome::Stopped {
+                    stats: self.stats,
+                    frontier: frontier_of(key, &self.queue),
+                    cause: stop.cause,
+                }))
+            }
         };
-        let writer = window.start_next().expect("reserved one parent");
-        let ordinal = writer.ordinal();
-        let result = expand_under_scratch(
-            system,
-            writer.descriptor(),
-            identity,
-            order,
-            writer.scratch_bytes(),
-        );
-        writer.complete(result);
-        let (committed, result) = window.take_next().expect("serial completion is ready");
-        debug_assert_eq!(ordinal, committed);
-        parent_ordinal = committed + 1;
-        result
-    })
+        let (successors, state_findings) = match expanded {
+            Expanded::Successors {
+                successors,
+                findings,
+            } => (successors, findings),
+            Expanded::Stopped(stop) => {
+                if let Some(requested) = stop.allocation_requested {
+                    return Err(EncodingRefusal::Allocation { requested }.into());
+                }
+                return Ok(Some(Outcome::Stopped {
+                    stats: self.stats,
+                    frontier: frontier_of(key, &self.queue),
+                    cause: stop.cause,
+                }));
+            }
+        };
+        for successor in successors {
+            if self.stats.transitions >= self.limits.max_transitions {
+                return Ok(Some(Outcome::Bounded {
+                    stats: self.stats,
+                    frontier: frontier_of(key, &self.queue),
+                    limit: Limit::Transitions(self.limits.max_transitions),
+                }));
+            }
+            self.stats.transitions += 1;
+            if self.visited.contains(&successor.key) {
+                continue;
+            }
+            if self.stats.states >= self.limits.max_states {
+                let mut frontier = frontier_of(key, &self.queue);
+                frontier.push(successor.key);
+                return Ok(Some(Outcome::Bounded {
+                    stats: self.stats,
+                    frontier,
+                    limit: Limit::States(self.limits.max_states),
+                }));
+            }
+            self.visited.insert(successor.key.clone());
+            self.stats.states += 1;
+            let successor_depth = depth + 1;
+            self.stats.depth = self.stats.depth.max(successor_depth);
+            self.queue.push_back(Queued {
+                state: Some(QueuedState::retain(system, successor.state)),
+                key: successor.key,
+                depth: successor_depth,
+            });
+        }
+        if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings) {
+            self.findings.push(StateFindings {
+                state: key,
+                depth,
+                findings: state_findings,
+            });
+        }
+        self.committed_parents += 1;
+        Ok(None)
+    }
 }
 
 fn explore_with<S: TransitionSystem>(
@@ -651,12 +829,12 @@ fn explore_with<S: TransitionSystem>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     mut poll: impl FnMut() -> bool,
-    mut expand: impl FnMut(
+    mut expand_batch: impl FnMut(
         &S,
-        &S::State,
-    ) -> Result<Expanded<S::TransitionId, S::State, S::Finding>, EncodingRefusal>,
+        &mut ExplorationRun<S>,
+        &mut dyn FnMut() -> bool,
+    ) -> Result<Option<Outcome>, NotSimulated>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
-    let mut findings = Vec::new();
     let states = system
         .try_initial()
         .map_err(|error| NotSimulated::initial(error.into()))?;
@@ -673,7 +851,7 @@ fn explore_with<S: TransitionSystem>(
                 frontier,
                 limit: Limit::States(limits.max_states),
             },
-            findings,
+            findings: Vec::new(),
         });
     }
 
@@ -681,138 +859,54 @@ fn explore_with<S: TransitionSystem>(
     for item in &initial {
         visited.insert(item.key.clone());
     }
-    let mut queue: VecDeque<Queued<S::State>> = initial
+    let queue: VecDeque<Queued<S::State>> = initial
         .into_iter()
         .map(|item| Queued {
-            state: QueuedState::retain(system, item.state),
+            state: Some(QueuedState::retain(system, item.state)),
             key: item.key,
             depth: 0,
         })
         .collect();
-    let mut states = queue.len();
-    let mut transitions = 0usize;
-    let mut depth_reached = 0usize;
+    let mut run = ExplorationRun {
+        stats: Stats {
+            states: queue.len(),
+            transitions: 0,
+            depth: 0,
+        },
+        queue,
+        visited,
+        limits,
+        committed_parents: 0,
+        findings: Vec::new(),
+    };
 
-    let outcome = 'run: loop {
-        let Some(Queued { state, key, depth }) = queue.pop_front() else {
-            break Outcome::Exhaustive(Stats {
-                states,
-                transitions,
-                depth: depth_reached,
-            });
+    let outcome = loop {
+        let Some(parent) = run.queue.front() else {
+            break Outcome::Exhaustive(run.stats);
         };
         // Breadth-first order queues every state below the horizon before
         // the first state at it, so the first horizon state popped means
         // every state below it is expanded and the queue holds only
         // horizon states.
-        if let Some(horizon) = max_depth.filter(|horizon| depth >= *horizon) {
+        if let Some(horizon) = max_depth.filter(|horizon| parent.depth >= *horizon) {
             break Outcome::BoundReached {
-                stats: Stats {
-                    states,
-                    transitions,
-                    depth: depth_reached,
-                },
+                stats: run.stats,
                 depth: horizon,
-                frontier: frontier_of(key, &queue),
+                frontier: run.frontier(),
             };
         }
         if poll() {
-            break Outcome::Cancelled {
-                stats: Stats {
-                    states,
-                    transitions,
-                    depth: depth_reached,
-                },
-                frontier: frontier_of(key, &queue),
-                cause: CANCELLED_CAUSE,
-            };
+            break run.cancelled();
         }
-        let state = match state.restore(system) {
-            Ok(state) => state,
-            Err(stop) => {
-                break Outcome::Stopped {
-                    stats: Stats {
-                        states,
-                        transitions,
-                        depth: depth_reached,
-                    },
-                    frontier: frontier_of(key.clone(), &queue),
-                    cause: stop.cause,
-                };
-            }
-        };
-        let expanded = expand(system, &state)?;
-        let (successors, state_findings) = match expanded {
-            Expanded::Successors {
-                successors,
-                findings,
-            } => (successors, findings),
-            Expanded::Stopped(stop) => {
-                if let Some(requested) = stop.allocation_requested {
-                    return Err(EncodingRefusal::Allocation { requested }.into());
-                }
-                break Outcome::Stopped {
-                    stats: Stats {
-                        states,
-                        transitions,
-                        depth: depth_reached,
-                    },
-                    frontier: frontier_of(key.clone(), &queue),
-                    cause: stop.cause,
-                };
-            }
-        };
-        for successor in successors {
-            if transitions >= limits.max_transitions {
-                break 'run Outcome::Bounded {
-                    stats: Stats {
-                        states,
-                        transitions,
-                        depth: depth_reached,
-                    },
-                    frontier: frontier_of(key.clone(), &queue),
-                    limit: Limit::Transitions(limits.max_transitions),
-                };
-            }
-            transitions += 1;
-            if visited.contains(&successor.key) {
-                continue;
-            }
-            if states >= limits.max_states {
-                let mut frontier = frontier_of(key.clone(), &queue);
-                frontier.push(successor.key.clone());
-                break 'run Outcome::Bounded {
-                    stats: Stats {
-                        states,
-                        transitions,
-                        depth: depth_reached,
-                    },
-                    frontier,
-                    limit: Limit::States(limits.max_states),
-                };
-            }
-            visited.insert(successor.key.clone());
-            states += 1;
-            let successor_depth = depth + 1;
-            depth_reached = depth_reached.max(successor_depth);
-            queue.push_back(Queued {
-                state: QueuedState::retain(system, successor.state),
-                key: successor.key,
-                depth: successor_depth,
-            });
-        }
-        // Recorded only once every successor is queued: a state a limit put
-        // back in the frontier is unexpanded and has no entry.
-        if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings) {
-            findings.push(StateFindings {
-                state: key,
-                depth,
-                findings: state_findings,
-            });
+        if let Some(outcome) = expand_batch(system, &mut run, &mut poll)? {
+            break outcome;
         }
     };
 
-    Ok(Exploration { outcome, findings })
+    Ok(Exploration {
+        outcome,
+        findings: run.findings,
+    })
 }
 
 /// Explore `system`, first refusing an unbounded `domains` request before any
@@ -850,9 +944,26 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore_with(system, limits, identity, max_depth, poll, |system, state| {
-        crate::simulation::order::expand(system, state, identity)
-    })
+    explore_with(
+        system,
+        limits,
+        identity,
+        max_depth,
+        poll,
+        |system, run, _| {
+            let state = run
+                .queue
+                .front_mut()
+                .expect("ready parent")
+                .state
+                .take()
+                .expect("a queued parent starts once");
+            let result = state.with_restored(system, |state| {
+                crate::simulation::order::expand(system, state, identity)
+            });
+            run.commit(system, result)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -905,6 +1016,7 @@ mod stop_category_tests {
 #[cfg(test)]
 mod packed_queue_tests {
     use std::convert::Infallible;
+    use std::num::NonZeroUsize;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
@@ -1007,6 +1119,7 @@ mod packed_queue_tests {
                 identity,
                 None,
                 SuccessorOrder::plain(),
+                NonZeroUsize::MIN,
                 || false,
             )
             .expect("the system is encodable")
@@ -1037,6 +1150,7 @@ mod packed_queue_tests {
             identity,
             None,
             SuccessorOrder::checking(|_, _| false),
+            NonZeroUsize::MIN,
             || false,
         )
         .expect("keys are encodable");
@@ -1153,10 +1267,13 @@ mod packed_queue_tests {
             state: &u64,
             identity: IdentityLimits,
             scratch_bytes: usize,
-        ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
-            let bytes = crate::simulation::order::bounded_canonical_bytes(state, identity, scratch_bytes)?;
+        ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal>
+        {
+            let bytes =
+                crate::simulation::order::bounded_canonical_bytes(state, identity, scratch_bytes)?;
             let extra = bytes.capacity();
-            crate::simulation::order::KeyScratch::new(scratch_bytes.saturating_sub(extra)).state_key(bytes)
+            crate::simulation::order::KeyScratch::new(scratch_bytes.saturating_sub(extra))
+                .state_key(bytes)
         }
     }
 
@@ -1174,6 +1291,7 @@ mod packed_queue_tests {
             IdentityLimits::default(),
             None,
             SuccessorOrder::plain(),
+            NonZeroUsize::MIN,
             || false,
         )
         .expect("packed run explores");
@@ -1184,6 +1302,7 @@ mod packed_queue_tests {
             IdentityLimits::default(),
             None,
             SuccessorOrder::plain(),
+            NonZeroUsize::MIN,
             || false,
         )
         .expect("ordinary run explores");
@@ -1202,5 +1321,237 @@ mod packed_queue_tests {
             assert_eq!(packed.depth, original.depth);
             assert_eq!(packed.findings, original.findings);
         }
+    }
+}
+
+#[cfg(test)]
+mod parallel_prefix_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::convert::Infallible;
+    use std::mem::size_of;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    // The second component identifies the parent that provided a state. It
+    // is intentionally absent from the canonical key so that two parents
+    // can propose different provenance for the same discovered state.
+    type RaceState = (u64, u64);
+
+    struct RacingParents {
+        handoff: Option<(Sender<()>, Mutex<Receiver<()>>)>,
+        started: AtomicUsize,
+    }
+
+    const FIRST_STOP: CatalogCode =
+        CatalogCode::new("resource_exhausted", "insufficient-next-charge");
+    const LATER_STOP: CatalogCode =
+        CatalogCode::new("runtime_invariant", "established-invariant-broken");
+
+    impl TransitionSystem for RacingParents {
+        type State = RaceState;
+        type Key = u64;
+        type TransitionId = u64;
+        type Finding = u64;
+        type InitialError = Infallible;
+
+        fn initial_iter(&self) -> impl Iterator<Item = Result<RaceState, Infallible>> + '_ {
+            [Ok((1, 1)), Ok((0, 0))].into_iter()
+        }
+
+        fn key(&self, state: &RaceState) -> u64 {
+            state.0
+        }
+
+        fn successors(&self, state: &RaceState) -> ExpansionResult<u64, RaceState, u64> {
+            self.started.fetch_or(1 << state.0, Ordering::Relaxed);
+            let successors = match state.0 {
+                0 => {
+                    if let Some((_, wait)) = &self.handoff {
+                        wait.lock()
+                            .expect("handoff lock")
+                            .recv_timeout(Duration::from_secs(10))
+                            .expect("second parent started");
+                    }
+                    vec![(3, (3, 0)), (1, (2, 0)), (1, (2, 0)), (2, (2, 0))]
+                }
+                1 => {
+                    if let Some((notify, _)) = &self.handoff {
+                        notify.send(()).expect("first parent awaits second");
+                    }
+                    vec![(1, (4, 1)), (0, (2, 1))]
+                }
+                2 => Vec::new(),
+                _ => {
+                    return Err(ExpansionStop {
+                        allocation_requested: None,
+                        cause: if state.0 == 3 { FIRST_STOP } else { LATER_STOP },
+                        limit: None,
+                    })
+                }
+            };
+            Ok(Expansion {
+                successors,
+                findings: vec![state.1 + 10 * state.0],
+            })
+        }
+
+        fn successors_with_scratch(
+            &self,
+            state: &RaceState,
+            scratch_bytes: usize,
+        ) -> ExpansionResult<u64, RaceState, u64> {
+            let needed = size_of::<Expansion<u64, RaceState, u64>>()
+                + 4 * size_of::<(u64, RaceState)>()
+                + size_of::<u64>();
+            if scratch_bytes < needed {
+                return Err(ExpansionStop::allocation(needed));
+            }
+            self.successors(state)
+        }
+
+        fn successor_scratch_bytes(&self, _: &u64, _: &RaceState) -> Option<usize> {
+            Some(size_of::<(u64, RaceState)>())
+        }
+
+        fn finding_scratch_bytes(&self, _: &u64) -> Option<usize> {
+            Some(size_of::<u64>())
+        }
+
+        fn state_key_with_scratch(
+            &self,
+            state: &RaceState,
+            identity: IdentityLimits,
+            scratch_bytes: usize,
+        ) -> Result<StateKey, EncodingRefusal> {
+            let bytes = crate::simulation::order::bounded_canonical_bytes(
+                &state.0,
+                identity,
+                scratch_bytes,
+            )?;
+            let remaining = scratch_bytes.saturating_sub(bytes.capacity());
+            crate::simulation::order::KeyScratch::new(remaining).state_key(bytes)
+        }
+    }
+
+    fn key(value: u64) -> StateKey {
+        crate::simulation::key::canonical_state_key(&value, IdentityLimits::default())
+            .expect("test key")
+    }
+
+    fn run(
+        workers: usize,
+        limits: ExplorationLimits,
+        cancel_at: Option<usize>,
+    ) -> (Exploration<u64>, usize, usize) {
+        let system = RacingParents {
+            handoff: (workers > 1).then(|| {
+                let (sender, receiver) = channel();
+                (sender, Mutex::new(receiver))
+            }),
+            started: AtomicUsize::new(0),
+        };
+        let mut polls = 0;
+        let result = explore(
+            &system,
+            limits,
+            IdentityLimits::default(),
+            None,
+            SuccessorOrder::plain(),
+            NonZeroUsize::new(workers).expect("positive workers"),
+            || {
+                polls += 1;
+                cancel_at == Some(polls)
+            },
+        )
+        .expect("test exploration");
+        (result, system.started.load(Ordering::Relaxed), polls)
+    }
+
+    fn assert_same_result(serial: &Exploration<u64>, parallel: &Exploration<u64>) {
+        assert_eq!(parallel.outcome, serial.outcome);
+        assert_eq!(parallel.findings.len(), serial.findings.len());
+        for (parallel, serial) in parallel.findings.iter().zip(&serial.findings) {
+            assert_eq!(parallel.state, serial.state);
+            assert_eq!(parallel.depth, serial.depth);
+            assert_eq!(parallel.findings, serial.findings);
+        }
+    }
+
+    #[trace("FR-101-AC-16", "FR-101-AC-18")]
+    #[test]
+    fn canonical_prefix_discards_later_results_at_limit_and_cancel() {
+        let limits = ExplorationLimits::default().with_max_transitions(2);
+        let (serial, _, serial_polls) = run(1, limits, None);
+        let (parallel, started, polls) = run(4, limits, None);
+        assert_eq!(started, 0b11, "later parent actually started");
+        assert_eq!(polls, serial_polls);
+        assert_same_result(&serial, &parallel);
+        assert_eq!(
+            parallel.outcome,
+            Outcome::Bounded {
+                stats: Stats {
+                    states: 3,
+                    transitions: 2,
+                    depth: 1
+                },
+                frontier: vec![key(0), key(1), key(2)],
+                limit: Limit::Transitions(2),
+            }
+        );
+        assert!(parallel.findings.is_empty());
+
+        let limits = ExplorationLimits::default();
+        let (serial, _, serial_polls) = run(1, limits, Some(2));
+        let (parallel, started, polls) = run(4, limits, Some(2));
+        assert_eq!(started, 0b11);
+        assert_eq!(polls, serial_polls);
+        assert_same_result(&serial, &parallel);
+        assert_eq!(
+            parallel.outcome,
+            Outcome::Cancelled {
+                stats: Stats {
+                    states: 4,
+                    transitions: 3,
+                    depth: 1
+                },
+                frontier: vec![key(1), key(2), key(3)],
+                cause: CANCELLED_CAUSE,
+            }
+        );
+        assert_eq!(parallel.findings.len(), 1);
+        assert_eq!(parallel.findings[0].state, key(0));
+    }
+
+    #[trace("FR-101-AC-16", "FR-101-AC-18")]
+    #[test]
+    fn competing_discoveries_and_first_stop_follow_canonical_order() {
+        let limits = ExplorationLimits::default();
+        let (serial, serial_started, serial_polls) = run(1, limits, None);
+        let (parallel, started, polls) = run(4, limits, None);
+        assert_eq!(serial_started, 0b01111);
+        assert_eq!(started, 0b11111, "later stop was actually evaluated");
+        assert_eq!(polls, serial_polls);
+        assert_same_result(&serial, &parallel);
+        assert_eq!(
+            parallel.outcome,
+            Outcome::Stopped {
+                stats: Stats {
+                    states: 5,
+                    transitions: 5,
+                    depth: 1
+                },
+                frontier: vec![key(3), key(4)],
+                cause: FIRST_STOP,
+            }
+        );
+        assert_eq!(parallel.findings.len(), 3);
+        // The target of both parents is expanded from parent zero's payload,
+        // even though parent one produces its candidate first.
+        let shared = &parallel.findings[2];
+        assert_eq!(shared.state, key(2));
+        assert_eq!(shared.findings.first(), &20);
     }
 }
