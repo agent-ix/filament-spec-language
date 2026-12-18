@@ -778,8 +778,8 @@ impl From<&ReplayRefusal> for InconclusiveCause {
 /// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's E9
 /// replay (a refusal after a backend run): `Inconclusive` with `ReplayRefused`
 /// carrying the refusal's code, or [`TerminalValue::Failed`] when the refusal
-/// is a fault ([`ReplayRefusal::Fault`], or [`ReplayRefusal::Admission`] with
-/// [`AdmissionFailure::Fault`]), so a defect stays a tool failure. A refusal
+/// is a fault (`Fault`, `RuntimeInvariant`, or [`ReplayRefusal::Admission`]
+/// with [`AdmissionFailure::Fault`]), so a defect stays a tool failure. A refusal
 /// before any backend run is no replay refusal: it settles `declined`
 /// (FR-121).
 impl From<&ReplayRefusal> for TerminalValue {

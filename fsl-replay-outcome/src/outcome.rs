@@ -7272,6 +7272,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
         | ReplayRefusal::RefinementInternals { refusal, .. } => Some(refusal.stage().into()),
         ReplayRefusal::Fault(_)
+        | ReplayRefusal::RuntimeInvariant(_)
         | ReplayRefusal::HostAllocationFailed(_)
         | ReplayRefusal::CatalogUnavailable(_)
         | ReplayRefusal::InvalidPackageName(_)

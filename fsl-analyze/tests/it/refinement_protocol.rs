@@ -4775,7 +4775,10 @@ fn refinement_initial_map_uses_shared_work() {
     };
     let (unlimited_owner, unlimited) = run(u64::MAX);
     let exact_work = unlimited_owner.work_units();
-    assert!(exact_work > 0);
+    assert_eq!(
+        exact_work, 2,
+        "one object mapping row and one abstract root"
+    );
     assert!(!matches!(unlimited.safety, SafetyOutcome::Stopped { .. }));
     let (exact_owner, exact) = run(exact_work);
     assert_eq!(exact_owner.work_units(), exact_work);
@@ -4926,6 +4929,27 @@ fn refinement_shared_work_charges_protocol_closure_candidates() {
         .expect("the abstract protocol subject is admitted");
         (output_owner, outcome)
     };
+    let (initial_fit_owner, initial_fit) = run(4);
+    assert_eq!(initial_fit_owner.work_units(), 4);
+    assert!(!matches!(initial_fit.safety, SafetyOutcome::Stopped { .. }));
+    let (initial_short_owner, initial_short) = run(3);
+    assert_eq!(initial_short_owner.work_units(), 3);
+    assert!(matches!(
+        initial_short.safety,
+        SafetyOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value: 3,
+            }),
+            stats: fsl_replay::RunStats {
+                product_edges: 0,
+                ..
+            }
+        }
+    ));
     let (unlimited_owner, unlimited) = run(u64::MAX);
     let exact_work = unlimited_owner.work_units();
     assert!(exact_work > 2, "the route charges closure checkpoints too");

@@ -2090,6 +2090,16 @@ mod replay_observation_rows {
         assert!(matches!(row.value, TerminalValue::Incomplete(IncompleteCause::RuntimeInvariant(_))));
         assert_eq!(row.execution, Execution::Failed);
 
+        let refused = row_refused(ReplayRefusal::RuntimeInvariant(
+            filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ),
+        ))
+        .expect("a runtime-invariant replay refusal settles");
+        assert!(matches!(refused.value, TerminalValue::Failed));
+        assert_eq!(refused.execution, Execution::Failed);
+
         let shared = std::sync::Arc::new(IncompleteCause::RuntimeInvariant(
             filament_semantic_value::catalog::CatalogCode::new(
                 "runtime_invariant",
@@ -2231,7 +2241,8 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 }
 
 /// A refused replay: `ReplayRefused` with its code, or `failed` for a
-/// fault. Cancellation keeps its original cause in the existing stopped row.
+/// fault/runtime invariant. Cancellation keeps its original cause in the
+/// existing stopped row.
 #[implements("FR-127-AC-3")]
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
 #[implements("FR-255-AC-1")]
@@ -2280,7 +2291,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
         ));
     }
     Ok(match &refusal {
-        ReplayRefusal::Fault(_) => row_failed(),
+        ReplayRefusal::Fault(_) | ReplayRefusal::RuntimeInvariant(_) => row_failed(),
         ReplayRefusal::Cancelled(source) => {
             row_stopped_run(IncompleteCause::Cancelled { source: *source }, None)
         }

@@ -410,14 +410,14 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             };
             let property_bytes = match &property {
                 Property::Witnesses(witnesses) => u64::try_from(
-                    witnesses
-                        .members()
-                        .len()
-                        .saturating_mul(std::mem::size_of::<WitnessMember>()),
+                    witnesses.members().len().saturating_mul(
+                        usize::try_from(super::joint::LOGICAL_RECORD_METADATA_BYTES)
+                            .unwrap_or(usize::MAX),
+                    ),
                 )
                 .unwrap_or(u64::MAX)
-                .saturating_add(u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX)),
-                _ => u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+                .saturating_add(super::joint::LOGICAL_RECORD_METADATA_BYTES),
+                _ => super::joint::LOGICAL_RECORD_METADATA_BYTES,
             };
             self.joint
                 .admit_initial_candidate(&components, property_bytes)?;
@@ -489,13 +489,11 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             return Err(self.joint.record(HyperProductHalt::WitnessSet(count)));
         }
         let retained_bytes = member.partner.state_keys().iter().fold(
-            u64::try_from(std::mem::size_of::<WitnessMember>()).unwrap_or(u64::MAX),
+            super::joint::LOGICAL_RECORD_METADATA_BYTES,
             |total, key| {
                 total
                     .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
-                    .saturating_add(
-                        u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX),
-                    )
+                    .saturating_add(super::joint::LOGICAL_RECORD_METADATA_BYTES)
             },
         );
         self.joint.admit_candidate_retention(retained_bytes)?;

@@ -266,7 +266,7 @@ pub fn check_initial_with_admission(
         Err(MapAdmissionError::Mapping(failure)) => {
             return mapping_verdict(|| state_key(concrete_system, concrete_initial), 0, failure);
         }
-        Err(MapAdmissionError::Admission(verdict)) => return *verdict,
+        Err(MapAdmissionError::Admission(verdict)) => return verdict,
     };
     let Ok((mapped_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
         return fault("mapped-state-encodes");
@@ -279,8 +279,11 @@ pub fn check_initial_with_admission(
         return verdict;
     }
     let mut matching = Vec::new();
-    let mut initial_states = abstract_system.generated_initial();
+    let mut initial_states = abstract_system.generated_initial().peekable();
     loop {
+        if initial_states.peek().is_none() {
+            break;
+        }
         if let Err(verdict) = admit_work() {
             return verdict;
         }

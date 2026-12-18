@@ -872,7 +872,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
             for property in self.step(Before::Start, &reading)? {
                 self.joint.admit_initial_candidate(
                     &components,
-                    u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+                    super::joint::LOGICAL_RECORD_METADATA_BYTES,
                 )?;
                 initial.push(self.created(components.clone(), property)?);
             }

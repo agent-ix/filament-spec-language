@@ -182,7 +182,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             let property = self.read(None, &reading)?;
             self.joint.admit_initial_candidate(
                 &components,
-                u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
+                super::joint::LOGICAL_RECORD_METADATA_BYTES,
             )?;
             let state = HyperState::new(components, property);
             let key = HyperKey::property_key(&self.joint.systems, &state, &self.automaton());

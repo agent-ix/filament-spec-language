@@ -771,7 +771,7 @@ fn hyper_runtime_invariant_keeps_its_stop_cause_and_counts() {
 }
 
 /// A checked match evaluator CallFailure on an admitted successor settles as
-/// a typed runtime invariant, retaining diagnostics and graph statistics.
+/// a typed runtime invariant, retaining its cause and graph statistics.
 #[trace("FR-487-AC-4", "FR-101-AC-12", "FR-184-AC-3")]
 #[test]
 fn checked_match_call_failure_settles_as_runtime_invariant() {
@@ -826,7 +826,7 @@ fn checked_match_call_failure_settles_as_runtime_invariant() {
         requested: &[],
     };
     let record = fsl_replay::settle_hyper_check(result, &settlement_request, &mut owner)
-        .expect("runtime-invariant diagnostics settle");
+        .expect("runtime-invariant result settles");
     let invariant = CatalogCode::new("runtime_invariant", "established-invariant-broken");
     assert!(matches!(
         record.value(),
@@ -834,9 +834,12 @@ fn checked_match_call_failure_settles_as_runtime_invariant() {
             fsl_replay::IncompleteCause::RuntimeInvariant(cause)
         ) if *cause == invariant
     ));
-    assert_eq!(record.diagnostic(), Some(invariant));
     assert_eq!(record.label(), fsl_replay::ResultLabel::Failed);
     assert_eq!(record.execution(), fsl_replay::Execution::Failed);
+    assert!(
+        record.counterexample().is_none(),
+        "a failed call publishes no proof"
+    );
     let published = record.exploration().expect("published product stats");
     assert_eq!(published.product_edges, 0);
 }
@@ -952,11 +955,11 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
                             limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
                                 counter: LimitKind::WorkUnits,
                             },
-                            value: exact_work - 1,
+                            value,
                         }),
                         count: None,
                         stats: RunStats { .. },
-                    }
+                    } if *value == exact_work - 1
                 ),
                 "the first unpaid canonical tuple stops with no partial result: {result:?}"
             );

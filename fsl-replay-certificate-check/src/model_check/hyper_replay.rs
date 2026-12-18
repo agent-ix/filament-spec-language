@@ -1085,6 +1085,9 @@ fn universal_lasso(
                     fsl_eval::simulation::ExpansionStop::allocation(requested),
                 ))
             }
+            Some(MatchReading::RuntimeInvariant(cause)) => {
+                return Err(runtime_invariant(cause));
+            }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
@@ -1378,6 +1381,7 @@ fn witness_halt_result(
             count: None,
         }),
         Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
+        Some(HyperProductHalt::RuntimeInvariant(cause)) => Err(runtime_invariant(cause)),
         Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => {
             Err(fault("the-witness-product-expands"))
         }
@@ -2005,6 +2009,9 @@ fn projected(
                 return Err(crate::model_check::replay::native_construction(
                     fsl_eval::simulation::ExpansionStop::allocation(requested),
                 ))
+            }
+            Some(MatchReading::RuntimeInvariant(cause)) => {
+                return Err(runtime_invariant(cause));
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {

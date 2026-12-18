@@ -1146,7 +1146,7 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
         fn admit_tuple(&self) -> Result<(), HyperAdmissionFailure> {
             let admitted = self.0.get();
             self.0.set(admitted + 1);
-            if admitted < 2 {
+            if admitted < 3 {
                 Ok(())
             } else {
                 Err(HyperAdmissionFailure::Work(1))
@@ -1185,12 +1185,22 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
     })
     .expect("automaton admits");
     product.start().expect("initial product admits");
+    assert_eq!(
+        work.0.get(),
+        3,
+        "two component roots plus one initial tuple"
+    );
     let initial = product
         .initial_iter()
         .next()
         .expect("one initial state")
         .expect("initial state is infallible");
     assert!(product.successors(&initial).is_err());
+    assert_eq!(
+        work.0.get(),
+        4,
+        "the next grant is the first successor tuple"
+    );
     assert!(matches!(
         product.take_halt(),
         Some(fsl_eval::hyper::HyperProductHalt::Work(1))
@@ -1303,6 +1313,22 @@ fn hyper_initial_component_retention_exact_fit_and_one_short() {
         &[(0, 0)],
         "hyper Bounded using ep over behaviours (v: V::Vault) \\\n         forall trace a of V forall trace b of V \\\n         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
     );
+    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let first_initial = system
+        .initial_iter()
+        .next()
+        .expect("one initial candidate")
+        .expect("initial candidate is valid");
+    let (initial_key, _) = system
+        .state_key(
+            &first_initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("initial key encodes");
+    let expected_retained = u64::try_from(initial_key.len())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(6)
+        .saturating_add(48);
     let run = |bound| {
         let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
         let seams = world.seams();
@@ -1336,7 +1362,7 @@ fn hyper_initial_component_retention_exact_fit_and_one_short() {
 
     let (started, exact, halt) = run(u64::MAX);
     assert!(started, "unlimited initial component list: {halt:?}");
-    assert!(exact > 0);
+    assert_eq!(exact, expected_retained, "fixed canonical R schedule");
     let (fits, paid, halt) = run(exact);
     assert!(fits, "exact R fit must start: {halt:?}");
     assert_eq!(paid, exact);

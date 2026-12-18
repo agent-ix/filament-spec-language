@@ -29,6 +29,10 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 /// that stopped; [`HyperProductHalt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
 
+/// Stable logical metadata charged per retained record, independent of the
+/// native Rust layout on the current target.
+pub(super) const LOGICAL_RECORD_METADATA_BYTES: u64 = 8;
+
 /// Typed denial from the shared product work and retained-state owner.
 #[derive(Clone, Debug)]
 pub enum HyperAdmissionFailure {
@@ -326,13 +330,9 @@ impl<'r, 's> Joint<'r, 's> {
             .fold(property_bytes, |total, key| {
                 total
                     .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
-                    .saturating_add(
-                        u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX),
-                    )
+                    .saturating_add(LOGICAL_RECORD_METADATA_BYTES)
             })
-            .saturating_add(
-                u64::try_from(std::mem::size_of::<crate::hyper::HyperState>()).unwrap_or(u64::MAX),
-            );
+            .saturating_add(LOGICAL_RECORD_METADATA_BYTES);
         self.output_owner
             .admit_retained(bytes)
             .map_err(|failure| self.record_admission_failure(failure))
@@ -347,8 +347,8 @@ impl<'r, 's> Joint<'r, 's> {
     /// Charge transient state-tuple staging before the Cartesian iterator
     /// clones component states into a tuple.
     pub(super) fn admit_tuple_staging(&self, components: usize) -> Result<(), ExpansionStop> {
-        let per_state = u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX);
-        let bytes = per_state.saturating_mul(u64::try_from(components).unwrap_or(u64::MAX));
+        let bytes = LOGICAL_RECORD_METADATA_BYTES
+            .saturating_mul(u64::try_from(components).unwrap_or(u64::MAX));
         self.admit_candidate_retention(bytes)
     }
 
@@ -539,9 +539,7 @@ impl<'r, 's> Joint<'r, 's> {
                     .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))?;
                 let key_bytes = u64::try_from(key.as_bytes().len())
                     .unwrap_or(u64::MAX)
-                    .saturating_add(
-                        u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX),
-                    );
+                    .saturating_add(LOGICAL_RECORD_METADATA_BYTES);
                 self.output_owner
                     .admit_retained(key_bytes)
                     .map_err(|failure| self.record_admission_failure(failure))?;
@@ -550,10 +548,7 @@ impl<'r, 's> Joint<'r, 's> {
                         .admit_retained(
                             u64::try_from(order.len())
                                 .unwrap_or(u64::MAX)
-                                .saturating_add(
-                                    u64::try_from(std::mem::size_of::<ComponentStep>())
-                                        .unwrap_or(u64::MAX),
-                                ),
+                                .saturating_add(LOGICAL_RECORD_METADATA_BYTES),
                         )
                         .map_err(|failure| self.record_admission_failure(failure))?;
                 }
@@ -621,10 +616,7 @@ impl<'r, 's> Joint<'r, 's> {
                     .saturating_add(
                         u64::try_from(selected_posts.len())
                             .unwrap_or(u64::MAX)
-                            .saturating_mul(
-                                u64::try_from(std::mem::size_of::<ModelSimState>())
-                                    .unwrap_or(u64::MAX),
-                            ),
+                            .saturating_mul(LOGICAL_RECORD_METADATA_BYTES),
                     );
                 self.output_owner
                     .admit_retained(candidate_bytes)
@@ -688,8 +680,11 @@ impl<'r, 's> Joint<'r, 's> {
         component: usize,
     ) -> Result<Vec<ModelSimState>, ExpansionStop> {
         let mut list = Vec::new();
-        let mut initial = system.initial_iter();
+        let mut initial = system.initial_iter().peekable();
         loop {
+            if initial.peek().is_none() {
+                break;
+            }
             self.admit_joint_tuple()?;
             let Some(state) = initial.next() else {
                 break;

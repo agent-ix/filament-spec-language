@@ -108,8 +108,11 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             }
         };
     let mut roots = Vec::new();
-    let mut initial_candidates = protocol.initial();
+    let mut initial_candidates = protocol.initial().peekable();
     loop {
+        if initial_candidates.peek().is_none() {
+            break;
+        }
         if let Err(verdict) = search.admit_work() {
             return Ok(StepResult {
                 verdict: *verdict,
@@ -134,7 +137,12 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             });
         };
         if key == visible_key {
-            charge_closure_path(retained, &key).map_err(|verdict| *verdict)?;
+            if let Err(verdict) = charge_closure_path(retained, &key) {
+                return Ok(StepResult {
+                    verdict: *verdict,
+                    abstract_successors: 0,
+                });
+            }
             roots.push(candidate);
         }
     }
