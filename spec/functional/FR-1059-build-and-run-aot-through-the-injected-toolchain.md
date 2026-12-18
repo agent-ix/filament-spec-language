@@ -25,15 +25,16 @@ ADR-011 FB-11.
 
 The checked package and selected entries; the injected generator; an explicit
 toolchain identity (executable, version, target and build options);
-`PrepareLimits`, preparation cancellation, per-call limits, admitted inputs
-and evaluation cancellation. At the FR-294 prepare boundary, `fsl-aot` creates
-one `PrepareMeter` from the supplied limits and cancellation input.
+`PrepareLimits`, one caller-owned `PrepareMeter` initialized from those exact
+limits and the preparation cancellation handle, per-call limits, admitted
+inputs and evaluation cancellation.
 
-When `fsl-aot` receives FR-294 `prepare` for a checked package, it SHALL obtain
-that package owner's opaque, equality-comparable `PackageAbi` and pass the
-same value with each selected entry to the injected generator. The ABI is not
-inferred from source text or reconstructed from a serialized artifact; its
-representation is owner-defined.
+When a caller invokes FR-294 `prepare` for a checked package, `fsl-aot` SHALL
+obtain the opaque, equality-comparable `PackageAbi` from the crate that
+produced that same-run checked package and pass the same value with each
+selected entry to the injected generator. The ABI is not inferred from source
+text or reconstructed from a serialized artifact; its representation is
+owner-defined.
 
 ## Outputs
 
@@ -51,19 +52,22 @@ CallFailure from the framed child response.
   identity, target and options SHALL yield equal executable bytes before
   relocation and call-input-dependent state, excluding no timestamps or
   paths unless the toolchain canonicalizes them before publication.
-- At the FR-294 prepare boundary, `fsl-aot` SHALL create one `PrepareMeter`
-  from the exact `PrepareLimits` and cancellation input, then pass that same
-  meter and cancellation input to the generator. The generator SHALL charge
-  the meter before each translated node and retained artifact byte; it SHALL
-  NOT create or enforce a second preparation counter. The preparation
+- The FR-294 caller SHALL initialize one `PrepareMeter` from the exact
+  `PrepareLimits` and cancellation input and pass all three to `prepare`.
+  `fsl-aot` SHALL pass those same limits, meter and cancellation input to the
+  generator. The generator SHALL charge that meter before each translated
+  node and retained artifact byte; it SHALL NOT create or enforce a second
+  preparation counter or independently check either bound. The preparation
   meter and cancellation input are separate from the per-call semantic meter
   and evaluation cancellation, and preparation exhaustion SHALL remain a
   `PrepareFailure`, never a logical evaluation stop.
-- `fsl-aot` SHALL retain the exact same-run `PackageAbi` with each prepared
-  entry and compare it with the ABI attached to the built artifact before
-  invoking the child. An unequal identity SHALL return
-  `PrepareFailure::AbiMismatch` with no child invocation. Equality SHALL NOT
-  be established by comparing selected entry names or source bytes.
+- When the injected toolchain returns a built artifact, `fsl-aot` SHALL compare
+  its ABI with the exact same-run `PackageAbi` retained for that entry before
+  accepting the prepared entry or invoking the child. If the identities are
+  unequal, `fsl-aot` SHALL return `PrepareFailure::AbiMismatch` with no child
+  invocation.
+  Equality SHALL NOT be established by comparing selected entry names or
+  source bytes.
 - Cancellation during generator work or toolchain build SHALL terminate and
   reap the toolchain child and return `PrepareFailure::Cancelled` with no
   prepared artifact.
@@ -71,15 +75,16 @@ CallFailure from the framed child response.
   admitted semantic inputs, exact caller limits and cancellation state. The
   child SHALL run the same semantic charge schedule as the interpreter and
   return consumed charges and stop details; the parent SHALL validate that
-  response before accepting the result. Parent serialization and waiting
-  SHALL NOT add charges to the semantic evaluation budget.
+  response before accepting the result. The parent process SHALL NOT add
+  semantic evaluation charges for serialization or waiting.
 - Cancellation during a call SHALL reach the child at semantic charge
   points. The parent SHALL terminate and reap a cancelled child before
   returning, and SHALL NOT reuse its partial response as a value.
-- A malformed, missing or extra response, wrong entry identity, impossible
-  charge record or unexpected child termination SHALL return Fault without
-  a verdict. An ordinary child evaluation refusal, undefined or incomplete
-  SHALL retain its typed cause and location rather than become Fault.
+- When the child returns a malformed, missing or extra response, wrong entry identity,
+  impossible charge record or unexpected termination, `fsl-aot` SHALL return Fault
+  without a verdict.
+- When the child returns an ordinary evaluation refusal, undefined or incomplete
+  result, `fsl-aot` SHALL retain its typed cause and location rather than return Fault.
 - FSL qualification SHALL inject only fsl-conformance's test fixture
   generator. The Driver host SHALL supply lower then generate for production
   runs and own real-generator AOT parity. Neither route SHALL introduce an
@@ -93,7 +98,7 @@ CallFailure from the framed child response.
 | FR-1059-AC-2 | With the fixture's measured translated-node count N and retained artifact bytes B, prepare succeeds at N and B and returns FR-294 `PrepareFailure::Limit` at N−1 and B−1 naming the reached counter. | Test |
 | FR-1059-AC-3 | Calls at zero, exact and one-under semantic work limits match the interpreter's outcome, charge point, typed cause, location and losses. Capture reproduces the same ordered charges across the child boundary; cancelling during evaluation reaps the child and returns cancellation without a result. | Test |
 | FR-1059-AC-4 | Fixture children with truncated or duplicate frames, wrong entry identity, an out-of-range charge total or an unexpected exit each yield Fault and no value; ordinary Undefined and Incomplete frames retain their interpreter payload. Dependency inspection finds no Driver, CG or IR edge in fsl-aot or its FSL qualification path. | Test |
-| FR-1059-AC-5 | A fixture generator charges the exact `PrepareMeter` created once by the FR-294 backend at the prepare boundary before each translated node and retained artifact byte. The observed counters equal N and B at successful completion; the generator performs no separate bound check or local counting. | Test |
+| FR-1059-AC-5 | The caller initializes one `PrepareMeter` from the exact limits and cancellation handle for `prepare`; an instrumented fixture verifies that the same meter and inputs reach the generator. The generator charges before each translated node and retained artifact byte; counters equal N and B at success, and no separate bound check or local counter occurs. | Test |
 | FR-1059-AC-6 | Cancellation after a fixed translated-node prefix returns `PrepareFailure::Cancelled` with no prepared artifact and no logical evaluation stop. | Test |
 | FR-1059-AC-7 | Cancellation during toolchain build returns `PrepareFailure::Cancelled`, leaves no prepared artifact and no live child. | Test |
 | FR-1059-AC-8 | A prepared entry retains the same-run package owner's `PackageAbi`. A built artifact carrying a different ABI returns `PrepareFailure::AbiMismatch` before child invocation; the matching ABI invokes the child. | Test |

@@ -34,7 +34,8 @@ One trait in layer 5 (`fsl-eval`, module `execution`) holds every execution
 backend (ADR-029 EB-1):
 
 - `ExecutionBackend::prepare(&self, package: &CheckedPackage, entries:
-  &[EntrySelection], limits: &PrepareLimits, cancel: &Cancel)` returns
+  &[EntrySelection], limits: &PrepareLimits, meter: &mut PrepareMeter,
+  cancel: &Cancel)` returns
   `Result<Self::Prepared, PrepareFailure>`. An entry the backend cannot run
   is recorded inside `Self::Prepared` as unsupported for that entry only.
 - `PreparedEntries::unsupported(&self) -> &[(EntrySelection,
@@ -65,7 +66,7 @@ The seam's types:
 | Clause input | `&AdmittedObservations`: the observations FR-106 admitted for the named clause (FR-109's `admit` stage), as `evaluate_clause` takes them. A clause reads its objects and values from them and takes no `ObjectEnvironment`. Observations admitted for another clause return the `CallFailure::Input(ObservationsMismatch)` `evaluate_clause` returns. |
 | `CallLimits` | `session: SessionLimits`, the live-occurrence bound of one application. The `PreparedCall` separately carries the caller's live `Meter` and cumulative `SuppliedRun` (FR-277), which retain accounting and helper spend across calls. `evaluate` takes the existing meter alone: its input is already admitted, so no supplied-value phase applies. |
 | `PrepareLimits` | `compile_work_units: u64` and `code_bytes: u64`: the translation work and the generated code size one `prepare` may use. Published defaults 16777216 units and 67108864 bytes; setting names `prepare.compile_work_units` and `prepare.code_bytes` (FR-277). The interpreter translates nothing and charges neither. The counters and charge points are in "Prepare charges" below. |
-| `PrepareMeter` | One meter initialized at the backend's prepare boundary from the exact `PrepareLimits` and `Cancel` passed to `prepare`. It alone enforces `compile_work_units` and `code_bytes`; the injected generator uses that meter and creates no additional counter or independent bound check. |
+| `PrepareMeter` | One caller-owned meter initialized with `PrepareMeter::new(&PrepareLimits, &Cancel)` for the same `prepare` request. `prepare` receives it with those exact limits and cancellation handle. It alone enforces `compile_work_units` and `code_bytes`; the backend and injected generator charge that same meter and create no additional counter or independent bound check. |
 | `PackageAbi` | An opaque, equality-comparable identity returned by the checked-package owner for the admitted `CheckedPackage`. The same value is passed through AOT generation and retained with its prepared artifact. Its representation is owner-defined. |
 | `PrepareFailure` | `Limit(LimitExceeded)`, naming the `PrepareLimits` field, its configured value and the counter reached; `Cancelled(CancelCause)`; `AbiMismatch`, when the built artifact does not retain the checked package's same-run `PackageAbi`; `Fault(InternalFault)`. It fails the whole `prepare` and has no per-entry variant. |
 | `UnsupportedEntry` | `backend: ExecutionBackendChoice` (FR-296), the backend that did not run the entry, and `cause: UnsupportedCause`. |
@@ -91,9 +92,11 @@ outcome (ADR-013 O-16), so it is a `CallFailure` arm and never an
 
 ### Prepare charges
 
-The backend initializes one `PrepareMeter` from the same `PrepareLimits` and
-`Cancel` passed to `prepare`; for AOT, the backend passes that meter to the
-injected generator, and the meter is the only enforcement of those bounds.
+The caller initializes one `PrepareMeter` from the same `PrepareLimits` and
+`Cancel` it passes to `prepare`. The backend passes those exact limits, the
+same meter and cancellation handle to the injected generator. The meter is the
+only enforcement of those bounds; limits describe its configuration and do
+not authorize a second counter or bound check.
 `prepare` charges `compile_work_units` one unit for each checked node of a
 selected entry's body that the backend translates, before it translates that
 node. It charges `code_bytes` the byte length of each block of generated
