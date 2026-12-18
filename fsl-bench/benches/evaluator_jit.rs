@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The JIT against the existing evaluator/kernel cases.
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use fsl_bench::kernel::{KernelCase, KernelKind, SIZES};
 use fsl_eval::execution::PreparedEntries;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -47,9 +47,13 @@ fn evaluator_jit(c: &mut Criterion) {
                 group.bench_function(
                     BenchmarkId::new(format!("jit-prepare/{}", kind.name()), size),
                     |b| {
-                        b.iter(|| {
-                            black_box(case.prepare_jit().expect("the JIT prepares the kernel"))
-                        })
+                        // Criterion retains each output until after its timed
+                        // routine, so freeing executable memory is teardown.
+                        b.iter_batched(
+                            || (),
+                            |_| black_box(case.prepare_jit().expect("the JIT prepares the kernel")),
+                            BatchSize::SmallInput,
+                        )
                     },
                 );
                 group.bench_function(

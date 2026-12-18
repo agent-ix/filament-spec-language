@@ -2,13 +2,18 @@
 //! Checked evaluator kernels and their plain-Rust references.
 
 use filament_eval::Evaluation;
+#[cfg(feature = "jit")]
+use filament_exact::Cancel;
 use filament_exact::{
-    from_admitted, Cancel, CardinalityBound, CollectionKind, CollectionType, Integer, Meter,
-    Outcome, Value, ValueType,
+    from_admitted, CardinalityBound, CollectionKind, CollectionType, Integer, Meter, Outcome,
+    Value, ValueType,
 };
+#[cfg(feature = "jit")]
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{CallLimits, PrepareLimits, PreparedCall};
-use fsl_eval::execution::{EntrySelection, ExecutionBackend};
+#[cfg(feature = "jit")]
+use fsl_eval::execution::CallLimits;
+#[cfg(feature = "jit")]
+use fsl_eval::execution::{EntrySelection, ExecutionBackend, PrepareLimits, PreparedCall};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{
     Accumulation, BinaryOperator, BuiltinType, DeclaredName, Expression, FunctionDeclaration,
@@ -16,6 +21,7 @@ use fsl_forms::{
 };
 use fsl_foundation::QualifiedName;
 use fsl_foundation::Span;
+#[cfg(feature = "jit")]
 use fsl_jit::{Jit, PreparedJit};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
@@ -261,6 +267,7 @@ impl KernelCase {
     }
 
     /// Prepare the function entry with the JIT backend.
+    #[cfg(feature = "jit")]
     pub fn prepare_jit(&self) -> Result<PreparedJit<'_>, fsl_eval::execution::PrepareFailure> {
         let name = QualifiedName::unqualified("kernel").expect("kernel is identifier-shaped");
         Jit.prepare(
@@ -272,6 +279,7 @@ impl KernelCase {
     }
 
     /// Call the kernel through a JIT value prepared by [`Self::prepare_jit`].
+    #[cfg(feature = "jit")]
     pub fn call_jit(&self, prepared: &PreparedJit<'_>, objects: &ObjectEnvironment) -> Evaluation {
         let name = QualifiedName::unqualified("kernel").expect("kernel is identifier-shaped");
         let cancel = Cancel::new();

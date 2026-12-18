@@ -117,27 +117,45 @@ Measurements below are from Titan, x86_64 Linux. The parity runner used seed
 `5860111297542706225` and completed 10,000 units with 1,263 discarded,
 194,420 compared calls, no findings and no unsupported entries.
 
-| Workload | JIT preparation | Interpreter preparation | JIT run | Interpreter run | JIT code bytes | Compile work units | Break-even calls |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| FR-295, 10,000 units | 6,526.604 ms | 2.053 ms | 199.756 ms | 365.255 ms | 10,730,750 | 363,790 | 7,664,719 |
-| `sum`, size 5 | 337.797 µs | 5.314 µs/call | 7.629 µs/call | 1,233 | — | 146 |
-| `sum`, size 10 | 333.937 µs | 10.140 µs/call | 13.978 µs/call | 1,233 | — | 88 |
+| Workload | JIT preparation | Interpreter preparation | JIT run | Interpreter run | Rust reference | JIT code bytes | Compile work units | Break-even calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FR-295, 10,000 units | 6,526.604 ms | 2.053 ms | 199.756 ms | 365.255 ms | — | 10,730,750 | 363,790 | 7,664,719 |
+| `sum`, size 5 | 325.452 µs | — | 5.366 µs/call | 7.455 µs/call | 1.23 ns/call | 1,233 | 24 | 156 |
+| `sum`, size 10 | 333.536 µs | — | 10.144 µs/call | 13.797 µs/call | 1.25 ns/call | 1,233 | 24 | 92 |
 
 The parity result puts CG-3 condition 3 in the reopened state: summed JIT
 preparation and run time is 6,726.360 ms, versus 365.255 ms for interpreter
 calls. Break-even is a workload estimate, not a claim that this 10,000-unit
 run recovered its preparation cost.
 
-| Target | Clean `fsl-jit` build | Executable-memory unsafe sites | Result |
-| --- | ---: | ---: | --- |
-| x86_64 Linux | 1,104.24 s | 4 | Measured on Titan with an empty target directory |
-| aarch64 Linux | — | — | No aarch64 Linux host is configured |
-| aarch64 macOS | — | — | No Apple Silicon macOS host is configured |
+| Target | Clean `fsl-jit` build | Cargo.lock packages added vs `origin/main` | Executable-memory unsafe sites | Result |
+| --- | ---: | ---: | ---: | --- |
+| x86_64 Linux | 1,104.24 s | 0 | 4 | Measured on Titan with an empty target directory; lockfile changes add dependency edges only |
+| aarch64 Linux | — | — | — | No aarch64 Linux host is configured |
+| aarch64 macOS | — | — | — | No Apple Silicon macOS host is configured |
 
-Titan denies access to hardware performance counters, so the profile does not
-separate generated-code execution, kernel shims, metering and entry overhead.
-Those target builds and component measurements remain outstanding; the x86_64
-results alone do not close CG-2.
+The current PR adds zero package records to `Cargo.lock` relative to
+`origin/main`. For historical context, the baseline JIT installation change
+from `312f22d3c5f5cffbd49f39e5ec1f1523323d3562^` to
+`312f22d3c5f5cffbd49f39e5ec1f1523323d3562` added 39 net package records: 41
+new package identities and two old identities replaced.
+
+The current call API reports total call time and has no component timing hooks.
+Meter is the concrete `filament-exact::Meter`, charged from JIT entry code,
+kernel shims and evaluator helpers; separating it requires an opt-in meter hook
+in that dependency plus timers at the native-entry and shim boundaries. A
+process performance-counter profile cannot attribute these costs by source
+component, and per-charge clocks may materially perturb the short calls. The
+four-way component profile is therefore not measured; the proposed hook and
+its proof plan are under design review. Those target builds and component
+measurements remain outstanding; the x86_64 results alone do not close CG-2.
+
+The JIT dependency is optional in `fsl-bench`. The `jit` feature enables the
+kernel JIT benchmark and report binary; `jit-parity` additionally enables
+qualification and the parity runner. The corresponding Make targets set these
+features. The separate `command-bench` feature enables command-backed probes
+and end-to-end cases, whose command crate also supplies the JIT backend. The
+default library and parser/property-generator paths do not compile Cranelift.
 
 ### Package emit and read (NFR-141)
 
@@ -186,10 +204,10 @@ prepares its request and dependency documents before Criterion timing.
 For one-case wall time and peak RSS, use a fresh probe process per case:
 
 ```sh
-cargo run --release --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
+cargo run --release --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-probe -- \
   peak-rss rover timed-zone-deadline-holds \
   /path/to/filament-examples
-cargo run --release --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
+cargo run --release --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-probe -- \
   peak-rss prove
 ```
 
@@ -239,14 +257,14 @@ git diff --binary origin/main...HEAD -- fsl-replay > target/package-replay-count
 git switch --detach origin/main
 git apply target/package-bench-harness.patch
 git apply fsl-bench/qsl-1919-a-disable-replay-counter-feature.patch
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-bench target/package-a-bench
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- build-bench target/package-a-bench
 git apply --reverse fsl-bench/qsl-1919-a-disable-replay-counter-feature.patch
 git apply target/package-replay-counter.patch
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-probe target/package-a-probe
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- build-probe target/package-a-probe
 git reset --hard origin/main
 git switch <candidate-branch>
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-bench target/package-b-bench
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-probe target/package-b-probe
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- build-bench target/package-b-bench
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- build-probe target/package-b-probe
 CARGO_TARGET_DIR=target/package-recorder make bench-package-ab BENCH_PACKAGE_A_BENCH_TARGET=target/package-a-bench BENCH_PACKAGE_B_BENCH_TARGET=target/package-b-bench BENCH_PACKAGE_A_PROBE_TARGET=target/package-a-probe BENCH_PACKAGE_B_PROBE_TARGET=target/package-b-probe BENCH_PACKAGE_A_RESULTS=target/package-a-results.json BENCH_PACKAGE_B_RESULTS=target/package-b-results.json
 ```
 
@@ -272,13 +290,13 @@ export CARGO_TARGET_DIR=target/package-recorder
 locked-build run \
   --class point --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
-  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
+  cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- start
 mkdir -p target/package-a-results target/package-b-results
 # Repeat once for each of the nine axis/M pairs and three RSS sizes.
 locked-build run \
   --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
-  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- \
   run-ab-cell package/emit 1 target/package-a-bench target/package-b-bench \
   target/package-a-probe target/package-b-probe \
   target/package-a-results target/package-b-results
@@ -288,14 +306,14 @@ locked-build run \
 locked-build run \
   --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
-  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- \
   run-ab-cell rss 1 target/package-a-bench target/package-b-bench \
   target/package-a-probe target/package-b-probe \
   target/package-a-results target/package-b-results
 locked-build run \
   --class point --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
   timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
-  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-package-report -- \
   report-ab-aggregate target/package-a-results target/package-b-results
 ```
 
@@ -484,19 +502,19 @@ fingerprint axes were `safety_fingerprint64`; the spill axes append `_spill`.
 The exact/fingerprint timing commands were respectively:
 
 ```sh
-cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety 4 8
-cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64 4 8
-cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_spill 4 8
-cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-probe -- mc safety 4 8
+cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-probe -- mc safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-probe -- mc safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features command-bench --bin fsl-bench-probe -- mc safety_fingerprint64_spill 4 8
 ```
 
 The matching storage commands were:
 
 ```sh
-cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety 4 8
-cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64 4 8
-cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_spill 4 8
-cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe,command-bench --bin fsl-bench-probe -- mc-engine-probe safety 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe,command-bench --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe,command-bench --bin fsl-bench-probe -- mc-engine-probe safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe,command-bench --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64_spill 4 8
 ```
 
 The final timing and storage requests were r2300, r2304–r2310.

@@ -97,22 +97,25 @@ fn report(target: &Path) -> Result<(), Box<dyn Error>> {
         let code_bytes = metadata["code_bytes"]
             .as_u64()
             .ok_or_else(|| io::Error::other("run marker row has no code byte count"))?;
+        let interpreter = estimate(&criterion, "interpreter", kernel, size, started)?;
+        let rust = estimate(&criterion, "rust", kernel, size, started)?;
         if metadata["supported"] != true {
             println!(
-                "{kernel} {size} {code_bytes} unsupported unsupported unsupported unsupported unsupported"
+                "{}",
+                unsupported_row(kernel, size, code_bytes, interpreter, rust)
             );
             continue;
         }
         let Some(prepare) = estimate(&criterion, "jit-prepare", kernel, size, started)? else {
             continue;
         };
-        let Some(interpreter) = estimate(&criterion, "interpreter", kernel, size, started)? else {
+        let Some(interpreter) = interpreter else {
             continue;
         };
         let Some(jit) = estimate(&criterion, "jit-run", kernel, size, started)? else {
             continue;
         };
-        let Some(rust) = estimate(&criterion, "rust", kernel, size, started)? else {
+        let Some(rust) = rust else {
             continue;
         };
         let break_even = if jit < interpreter {
@@ -130,6 +133,24 @@ fn report(target: &Path) -> Result<(), Box<dyn Error>> {
         );
     }
     Ok(())
+}
+
+fn format_estimate(estimate: Option<f64>) -> String {
+    estimate.map_or_else(|| "unavailable".to_owned(), |value| format!("{value:.2}"))
+}
+
+fn unsupported_row(
+    kernel: &str,
+    size: usize,
+    code_bytes: u64,
+    interpreter: Option<f64>,
+    rust: Option<f64>,
+) -> String {
+    format!(
+        "{kernel} {size} {code_bytes} unsupported {} unsupported {} never",
+        format_estimate(interpreter),
+        format_estimate(rust),
+    )
 }
 
 fn estimate(
@@ -155,4 +176,17 @@ fn estimate(
         .as_f64()
         .map(Some)
         .ok_or_else(|| io::Error::other("Criterion estimate has no mean point estimate").into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unsupported_row;
+
+    #[test]
+    fn unsupported_jit_row_keeps_interpreter_and_rust_estimates() {
+        assert_eq!(
+            unsupported_row("fold", 5, 0, Some(12.5), Some(2.0)),
+            "fold 5 0 unsupported 12.50 unsupported 2.00 never",
+        );
+    }
 }

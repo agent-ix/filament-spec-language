@@ -451,34 +451,33 @@ pub fn run_parity(
 }
 
 /// Run parity and collect summed preparation time, first-call time and
-/// backend compile counters alongside the ordinary report.
+/// backend compile counters alongside the ordinary report for one backend.
 ///
 /// The profile does not change parity inputs, call ordering, findings or the
 /// returned verdict. Repeated calls used only for the determinism check are
-/// excluded from the run-time totals.
+/// excluded from the run-time totals. Taking one [`BackendEntry`] directly
+/// keeps reference timings matched to the profiled backend's call population.
 pub fn run_parity_profiled(
-    backends: &[BackendEntry<'_>],
+    backend_entry: BackendEntry<'_>,
     inputs: &ParityInputs,
     limits: &ParityLimits,
     cancel: &Cancel,
 ) -> Result<(ParityReport, ParityProfile), ParityRefusal> {
+    let backends = [backend_entry];
     let interpreter = Interpreter;
     let mut profile = ParityProfile {
-        backends: backends
-            .iter()
-            .map(|(backend, _, _)| BackendProfile {
-                backend: *backend,
-                prepare_nanos: 0,
-                run_nanos: 0,
-                compile_work_units: Some(0),
-                code_bytes: Some(0),
-            })
-            .collect(),
+        backends: vec![BackendProfile {
+            backend: backend_entry.0,
+            prepare_nanos: 0,
+            run_nanos: 0,
+            compile_work_units: Some(0),
+            code_bytes: Some(0),
+        }],
         ..ParityProfile::default()
     };
     let report = run_with_reference(
         &interpreter,
-        backends,
+        &backends,
         inputs,
         limits,
         cancel,
@@ -789,6 +788,14 @@ fn check_cancel(cancel: &Cancel) -> Result<(), ParityRefusal> {
     }
 }
 
+fn profile_start(enabled: bool) -> Option<Instant> {
+    enabled.then(Instant::now)
+}
+
+fn profile_elapsed(started: Option<Instant>) -> Option<u128> {
+    started.map(|started| started.elapsed().as_nanos())
+}
+
 #[implements("FR-563-AC-17")]
 fn native_outcome_report(case: native_request::NativeOutcome) -> NativeOutcomeReport {
     let expected = case
@@ -916,7 +923,7 @@ fn compare_unit(
 ) -> Result<(), ParityRefusal> {
     let package = unit.package.package();
     let selections = selected_entries(unit);
-    let reference_prepare_started = Instant::now();
+    let reference_prepare_started = profile_start(profile.is_some());
     let reference_prepared =
         match reference.prepare_entries(package, &selections, &limits.prepare, cancel) {
             Ok(prepared) => prepared,
@@ -948,10 +955,11 @@ fn compare_unit(
                 return Ok(());
             }
         };
-    if let Some(profile) = profile.as_deref_mut() {
-        profile.reference_prepare_nanos = profile
-            .reference_prepare_nanos
-            .saturating_add(reference_prepare_started.elapsed().as_nanos());
+    if let (Some(profile), Some(elapsed)) = (
+        profile.as_deref_mut(),
+        profile_elapsed(reference_prepare_started),
+    ) {
+        profile.reference_prepare_nanos = profile.reference_prepare_nanos.saturating_add(elapsed);
     }
     let call_limits = CallLimits {
         session: Default::default(),
@@ -1012,7 +1020,7 @@ fn compare_unit(
     for (slot, (choice, backend, coverage)) in backends.iter().enumerate() {
         check_cancel(cancel)?;
         let report = &mut reports[slot];
-        let prepare_started = Instant::now();
+        let prepare_started = profile_start(profile.is_some());
         let prepared = match backend.prepare_entries(package, &selections, &limits.prepare, cancel)
         {
             Ok(prepared) => prepared,
@@ -1023,11 +1031,12 @@ fn compare_unit(
                 if cancel.cause().is_some() {
                     return Err(ParityRefusal::Cancelled);
                 }
-                if let Some(profile) = profile.as_deref_mut() {
+                if let (Some(profile), Some(elapsed)) =
+                    (profile.as_deref_mut(), profile_elapsed(prepare_started))
+                {
                     if let Some(backend_profile) = profile.backends.get_mut(slot) {
-                        backend_profile.prepare_nanos = backend_profile
-                            .prepare_nanos
-                            .saturating_add(prepare_started.elapsed().as_nanos());
+                        backend_profile.prepare_nanos =
+                            backend_profile.prepare_nanos.saturating_add(elapsed);
                         backend_profile.compile_work_units = None;
                         backend_profile.code_bytes = None;
                     }
@@ -1059,11 +1068,12 @@ fn compare_unit(
                 continue;
             }
         };
-        if let Some(profile) = profile.as_deref_mut() {
+        if let (Some(profile), Some(elapsed)) =
+            (profile.as_deref_mut(), profile_elapsed(prepare_started))
+        {
             if let Some(backend_profile) = profile.backends.get_mut(slot) {
-                backend_profile.prepare_nanos = backend_profile
-                    .prepare_nanos
-                    .saturating_add(prepare_started.elapsed().as_nanos());
+                backend_profile.prepare_nanos =
+                    backend_profile.prepare_nanos.saturating_add(elapsed);
                 if let Some(metrics) = prepared.prepare_metrics() {
                     backend_profile.compile_work_units = backend_profile
                         .compile_work_units
@@ -1162,7 +1172,7 @@ fn compare_unit(
                 continue;
             }
             check_cancel(cancel)?;
-            let expected_started = Instant::now();
+            let expected_started = profile_start(profile.is_some());
             let expected = evaluate_clause(
                 reference_prepared.as_ref(),
                 &name,
@@ -1173,12 +1183,12 @@ fn compare_unit(
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
-            if let Some(profile) = profile.as_deref_mut() {
-                profile.reference_run_nanos = profile
-                    .reference_run_nanos
-                    .saturating_add(expected_started.elapsed().as_nanos());
+            if let (Some(profile), Some(elapsed)) =
+                (profile.as_deref_mut(), profile_elapsed(expected_started))
+            {
+                profile.reference_run_nanos = profile.reference_run_nanos.saturating_add(elapsed);
             }
-            let first_started = Instant::now();
+            let first_started = profile_start(profile.is_some());
             let first = evaluate_clause(
                 prepared.as_ref(),
                 &name,
@@ -1189,11 +1199,11 @@ fn compare_unit(
             if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
-            if let Some(profile) = profile.as_deref_mut() {
+            if let (Some(profile), Some(elapsed)) =
+                (profile.as_deref_mut(), profile_elapsed(first_started))
+            {
                 if let Some(backend_profile) = profile.backends.get_mut(slot) {
-                    backend_profile.run_nanos = backend_profile
-                        .run_nanos
-                        .saturating_add(first_started.elapsed().as_nanos());
+                    backend_profile.run_nanos = backend_profile.run_nanos.saturating_add(elapsed);
                 }
             }
             let second = evaluate_clause(
@@ -1339,7 +1349,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             if unsupported {
                 continue;
             }
-            let expected_started = Instant::now();
+            let expected_started = profile_start(profile.is_some());
             let expected = call(
                 reference_prepared,
                 &name,
@@ -1352,12 +1362,12 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
-            if let Some(profile) = profile.as_deref_mut() {
-                profile.reference_run_nanos = profile
-                    .reference_run_nanos
-                    .saturating_add(expected_started.elapsed().as_nanos());
+            if let (Some(profile), Some(elapsed)) =
+                (profile.as_deref_mut(), profile_elapsed(expected_started))
+            {
+                profile.reference_run_nanos = profile.reference_run_nanos.saturating_add(elapsed);
             }
-            let first_started = Instant::now();
+            let first_started = profile_start(profile.is_some());
             let first = call(
                 prepared,
                 &name,
@@ -1370,11 +1380,11 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
-            if let Some(profile) = profile.as_deref_mut() {
+            if let (Some(profile), Some(elapsed)) =
+                (profile.as_deref_mut(), profile_elapsed(first_started))
+            {
                 if let Some(backend_profile) = profile.backends.get_mut(slot) {
-                    backend_profile.run_nanos = backend_profile
-                        .run_nanos
-                        .saturating_add(first_started.elapsed().as_nanos());
+                    backend_profile.run_nanos = backend_profile.run_nanos.saturating_add(elapsed);
                 }
             }
             let second = call(

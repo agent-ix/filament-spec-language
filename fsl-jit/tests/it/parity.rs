@@ -93,7 +93,7 @@ fn profiled_gate(
     std::fs::write(corpus.path().join("complete-v1.json"), "{\"vectors\":[]}")
         .expect("an empty fixture corpus");
     fsl_qualification::run_parity_profiled(
-        &[(ExecutionBackendChoice::Jit, &Jit, Some(fsl_jit::coverage()))],
+        (ExecutionBackendChoice::Jit, &Jit, Some(fsl_jit::coverage())),
         &ParityInputs {
             corpus: corpus.path().to_path_buf(),
             count,

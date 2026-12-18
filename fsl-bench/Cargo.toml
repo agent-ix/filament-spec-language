@@ -22,7 +22,7 @@ fsl-semantics = { path = "../fsl-semantics" }
 fsl-package = { path = "../fsl-package" }
 fsl-package-base = { path = "../fsl-package-base" }
 fsl-eval = { path = "../fsl-eval" }
-fsl-jit = { path = "../fsl-jit" }
+fsl-jit = { path = "../fsl-jit", optional = true }
 fsl-qualification = { path = "../fsl-qualification", optional = true }
 # `deep_input`: the S1-to-S4 spine compile the deep-input fuzz target drives.
 fsl-replay = { path = "../fsl-replay" }
@@ -33,7 +33,7 @@ fsl-analyze = { path = "../fsl-analyze" }
 # The engine-probe counters are owned by the explicit engine (`engine-probe`).
 fsl-engine-explicit = { path = "../fsl-engine-explicit", optional = true }
 # Request-file fuzzing uses the same non-core command entries as the CLI.
-fsl-command = { path = "../fsl-command" }
+fsl-command = { path = "../fsl-command", optional = true }
 tempfile = "3.27.0"
 toml = "0.8.23"
 # The symmetry declaration a state-graph request carries.
@@ -62,7 +62,10 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 [features]
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
-jit-parity = ["dep:fsl-qualification"]
+jit = ["dep:fsl-jit"]
+# Enables the generated-unit parity runner as well as the JIT backend.
+jit-parity = ["jit", "dep:fsl-qualification"]
+command-bench = ["dep:fsl-command"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 # Test and fuzz-only harnesses: the grammar generator (`src/grammar_generator.rs`)
 # and the protocol-source fuzz harness (`src/protocol_source.rs`), for the
@@ -106,6 +109,12 @@ harness = false
 [[bench]]
 name = "evaluator_jit"
 harness = false
+required-features = ["jit"]
+
+[[bin]]
+name = "fsl-bench-jit-report"
+path = "src/bin/fsl-bench-jit-report.rs"
+required-features = ["jit"]
 
 [[bin]]
 name = "fsl-bench-jit-parity"
@@ -143,6 +152,17 @@ harness = false
 [[bench]]
 name = "performance_cases"
 harness = false
+required-features = ["command-bench"]
+
+[[bin]]
+name = "fsl-bench-probe"
+path = "src/bin/fsl-bench-probe.rs"
+required-features = ["command-bench"]
+
+[[bin]]
+name = "fsl-bench-package-report"
+path = "src/bin/fsl-bench-package-report.rs"
+required-features = ["command-bench"]
 
 [lints.rust]
 unsafe_code = "forbid"

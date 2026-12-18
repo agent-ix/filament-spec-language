@@ -1091,7 +1091,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
-    #[implements("FR-1056-AC-2")]
+    #[implements("FR-1056-AC-2", "FR-560-AC-2")]
     fn build_declared(
         &mut self,
         index: usize,
