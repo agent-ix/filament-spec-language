@@ -25,6 +25,7 @@ fn step_relation_package_preserves_whole_result_exit_and_tuple_charges() {
         ("tuple-paid", Vault::Secure, false, DETERMINISTIC, json!({"limits": {"max_relation_tuples": 64}}), "proved"),
         ("depth", Vault::Secure, false, DETERMINISTIC, json!({"max_depth": 1}), "inconclusive"),
         ("reset-holds", Vault::Custom(""), true, "relation Det using v over (x: V::Vault::reset, y: V::Vault::reset) { pre(x.self.h) = pre(y.self.h) implies x.self.h = y.self.h }", json!({}), "proved"),
+        ("reset-stop", Vault::Custom(""), true, "relation Det using v over (x: V::Vault::reset, y: V::Vault::reset) { pre(x.self.h) = pre(y.self.h) implies x.self.h = y.self.h }", json!({"limits": {"max_transitions": 1}}), "incomplete"),
         ("reset-refuted", Vault::Custom(""), true, "relation Det using v over (x: V::Vault::reset, y: V::Vault::reset) { x.self.l = y.self.l }", json!({}), "refuted"),
     ] {
         eprintln!("step-relation whole-result/exit/charge parity case: {case}");
