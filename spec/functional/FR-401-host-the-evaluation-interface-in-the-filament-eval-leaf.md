@@ -252,6 +252,16 @@ the leaf depends on no FSL crate for it. `CallFailure::category` returns
 `stage_limit_exceeded`. No evaluator in the leaf returns it; only `execute`
 does, from `fsl-eval`'s `PrepareFailure::Limit(LimitExceeded)`.
 
+`CallFailure` also has the payload-free arm `AbiMismatch`, propagated only
+from `PrepareFailure::AbiMismatch` when the built artifact does not retain
+the checked package's same-run `PackageAbi` (FR-294, FR-1059). It represents
+a rejected prepared artifact: `category()` is `Category::Refusal`, the
+catalog pair is `invalid_runtime_input`/`package-abi-mismatch`, the FR-286
+run outcome is `refused` with that diagnostic and null `last_stage` and
+`result`, and FR-285 maps it to exit 20. It is not an evaluation, internal
+fault, limit or unsupported-backend result. The arm carries no ABI digest or
+package contents.
+
 ### The checked closure the leaf reads
 
 `filament-eval` MAY name C's checked terms, since layer E sits above C. It
@@ -382,6 +392,7 @@ model index, which are not leaf vocabulary. No slice of this requirement moves
 | FR-401-AC-11 | `filament_eval::{UnsupportedEntry, UnsupportedCause, UntranslatableConstruct, ExecutionBackendChoice}` resolve; `filament_eval::CallFailure::Unsupported(UnsupportedEntry { backend: ExecutionBackendChoice::Jit, cause: UnsupportedCause::Untranslatable { construct: UntranslatableConstruct::ExpressionForm("let"), location } })` constructs from an SV `ExpressionLocation`, and with cause `NotSupplied`; for both, `category()` is `Category::Unsupported` and the catalog code is `unimplemented_capability`; `cargo tree -p filament-eval` lists no FSL crate; and the `no_std` evaluator's suite over FR-403's vectors returns no `CallFailure::Unsupported`. Serialized in an FR-286 document, the `Untranslatable` arm's diagnostic has code `unimplemented_capability`, cause `untranslatable-entry`, `backend` `jit`, `construct` `expression-form`, `construct_name` `let` and `location` the constructed `ExpressionLocation`; with `ValueType(Decimal)` and `Operation(k)`, `construct` is `value-type` with `construct_name` `Decimal`, and `operation` with `construct_name` the node key `k`; and the `NotSupplied` arm's has cause `backend-not-supplied`, `backend` `jit` and no `location`. | Test |
 | FR-401-AC-12 | A public `Body` returns each SV `EnvironmentFailure` variant through `BodyFailure::FsvEnvironment`, and the scheduler returns it as `CallFailure::Body` with the same variant and payload; `BodyFailure::Fault` remains a distinct internal fault. `Refused` is refusal, `Limit`/`Allocation`/`Capacity` are incomplete, and membership `Ok(false)` remains distinct from every error. For `Limit(WorkUnits)`, the exact supplied handle's `CancelCause` appears only when that handle is tripped; an ordinary work ceiling remains cause-free. No body-side SV failure creates an `Evaluation` or expression location; preceding meter charges remain admitted and the failure itself adds none. | Test |
 | FR-401-AC-13 | A public SV `TypeEnvironment` reservation-control entry point exercises the actual construction and membership reservation sites and produces typed `Allocation` and `Capacity` failures without a caller-constructed failure or fabricated declaration. An external FSL application consumer uses this entry point to drive both variants through `BodyFailure` and `CallFailure::Body`; production constructors continue to use their ordinary reservation policy. | Test |
+| FR-401-AC-14 | `CallFailure::AbiMismatch` is produced by mapping `PrepareFailure::AbiMismatch`; `category()` is `Category::Refusal`; its FR-286 diagnostic is `invalid_runtime_input`/`package-abi-mismatch`, outcome kind is `refused`, `last_stage` and `result` are null, and FR-285 maps it to exit 20. It is distinct from `Fault`, `Limit` and `Unsupported`. | Test (TC-760) |
 
 ## Dependencies
 
