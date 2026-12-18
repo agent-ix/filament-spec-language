@@ -2035,7 +2035,6 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 if pool.senders[local].send(command).is_err() {
                     drop(ticket);
                     failed_send = Some(local);
-                    ordered.cancel();
                     break;
                 }
                 tickets[local] = Some(ticket);
@@ -2097,6 +2096,10 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
             }
             if let Some(failed_send) = failed_send {
                 let trace = chunk[failed_send];
+                // Let every already-sent lower trace settle under its ticket
+                // before closing the batch. Cancelling at send failure would
+                // revoke work those earlier receipts were still entitled to.
+                ordered.cancel();
                 let _ = receive(trace, Err(broken()));
                 for ticket in &mut tickets {
                     ticket.take();

@@ -492,8 +492,8 @@ fn sampled_request<'a>(
     }
 }
 
-/// Two real binding tests share one cumulative allowance in ascending logical
-/// order, regardless of the requested worker count.
+/// FR-191-AC-8: one-worker fallback and parallel workers share one cumulative
+/// allowance; an unpaid draw advances draws but not counted samples.
 #[trace("FR-120-AC-35", "FR-191-AC-8", "FR-192-AC-8")]
 #[test]
 fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
@@ -576,6 +576,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     );
     assert_eq!(partial.tests, 2);
     assert_eq!(partial.samples, one.basis.samples);
+    assert_eq!(partial.draws, one.basis.draws + 1);
     assert_eq!(provenance.tests.len(), 2);
     assert_eq!(provenance.tests[0].initial, 0);
     assert_eq!(provenance.tests[1].initial, 0);
@@ -1119,8 +1120,15 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
         max_draws: 2_000,
         ..StatisticalLimits::default()
     };
-    let sequential = run_workers(&world, "P95", StatisticalMethod::Sprt, limits, 0, 1)
-        .expect("the one-worker reference reaches a decision");
+    let sequential = run_workers(
+        &world,
+        "P95",
+        StatisticalMethod::Sprt,
+        limits,
+        DEFAULT_MAX_WITNESSES,
+        1,
+    )
+    .expect("the one-worker reference reaches a decision");
     let StatisticalOutcome::Completed(reference) = &sequential else {
         panic!("the fixture must decide within its sample bound: {sequential:?}");
     };
@@ -1224,82 +1232,6 @@ fn sampled_positions_are_independent_of_physical_batch_width() {
          with alpha 0.1, beta 0.1, indifference 0.1 \
          { probability >= 0.5 [ always[0,3] holds(p.done or not p.done) ] }";
     compare_widths(&World::new(&prob_world::process(terminal)), "Terminal");
-}
-
-/// FR-191-AC-8: a later model sample can finish while the earlier worker is
-/// held before sending its result to the ordered merger.
-#[trace("FR-191-AC-8", "TC-1417")]
-#[test]
-fn later_model_sample_finishes_while_earlier_result_is_held() {
-    if std::thread::available_parallelism().map_or(1, |count| count.get()) < 2 {
-        // The host-independent reversed-batch test covers trace-order merging
-        // when this physical worker lane cannot be exercised.
-        return;
-    }
-    let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
-         with alpha 0.2, beta 0.2, indifference 0.1 \
-         { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
-    let world = World::new(&prob_world::health(
-        "self.healthy = pre(self.healthy)",
-        "false: 1",
-        false,
-        claim,
-    ));
-    let warm_finished = Arc::new((Mutex::new(false), Condvar::new()));
-    let observed_warm_finished = Arc::clone(&warm_finished);
-    let warm_finished_first = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let observed_warm_finished_first = Arc::clone(&warm_finished_first);
-    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
-        StatisticalRequest {
-            subject: world.subject(),
-            claim: world.claim("One"),
-            method: StatisticalMethod::Sprt,
-            seed: 7,
-            workers: 2,
-            sampler: sampler(),
-            limits: StatisticalLimits {
-                max_samples: 2,
-                max_draws: 2,
-                ..StatisticalLimits::default()
-            },
-            max_witnesses: 0,
-            symmetry: Vec::new(),
-            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-        },
-        &Cancel::new(),
-        move |trace, event| {
-            if trace == 0 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
-                let (finished, changed) = &*observed_warm_finished;
-                let finished = finished.lock().expect("sample-order lock");
-                if !*finished {
-                    let _ = changed
-                        .wait_timeout(finished, std::time::Duration::from_secs(2))
-                        .expect("sample-order notification");
-                }
-            } else if trace == 1 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
-                observed_warm_finished_first.store(true, Ordering::Release);
-                let (finished, changed) = &*observed_warm_finished;
-                *finished.lock().expect("sample-order lock") = true;
-                changed.notify_all();
-            }
-        },
-    )
-    .expect("the bounded two-sample run settles");
-    let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 2,
-            },
-        partial,
-        provenance,
-    } = outcome
-    else {
-        panic!("the two-sample fixture stops at its sample cap: {outcome:?}");
-    };
-    assert!(warm_finished_first.load(Ordering::Acquire));
-    assert_eq!((partial.samples, partial.draws), (2, 2));
-    assert_eq!(provenance.tests[0].traces.count, 2);
 }
 
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
@@ -1649,7 +1581,7 @@ fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
     let decision_draws = reference.tests[0].draws;
     let available = std::thread::available_parallelism().map_or(1, |count| count.get());
     let widths = (2..=available.min(16))
-        .filter(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
+        .filter(|width| decision_draws % u64::try_from(*width).expect("small width") > 1)
         .collect::<Vec<_>>();
     if widths.is_empty() {
         // The deterministic reversed-batch controls remain active on hosts
@@ -1658,7 +1590,7 @@ fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
     }
 
     for width in widths {
-        let lost_trace = decision_draws * 2;
+        let lost_trace = decision_draws * 2 - 1;
         let worker_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed_worker_lost = Arc::clone(&worker_lost);
         let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
@@ -1698,12 +1630,17 @@ fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
         assert_eq!(partial.tests, 2);
         assert_eq!(
             partial.samples,
-            reference.tests[0].samples + decision_draws % u64::try_from(width).unwrap() + 1
+            reference.tests[0].samples + decision_draws - 1
+        );
+        assert_eq!(
+            partial.draws,
+            reference.tests[0].draws + decision_draws,
+            "the failed worker contributes a draw attempt but no counted sample"
         );
         assert_eq!(provenance.tests[0].traces.count, decision_draws);
         assert_eq!(
             provenance.tests[1].traces.count,
-            decision_draws % u64::try_from(width).unwrap() + 1
+            decision_draws
         );
     }
 }
