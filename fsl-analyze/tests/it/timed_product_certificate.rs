@@ -1411,7 +1411,7 @@ fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
         panic!("{precision:#?}");
     };
     let threshold = ratio(99, 100);
-    assert!(*lower <= threshold && threshold <= *upper);
+    assert!(lower.value() < &threshold && &threshold < upper.value());
     assert!(precision.probabilistic_counterexample.is_none());
 
     let cyclic = retx("", false, "", &every_deadlines());
