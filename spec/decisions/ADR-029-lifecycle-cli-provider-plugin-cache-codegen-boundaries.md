@@ -798,8 +798,7 @@ pub trait ExecutionBackend {
         &self,
         package: &CheckedPackage,
         entries: &[EntrySelection],
-        limits: &PrepareLimits,
-        cancel: &Cancel,
+        meter: &mut PrepareMeter,
     ) -> Result<Self::Prepared, PrepareFailure>;
 }
 
@@ -836,7 +835,7 @@ pub trait PreparedEntries {
 }
 ```
 
-`PrepareFailure` is `Limit`, `Cancelled` or `Fault`, with no per-entry arm;
+`PrepareFailure` is `Limit`, `Cancelled`, `AbiMismatch` or `Fault`, with no per-entry arm;
 FR-294 defines `EntrySelection`, `CallLimits`, `PrepareLimits`,
 `PrepareFailure` and `UnsupportedEntry`, and FR-279 how a clause run relates
 to FR-109's `run_clause`. Three backends implement the seam:
@@ -919,10 +918,13 @@ another `generate` target behind the same boundary.
 The AOT backend is the crate `fsl-aot`, owned by FSL: it implements the seam
 (FR-294), meets the parity rules (FR-295) and is gated by the parity runner
 (FR-563). It is constructed with two values from whoever builds it: a generator, a trait
-whose one method takes the checked package and entries and returns the FR-331
+whose one method takes the checked package, entries, same-run `PackageAbi` and
+the sole `PrepareMeter` input and returns the FR-331
 `artifacts` for the AOT target (the driver's `lower` then `generate`, behind the
-trait), and the build toolchain the caller names. `prepare` keeps FR-294's signature: it calls the
-generator, builds the artifact with the toolchain, and runs it as a child process
+trait), and the build toolchain the caller names. `fsl-eval::execute` constructs
+the meter from its exact `PrepareLimits` and `Cancel`. `prepare` keeps FR-294's
+signature: it passes the same-run ABI and that meter to the generator, builds
+the artifact with the toolchain, and runs it as a child process
 in `call` and `evaluate`. `fsl-aot` depends on no driver, CG or IR crate
 (FR-280, ADR-011 FB-11); the generator trait is its own. FSL requires the driver to
 supply the real generator (`lower` then `generate` with the AOT target) and the toolchain for driver runs; `xtask parity` supplies

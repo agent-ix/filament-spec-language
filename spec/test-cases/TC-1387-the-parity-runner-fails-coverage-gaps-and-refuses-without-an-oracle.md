@@ -17,7 +17,7 @@ unreadable corpus and a cancelled build give no report; and no setting excuses
 a finding.
 
 Scope: FR-563-AC-4, FR-563-AC-5, FR-563-AC-6, FR-563-AC-8 and FR-563-AC-10
-to FR-563-AC-16.
+to FR-563-AC-16, and FR-563-AC-23.
 
 ## Test Procedure
 
@@ -58,6 +58,10 @@ to FR-563-AC-16.
     one that returns a completed value for it.
 11. Run the FR-563-AC-16 one-vector corpus with count 0 and an observing
     cancel handle cancelled at its first charge.
+12. Under `test-support`, instrument the reference and each backend's
+    `prepare` to inspect the received `PrepareMeter`; verify the bounds and
+    cancellation source in FR-563-AC-23, including a handle cancelled during
+    preparation.
 
 Tag the tests `#[trace("TC-1387", "<AC id>")]`.
 
@@ -97,3 +101,7 @@ Tag the tests `#[trace("TC-1387", "<AC id>")]`.
   the arity refusal compared; the other backend has one `difference` naming
   `Ok` against `Err` with the one-value tuple.
 - Step 11: the cancellation refusal, no report and no `prepare` call.
+- Step 12: every prepare receives one meter whose limits are exactly
+  `PrepareLimits::default()` and whose cancellation handle is the run's
+  `Cancel`; the cancelled handle is observed through that meter. The runner
+  exposes no alternate prepare-limit input.

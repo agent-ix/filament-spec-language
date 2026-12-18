@@ -130,6 +130,9 @@ pub struct ExecuteLimits {
   backends the caller supplies, `SuppliedBackends` (FR-296).
 - The preparation and evaluator-session bounds in `ExecuteLimits`. It has no
   `Default`; the caller states both `prepare` and `session` explicitly.
+- `fsl-eval::execute` constructs one `PrepareMeter` from `ExecuteLimits::prepare`
+  and the request's `Cancel`; it passes only that meter to the selected
+  backend's `prepare`.
 - The caller's existing live `Meter`, already constructed under the accounting
   `ScalarLimits`, and cumulative supplied-value `SuppliedRun` (FR-277).
   `execute` neither replaces nor resets them. `CallLimits` projects the
@@ -144,15 +147,19 @@ that actually ran beside its evaluation. Identity is execution metadata;
 it is never added to FR-286's outcome document and does not change qualification
 identity. The evaluation is the `Evaluation` the backend's
 `call` or `evaluate` returns, or a `CallFailure`: `Input`, `Fault` or
-`Cancelled` from the call or from `prepare`; `Limit(PrepareLimitReached)`
+`Cancelled` from the call or from `prepare`; `AbiMismatch` when AOT preparation
+rejects a built artifact with a different same-run package ABI;
+`Limit(PrepareLimitReached)`
 (FR-294) when `prepare` reaches a `PrepareLimits` bound; `Unsupported` with the `UnsupportedEntry` when the
 chosen backend is not supplied or did not prepare the entry.
 
 ## Behavior
 
-- The `fsl_replay::spine::run` with `RunRequest::execution` entry shall hand its explicit
-  `prepare: &PrepareLimits` parameter to the `prepare` of the call's chosen
-  supplied backend, and shall run that backend and no other.
+- `fsl-eval::execute` SHALL construct exactly one `PrepareMeter` from its
+  request's explicit `ExecuteLimits::prepare` and `Cancel`, then pass only
+  that meter to the chosen backend's `prepare`. The `fsl_replay::spine::run`
+  entry with `RunRequest::execution` supplies those inputs to this path and
+  constructs no separate meter.
 - The `execute` operation shall prepare exactly the selected entry with the
   chosen execution backend under `limits.prepare`, the one `PrepareLimits`
   that applies to whichever backend is chosen.
@@ -186,6 +193,9 @@ chosen backend is not supplied or did not prepare the entry.
 - If `prepare` returns `PrepareFailure::Cancelled` or `Fault`, then
   `execute` shall return `CallFailure::Cancelled` or `Fault` with the same
   payload.
+- If `prepare` returns `PrepareFailure::AbiMismatch`, then `execute` shall
+  return `CallFailure::AbiMismatch`; it shall not remap the refusal to `Fault`
+  or `Unsupported`.
 - When the chosen backend is the interpreter, the `execute` operation shall
   return, for a function, what `CheckedPackageEvaluation::call_supplied`
   returns under the caller's cumulative supplied-value run and live meter,
@@ -204,7 +214,7 @@ caller's live meter.
 | FR-279-AC-1 | `execute` with the interpreter backend over FR-100-AC-4's unit returns, for `lt(5, 3)`, `flag(1)` and `id(4)`, the `Evaluation` `CheckedPackage::call` returns for the same arguments, and for `id(12)` the same `CallFailure::Input`. | Test (TC-760) |
 | FR-279-AC-2 | Over FR-109's ConfigVersion unit, for the FR-109-AC-1 healthy-parent and violating-parent requests, `execute` with the interpreter and a clause selection naming `ParentOrder`, with the `AdmittedObservations` FR-106 admits for it from the request's snapshot, returns `Ok` with the `evaluation` member of `CheckedPackageEvaluation::evaluate_clause` for the same clause, observations and accounting limits; FR-100's outcome mapping of that `Evaluation` is `Completed(Boolean(true))` and `Completed(Boolean(false))` respectively, equal to the `Evaluate` disposition `fsl_replay::spine::run_clause` reports for the same request. | Test (TC-760) |
 | FR-279-AC-3 | For each FR-100-AC-1, AC-4 and AC-6 request, the `outcome` member of FR-100's `spine-run-result/1` document equals the rendering of `execute`'s result for the same source, function, arguments and accounting limits. | Test (TC-760) |
-| FR-279-AC-4 | `execute` choosing a supplied test backend standing in for `aot` whose `prepare` returns `PrepareFailure::Limit` naming `prepare.code_bytes` with configured value 1 and counter 2 returns `CallFailure::Limit(PrepareLimitReached { setting: PrepareSetting::CodeBytes, bound: 1, actual: 2 })`, whose `setting.name()` is `prepare.code_bytes`, whose category is incomplete (exit 22) and which is built at the path `filament_eval::PrepareLimitReached`; with one whose `prepare` returns `PrepareFailure::Fault`, `CallFailure::Fault` with the same `InternalFault`. Through `fsl_replay::spine::run` with `RunRequest::execution` with a `Call` choosing `jit` and a supplied test `jit`, a `prepare` parameter whose `code_bytes` is below the entry's generated size returns the incomplete outcome naming `prepare.code_bytes`, and the same call with a `prepare` parameter above it completes, so the parameter reaches the supplied backend. | Test (TC-760) |
+| FR-279-AC-4 | `execute` choosing a supplied test backend standing in for `aot`, with `ExecuteLimits::prepare.code_bytes` set to 1 and a backend whose `prepare` observes that bound and reports the denied second byte, returns `CallFailure::Limit(filament_eval::PrepareLimitReached { setting: PrepareSetting::CodeBytes, bound: 1, actual: 2 })`; `setting.name()` is `prepare.code_bytes`, category is Incomplete, and FR-285 exit is 22. The unchanged `ExecuteLimits::prepare` reaches the backend as the sole bounds input encapsulated by its `PrepareMeter`. `PrepareFailure::AbiMismatch` returns the typed `CallFailure::AbiMismatch` specified by FR-401-AC-14; `PrepareFailure::Fault` returns `CallFailure::Fault` with the same `InternalFault`. Through `fsl_replay::spine::run` with `RunRequest::execution`, a `Call` choosing `jit` and a supplied test `jit`, a `prepare` parameter below the generated entry size returns the incomplete outcome naming `prepare.code_bytes`, and one above it completes. | Test (TC-760) |
 | FR-279-AC-5 | A `compile_fail` doctest that builds `ExecuteLimits` with `..Default::default()` or without `session` fails to compile, and a control that states `session` and `prepare` explicitly compiles. Over FR-100-AC-4's unit, `execute` with the interpreter for `id(4)` under a caller-supplied run with `supplied.admission_work_units` 0 returns the same `CallFailure::Supplied` that `CheckedPackageEvaluation::call_supplied` returns under that run, while the same request under a run with `SuppliedLimits::default()` returns the evaluation of AC-1. | Test (TC-760) |
 | FR-279-AC-6 | `execute` accepts a checked expression selection, prepares its checked root as `EntrySelection::Expression` when the graph has a root key, and calls `PreparedEntries::evaluate_expression` with the expression's arguments, environment, accounting and session limits. The interpreter returns the same result as `CheckedPackageEvaluation::evaluate_with_session_limits` for expressions from both `check_expression` and `check_postcondition_expression`; a standalone `pre(...)` returns the FR-403-AC-13 outside-value-family fault. | Test (TC-1121) |
 | FR-279-AC-7 | A successful `execute` on Interpreter and a supplied JIT returns `Executed` naming the selected backend beside the evaluation. The evaluation's FR-286 outcome document remains byte-equal for equal evaluations across backends. A missing JIT returns typed Unsupported without an Executed result or an interpreter run. | Test |

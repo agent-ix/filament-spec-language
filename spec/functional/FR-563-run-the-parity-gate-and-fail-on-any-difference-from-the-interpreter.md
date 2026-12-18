@@ -237,7 +237,10 @@ entry only as far as the runner read them.
 ## Inputs
 
 The backends with their optional coverages; the corpus location, seed and
-count; `ParityLimits`; `&Cancel`.
+count; `ParityLimits`; `&Cancel`. For every interpreter and backend `prepare`
+in the run, the runner constructs exactly one `PrepareMeter` from FR-294's
+default `PrepareLimits` and this run's `Cancel`. The runner exposes no
+per-prepare limits input or option.
 
 ## Outputs
 
@@ -248,6 +251,11 @@ the unbuildable vectors, each with its id and cause, with their count; or
 
 ## Behavior
 
+- For each reference and backend `prepare`, the runner SHALL construct one
+  `PrepareMeter` using FR-294's default `PrepareLimits` and the run's exact
+  `Cancel`, and SHALL pass only that meter to the backend. No `ParityLimits`
+  member, command option or environment variable selects or replaces those
+  preparation bounds.
 - The runner shall compare every entry each backend prepares with the
   reference's result for the same entry, arguments and limits, over the
   corpus and the generated units.
@@ -318,6 +326,7 @@ the unbuildable vectors, each with its id and cause, with their count; or
 | FR-563-AC-20 | When a selected native-run/1 vector supplies a canonical reference or population argument, the FSL parity adapter shall translate that descriptor to the shared corpus input form and resolve it through `corpus_input_value` against the admitted object environment. A reference descriptor carries its universe, object type and canonical hex-encoded object key; a population descriptor carries its name and uses existing admission and bounds. If lookup or admission does not produce an admitted reference or population binding, parity retains the existing undecodable or typed admission cause; it does not construct an object or binding from corpus text. | Test |
 | FR-563-AC-21 | Qualification over a schema-valid A/B corpus uses one resolved eligible vector selection for required-host checks, corpus execution, backend parity cases and native-outcome checks. Selecting A or duplicate A executes A once, does not read or probe B's inputs, and excludes B from parity units, unbuildable cases, not-selected rows and verdict. Selecting A+B or the default scope restores B's named unbuildable or native-outcome mismatch. An eligible nonfunction neighbor contributes one not-selected row. Missing hosts for selected monitor, analysis or I11 inputs still refuse before any part executes, including the library and legacy qualifier routes; an outside duplicate vector ID still refuses whole-document admission. Generated defaults and the lifecycle matrix remain unchanged. | Test |
 | FR-563-AC-22 | In standalone parity and qualification, a genuine function beside a valid listed native-monitor/1 batch with multiple JSON Lines records and listed observation snapshots produces the function case and exactly one not-selected monitor row, with no monitor backend call or unbuildable finding. Corpus execution still calls its selected monitor host and rejects independent event or summary oracle mutations. Malformed monitor envelopes, duplicate or mixed requests and unlisted dependencies remain named unbuildable parity cases and retain the corpus adapter's original failures. | Test |
+| FR-563-AC-23 | With one corpus unit and test-support instrumentation of the reference and backend, `run_parity` returns a report whose prepare observations show `PrepareLimits::default()` (`compile_work_units` 16777216 and `code_bytes` 67108864) and the run's same `Cancel` for every prepare. With that `Cancel` tripped during preparation, `run_parity` returns the cancellation refusal from `PrepareFailure::Cancelled`. | Test (TC-1387) |
 
 
 ## Dependencies
