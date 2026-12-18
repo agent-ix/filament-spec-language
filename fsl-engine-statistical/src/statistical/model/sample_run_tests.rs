@@ -46,7 +46,7 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
     let models = spine::select(&parsed, &packages, stages.model, &cancel)
         .expect("the model selection admits")
         .into_value();
-    let checked = spine::check(
+    let checked = spine::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         spine::UnitCheckOptions::new(
             "en4-memo".to_owned(),

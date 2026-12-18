@@ -32,7 +32,7 @@ test-support = []
 [dev-dependencies]
 filament-canonical = { workspace = true }
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsl-replay-spine = { path = "../fsl-replay-spine" }
+fsl-replay-spine = { path = "../fsl-replay-spine", features = ["fsl-package"] }
 serde_json = "1.0.151"
 
 [lints.rust]
