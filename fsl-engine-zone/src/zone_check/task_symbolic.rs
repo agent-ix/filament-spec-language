@@ -36,7 +36,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::task_product::key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl,
@@ -220,16 +219,12 @@ pub fn explore(
         ) => return Err(SymbolicStop::Uncertified),
     }
     let mut scale = BigInt::one();
-    let mut storage = VertexStorage::default();
-    let meter = budget.meter();
     loop {
         match Explorer::run(
             automaton,
             &scale,
             budget,
             same_identity,
-            &mut storage,
-            meter.cancel(),
         ) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
@@ -316,8 +311,6 @@ struct Explorer<'t, 's, 'a, 'c> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
     budget: &'c Budget,
-    storage: &'c mut VertexStorage,
-    cancel: Option<&'c filament_exact::Cancel>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
@@ -330,43 +323,6 @@ struct Explorer<'t, 's, 'a, 'c> {
     discrete: BTreeSet<SymbolicEdge>,
     time: BTreeSet<(usize, usize)>,
     graph: SymbolicGraph,
-}
-
-/// The three route gates that admit one symbolic vertex as a unit. Keep the
-/// paid prefix across rescaling, and update it only after every gate fits.
-#[derive(Default)]
-struct VertexStorage {
-    states: u64,
-    zones: u64,
-    retained: u64,
-}
-
-impl VertexStorage {
-    #[implements("FR-239-AC-14")]
-    fn charge(&mut self, budget: &Budget, zone: u64, retained: u64) -> Result<(), BudgetStop> {
-        fn next(budget: &Budget, setting: Setting, used: u64, add: u64) -> Result<u64, BudgetStop> {
-            let bound = budget.bound(setting).ok_or(BudgetStop::NotHeld(setting))?;
-            used.checked_add(add)
-                .filter(|&total| total <= bound)
-                .ok_or_else(|| {
-                    LimitExceeded::new(setting, bound, u128::from(used) + u128::from(add)).into()
-                })
-        }
-        let states = next(budget, Setting::ZoneCheckMaxSymbolicStates, self.states, 1)?;
-        let retained = next(
-            budget,
-            Setting::AnalysisRetainedBytes,
-            self.retained,
-            retained,
-        )?;
-        let zones = next(budget, Setting::ZoneCheckMaxZoneBytes, self.zones, zone)?;
-        *self = Self {
-            states,
-            zones,
-            retained,
-        };
-        Ok(())
-    }
 }
 
 struct LocationData {
@@ -853,8 +809,6 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         scale: &'c BigInt,
         budget: &'c Budget,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
-        storage: &'c mut VertexStorage,
-        cancel: Option<&'c filament_exact::Cancel>,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
         for clock in automaton.clocks() {
@@ -875,8 +829,6 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             automaton,
             scale,
             budget,
-            storage,
-            cancel,
             same_identity,
             dim: automaton.clocks().len() + 1,
             ceilings: ceilings.clone(),
@@ -990,7 +942,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     /// The vertex of `zone` at `location`, stored once its state, zone bytes
     /// and retained bytes are charged.
-    #[implements("FR-239-AC-8")]
+    #[implements("FR-239-AC-8", "FR-239-AC-14")]
     fn vertex(
         &mut self,
         location: &TaskLocation,
@@ -1004,20 +956,18 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if location.control().missed {
             return Err(Failure::Stop(SymbolicStop::Missed));
         }
-        if let Some(cause) = self
-            .cancel
-            .and_then(|cancel| cancel.poll().then(|| cancel.cause()).flatten())
-        {
-            return Err(Failure::Stop(SymbolicStop::Budget(BudgetStop::Cancelled(
-                cause,
-            ))));
-        }
-        self.storage
-            .charge(
-                self.budget,
-                zone_bytes(&zone),
-                retained_bytes(location, key, &zone),
-            )
+        self.budget
+            .charge(Setting::ZoneCheckMaxSymbolicStates, 1)
+            .and_then(|()| {
+                self.budget.charge(
+                    Setting::AnalysisRetainedBytes,
+                    retained_bytes(location, key, &zone),
+                )
+            })
+            .and_then(|()| {
+                self.budget
+                    .charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))
+            })
             .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
         let id = self.graph.vertices.len();
         self.graph.vertices.push(SymbolicVertex {
