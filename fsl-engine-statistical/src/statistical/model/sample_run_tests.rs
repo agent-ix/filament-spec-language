@@ -23,10 +23,14 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
     );
     const SNAPSHOT: &[u8] =
         include_bytes!("../../../../tools/fsl-probability-check/tests/fixtures/coin.snapshot.json");
+    let bounded = SOURCE.replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    );
     let source = format!(
-        "{SOURCE}\nprobabilistic CoinRead using inf on M over (c: M::Coin) under Even on origin \
+        "{bounded}\nprobabilistic CoinRead using inf on M over (c: M::Coin) under Even on origin \
          with alpha 0.01, beta 0.01, indifference 0.1 \
-         {{ probability >= 0.5 [ eventually holds(not c.heads) ] }}\n"
+         {{ probability >= 0.5 [ eventually[0,1] holds(not c.heads) ] }}\n"
     );
     let packages = fsl_model_intake::package_input([MODEL]).expect("the coin model");
     let stages = SpineLimits::default();
