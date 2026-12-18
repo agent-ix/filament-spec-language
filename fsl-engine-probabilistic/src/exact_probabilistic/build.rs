@@ -377,7 +377,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-101-AC-2", "FR-203-AC-29")]
+    #[trace("FR-101-AC-2")]
     fn probability_construction_admits_the_selected_search_policy() {
         use super::{admit_in_scope, admit_in_scope_with_policy, SearchPolicy};
         use filament_exact::{Cancel, WorkScope};

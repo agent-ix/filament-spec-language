@@ -494,20 +494,12 @@ pub fn exact_probabilistic_item<'a>(
     index: RequestIndex,
     request: ProductRequest<'a>,
 ) -> AnalyzeItem<'a> {
-    exact_item_with_policy(index, request, AccountingPolicy::V1)
+    exact_probabilistic_item_with_policy(index, request, AccountingPolicy::V1)
 }
 
-/// Exercise the exact probability adapter with an explicitly selected accounting policy.
-#[cfg(feature = "test-support")]
+/// Construct the exact probability item under the request owner's policy.
+#[doc(hidden)]
 pub fn exact_probabilistic_item_with_policy<'a>(
-    index: RequestIndex,
-    request: ProductRequest<'a>,
-    policy: AccountingPolicy,
-) -> AnalyzeItem<'a> {
-    exact_item_with_policy(index, request, policy)
-}
-
-fn exact_item_with_policy<'a>(
     index: RequestIndex,
     request: ProductRequest<'a>,
     policy: AccountingPolicy,

@@ -134,7 +134,7 @@ pub use exact::{
     admit_cyclic_eventual_subject_with_identity, admit_expected_reward_subject,
     admit_expected_reward_subject_with_identity, admit_fair_profile,
     exact_probabilistic_item_chain_tampered, exact_probabilistic_item_tampered,
-    exact_probabilistic_item_with_policy, exact_probabilistic_item_witness_tampered,
+    exact_probabilistic_item_witness_tampered,
     exact_work_checkpoints, fairness_records,
     long_run_document, long_run_subject, proof_members, reset_exact_work_checkpoints,
     settle_exact_engine_report, weighted_long_run_document, write_timed_fair_document,
@@ -147,6 +147,8 @@ pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
 };
 pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
+#[doc(hidden)]
+pub use exact::exact_probabilistic_item_with_policy;
 #[cfg(feature = "test-support")]
 pub use exact::{
     measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,

@@ -1392,7 +1392,7 @@ fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-203-AC-2", "FR-197-AC-4", "FR-924-AC-4")]
+#[trace("FR-203-AC-2", "FR-197-AC-4", "FR-204-AC-45")]
 #[test]
 fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
     use fsl_foundation::budget::AccountingPolicy;
