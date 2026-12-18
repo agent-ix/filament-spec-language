@@ -68,8 +68,9 @@ mod value;
 
 pub use abstraction_declaration::{
     AbstractionBindingForm, AbstractionDeclarationForm, FieldBindingForm, FrameBindingForm,
-    ObjectBindingForm, ParameterBindingForm, PopulationBindingForm, RustSpelling,
-    ValueViewForm, ValueViewMemberForm,
+    ObjectBindingForm, ParameterBindingForm, PopulationBindingForm, RelationshipBindingForm,
+    RelationshipSelectorForm, RelationshipSelectorKind, RustSpelling, ValueViewForm,
+    ValueViewMemberForm,
 };
 pub use clause_text::{
     parse_clause_form, parse_clause_text, parse_type_text, ClauseTextRefusal, CLAUSE_TEXT_OFFSET,

@@ -49,6 +49,7 @@ fn unbound_input(element: fsl_semantics::check::AbstractionKey) -> Refusal {
     let (kind, declaration, operation) = match element {
         AbstractionKey::Object(key) => ("object", key, None),
         AbstractionKey::Population(key) => ("population", key, None),
+        AbstractionKey::Relationship(key) => ("relationship", key, None),
         AbstractionKey::Frame(key) => ("operation", key.declaring, Some(key.operation)),
     };
     let mut detail = serde_json::Map::new();

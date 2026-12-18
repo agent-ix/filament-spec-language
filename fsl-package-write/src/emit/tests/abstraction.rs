@@ -54,6 +54,7 @@ fn config_object(version_field: &str) -> AuthoredBinding {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([
                 (identifier("version"), RustField::new(version_field)),
                 (identifier("note"), RustField::new("note")),
@@ -135,6 +136,25 @@ fn checked_with_abstraction_result_type(
             .find(|field| field["name"] == "note")
             .expect("ConfigVersion.note is in the fixture");
         note["typeRef"] = fixture::id("Metadata").into();
+        if abstraction.contains("relationship M::owns") {
+            config["relationships"] = json!([{
+                "identity": fixture::id("relationship/ConfigVersion-owns-Base"),
+                "category": "structural",
+                "composite": false,
+                "direction": "source-to-target",
+                "origin": fixture::base::origin("relationship/ConfigVersion-owns-Base"),
+                "sourceEnd": {
+                    "type": fixture::id("ConfigVersion"),
+                    "role": "owner",
+                    "multiplicity": {"lower": 0, "upper": 8, "ordered": true, "unique": false}
+                },
+                "targetEnd": {
+                    "type": fixture::id("Base"),
+                    "role": "base",
+                    "multiplicity": {"lower": 0, "upper": 8, "ordered": true, "unique": false}
+                }
+            }]);
+        }
         let link = fixture::base::field(
             "ConfigVersion",
             "link",
@@ -659,7 +679,7 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
             match key {
                 AbstractionKey::Object(_) => object_view = Some(views),
                 AbstractionKey::Frame(_) => frame_view = Some(views),
-                AbstractionKey::Population(_) => {}
+                AbstractionKey::Population(_) | AbstractionKey::Relationship(_) => {}
             }
         }
     }
@@ -709,6 +729,98 @@ fn source_value_views_round_trip_through_strict_read_and_item_export() {
         .and_then(|views| views.result.as_ref())
         .expect("the frame result view is exported");
     assert_eq!(result.members["member"].rust_name.as_str(), "base_field");
+}
+
+/// Identity fields and relationship extents survive checking, package writing,
+/// strict reading, and the public abstraction binding view.
+#[trace("FSpec-FR-451-AC-11", "FSpec-FR-451-AC-12")]
+#[test]
+fn source_identity_and_relationship_extent_round_trip_through_checked_package() {
+    let emitted = emit_source_abstraction_text(
+        r#"abstraction RustLink using v {
+            type M::ConfigVersion to "Version" identity field "stable_id" {
+                version to "version";
+                note to "note" means M::Metadata { member to "member"; };
+            };
+            type M::Base to "Base" { f to "f"; };
+            population M::configs to "state::configs";
+            relationship M::owns to "state::owns" {
+                source field "owner";
+                target field "base";
+                source_position field "owner_index";
+                target_position field "base_index";
+            };
+            operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
+                n to "count" means Integer, m to "limit" means Integer
+            ) result means M::Metadata { member to "base_field"; };;
+        }"#,
+    );
+    let relation = emitted.relation();
+    let objects = relation["body"]["objects"].as_array().unwrap();
+    let config = objects
+        .iter()
+        .find(|object| object["type"] == emitted.object_type("ConfigVersion")["node_id"])
+        .expect("ConfigVersion object binding");
+    assert_eq!(config["identity"]["field"], "stable_id");
+
+    let relationships = relation["body"]["relationships"].as_array().unwrap();
+    assert_eq!(relationships.len(), 1);
+    let relationship = &relationships[0];
+    assert_eq!(relationship["collection"], json!(["state", "owns"]));
+    assert_eq!(relationship["source"], "owner");
+    assert_eq!(relationship["target"], "base");
+    assert_eq!(relationship["source_position"], "owner_index");
+    assert_eq!(relationship["target_position"], "base_index");
+
+    let admitted = match emitted.read() {
+        Read::Verified { admitted, .. } => admitted,
+        other => panic!("the written package is strictly readable: {other:#?}"),
+    };
+    let bindings = PackageAbstractionBindings::read(&admitted).expect("abstraction bindings");
+    let object_id: CheckedNodeId = serde_json::from_value(config["type"].clone()).unwrap();
+    assert_eq!(
+        bindings.object_identity(&object_id).map(|identity| identity.field.as_ref()),
+        Some("stable_id")
+    );
+    let relationship_id: CheckedNodeId =
+        serde_json::from_value(relationship["relationship"].clone()).unwrap();
+    let binding = bindings
+        .relationship(&relationship_id)
+        .expect("relationship extent binding retained");
+    assert_eq!(
+        binding
+            .collection
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["state", "owns"]
+    );
+    assert_eq!(binding.source.as_ref(), "owner");
+    assert_eq!(binding.target.as_ref(), "base");
+    assert_eq!(binding.source_position.as_deref(), Some("owner_index"));
+    assert_eq!(binding.target_position.as_deref(), Some("base_index"));
+}
+
+/// Ordered relationship ends cannot omit their position selectors.
+#[trace("FSpec-FR-451-AC-12")]
+#[test]
+fn source_relationship_extent_requires_positions_for_ordered_ends() {
+    let refusals = checked_with_abstraction(
+        r#"abstraction RustLink using v {
+            type M::ConfigVersion to "Version" { version to "version"; };
+            type M::Base to "Base" { f to "f"; };
+            population M::configs to "state::configs";
+            relationship M::owns to "state::owns" {
+                source field "owner";
+                target field "base";
+            };
+        }"#,
+    )
+    .expect_err("ordered model ends require source and target positions");
+    assert!(
+        format!("{refusals:?}").contains("MissingRelationshipSelector(\"source_position\")"),
+        "{refusals:?}"
+    );
 }
 
 /// FSpec FR-353/FR-450: absent required views and incompatible or unstable pointer
@@ -950,6 +1062,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
         },
         views: BTreeMap::from([(
@@ -982,6 +1095,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
         },
         views: BTreeMap::from([(
@@ -1042,6 +1156,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([
                 (identifier("version"), RustField::new("version_field")),
                 (identifier("note"), RustField::new("note")),
@@ -1059,6 +1174,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([
                 (identifier("version"), RustField::new("version_field")),
                 (identifier("note"), RustField::new("note")),
@@ -1091,6 +1207,7 @@ fn public_value_views_validate_selected_types_and_members() {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
             rust_type: RustPath::new("ConfigVersion"),
+            identity: None,
             fields: BTreeMap::from([(identifier("status"), RustField::new("status"))]),
         },
         views: BTreeMap::from([(identifier("status"), status)]),

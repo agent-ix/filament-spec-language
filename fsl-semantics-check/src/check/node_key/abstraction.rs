@@ -17,20 +17,35 @@ use super::{NodeKeyRefusal, NodeRef};
 pub struct AbstractionTerm {
     objects: Vec<ObjectEntry>,
     populations: Vec<PopulationEntry>,
+    relationships: Vec<RelationshipEntry>,
     frames: Vec<FrameEntry>,
 }
 
-filament_semantic_value::debug_with_struct!(AbstractionTerm, "AbstractionTerm" { objects: with, populations: with, frames: with });
+filament_semantic_value::debug_with_struct!(AbstractionTerm, "AbstractionTerm" { objects: with, populations: with, relationships: with, frames: with });
 
 /// One object binding: `{type, rust_type, fields}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct ObjectEntry {
     ty: NodeRef,
     rust_type: Vec<String>,
+    identity: Option<String>,
     fields: Vec<FieldEntry>,
 }
 
-filament_semantic_value::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: with, rust_type: plain, fields: plain });
+filament_semantic_value::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: with, rust_type: plain, identity: plain, fields: plain });
+
+/// One relationship extent binding and its direct endpoint/position fields.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct RelationshipEntry {
+    relationship: NodeRef,
+    collection: Vec<String>,
+    source: String,
+    target: String,
+    source_position: Option<String>,
+    target_position: Option<String>,
+}
+
+filament_semantic_value::debug_with_struct!(RelationshipEntry, "RelationshipEntry" { relationship: with, collection: plain, source: plain, target: plain, source_position: plain, target_position: plain });
 
 /// One field binding: `{name, rust_field}`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -57,10 +72,7 @@ struct ValueViewMemberEntry {
 
 impl ValueViewEntry {
     /// A value type and its complete member mapping.
-    pub(crate) fn new(
-        type_node: NodeKey,
-        members: Vec<(String, String, ValueViewEntry)>,
-    ) -> Self {
+    pub(crate) fn new(type_node: NodeKey, members: Vec<(String, String, ValueViewEntry)>) -> Self {
         Self {
             type_node: NodeRef::Admitted(type_node),
             members: members
@@ -82,7 +94,11 @@ impl ValueViewEntry {
     /// Each FSL member, Rust spelling and nested value view.
     pub fn members(&self) -> impl Iterator<Item = (&str, &str, &ValueViewEntry)> {
         self.members.iter().map(|member| {
-            (member.name.as_str(), member.rust_name.as_str(), &member.view)
+            (
+                member.name.as_str(),
+                member.rust_name.as_str(),
+                &member.view,
+            )
         })
     }
 
@@ -150,6 +166,11 @@ impl ObjectEntry {
         &self.rust_type
     }
 
+    /// Direct Rust identity field, when the source binding declared one.
+    pub fn identity(&self) -> Option<&str> {
+        self.identity.as_deref()
+    }
+
     /// Each `(field, rust_field)` pair, in field-name order.
     pub fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
         self.fields
@@ -178,12 +199,14 @@ impl ObjectEntry {
     pub(crate) fn new(
         ty: NodeKey,
         rust_type: Vec<String>,
+        identity: Option<String>,
         mut fields: Vec<(String, String, ValueViewEntry)>,
     ) -> Self {
         fields.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         Self {
             ty: NodeRef::Admitted(ty),
             rust_type,
+            identity,
             fields: fields
                 .into_iter()
                 .map(|(name, rust_field, view)| FieldEntry {
@@ -212,6 +235,57 @@ impl PopulationEntry {
         Self {
             population: NodeRef::Admitted(population),
             collection,
+        }
+    }
+}
+
+impl RelationshipEntry {
+    /// The selected relationship declaration node.
+    pub fn relationship(&self) -> &NodeRef {
+        &self.relationship
+    }
+
+    /// Rust path from the implementation state root to the collection.
+    pub fn collection(&self) -> &[String] {
+        &self.collection
+    }
+
+    /// Source endpoint field.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Target endpoint field.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// Source position field for an ordered source end.
+    pub fn source_position(&self) -> Option<&str> {
+        self.source_position.as_deref()
+    }
+
+    /// Target position field for an ordered target end.
+    pub fn target_position(&self) -> Option<&str> {
+        self.target_position.as_deref()
+    }
+
+    /// A checked relationship extent mapping.
+    pub(crate) fn new(
+        relationship: NodeKey,
+        collection: Vec<String>,
+        source: String,
+        target: String,
+        source_position: Option<String>,
+        target_position: Option<String>,
+    ) -> Self {
+        Self {
+            relationship: NodeRef::Admitted(relationship),
+            collection,
+            source,
+            target,
+            source_position,
+            target_position,
         }
     }
 }
@@ -297,22 +371,25 @@ impl FrameEntry {
 
 impl AbstractionTerm {
     /// The body holding these entries, each array in FR-451's canonical
-    /// order: `objects` by `type`, `populations` by `population`, and
-    /// `frames` by `context` and then `operation` as UTF-8 bytes, each
+    /// order: `objects` by `type`, `populations` by `population`,
+    /// `relationships` by `relationship`, and `frames` by `context` and then `operation` as UTF-8 bytes, each
     /// structural node identity compared by its component order.
     pub(crate) fn new(
         mut objects: Vec<ObjectEntry>,
         mut populations: Vec<PopulationEntry>,
+        mut relationships: Vec<RelationshipEntry>,
         mut frames: Vec<FrameEntry>,
     ) -> Self {
         objects.sort_by(|left, right| left.ty.cmp(&right.ty));
         populations.sort_by(|left, right| left.population.cmp(&right.population));
+        relationships.sort_by(|left, right| left.relationship.cmp(&right.relationship));
         frames.sort_by(|left, right| {
             (&left.context, &left.operation).cmp(&(&right.context, &right.operation))
         });
         Self {
             objects,
             populations,
+            relationships,
             frames,
         }
     }
@@ -325,6 +402,11 @@ impl AbstractionTerm {
     /// The population bindings, in canonical order.
     pub fn populations(&self) -> &[PopulationEntry] {
         &self.populations
+    }
+
+    /// The relationship extent bindings, in canonical relationship-node order.
+    pub fn relationships(&self) -> &[RelationshipEntry] {
+        &self.relationships
     }
 
     /// The operation bindings, in canonical order.
@@ -357,6 +439,9 @@ impl AbstractionTerm {
         }
         for entry in &self.populations {
             visit(&entry.population);
+        }
+        for entry in &self.relationships {
+            visit(&entry.relationship);
         }
         for entry in &self.frames {
             visit(&entry.context);
@@ -395,6 +480,14 @@ impl AbstractionTerm {
                 ..entry.clone()
             })
             .collect();
+        let relationships = self
+            .relationships
+            .iter()
+            .map(|entry| RelationshipEntry {
+                relationship: map(&entry.relationship),
+                ..entry.clone()
+            })
+            .collect();
         let frames = self
             .frames
             .iter()
@@ -408,13 +501,10 @@ impl AbstractionTerm {
                         ..parameter.clone()
                     })
                     .collect(),
-                result_view: entry
-                    .result_view
-                    .as_ref()
-                    .map(|view| view.map_refs(map)),
+                result_view: entry.result_view.as_ref().map(|view| view.map_refs(map)),
                 ..entry.clone()
             })
             .collect();
-        Self::new(objects, populations, frames)
+        Self::new(objects, populations, relationships, frames)
     }
 }
