@@ -108,55 +108,54 @@ use ix_trace_rs::implements;
 /// The checked-operand layer reports target admission as an invariant.
 /// Standalone narrowing in Kernel mode exposes the refused domain.
 #[implements("FR-093-AC-67")]
-fn standalone_conversion(
-    result: Result<Value, Stop>,
+fn standalone_refusal(
+    result: &Result<Value, Stop>,
     source_type: &ValueType,
     target_type: &ValueType,
     units: &UnitScope<'_>,
-) -> Result<Value, Stop> {
-    result.map_err(|stop| {
-        // Standalone narrowing can meet an unproved obligation in
-        // Kernel mode. Equality's target admission is the usual refusal.
-        use filament_exact::CheckedInvariantCause;
-        let numeric_source = matches!(
+) -> Option<Stop> {
+    let stop = result.as_ref().err()?;
+    // Standalone narrowing can meet an unproved obligation in
+    // Kernel mode. Equality's target admission is the usual refusal.
+    use filament_exact::CheckedInvariantCause;
+    let numeric_source = matches!(
+        source_type,
+        ValueType::Integer | ValueType::Int(_) | ValueType::Rational(_) | ValueType::Decimal(_)
+    );
+    let narrowing = numeric_source
+        && !filament_semantic_value::declaration::admits_equality_conversion(
             source_type,
-            ValueType::Integer | ValueType::Int(_) | ValueType::Rational(_) | ValueType::Decimal(_)
+            target_type,
+            units,
         );
-        let narrowing = numeric_source
-            && !filament_semantic_value::declaration::admits_equality_conversion(
-                source_type,
-                target_type,
-                units,
-            );
-        match (&stop, target_type) {
-            (
-                Stop::Refused(Refusal::CheckedInvariant {
-                    cause:
-                        CheckedInvariantCause::EqualityOperandTargetNotAdmitted
-                        | CheckedInvariantCause::EqualityConversionShapeMismatch,
-                }),
-                ValueType::Int(target),
-            ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
-                target: Box::new(target.clone()),
+    Some(match (stop, target_type) {
+        (
+            Stop::Refused(Refusal::CheckedInvariant {
+                cause:
+                    CheckedInvariantCause::EqualityOperandTargetNotAdmitted
+                    | CheckedInvariantCause::EqualityConversionShapeMismatch,
             }),
-            (
-                Stop::Refused(Refusal::CheckedInvariant {
-                    cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-                }),
-                ValueType::Rational(target),
-            ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
-                target: Box::new(target.clone()),
+            ValueType::Int(target),
+        ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
+            target: Box::new(target.clone()),
+        }),
+        (
+            Stop::Refused(Refusal::CheckedInvariant {
+                cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
             }),
-            (
-                Stop::Refused(Refusal::CheckedInvariant {
-                    cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-                }),
-                ValueType::Decimal(target),
-            ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
-                target: Box::new(target.clone()),
+            ValueType::Rational(target),
+        ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
+            target: Box::new(target.clone()),
+        }),
+        (
+            Stop::Refused(Refusal::CheckedInvariant {
+                cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
             }),
-            _ => stop,
-        }
+            ValueType::Decimal(target),
+        ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
+            target: Box::new(target.clone()),
+        }),
+        _ => return None,
     })
 }
 
@@ -6073,7 +6072,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &self.units,
             self.meter,
         );
-        let converted = standalone_conversion(converted, source_type, target_type, &self.units)?;
+        if let Some(replacement) =
+            standalone_refusal(&converted, source_type, target_type, &self.units)
+        {
+            return Err(replacement.into());
+        }
+        let converted = converted?;
         match (target_type, converted) {
             (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
                 let interval = bounded_result_interval(bounded)?;

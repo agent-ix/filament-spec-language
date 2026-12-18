@@ -94,7 +94,7 @@ fn unexpected_decimal(_: &super::Integer, _: u64, _: &super::Integer) -> core::c
 #[kani::stub(filament_exact::compare_shifted, unexpected_decimal)]
 fn integer_refusal_mapping() {
     use super::{
-        standalone_conversion, Integer, IntegerInterval, Refusal, Stop, UnitScope, Value, ValueType,
+        standalone_refusal, Integer, IntegerInterval, Refusal, Stop, UnitScope, Value, ValueType,
     };
     use filament_exact::CheckedInvariantCause::{
         EqualityOperandSourceNotAdmitted, EqualityOperandTargetNotAdmitted,
@@ -116,34 +116,27 @@ fn integer_refusal_mapping() {
     let accepted_target = c <= n && n <= d;
     // Concrete type tags keep unrelated recursive variants out of the formula.
     let check = |source: &ValueType, target: &ValueType, source_ok: bool, target_ok: bool| {
-        // Keep each discriminant concrete through the production call.
-        // A merged Result forces symex to expand drops for unrelated Values.
-        if !source_ok {
-            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
+        let input = ManuallyDrop::new(if !source_ok {
+            Err(Stop::Refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandSourceNotAdmitted,
-            }));
-            let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
-            assert!(matches!(
-                &*actual,
-                Err(Stop::Refused(Refusal::CheckedInvariant {
-                    cause: EqualityOperandSourceNotAdmitted,
-                }))
-            ));
+            }))
         } else if !target_ok {
-            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
+            Err(Stop::Refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandTargetNotAdmitted,
-            }));
-            let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
-            let ValueType::Int(bounds) = target else {
-                panic!("unbounded target rejected an integer")
-            };
-            assert!(matches!(&*actual,
-                Err(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused }))
-                    if refused.as_ref() == bounds));
+            }))
         } else {
-            let input = Ok(Value::Integer(Integer::from(n)));
-            let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
-            assert!(matches!(&*actual, Ok(Value::Integer(v)) if v == &Integer::from(n)));
+            Ok(Value::Integer(Integer::from(n)))
+        });
+        // None preserves the original result. Only a target rejection
+        // after source admission can be replaced by a domain refusal.
+        let replacement = ManuallyDrop::new(standalone_refusal(&input, source, target, &units));
+        match &*replacement {
+            Some(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused })) => {
+                assert!(source_ok && !target_ok);
+                assert!(matches!(target, ValueType::Int(bounds) if refused.as_ref() == bounds));
+            }
+            None => assert!(!source_ok || target_ok),
+            _ => panic!("unexpected standalone refusal"),
         }
     };
     check(&unbounded, &unbounded, true, true);
