@@ -3,9 +3,10 @@
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::zone_check::{
-    check_task_product, check_task_product_under, check_task_product_with_cancel,
-    TaskProductSearchLimits, TaskProductSearchOutcome, TaskProductSearchStop,
+    check_task_product, check_task_product_with_cancel, TaskProductSearchLimits,
+    TaskProductSearchOutcome, TaskProductSearchStop,
 };
+use fsl_engine_zone::zone_check::check_task_product_under;
 use fsl_eval::simulation::model::{
     TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TimedSystem,
 };
@@ -412,7 +413,7 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
 #[test]
 fn timed_successor_checks_zone_count_before_storage_and_closure() {
     use filament_exact::Cancel;
-    use fsl_analyze::zone_check::{
+    use fsl_engine_zone::zone_check::{
         check_timed_model_under, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
         ZoneCheckRequest, ZoneStop,
     };

@@ -20,7 +20,7 @@ pub use fsl_engine_zone::zone_check::{
     ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop,
     ZoneUndecided,
 };
-pub use fsl_engine_zone::zone_check::{check_task_product_under, check_timed_model_under};
+pub(crate) use fsl_engine_zone::zone_check::{check_task_product_under, check_timed_model_under};
 pub(crate) use fsl_engine_zone::zone_check::{
     explore_task_symbolic_under, no_release_task_product_certificate_under,
 };
