@@ -882,7 +882,8 @@ fn an_item_that_references_no_element_is_bound_with_no_bindings() {
         results,
         [Ok(BoundItem {
             item,
-            bindings: Vec::new()
+            bindings: Vec::new(),
+            value_views: Vec::new(),
         })]
     );
 }

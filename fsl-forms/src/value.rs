@@ -1659,6 +1659,9 @@ impl<'c> Mapping<'c> {
             | Production::PortDeclaration
             | Production::ConnectionDeclaration
             | Production::AllocationDeclaration
+            | Production::ValueView
+            | Production::ValueViewMember
+            | Production::ResultView
             | Production::ExtensionDeclaration => Err(unexpected(node)),
         }
     }
@@ -2596,6 +2599,9 @@ impl<'c> Mapping<'c> {
             | Production::ConnectionDeclaration
             | Production::AllocationDeclaration
             | Production::MapEntry
+            | Production::ValueView
+            | Production::ValueViewMember
+            | Production::ResultView
             | Production::ExtensionDeclaration => Err(unexpected(child)),
         }
     }

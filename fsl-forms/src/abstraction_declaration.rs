@@ -17,8 +17,9 @@ use ix_trace_rs::implements;
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{DeclarationForm, DeclaredName, NameForm, UsingAlias};
 use super::value::{
-    items, name_form, nodes_of, only, production_node, text, tokens_of, unexpected, Item,
+    items, name_form, nodes_of, only, production_node, text, tokens_of, type_form, unexpected, Item,
 };
+use super::syntax::TypeForm;
 
 /// A quoted Rust spelling: the source bytes between the quotes, and the span
 /// of the string token. FR-450 "Rust spellings": the content has no escape
@@ -76,6 +77,8 @@ pub struct FieldBindingForm {
     pub field: DeclaredName,
     /// The Rust field.
     pub rust_field: RustSpelling,
+    /// The FSL meaning and member map, when required or explicitly stated.
+    pub view: Option<ValueViewForm>,
     /// The span of the whole field binding, `;` included.
     pub span: Span,
 }
@@ -102,6 +105,8 @@ pub struct FrameBindingForm {
     pub receiver: RustSpelling,
     /// The parameter bindings in source order.
     pub parameters: Vec<ParameterBindingForm>,
+    /// The implementation function's result meaning, when present.
+    pub result_view: Option<ValueViewForm>,
     /// The span of the whole binding, `;` included.
     pub span: Span,
 }
@@ -113,7 +118,33 @@ pub struct ParameterBindingForm {
     pub parameter: DeclaredName,
     /// The Rust parameter.
     pub rust_parameter: RustSpelling,
+    /// The FSL meaning and member map, when required or explicitly stated.
+    pub view: Option<ValueViewForm>,
     /// The span of the parameter binding.
+    pub span: Span,
+}
+
+/// `means <type-reference> [{ member to "rustMember" [means ...]; ... }]`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueViewForm {
+    /// The FSL value type as authored.
+    pub value_type: TypeForm,
+    /// Rust member mappings in source order.
+    pub members: Vec<ValueViewMemberForm>,
+    /// The span of the complete view.
+    pub span: Span,
+}
+
+/// One member in a recursive value view.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueViewMemberForm {
+    /// The FSL member name.
+    pub member: DeclaredName,
+    /// The corresponding Rust member name.
+    pub rust_name: RustSpelling,
+    /// The nested view, if the member is itself a composite value.
+    pub view: Option<ValueViewForm>,
+    /// The span of the complete member mapping.
     pub span: Span,
 }
 
@@ -185,6 +216,7 @@ fn field_binding(cst: &LosslessCst, node: &CstNode) -> Result<FieldBindingForm, 
     Ok(FieldBindingForm {
         field: named(leading_token(&binding_items, node)?, node)?,
         rust_field: rust_spelling(rust, node)?,
+        view: value_view(cst, &binding_items)?,
         span: node.span(),
     })
 }
@@ -222,6 +254,17 @@ fn frame_binding(cst: &LosslessCst, node: &CstNode) -> Result<FrameBindingForm, 
         function: rust_spelling(function, node)?,
         receiver: rust_spelling(receiver, node)?,
         parameters,
+        result_view: nodes_of(&binding_items, Production::ResultView)
+            .first()
+            .map(|result| {
+                let result_items = items(cst, result);
+                let view = nodes_of(&result_items, Production::ValueView);
+                let [view] = view[..] else {
+                    return Err(unexpected(result));
+                };
+                value_view_node(cst, view)
+            })
+            .transpose()?,
         span: node.span(),
     })
 }
@@ -238,6 +281,46 @@ fn parameter_binding(
     Ok(ParameterBindingForm {
         parameter: named(leading_token(&binding_items, node)?, node)?,
         rust_parameter: rust_spelling(rust, node)?,
+        view: value_view(cst, &binding_items)?,
+        span: node.span(),
+    })
+}
+
+/// Read the one optional value view directly nested under a binding.
+fn value_view(cst: &LosslessCst, binding_items: &[Item<'_>]) -> Result<Option<ValueViewForm>, FormsRefusal> {
+    let views = nodes_of(binding_items, Production::ValueView);
+    match views.as_slice() {
+        [] => Ok(None),
+        [view] => value_view_node(cst, view).map(Some),
+        _ => Err(unexpected(views[1])),
+    }
+}
+
+/// Read one recursive value view.
+fn value_view_node(cst: &LosslessCst, node: &CstNode) -> Result<ValueViewForm, FormsRefusal> {
+    let view_items = items(cst, node);
+    let value_type = type_form(cst, only(&view_items, Production::TypeReference, node)?)?;
+    let members = nodes_of(&view_items, Production::ValueViewMember)
+        .into_iter()
+        .map(|member| value_view_member(cst, member))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ValueViewForm {
+        value_type,
+        members,
+        span: node.span(),
+    })
+}
+
+/// Read one member-to-Rust-name view entry.
+fn value_view_member(cst: &LosslessCst, node: &CstNode) -> Result<ValueViewMemberForm, FormsRefusal> {
+    let member_items = items(cst, node);
+    let [rust_name] = tokens_of(&member_items, TokenKind::Text)[..] else {
+        return Err(unexpected(node));
+    };
+    Ok(ValueViewMemberForm {
+        member: named(leading_token(&member_items, node)?, node)?,
+        rust_name: rust_spelling(rust_name, node)?,
+        view: value_view(cst, &member_items)?,
         span: node.span(),
     })
 }

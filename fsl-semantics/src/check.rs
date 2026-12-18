@@ -59,6 +59,7 @@ pub use fsl_semantics_check::check::{
     CheckedImplementationGuarantee, CheckedInduction, CheckedMode, CheckedOperationBody,
     CheckedOperationContractReferences, CheckedOperationPopulation, CheckedOperator,
     CheckedSynthesis, CheckedSynthesisClaim, CheckedTransition, CheckingLimitKind, CheckingStage,
+    BindingValueViews, RustIdentifier, RustMemberName, ValueView, ValueViewEntry, ValueViewMember,
     ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, ClaimRef, ClaimSite, ClauseCheck,
     ClauseConstraint, ClauseEntry, ClauseRef, ClauseSite, ClockConstraintDraft,
     ClockConstraintOrder, ClockFieldDraft, ClockReadingDeclaration, ClockSelectionFault, ClockSite,

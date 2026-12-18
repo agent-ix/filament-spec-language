@@ -34,7 +34,7 @@ unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
 
 [dev-dependencies]
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0799a50b5d24a5ff6c8a559bddc6451da499f3fe" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "c57d072c7628ab46d50c5753d0c0f5f7040ec674" }
 filament-checked = { workspace = true, features = ["test-support"] }
 
 [lints.rust]

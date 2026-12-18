@@ -468,29 +468,30 @@ mod tests {
         }
     }
 
-    #[trace("TC-782", "FR-297-AC-7")]
+    #[trace("TC-782", "FR-297-AC-4", "FR-297-AC-7")]
     #[test]
     fn finite_and_lasso_trace_projection_preserve_order_and_repeated_states() {
-        let repeated = snapshot(1);
-        let states = [repeated.clone(), repeated];
+        let states = [snapshot(0), snapshot(1), snapshot(2), snapshot(2)];
         let result = inspect_trace(
             fsl_eval::temporal::TemporalTrace::Lasso {
-                prefix: 1,
-                loop_len: 1,
+                prefix: 2,
+                loop_len: 2,
             },
             &states,
             Some(fsl_eval::temporal::TemporalPosition::new(1)),
-            InspectLimits {
-                max_view_entries: 2,
-            },
+            InspectLimits::default(),
             &Cancel::new(),
         )
-        .expect("the exact position bound succeeds");
+        .expect("the four-position lasso is inspectable");
         let View::Trace(view) = result.value() else {
             panic!("trace request gives trace view");
         };
-        assert_eq!(view.positions[0].state, view.positions[1].state);
-        assert_eq!(view.loop_start, Some(1));
+        assert_eq!(view.positions.len(), states.len());
+        assert_eq!(view.positions[0].state, &states[0]);
+        assert_eq!(view.positions[1].state, &states[1]);
+        assert_eq!(view.positions[2].state, &states[2]);
+        assert_eq!(view.positions[3].state, &states[3]);
+        assert_eq!(view.loop_start, Some(2));
         assert_eq!(view.deciding_position, Some(1));
     }
 
@@ -569,25 +570,25 @@ mod tests {
         assert_eq!(view.certification, Some(fsl_replay::Certification::Trusted));
     }
 
-    #[trace("TC-782", "FR-297-AC-6")]
+    #[trace("TC-782", "FR-297-AC-4", "FR-297-AC-6")]
     #[test]
     fn outcome_region_locus_is_retained_without_source_bytes() {
         let source = RawSourceRef::new("tests", "source").unwrap();
         let region = SourceRegion::new(source.clone(), 4, 11).unwrap();
         let diagnostic = fsl_replay::OutcomeDiagnostic::new(
-            None,
-            "invalid_runtime_input",
+            Some("type-mismatch"),
+            "ill_typed",
             Some(fsl_replay::OutcomeLocus::Region {
                 source,
                 start: 4,
                 end: 11,
             }),
-            "fixture",
+            "type mismatch",
         );
         let document = fsl_replay::OutcomeDocument::new(
             fsl_replay::Operation::Monitor,
             None,
-            filament_semantic_value::catalog::Category::Success,
+            filament_semantic_value::catalog::Category::Refusal,
         )
         .with_diagnostics(vec![diagnostic]);
         let result = inspect_outcome(
@@ -601,6 +602,12 @@ mod tests {
         let View::Outcome(view) = result.value() else {
             panic!("outcome request gives outcome view");
         };
+        assert_eq!(view.document.category(), document.category());
+        assert_eq!(
+            view.document.diagnostics()[0].cause(),
+            Some("type-mismatch")
+        );
+        assert_eq!(view.document.diagnostics()[0].code(), "ill_typed");
         assert_eq!(view.loci[0].0, document.diagnostics()[0].locus().cloned());
         assert_eq!(view.loci[0].1, vec![region]);
     }
