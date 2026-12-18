@@ -153,7 +153,7 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
 
 /// FR-191-AC-8: a disconnected sender for the second binding reports its
 /// failed trace only after an earlier receipt in that batch has settled.
-#[trace("FR-191-AC-8", "FR-192-AC-8")]
+#[trace("FR-191-AC-8")]
 #[test]
 fn failed_send_on_later_binding_preserves_lower_receipt_work() {
     use std::sync::mpsc;
