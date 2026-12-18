@@ -190,7 +190,10 @@ use fsl_engine_kernel::engine_kernel::instance_tuples::{claim_instance_tuples, P
 
 #[doc(hidden)]
 pub use single::check_single_existential_capturing;
-pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
+pub use single::{
+    check_single_existential, check_single_existential_under_policy, SingleExistentialRequest,
+    SingleExistentialRun,
+};
 
 /// The refusal that an atom's recorded stop settles, as the temporal check
 /// maps a letter stop (FR-487): the product records an exhausted meter as its

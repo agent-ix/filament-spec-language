@@ -136,7 +136,7 @@ fn expansion_stop_under_policy(
             limit: None,
         });
     }
-    expansion_stop(stop, budgets)
+    expansion_stop(stop, budgets, policy)
 }
 
 /// What one HP-5 run returns.

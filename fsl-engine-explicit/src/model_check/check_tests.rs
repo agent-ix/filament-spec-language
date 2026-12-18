@@ -441,6 +441,7 @@ mod worker_determinism_tests {
                     bound_limited: 0,
                     message_bound_limited: 0,
                     instance_limited: 0,
+                    ..RunStats::default()
                 }
             );
             let frontier = counter_frontier(&evidence.frontier);
@@ -487,6 +488,7 @@ mod worker_determinism_tests {
                 bound_limited: 0,
                 message_bound_limited: 0,
                 instance_limited: 0,
+                ..RunStats::default()
             }
         );
         assert!(matches!(
