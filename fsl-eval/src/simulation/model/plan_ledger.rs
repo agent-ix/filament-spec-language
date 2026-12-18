@@ -3,6 +3,7 @@
 
 use super::{DiagnosticAccounting, EvaluationMeter, ModelSystem};
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use fsl_foundation::budget::AccountingPolicy;
 use ix_trace_rs::implements;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -11,6 +12,7 @@ pub struct PlanLedger {
     pub(super) meter: Arc<Mutex<Meter>>,
     pub(super) replay_work: Option<filament_exact::WorkScope>,
     limits: ScalarLimits,
+    policy: AccountingPolicy,
     diagnostic: Option<DiagnosticAccounting>,
 }
 
@@ -51,6 +53,7 @@ impl PlanLedger {
     pub fn from_original_meter(meter: Meter) -> Self {
         Self {
             limits: *meter.limits(),
+            policy: AccountingPolicy::V1,
             meter: Arc::new(Mutex::new(meter)),
             replay_work: None,
             diagnostic: None,
@@ -65,6 +68,7 @@ impl PlanLedger {
         let meter = item.meter();
         Self {
             limits: *meter.limits(),
+            policy: AccountingPolicy::V1,
             meter: Arc::new(Mutex::new(meter)),
             replay_work: Some(item.work_scope().clone()),
             diagnostic: None,
@@ -80,6 +84,18 @@ impl PlanLedger {
     /// The bounds of the original request.
     pub fn limits(&self) -> ScalarLimits {
         self.limits
+    }
+
+    /// Bind the request owner's accounting policy to the original allowance.
+    #[must_use]
+    pub fn with_accounting_policy(mut self, policy: AccountingPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// The policy recorded by the owner of this allowance.
+    pub fn accounting_policy(&self) -> AccountingPolicy {
+        self.policy
     }
 }
 
@@ -115,7 +131,7 @@ impl ModelSystem<'_> {
     /// Diagnostic systems instead retain their diagnostic grant and token.
     #[implements("FR-226-AC-13")]
     pub fn begin_plan_replay(&self, limits: ScalarLimits) {
-        if self.input.package_owner().is_some() {
+        if self.accounting_policy() == AccountingPolicy::V2 || self.input.package_owner().is_some() {
             return;
         }
         if self.diagnostic_budget.is_some() {
@@ -200,7 +216,10 @@ impl ModelSystem<'_> {
     /// A diagnostic grant remains the owner of every evaluation it admits.
     #[implements("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
     pub fn begin_package_plan_replay(&self) -> Option<PackagePlanReplay<'_, '_>> {
-        if self.input.package_owner().is_none() || self.diagnostic_budget.is_some() {
+        if self.accounting_policy() == AccountingPolicy::V2
+            || self.input.package_owner().is_none()
+            || self.diagnostic_budget.is_some()
+        {
             return None;
         }
         let replay = Cancel::new();
@@ -223,6 +242,7 @@ impl ModelSystem<'_> {
             meter: Arc::clone(&self.shared_meter),
             replay_work: None,
             limits: self.meter_limits(),
+            policy: self.accounting_policy(),
             diagnostic: self
                 .diagnostic_budget
                 .as_ref()
@@ -237,6 +257,7 @@ impl ModelSystem<'_> {
     #[implements("FR-1011-AC-2")]
     pub fn with_plan_ledger(mut self, ledger: PlanLedger) -> Self {
         self.shared_meter = ledger.meter;
+        self.search_policy = ledger.policy;
         self.shared_limits = Mutex::new(ledger.limits);
         self.shared_accounting = true.into();
         self.diagnostic_budget = ledger.diagnostic;

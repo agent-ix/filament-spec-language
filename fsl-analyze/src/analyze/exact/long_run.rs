@@ -43,7 +43,7 @@ pub(super) fn run(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let work = filament_exact::WorkScope::new(request.subject.simulation.limits.meter);
+    let work = accounting.work_scope(request.subject.simulation.limits.meter);
     run_in_scope(request, cancel, tamper, tamper_witness, work, accounting)
 }
 

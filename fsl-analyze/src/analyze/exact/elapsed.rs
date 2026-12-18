@@ -305,7 +305,7 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let work = WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let limits = request.limits;
     let meter = simulation.limits.meter;
     let subject = SubjectLimits {

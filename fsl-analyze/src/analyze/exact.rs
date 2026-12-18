@@ -1356,6 +1356,7 @@ fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     decided: Option<bool>,
+    scoped_system: Option<&ModelSystem<'_>>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -1403,15 +1404,16 @@ fn run_timed(
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
-    let work = WorkScope::new(meter);
-    let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let work = accounting.work_scope(meter);
+    let legacy = scoped_system.is_none().then(|| ModelSystem::new_with_cancel(simulation.clone(), cancel));
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let system = match admitted {
-        Ok(system) => system,
-        Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    let system = match (scoped_system, legacy.as_ref()) {
+        (Some(system), _) | (None, Some(Ok(system))) => system,
+        (None, Some(Err(failure))) => return EngineReport::Refused(admission(failure)),
+        (None, None) => return broken(),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -1481,6 +1483,7 @@ fn run_timed(
             Ok(scale) => scale,
             Err(refusal) => return build_refusal(refusal, subject),
         };
+    let timed_unit = timed.source().unit_node();
     let product_request = ProductRequest {
         subject: request.subject,
         claim,
@@ -1489,14 +1492,18 @@ fn run_timed(
     if accounting.policy() == AccountingPolicy::V2 {
         record_work_checkpoint(ExactWorkPhase::Product, &work, false);
     }
-    let built = match build_retaining_monitor_with_policy(
-        accounting::timed_product(accounting, product_request),
-        work.clone(),
-        cancel,
-        accounting.policy(),
-        Some(region),
-        candidate::NativeProbabilityOperations,
-    ) {
+    let product_request = accounting::timed_product(accounting, product_request);
+    let built = match if scoped_system.is_some() {
+        crate::exact_probabilistic::build_admitted_timed_product(
+            system, timed, claim, &limits, cancel, Some(region),
+            candidate::NativeProbabilityOperations,
+        ).map(|build| (build, None))
+    } else {
+        build_retaining_monitor_with_policy(
+            product_request, work.clone(), cancel, AccountingPolicy::V1, Some(region),
+            candidate::NativeProbabilityOperations,
+        )
+    } {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
@@ -1711,7 +1718,7 @@ fn run_timed(
                 policy: &policy,
                 objective: TimedProbabilityObjective {
                     route,
-                    unit: timed.source().unit_node().clone(),
+                    unit: timed_unit.clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::TimeWindowMeasure,
                     chain: None,
@@ -1793,7 +1800,7 @@ fn run_timed(
                 optimization,
                 timed: Some(TimedProbabilityObjective {
                     route,
-                    unit: timed.source().unit_node().clone(),
+                    unit: timed_unit.clone(),
                     scale: certificate_scale,
                     form: match &claim.form() {
                         ProbForm::Probability {
@@ -2566,6 +2573,7 @@ fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     decided: Option<bool>,
+    scoped_system: Option<&ModelSystem<'_>>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
@@ -2596,10 +2604,12 @@ fn run_timed_mean(
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
-    let work = WorkScope::new(meter);
-    let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
-        Ok(system) => system,
-        Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    let work = accounting.work_scope(meter);
+    let legacy = scoped_system.is_none().then(|| ModelSystem::new_with_cancel(simulation.clone(), cancel));
+    let system = match (scoped_system, legacy.as_ref()) {
+        (Some(system), _) | (None, Some(Ok(system))) => system,
+        (None, Some(Err(failure))) => return EngineReport::Refused(admission(failure)),
+        (None, None) => return broken(),
     };
     let checker = match check_subject(&simulation, cancel) {
         Some(Ok(checker)) => checker,
@@ -3106,7 +3116,8 @@ fn timed_mean_configuration(
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    _accounting: &mut accounting::Capture,
+    scoped_system: Option<&ModelSystem<'_>>,
+    accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
     // the reset-position delay-ratio owner must inspect its original-source
@@ -3128,7 +3139,8 @@ fn region_not_built(
         expansion: simulation.limits.expansion,
         meter: &meter,
     };
-    let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
+    let legacy = scoped_system.is_none().then(|| ModelSystem::new_with_cancel(simulation, cancel));
+    let Some(system) = scoped_system.or_else(|| legacy.as_ref()?.as_ref().ok()) else {
         return Ok(None);
     };
     let Ok(timed) = TimedSystem::for_subject(&system, request.claim.subject()) else {
@@ -3167,7 +3179,8 @@ fn region_not_built(
         {
             // FR-198: a claim whose only reason to be unbuilt is its fairness set
             // takes its fairness-free twin's route once the premise scan passes.
-            fair_gate::admit(&system, &timed, request, cancel, subject)?;
+            let work = accounting.work_scope(meter);
+            fair_gate::admit(system, &timed, request, cancel, subject, work)?;
             match fairness_free_route(&system, &timed, request.claim, &request.limits, cancel) {
                 None => return Ok(None),
                 Some(TimedRoute::Product { region }) => return Ok(Some(region)),
@@ -3268,8 +3281,13 @@ fn run_accounted_with_policy(
 /// item outcome (`instance_stop`); `None` when the claim has what it needs or
 /// the subject does not admit (the route's own admission then reports it).
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
-fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
-    let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
+fn instancing_stop(
+    request: &ProductRequest<'_>,
+    cancel: &Cancel,
+    scoped_system: Option<&ModelSystem<'_>>,
+) -> Option<EngineReport> {
+    let legacy = scoped_system.is_none().then(|| ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel));
+    let system = scoped_system.or_else(|| legacy.as_ref()?.as_ref().ok())?;
     let parameters =
         crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure = parameter_instances(&[&system], &parameters).err()?;
@@ -3315,6 +3333,21 @@ fn run(
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
+    let simulation = &request.subject.simulation;
+    let meter = simulation.limits.meter;
+    let scoped_system = if accounting.policy() == AccountingPolicy::V2 {
+        let work = accounting.work_scope(meter);
+        match admit_in_scope_with_policy(simulation.clone(), work, cancel, accounting.policy()) {
+            Ok(system) => Some(system),
+            Err(refusal) => return build_refusal(refusal, SubjectLimits {
+                expansion: simulation.limits.expansion,
+                meter: &meter,
+            }),
+        }
+    } else {
+        None
+    };
+    let scoped_system = scoped_system.as_ref();
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
@@ -3329,12 +3362,12 @@ fn run(
                 }
         )
     {
-        return instancing_stop(&request, cancel).unwrap_or_else(|| not_yet(NOT_YET));
+        return instancing_stop(&request, cancel, scoped_system).unwrap_or_else(|| not_yet(NOT_YET));
     }
     // The one reading of the route, and so of the time-lock search, per claim.
-    let region = match region_not_built(&request, cancel, accounting) {
+    let region = match region_not_built(&request, cancel, scoped_system, accounting) {
         Ok(region) => region,
-        Err(report) => return instancing_stop(&request, cancel).unwrap_or(*report),
+        Err(report) => return instancing_stop(&request, cancel, scoped_system).unwrap_or(*report),
     };
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.
@@ -3358,7 +3391,7 @@ fn run(
             }
         );
         if steps {
-            if let Some(report) = instancing_stop(&request, cancel) {
+            if let Some(report) = instancing_stop(&request, cancel, scoped_system) {
                 return report;
             }
             let retry = ProductRequest {
@@ -3369,7 +3402,7 @@ fn run(
                 claim: request.claim,
                 limits: request.limits,
             };
-            let report = run_timed(request, cancel, region, tamper, tamper_witness, accounting);
+            let report = run_timed(request, cancel, region, scoped_system, tamper, tamper_witness, accounting);
             let unsettled = matches!(
                 &report,
                 EngineReport::Refused(Refusal::Unsupported(code)) if *code == NOT_YET
@@ -3383,7 +3416,7 @@ fn run(
     }
     // FR-125 instancing precedes every form check and `Plan::of`, so a claim
     // with no instance settles by its cause whatever its form.
-    if let Some(report) = instancing_stop(&request, cancel) {
+    if let Some(report) = instancing_stop(&request, cancel, scoped_system) {
         return report;
     }
     if matches!(
@@ -3405,7 +3438,7 @@ fn run(
             ..
         }
     ) {
-        return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
+        return run_timed(request, cancel, region, scoped_system, tamper, tamper_witness, accounting);
     }
     if crate::exact_probabilistic::is_window_quantile(request.claim) {
         return measure::run(request, cancel, tamper, tamper_witness, accounting);
@@ -3413,7 +3446,7 @@ fn run(
     // FR-204 "Time-window measures": decided over the digital timed product
     // with the window clock, certified as `time-window-measure`.
     if crate::exact_probabilistic::is_window_claim(request.claim) {
-        return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
+        return run_timed(request, cancel, region, scoped_system, tamper, tamper_witness, accounting);
     }
     if fsl_semantics::check::claim_bounded_measure(request.claim.claim()) {
         return measure::run(request, cancel, tamper, tamper_witness, accounting);
@@ -3423,6 +3456,7 @@ fn run(
             request,
             cancel,
             region,
+            scoped_system,
             tamper,
             tamper_chain,
             tamper_witness,
@@ -3440,7 +3474,7 @@ fn run(
             ..
         } if timed_horizon.is_some() || is_nested_timed_profile(formula)
     ) {
-        return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
+        return run_timed(request, cancel, region, scoped_system, tamper, tamper_witness, accounting);
     }
     if matches!(request.claim.form(), ProbForm::LongRunFraction { .. }) {
         if matches!(
@@ -3485,7 +3519,7 @@ fn run_product(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
+    let work = accounting.work_scope(request.subject.simulation.limits.meter);
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
         return broken();

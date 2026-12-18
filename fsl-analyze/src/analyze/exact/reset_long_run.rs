@@ -41,7 +41,7 @@ pub(super) fn run(
         return broken();
     };
     let simulation = request.subject.simulation.clone();
-    let work = WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
         meter: &simulation.limits.meter,

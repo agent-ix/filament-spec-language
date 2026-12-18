@@ -104,7 +104,7 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-940-AC-39")]
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
 #[implements("FR-498-AC-3")]
-pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
+pub fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,

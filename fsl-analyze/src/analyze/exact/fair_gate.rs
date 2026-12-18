@@ -29,6 +29,7 @@ pub(super) fn admit(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
+    work: WorkScope,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;
     let premise = || {
@@ -48,7 +49,6 @@ pub(super) fn admit(
         return Err(premise());
     }
     let limits = &request.limits;
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let source = match kernel::source(
         system,

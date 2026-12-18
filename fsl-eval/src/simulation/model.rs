@@ -3795,6 +3795,7 @@ impl<'a> ModelSystem<'a> {
             fields,
             populations,
             limits: request.limits.expansion,
+            search_policy: replay.map_or(AccountingPolicy::V1, plan_ledger::PlanLedger::accounting_policy),
             meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             replay_denial: replay.map(|_| std::sync::OnceLock::new()),

@@ -49,7 +49,7 @@ pub(super) fn run(
     let simulation = request.subject.simulation.clone();
     let source_probabilistic = simulation.input.source_probabilistic;
     let limits = request.limits;
-    let work = filament_exact::WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let meter = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,

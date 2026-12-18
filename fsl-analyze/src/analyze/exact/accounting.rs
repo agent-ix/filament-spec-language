@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Capture EN-5 configuration at the stage that consumes it.
 
+use filament_exact::{ScalarLimits, WorkScope};
 use fsl_foundation::{budget::AccountingPolicy, RequestIndex};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingRecord, AccountingSettlement};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, ProbabilityDocumentLimits, RecordedWarning};
@@ -12,6 +13,7 @@ use crate::exact_probabilistic::ExactProbLimits;
 pub(super) struct Capture {
     record: Result<AccountingRecord<RecordedWarning>, AccountingError>,
     policy: AccountingPolicy,
+    item_work: std::cell::OnceCell<WorkScope>,
 }
 
 impl Capture {
@@ -19,11 +21,19 @@ impl Capture {
         Self {
             record: AccountingRecord::new(index, AccountingSettlement::Result),
             policy,
+            item_work: std::cell::OnceCell::new(),
         }
     }
 
     pub(super) fn policy(&self) -> AccountingPolicy {
         self.policy
+    }
+
+    pub(super) fn work_scope(&self, limits: ScalarLimits) -> WorkScope {
+        match self.policy {
+            AccountingPolicy::V1 => WorkScope::new(limits),
+            AccountingPolicy::V2 => self.item_work.get_or_init(|| WorkScope::new(limits)).clone(),
+        }
     }
 
     pub(super) fn into_record(self) -> Result<AccountingRecord<RecordedWarning>, AccountingError> {

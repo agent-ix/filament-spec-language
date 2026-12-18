@@ -22,8 +22,10 @@ mod weighted_timed;
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, LimitKind, Rational};
+use fsl_eval::automaton::{fund_plan_matrix, PolicyStateError};
 use fsl_eval::simulation::model::{
-    Action, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
+    Action, ModelFinding, ModelKeyError, ModelSimState, ModelSystem, ScheduledIdentity,
+    SharedClauseOutcome,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_foundation::budget::{AccountingPolicy, Budget, BudgetStop};
@@ -585,38 +587,13 @@ impl<E: std::fmt::Debug, T> From<PlanSearchError<E>> for Stop<E, T> {
 /// # Errors
 /// [`PlanSearchError`] for a model that cannot be searched and for a
 /// reported plan that fails native replay (a method failure).
-#[implements("FR-1012-AC-11")]
+#[implements("FR-1012-AC-11", "FR-1011-AC-2", "FSpec-FR-801-AC-8")]
 pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>(
     system: &ModelSystem<'_>,
     rules: &mut R,
     ops: &O,
     checker: &mut C,
     request: PlanSearchRequest<'_>,
-) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
-    search_with_policy(system, rules, ops, checker, request, AccountingPolicy::V1)
-}
-
-/// Search under the request owner's selected accounting policy.
-///
-/// The search limits belong to this engine. Evaluation and independent
-/// certificate checking use the ledger of the admitted model.
-///
-/// # Errors
-///
-/// As [`search`].
-#[doc(hidden)]
-#[implements("FR-1011-AC-2", "FSpec-FR-801-AC-8")]
-pub fn search_with_policy<
-    R,
-    O: PlanOperations<R>,
-    C: PlanCertificateChecker<O::Stop, O::Retained>,
->(
-    system: &ModelSystem<'_>,
-    rules: &mut R,
-    ops: &O,
-    checker: &mut C,
-    request: PlanSearchRequest<'_>,
-    policy: AccountingPolicy,
 ) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
     let initial = system.try_initial().map_err(PlanSearchError::expansion)?;
     if initial.len() != 1 {
@@ -663,7 +640,7 @@ pub fn search_with_policy<
             ops,
             checker: &mut *checker,
             request,
-            policy,
+            policy: system.accounting_policy(),
             budget: Budget::from_settings(&request.limits, system.meter_limits(), request.cancel),
             kind,
             dominance,
@@ -720,11 +697,14 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     #[implements("FR-259-AC-7")]
     fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
+        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
+        if self.policy == AccountingPolicy::V2 {
+            return self.funded_state_key(state, bound);
+        }
         let (key, _) = self
             .system
             .state_key(state, self.system.identity_limits())
             .map_err(|original| Stop::Error(PlanSearchError::Encoding(original)))?;
-        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         if u64::try_from(key.len()).map_or(true, |length| length > bound) {
             return Err(Stop::Cause(limit_reached(
                 PlanLimit::MaxStateKeyBytes,
@@ -732,6 +712,40 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             )));
         }
         Ok(key)
+    }
+
+    #[implements("FR-1011-AC-2", "FR-259-AC-7")]
+    fn funded_state_key(
+        &self,
+        state: &ModelSimState,
+        bound: u64,
+    ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+
+        if let Some(cause) = self.request.cancel.tripped() {
+            return Err(Stop::Cause(PlanStopCause::Cancelled(cause)));
+        }
+        let mut identity = self.system.identity_limits();
+        let plan_bound = bound <= identity.input_bytes;
+        identity.input_bytes = identity.input_bytes.min(bound);
+        let key = fund_plan_matrix(self.system, |admission, _| {
+            self.system
+                .state_key_bytes_with_budget(state, identity, admission, self.request.cancel)
+        })
+        .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop.into())))?;
+        match key {
+            Ok(key) => Ok(key),
+            Err(ModelKeyError::Encoding(EncodingRefusal::Limit(_))) if plan_bound => {
+                Err(Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound)))
+            }
+            Err(ModelKeyError::Encoding(original)) => {
+                Err(Stop::Error(PlanSearchError::Encoding(original)))
+            }
+            Err(ModelKeyError::Cancelled(cause)) => Err(Stop::Cause(PlanStopCause::Cancelled(cause))),
+            Err(original) => Err(Stop::Cause(
+                self.ops.stop_cause(PolicyStateError::NativeKey(original).into()),
+            )),
+        }
     }
 
     /// Canonical key for exact state support, weights and per-outcome
@@ -786,9 +800,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         };
         let initial_key =
             if self.policy == AccountingPolicy::V2 && !self.ops.probabilistic(self.rules) {
-                if let Some(cause) = self.request.cancel.tripped() {
-                    return Err(Stop::Cause(PlanStopCause::Cancelled(cause)));
-                }
                 Some(self.state_key(&start)?)
             } else {
                 None

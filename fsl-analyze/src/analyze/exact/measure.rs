@@ -35,20 +35,23 @@ pub(super) fn run(
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.limits.meter);
+    let work = accounting.work_scope(simulation.limits.meter);
     let limits = request.limits;
     let scalar = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
         meter: &scalar,
     };
-    let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let admitted = match accounting.policy() {
+        fsl_foundation::budget::AccountingPolicy::V1 => ModelSystem::new_with_cancel(simulation.clone(), cancel).map_err(ProductRefusal::Admission),
+        policy => super::admit_in_scope_with_policy(simulation.clone(), work.clone(), cancel, policy),
+    };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet(NOT_YET);

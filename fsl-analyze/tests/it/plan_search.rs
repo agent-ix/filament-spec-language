@@ -1669,26 +1669,27 @@ fn a_disabled_step_is_charged() {
     "FSpec-FR-801-AC-8"
 )]
 fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
-    use filament_exact::{Charge, ChargePoint, LimitKind};
-    use fsl_engine_plan::plan_search::search_with_policy;
+    use filament_exact::{Charge, ChargePoint, LimitKind, Meter};
+    use fsl_eval::simulation::model::plan_ledger::PlanLedger;
     use fsl_foundation::budget::AccountingPolicy;
 
     let run = |world: &World, goal, lengths, limits, evaluation_bound| {
-        let system = world_system(world);
-        if let Some(work_units) = evaluation_bound {
-            system.share_evaluation_meter(ScalarLimits {
-                work_units,
-                ..UNLIMITED
-            });
-            // Pay setup through the same meter the search and checker receive.
-            system
-                .evaluation_meter()
+        let mut meter = Meter::new(ScalarLimits {
+            work_units: evaluation_bound.unwrap_or(u64::MAX),
+            ..UNLIMITED
+        });
+        if evaluation_bound.is_some() {
+            meter
                 .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
                 .expect("one setup unit fits");
         }
+        let system = world_system(world).with_plan_ledger(
+            PlanLedger::from_original_meter(meter).with_accounting_policy(AccountingPolicy::V2),
+        );
+        assert_eq!(system.accounting_policy(), AccountingPolicy::V2);
         let mut rules = Counter::new(world, &system, goal);
         rules.native = Some(native_order(&system, &["inc", "double"]).into());
-        let result = search_with_policy(
+        let result = search(
             &system,
             &mut rules,
             &NativePlanOperations,
@@ -1699,7 +1700,6 @@ fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
                 cancel: &Cancel::new(),
                 fault: None,
             },
-            AccountingPolicy::V2,
         )
         .expect("a typed limit must remain a search result");
         let steps = operations(&rules, &result);
@@ -1749,6 +1749,7 @@ fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
 
     let (evaluation, _, consumed) = run(&world, 4, lengths, PlanSearchLimits::default(), Some(1));
     assert_eq!(evaluation.status, PlanStatus::Incomplete);
+    assert_eq!((evaluation.explored.states, evaluation.explored.work), (0, 0));
     assert_eq!(consumed, 1);
     match &evaluation.cause {
         Some(PlanStopCause::LimitReached { setting, value, .. }) => {
