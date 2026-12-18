@@ -1190,7 +1190,8 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
                 fault: None,
             },
         ).expect("a denied key remains a typed search result");
-        (result, system.evaluation_meter().consumed(LimitKind::WorkUnits))
+        let work = system.evaluation_meter().consumed(LimitKind::WorkUnits);
+        (result, work)
     };
     assert_eq!(run(support_bound, None).0.status, PlanStatus::Optimal);
     let (too_small, _) = run(support_bound - 1, None);
@@ -1717,7 +1718,7 @@ fn plan_search_keeps_ties_and_independent_work_and_key_limits() {
     use filament_exact::{Charge, ChargePoint, LimitKind, Meter};
     use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 
-    let run = |world: &World, goal, lengths, limits, evaluation_bound| {
+    let run = |world: &World, goal, lengths, limits, evaluation_bound: Option<u64>| {
         let mut meter = Meter::new(ScalarLimits {
             work_units: evaluation_bound.unwrap_or(u64::MAX),
             ..UNLIMITED
@@ -1884,7 +1885,8 @@ fn native_plan_counts_rejected_and_duplicate_policy_updates() {
             plan.steps.iter().map(|step| rules.operation_name(step).unwrap().to_owned())
                 .collect::<Vec<_>>()
         });
-        (result, plan, system.plan_ledger().meter().consumed(LimitKind::WorkUnits))
+        let work = system.plan_ledger().meter().consumed(LimitKind::WorkUnits);
+        (result, plan, work)
     };
 
     let (complete, plan, work) = run(PlanSearchLimits::default());
