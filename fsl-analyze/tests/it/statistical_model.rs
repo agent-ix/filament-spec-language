@@ -1235,7 +1235,7 @@ fn warm_model_sample_finishes_while_earlier_result_is_held() {
         return;
     }
     let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
-         with alpha 0.2, beta 0.2, indifference 0.4 \
+         with alpha 0.2, beta 0.2, indifference 0.1 \
          { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
     let world = World::new(&prob_world::health(
         "self.healthy = pre(self.healthy)",
