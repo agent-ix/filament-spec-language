@@ -16,6 +16,35 @@ use crate::common::{
 };
 use crate::public_execution::compared_call;
 
+fn assert_classifier_unsupported(package: &fsl_package::CheckedPackage, name: &str) {
+    let outside = fsl_eval::execution::coverage::first_outside(package, name, fsl_jit::coverage())
+        .expect("the shared coverage classifier completes")
+        .expect("the fixture uses a form outside JIT coverage");
+    let prepared = prepare(package, &[name]);
+    assert_eq!(prepared.unsupported().len(), 1);
+    let (selection, unsupported) = &prepared.unsupported()[0];
+    assert_eq!(
+        selection.name().map(|name| name.render_double_colon()),
+        Some(name.to_owned())
+    );
+    assert!(matches!(
+        &outside.construct,
+        UntranslatableConstruct::ExpressionForm(form)
+            if !fsl_jit::coverage().expression_forms.contains(form)
+    ));
+    assert_eq!(
+        unsupported.cause,
+        UnsupportedCause::Untranslatable {
+            construct: outside.construct,
+            location: outside.location,
+        }
+    );
+    assert!(matches!(
+        jitted_call(&prepared, name, &[]),
+        Err(CallFailure::Unsupported(_))
+    ));
+}
+
 #[trace("TC-1380", "FR-560-AC-1")]
 #[test]
 fn the_published_coverage_lists_the_value_floor() {
@@ -139,14 +168,7 @@ fn an_unlisted_case_form_is_reported_without_running_generated_code() {
         let package = package_of(&outside_source);
         let prepared = prepare(&package, &["area", "seven"]);
         assert_eq!(unsupported_names(&prepared), vec!["area".to_owned()]);
-        let (_, unsupported) = &prepared.unsupported()[0];
-        assert!(matches!(
-            &unsupported.cause,
-            UnsupportedCause::Untranslatable {
-                construct: UntranslatableConstruct::ExpressionForm(form),
-                ..
-            } if form == "case"
-        ));
+        assert_classifier_unsupported(&package, "area");
         assert!(matches!(
             jitted_call(&prepared, "area", &[]),
             Err(CallFailure::Unsupported(_))
@@ -159,29 +181,21 @@ fn an_unlisted_case_form_is_reported_without_running_generated_code() {
 /// selected entry is named and refused; its unrelated supported peer runs.
 #[trace("TC-1381")]
 #[test]
-fn unlisted_quantifier_forms_are_reported_on_their_selected_entries() {
-    for (name, parameters, result, body, form) in [
+fn unlisted_forms_are_reported_on_their_selected_entries() {
+    for (name, parameters, result, body) in [
         (
             "for_all_entry",
             "c: Sequence<Integer>[0, 2]",
             "Boolean",
             "forall(x in c: x > 0)",
-            "forall",
         ),
         (
             "some",
             "c: Sequence<Integer>[0, 2]",
             "Boolean",
             "exists(x in c: x > 0)",
-            "exists",
         ),
-        (
-            "presence_entry",
-            "",
-            "Boolean",
-            "present(Some(3))",
-            "present",
-        ),
+        ("presence_entry", "", "Boolean", "present(Some(3))"),
     ] {
         let package = package_of(&format!(
             "function {name} using v({parameters}): {result} pure {{ {body} }}\n\
@@ -189,15 +203,11 @@ fn unlisted_quantifier_forms_are_reported_on_their_selected_entries() {
         ));
         let prepared = prepare(&package, &[name, "seven"]);
         assert_eq!(unsupported_names(&prepared), vec![name.to_owned()]);
-        let (selection, entry) = &prepared.unsupported()[0];
-        assert_eq!(selection.kind(), fsl_eval::execution::EntryKind::Function);
-        assert!(matches!(
-            &entry.cause,
-            UnsupportedCause::Untranslatable {
-                construct: UntranslatableConstruct::ExpressionForm(found),
-                ..
-            } if found == form
-        ));
+        assert_eq!(
+            prepared.unsupported()[0].0.kind(),
+            fsl_eval::execution::EntryKind::Function
+        );
+        assert_classifier_unsupported(&package, name);
         assert!(matches!(
             jitted_call(&prepared, name, &[]),
             Err(CallFailure::Unsupported(_))
