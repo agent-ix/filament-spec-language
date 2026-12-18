@@ -319,8 +319,8 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
         "{DENSE}\
          pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
          post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
-         taskset Once {{ task alpha sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; \
-                         task beta sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
          release Once.beta on M::Call::go;\n\
          release Once.alpha on M::Call::go;\n\
          schedulable OnceClaim on Once under fixed_priority;\n"
@@ -361,6 +361,23 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
     );
     assert_eq!(denied.final_delay, exact(0, 1));
 
+    let TaskProductSearchOutcome::Stopped {
+        cause: TaskProductSearchStop::WorkLimit(5),
+        frontier,
+        expanded: 5,
+        ..
+    } = check(5)
+    else {
+        panic!("the reached miss cannot settle before paying for its continuation");
+    };
+    let open = &frontier.first().expect("pending continuation").trace;
+    let stopped_at = product
+        .replay_trace(open)
+        .expect("the paid miss prefix replays");
+    assert!(stopped_at.deadline_missed());
+    assert_eq!(stopped_at.now(), &exact(3, 2));
+    assert_eq!(open.lasso_entry, None);
+
     let TaskProductSearchOutcome::Refuted(refutation) = check(128) else {
         panic!("the quiescent continuation settles the coincident miss");
     };
@@ -383,9 +400,9 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
         .expect("one first deadline miss");
     assert_eq!(
         (&*miss.task, miss.job, &miss.deadline),
-        ("alpha", 0, &exact(2, 1))
+        ("alpha", 0, &exact(3, 2))
     );
-    assert_eq!(states[position + 1].now(), &exact(2, 1));
+    assert_eq!(states[position + 1].now(), &exact(3, 2));
     assert!(matches!(
         refutation.trace.steps.last().expect("loop").transition,
         TaskProductTransition::TerminalStutter
