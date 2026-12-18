@@ -110,10 +110,10 @@ pub use reduce::{
     ClosureRefusal, InstanceGroup, TableForm,
 };
 #[doc(hidden)]
-pub use refine::check_refinement_with_accounting;
+pub use refine::{check_refinement_with_accounting, check_refinement_with_policy};
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 #[doc(hidden)]
-pub use relation::check_model_relation_input_with_accounting;
+pub use relation::{check_model_relation_input_with_accounting, check_model_relation_input_with_policy};
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,

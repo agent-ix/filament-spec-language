@@ -5,6 +5,7 @@
 
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use fsl_foundation::budget::AccountingPolicy;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -325,6 +326,19 @@ pub fn check_model_relation_input_with_accounting(
     cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
+    check_model_relation_input_with_policy(request, cancel, AccountingPolicy::V1, accounting)
+}
+
+/// Run a relation product under the route's selected accounting contract.
+#[implements("FR-621-AC-37")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+#[doc(hidden)]
+pub fn check_model_relation_input_with_policy(
+    request: ModelRelationInput<'_>,
+    cancel: &Cancel,
+    policy: AccountingPolicy,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
     let aliases = request.relation.aliases();
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)
@@ -341,7 +355,8 @@ pub fn check_model_relation_input_with_accounting(
     let mut stats = ModelRelationStats::default();
     let mut bounded_depth = None;
     for (subject, expected) in request.subjects.iter().zip(aliases) {
-        let system = relation_subject(request.relation, subject, expected)?;
+        let system = relation_subject(request.relation, subject, expected)?
+            .with_accounting_policy(policy);
         let relation_system = RelationSystem {
             system: &system,
             cancel,

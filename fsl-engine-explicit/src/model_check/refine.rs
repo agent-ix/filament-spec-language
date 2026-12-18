@@ -49,6 +49,7 @@ use super::refinement_protocol::{
     subject::{with_bound_systems, with_source_abstract_world},
 };
 use filament_exact::Cancel;
+use fsl_foundation::budget::AccountingPolicy;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -283,7 +284,7 @@ pub fn check_refinement(
     cancel: &Cancel,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes, None)
+    check_with(request, cancel, abstract_classes, AccountingPolicy::V1, None)
 }
 
 /// Preserve actual native search setup and key-input events through every refinement exit.
@@ -295,7 +296,26 @@ pub fn check_refinement_with_accounting(
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes, Some(accounting))
+    check_with(
+        request,
+        cancel,
+        abstract_classes,
+        AccountingPolicy::V1,
+        Some(accounting),
+    )
+}
+
+/// Preserve refinement search under the route-selected accounting policy.
+#[implements("FR-621-AC-37")]
+#[doc(hidden)]
+pub fn check_refinement_with_policy(
+    request: RefinementCheckRequest<'_>,
+    cancel: &Cancel,
+    policy: AccountingPolicy,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    check_with(request, cancel, abstract_classes, policy, Some(accounting))
 }
 
 /// How the second phase reads the classes of `F_A`: [`abstract_classes`] in
@@ -313,13 +333,14 @@ fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    policy: AccountingPolicy,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     with_source_abstract_world(
         request.refinement,
         &request.concrete.simulation,
         request.abstract_package,
-        |world| check_with_world(&request, world, cancel, classes_of, accounting),
+        |world| check_with_world(&request, world, cancel, classes_of, policy, accounting),
     )
     .map_err(open_refusal)?
 }
@@ -331,6 +352,7 @@ fn check_with_world(
     abstract_world: &dyn RefinementWorld,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    policy: AccountingPolicy,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
@@ -345,7 +367,7 @@ fn check_with_world(
             request.abstract_protocol_binding.as_ref(),
         ),
         (max_states, request.spill_memory_ceiling_bytes),
-        |systems| check_opened(request, systems, cancel, classes_of, accounting),
+        |systems| check_opened(request, systems, cancel, classes_of, policy, accounting),
     );
     match opened {
         Ok(outcome) => outcome,
@@ -426,6 +448,7 @@ fn check_opened(
     systems: RefinementSystems<'_>,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    policy: AccountingPolicy,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
@@ -435,6 +458,8 @@ fn check_opened(
         abstract_system,
         ..
     } = systems;
+    let concrete = concrete.with_accounting_policy(policy);
+    let abstract_system = abstract_system.with_accounting_policy(policy);
     let simulation = &request.concrete.simulation;
     check_model_bounds(&concrete, BOUND_POSITIONS).map_err(not_simulated)?;
     check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
