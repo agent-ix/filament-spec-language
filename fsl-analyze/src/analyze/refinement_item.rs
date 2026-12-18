@@ -24,6 +24,7 @@ use fsl_engine_kernel::model_check::refinement_kernel::subject::RefinementSystem
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -39,7 +40,7 @@ use super::items::{model_refusal, model_settlement_refusal};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
+use crate::model_check::{check_refinement_with_policy, RefinementCheckRequest};
 
 mod package;
 pub use package::read_package_refinement;
@@ -71,6 +72,18 @@ pub(super) fn refinement_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
+) -> Option<AnalyzeItem<'a>> {
+    refinement_item_under_policy(analysis, binding, limits, claim, index, form, AccountingPolicy::V1)
+}
+
+pub(super) fn refinement_item_under_policy<'a>(
+    analysis: &super::RunInput<'a>,
+    binding: &SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    form: &TemporalItem,
+    policy: AccountingPolicy,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
@@ -216,7 +229,7 @@ fn run(
         } else {
             None
         };
-        let checked = check_refinement_with_accounting(
+        let checked = check_refinement_with_policy(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,
                 spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -234,6 +247,7 @@ fn run(
                 retained: Some(&retained),
             },
             cancel,
+            policy,
             &mut accounting,
         );
         let outcome = match checked {

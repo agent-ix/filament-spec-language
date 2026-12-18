@@ -13,6 +13,7 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelSimulationRequest, ModelSystem,
 };
 use fsl_foundation::RequestIndex;
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest, IncompleteCause,
@@ -612,6 +613,21 @@ pub(super) fn relation_item<'a>(
     form: &TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<AnalyzeItem<'a>> {
+    relation_item_under_policy(
+        analysis, binding, limits, key, index, form, shared, AccountingPolicy::V1,
+    )
+}
+
+pub(super) fn relation_item_under_policy<'a>(
+    analysis: &super::RunInput<'a>,
+    binding: &SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    key: &OccurrenceKey,
+    index: RequestIndex,
+    form: &TemporalItem,
+    shared: Option<crate::provider::Shared<'_>>,
+    policy: AccountingPolicy,
+) -> Option<AnalyzeItem<'a>> {
     let checked = analysis.package.checked().step_relation(key)?;
     let relation = match shared {
         Some(shared) => (|| {
@@ -671,6 +687,7 @@ pub(super) fn relation_item<'a>(
                     limits,
                     &relation,
                     &form,
+                    policy,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,
@@ -694,6 +711,7 @@ fn run_relation(
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
     form: &TemporalItem,
+    policy: AccountingPolicy,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {
@@ -737,7 +755,7 @@ fn run_relation(
             }
         } else {
             let search = limits.effective_model_check_search();
-            let outcome = match crate::model_check::check_model_relation_input_with_accounting(
+            let outcome = match crate::model_check::check_model_relation_input_with_policy(
                 crate::model_check::ModelRelationInput {
                     fingerprint: search.fingerprint,
                     spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -755,6 +773,7 @@ fn run_relation(
                     meter: limits.subject.meter,
                 },
                 cancel,
+                policy,
                 Some(&mut accounting),
             ) {
                 Ok(outcome) => outcome,

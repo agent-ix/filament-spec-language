@@ -1357,6 +1357,24 @@ fn work<'a>(
     shared: Option<crate::provider::Shared<'a>>,
     cancel: &filament_exact::Cancel,
 ) -> super::AnalyzeItem<'a> {
+    work_under_policy(
+        evidence,
+        engines,
+        limits,
+        shared,
+        cancel,
+        fsl_foundation::budget::AccountingPolicy::V2,
+    )
+}
+
+fn work_under_policy<'a>(
+    evidence: WorkEvidence<'a>,
+    engines: &super::Engines,
+    limits: &super::AnalyzeLimits,
+    shared: Option<crate::provider::Shared<'a>>,
+    cancel: &filament_exact::Cancel,
+    policy: fsl_foundation::budget::AccountingPolicy,
+) -> super::AnalyzeItem<'a> {
     let WorkEvidence {
         analysis,
         binding,
@@ -1521,7 +1539,7 @@ fn work<'a>(
                     .iter()
                     .any(|relation| relation.occurrence() == Some(&item.claim)) =>
         {
-            super::hyper_route::relation_item(
+            super::hyper_route::relation_item_under_policy(
                 analysis,
                 binding,
                 *limits,
@@ -1529,6 +1547,7 @@ fn work<'a>(
                 item.request_index,
                 form,
                 shared,
+                policy,
             )
             .unwrap_or_else(absent)
         }
@@ -1554,13 +1573,14 @@ fn work<'a>(
                 && !super::document::timed(package)
                 && super::refinement_item::refinement_at(package, &item.claim).is_some() =>
         {
-            super::refinement_item::refinement_item(
+            super::refinement_item::refinement_item_under_policy(
                 analysis,
                 binding,
                 *limits,
                 &item.claim,
                 item.request_index,
                 form,
+                policy,
             )
             .unwrap_or_else(absent)
         }
