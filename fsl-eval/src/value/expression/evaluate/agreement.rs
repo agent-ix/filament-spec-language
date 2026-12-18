@@ -116,39 +116,43 @@ fn integer_refusal_mapping() {
     let accepted_target = c <= n && n <= d;
     // Concrete type tags keep unrelated recursive variants out of the formula.
     let check = |source: &ValueType, target: &ValueType, source_ok: bool, target_ok: bool| {
-        let input = if !source_ok {
-            Err(Stop::Refused(Refusal::CheckedInvariant {
+        // Keep each discriminant concrete through the production call.
+        // A merged Result forces symex to expand drops for unrelated Values.
+        if !source_ok {
+            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandSourceNotAdmitted,
-            }))
+            }));
+            let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
+            assert!(matches!(
+                &*actual,
+                Err(Stop::Refused(Refusal::CheckedInvariant {
+                    cause: EqualityOperandSourceNotAdmitted,
+                }))
+            ));
         } else if !target_ok {
-            Err(Stop::Refused(Refusal::CheckedInvariant {
+            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandTargetNotAdmitted,
-            }))
+            }));
+            let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
+            let ValueType::Int(bounds) = target else {
+                panic!("unbounded target rejected an integer")
+            };
+            assert!(matches!(&*actual,
+                Err(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused }))
+                    if refused.as_ref() == bounds));
         } else {
-            Ok(Value::Integer(Integer::from(n)))
-        };
-        let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
-        let agrees = match &*actual {
-            Ok(Value::Integer(v)) => source_ok && target_ok && v == &Integer::from(n),
-            Err(Stop::Refused(Refusal::CheckedInvariant {
-                cause: EqualityOperandSourceNotAdmitted,
-            })) => !source_ok,
-            Err(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused })) => {
-                source_ok
-                    && !target_ok
-                    && matches!(target, ValueType::Int(bounds) if refused.as_ref() == bounds)
-            }
-            _ => false,
-        };
-        assert!(agrees);
+            let input = Ok(Value::Integer(Integer::from(n)));
+            let actual = ManuallyDrop::new(standalone_conversion(input, source, target, &units));
+            assert!(matches!(&*actual, Ok(Value::Integer(v)) if v == &Integer::from(n)));
+        }
     };
     check(&unbounded, &unbounded, true, true);
     check(&source, &unbounded, accepted_source, true);
     check(&unbounded, &target, true, accepted_target);
     check(&source, &target, accepted_source, accepted_target);
-    kani::cover!(accepted_source && accepted_target);
-    kani::cover!(!accepted_source && !accepted_target);
-    kani::cover!(accepted_source && !accepted_target);
+    kani::cover!(accepted_source & accepted_target);
+    kani::cover!(!accepted_source & !accepted_target);
+    kani::cover!(accepted_source & !accepted_target);
 }
 
 /// Check the decision once the literal or witnessed branch has been selected.
