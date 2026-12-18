@@ -575,6 +575,7 @@ pub(super) fn identities(
 /// # Errors
 ///
 /// An [`ExpansionStop`] when the successor set cannot be known.
+#[implements("FR-120-AC-36")]
 pub(super) fn apply(
     walk: &Walk<'_, '_>,
     row: &Row,
@@ -600,9 +601,14 @@ pub(super) fn apply(
             break;
         };
         let (args, argument_origins) = if walk.diagnostic_origin_constructor.is_some() {
+            // Diagnostic v1 accounts for construction at the value boundary.
             let (args, origins) = diagnostic_arguments_of(walk, application, &domains, &digits)?;
+            budget.charge()?;
             (args, Some(origins))
         } else {
+            // Every reached argument vector counts, even if its precondition
+            // rejects it. Admit the trial before materializing its arguments.
+            budget.charge()?;
             (arguments_of(application, &domains, &digits)?, None)
         };
         apply_argument(
@@ -638,8 +644,8 @@ struct ApplicationContext<'a, 'c> {
     argument_origins: Option<&'a [ReferenceOrigins]>,
 }
 
-/// Apply one typed argument vector through the same native relation used by
-/// every model caller. Enumeration and source-plan cursors share this path.
+/// Apply one admitted argument vector through the same native relation used
+/// by every model caller. Enumeration and source-plan cursors share this path.
 #[implements("FR-262-AC-14")]
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -670,9 +676,6 @@ fn apply_argument(
     let system = walk.system;
     let preconditions = &clauses.preconditions;
     let postconditions = &clauses.postconditions;
-    // Every argument vector counts, enabled or not: a false or undecided
-    // precondition would otherwise let one expansion run unbounded.
-    budget.charge()?;
     // Accepted diagnostic recommendations consume no transition identity.
     // A genuinely undecided precondition still constructs its original key
     // below, because the returned native finding requires that identity.
@@ -969,6 +972,7 @@ pub(super) fn visit_operation(
             });
             let mut contract = Vec::new();
             let mut successors = Vec::new();
+            budget.charge()?;
             apply_argument(
                 walk,
                 ApplicationContext {
@@ -1165,15 +1169,9 @@ pub(super) fn precondition_cases(
     let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
+        budget.charge()?;
         let args = arguments_of(application, &domains, &digits)?;
-        cases.push(precondition_case(
-            walk,
-            row,
-            application,
-            clause,
-            args,
-            budget,
-        )?);
+        cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
 }
@@ -1197,27 +1195,19 @@ pub(super) fn precondition_case_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(Vec::new());
     };
-    Ok(vec![precondition_case(
-        walk,
-        row,
-        application,
-        clause,
-        args,
-        budget,
-    )?])
+    budget.charge()?;
+    Ok(vec![precondition_case(walk, row, application, clause, args)?])
 }
 
 /// The precondition `clause` of `application` at `row` and the argument
-/// vector `args`, counted against `budget`.
+/// vector `args`, after its admission.
 fn precondition_case(
     walk: &Walk<'_, '_>,
     row: &Row,
     application: &Application,
     clause: &ClauseInfo,
     args: Vec<(String, Value)>,
-    budget: &mut CandidateCount,
 ) -> Result<PreconditionCase, ExpansionStop> {
-    budget.charge()?;
     let transition = transition_of(row, application, &args, walk.system.typing())?;
     let verdict = conjunction(walk, &[clause], |info| {
         Ok(pre_observations(walk, info, row, &args))
@@ -1293,6 +1283,7 @@ pub(super) fn apply_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(());
     };
+    budget.charge()?;
     apply_argument(
         walk,
         ApplicationContext {
@@ -3473,6 +3464,7 @@ impl Run<'_, '_, '_> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     #[implements("FR-226-AC-16")]
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[implements("FR-120-AC-36")]
     fn complete(&self, context: CompletionContext<'_>) -> Result<(), ExpansionStop> {
         let CompletionContext {
             candidate: (candidate, written),
@@ -3523,7 +3515,14 @@ impl Run<'_, '_, '_> {
             Some(fields) => Some(self.post_observation(&candidate, &effect, Some(&fields))?),
         };
         let mut independent_verdict: Option<Conjunction> = None;
+        let has_result = self.application.declaration.result().is_some();
+        // Keep diagnostic v1's value construction before the pair charge.
+        let constructs_origins = matches!(&ordered, Some(OrderedResults::Diagnostic(..)))
+            && self.walk.diagnostic_origin_constructor.is_some();
         for pick in 0..count {
+            if has_result && !constructs_origins {
+                budget.charge()?;
+            }
             let mut result_origins = None;
             let result = match (&plain, &ordered) {
                 (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
@@ -3551,7 +3550,7 @@ impl Run<'_, '_, '_> {
                 (None, None) => None,
                 (Some(_), Some(_)) => return Err(stop(BROKEN)),
             };
-            if self.application.declaration.result().is_some() {
+            if has_result && constructs_origins {
                 budget.charge()?;
             }
             let cached = independent_verdict

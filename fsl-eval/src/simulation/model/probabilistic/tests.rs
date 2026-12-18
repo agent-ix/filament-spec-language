@@ -585,8 +585,44 @@ fn probability_candidate_local_denial_precedes_shared_work_and_commits_only_admi
 
 #[trace("FR-120-AC-36")]
 #[test]
-fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pairs() {
+fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
     use filament_exact::WorkScope;
+
+    let mut model = world::link();
+    model.operations = vec![world::Operation {
+        name: "noop",
+        parameters: vec![
+            ("left", world::BOOLEAN.to_owned()),
+            ("right", world::BOOLEAN.to_owned()),
+        ],
+        modifies: Vec::new(),
+    }];
+    model.body = "pre Reject using v on M::Msg::noop { false }\n".to_owned();
+    let world = World::new(&model);
+    for cap in [3, 4] {
+        let mut system = world.system_within(cap);
+        let scope = WorkScope::new(system.meter_limits());
+        system.probability_work = Some(scope.clone());
+        let start = initial(&system);
+        let expanded = system.successors(&start);
+        if cap == 3 {
+            assert_eq!(
+                expanded.expect_err("the fourth argument is unfunded").limit,
+                Some(crate::simulation::ExpansionLimit::MaxCandidates)
+            );
+        } else {
+            let expanded = expanded.expect("four argument vectors fit");
+            assert!(expanded.successors.is_empty());
+            assert!(expanded.findings.is_empty());
+        }
+        assert!(scope.consumed_work() >= cap);
+    }
+}
+
+#[trace("FR-120-AC-36")]
+#[test]
+fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pairs() {
+    use filament_exact::{LimitKind, WorkScope};
     let mut model = world::link();
     model.body.clear();
     model.operations = vec![world::Operation {
@@ -613,6 +649,20 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
                 if result { 3 } else { 2 },
                 "argument + unchanged candidate + first evaluated result only"
             );
+            if result {
+                let mut limits = system.meter_limits();
+                limits.work_units = 2;
+                let scope = WorkScope::new(limits);
+                system.probability_work = Some(scope.clone());
+                let stopped = system.actions(&start).expect_err("first result pair is unfunded");
+                assert_eq!(
+                    stopped.limit,
+                    Some(crate::simulation::ExpansionLimit::EvaluationMeter(
+                        LimitKind::WorkUnits,
+                    ))
+                );
+                assert_eq!(scope.consumed_work(), 2);
+            }
         };
         exercise(world.system());
         through_the_wire(&world, |input| {

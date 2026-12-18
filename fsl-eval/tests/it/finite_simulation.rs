@@ -1647,8 +1647,10 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
 /// TC-454 step 7, FR-101-AC-5: of two successors sharing a transition
 /// identity but reaching different states, a step records the ordinal of the
 /// one it took and replay follows that one; an ordinal past the last
-/// successor refuses `MissingTransition`.
+/// successor refuses `MissingTransition`. Duplicate emissions do not take
+/// another ordinal.
 #[trace("TC-454", "FR-101-AC-5")]
+#[trace("FSpec-FR-181-AC-16")]
 #[test]
 fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
     let system = EdgeGraph::new(
@@ -1656,6 +1658,7 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
         vec![
             ("a", op("t"), "p"),
             ("a", op("t"), "q"),
+            ("a", op("t"), "p"),
             ("q", op("u"), "r"),
         ],
     );
