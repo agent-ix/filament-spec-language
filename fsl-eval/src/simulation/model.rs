@@ -187,7 +187,7 @@ mod timed;
 mod walk;
 pub(crate) use walk::{
     DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission, DiagnosticValueBuild,
-    DiagnosticValueConstructor, ModelExpansion, StateOriginWritesBuilder, TypeArcBuilder,
+    DiagnosticValueConstructor, StateOriginWritesBuilder, TypeArcBuilder,
 };
 
 use ix_trace_rs::implements;
