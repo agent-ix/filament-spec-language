@@ -2404,11 +2404,20 @@ fn replay_linked_value(
         Err(reason) => return LinkedValueReplay::Unusable(reason),
     };
     // A linked assignment is only a witness candidate. The shared confirmer
-    // evaluates it and then calls ValueTarget::replay_with_case_budget; only
-    // replayed evidence can produce ValueOutcome::Refuted. Keep the budgeted
-    // API here so a linked provider cannot bypass its max_cases limit.
-    match value::confirm_candidate(target, &values, cancel, budget) {
-        Ok(report) => LinkedValueReplay::Candidate(report),
+    // evaluates and replays it; only its replay evidence can produce Refuted.
+    match crate::value_check::confirm_reported(target, &values, cancel, budget) {
+        Ok((outcome, _used)) => {
+            let parameters = target
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.wire())
+                .collect();
+            LinkedValueReplay::Candidate(ValueReport::Found(
+                outcome,
+                parameters,
+                target.claim().clone(),
+            ))
+        }
         Err(crate::value_check::ValueRefusal::Unsupported(form, reason)) => {
             LinkedValueReplay::Candidate(ValueReport::Unsupported(form, reason))
         }
