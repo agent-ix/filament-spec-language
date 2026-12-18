@@ -25,6 +25,7 @@
 //! `check` measures one input per process because peak RSS is process-wide
 //! and monotone (`fsl_bench::rss`); run it once per size.
 
+use std::io::Write;
 use std::num::NonZeroUsize;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
@@ -272,6 +273,23 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(path) = std::env::var_os("FSL_BENCH_CAPTURE_PACKAGE") {
+        let captured = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(fixture.emission.package().bytes()));
+        return match captured {
+            Ok(()) => {
+                println!("axis={axis} M={count} captured_fixture_package=true");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("package fixture capture failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let read_identity =
         fsl_semantics::library::LibraryName::new("package").expect("benchmark library identity");
     let read_limits = package::read_limits();
@@ -279,23 +297,41 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let started = Instant::now();
     let parse_calls: Option<u64> = None;
     let checked_package = fixture.checked.package();
+    let emit_limits = package::emit_limits(count);
     let succeeded = match axis {
-        PackageAxis::Emit => fsl_package::emit(
-            checked_package,
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 32))
-                .regions(&|location| checked_package.checker_record().region(location)),
-        )
-        .is_ok(),
-        PackageAxis::Read => fsl_package::read_evaluation_emission(
+        PackageAxis::Emit => {
+            let cancel = filament_exact::Cancel::new();
+            let mut owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
+            match fsl_package::source_emission_operation(checked_package, &mut owner).and_then(
+                |mut operation| {
+                    operation.emit(
+                        &fsl_package::EmitRequest::new(emit_limits)
+                            .regions(&|location| checked_package.checker_record().region(location)),
+                    )
+                },
+            ) {
+                Ok(_) => true,
+                Err(error) => {
+                    eprintln!("package emit refused: {error:?}");
+                    false
+                }
+            }
+        }
+        PackageAxis::Read => match fsl_package::read_evaluation_emission(
             checked_package,
             &fixture.emission,
             read_identity,
             &fixture.packages,
             read_limits,
-            fsl_package::EmitLimits::new(1 << 32),
+            emit_limits,
             witness_supplier,
-        )
-        .is_ok(),
+        ) {
+            Ok(_) => true,
+            Err(error) => {
+                eprintln!("package read refused: {error:?}");
+                false
+            }
+        },
     };
     let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
     let peak_rss = rss();

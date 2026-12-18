@@ -6761,8 +6761,8 @@ fn map_term_data_node_ids(
 }
 
 /// Replace producer-local temporary timed identities with their structural
-/// identities. Timed graph edges are acyclic, so each pass resolves another
-/// level of references until every node and source-map entry agrees.
+/// identities. Resolve timed dependencies first, then propagate the complete
+/// substitution set through the graph and sidecars once.
 #[implements("FR-531-AC-68", "FSpec-FR-322-AC-120")]
 #[implements("FSpec-FR-322-AC-570")]
 fn rekey_timed_model_nodes(
@@ -6772,42 +6772,81 @@ fn rekey_timed_model_nodes(
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
-    let mut substitutions = Vec::new();
     let mut keys = ids.key_reader();
-    let timed_count = nodes
+    let timed_indices: Vec<usize> = nodes
         .iter()
-        .filter(|node| {
-            CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
+        .enumerate()
+        .filter_map(|(index, node)| {
+            (CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel))
+                .then_some(index)
         })
-        .count();
-    for _ in 0..=timed_count.saturating_mul(timed_count).max(1) {
-        let mut changes = Vec::new();
-        for node in nodes.iter_mut().filter(|node| {
-            CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
-        }) {
-            node.dependencies = body_reference_targets(&node.body);
-            let old = node.node_id.clone();
-            let new = timed_model_node_id(ids, &mut keys, node)?;
-            if new != old {
-                changes.push((old, new));
+        .collect();
+    let timed_position_by_id: BTreeMap<CheckedNodeId, usize> = timed_indices
+        .iter()
+        .enumerate()
+        .map(|(position, &index)| (nodes[index].node_id.clone(), position))
+        .collect();
+    let mut dependents = vec![Vec::new(); timed_indices.len()];
+    let mut unresolved_dependencies = vec![0usize; timed_indices.len()];
+    for (position, &index) in timed_indices.iter().enumerate() {
+        for dependency in body_reference_targets(&nodes[index].body) {
+            if let Some(&dependency_position) = timed_position_by_id.get(&dependency) {
+                dependents[dependency_position].push(position);
+                unresolved_dependencies[position] += 1;
             }
         }
-        if changes.is_empty() {
-            return Ok(substitutions);
-        }
-        apply_renames(
-            &mut keys,
-            changes,
-            nodes,
-            source_map,
-            term_data,
-            &mut substitutions,
-            Some(&mut *use_budget),
-        )?;
     }
-    Err(fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
-        "timed-node identity propagation did not converge",
-    ))
+    let mut ready = VecDeque::new();
+    for (position, &unresolved) in unresolved_dependencies.iter().enumerate() {
+        if unresolved == 0 {
+            ready.push_back(position);
+        }
+    }
+    let mut order = Vec::with_capacity(timed_indices.len());
+    while let Some(position) = ready.pop_front() {
+        order.push(position);
+        for &dependent in &dependents[position] {
+            unresolved_dependencies[dependent] -= 1;
+            if unresolved_dependencies[dependent] == 0 {
+                ready.push_back(dependent);
+            }
+        }
+    }
+    if order.len() != timed_indices.len() {
+        return Err(fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
+            "timed-node identity dependencies are cyclic",
+        ));
+    }
+
+    let mut changes = Vec::new();
+    let mut replacements = BTreeMap::new();
+    for position in order {
+        let node = &mut nodes[timed_indices[position]];
+        let old = node.node_id.clone();
+        node.map_node_ids(|id| mapped_node_id(id, &replacements));
+        node.dependencies = body_reference_targets(&node.body);
+        let new = timed_model_node_id(ids, &mut keys, node)?;
+        node.node_id = new.clone();
+        if new != old {
+            replacements.insert(old.clone(), (changes.len(), new.clone()));
+            changes.push((old, new));
+        }
+    }
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut substitutions = Vec::new();
+    apply_renames(
+        &mut keys,
+        changes,
+        nodes,
+        source_map,
+        term_data,
+        &mut substitutions,
+        Some(use_budget),
+    )?;
+    Ok(substitutions)
 }
 
 /// Rename each node of `changes` (old id, new id) wherever the graph names
@@ -6827,45 +6866,86 @@ fn apply_renames(
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
     // original candidate so no first rewrite hides a later operand.
-    let seeds = changes.clone();
-    let seed_map = keyed_node_replacements(&seeds);
-    let mut settled = false;
-    for _ in 0..=nodes.len() {
-        let previous = changes.clone();
-        let previous_map = keyed_node_replacements(&previous);
-        let mut change_positions: BTreeMap<CheckedNodeId, usize> = changes
-            .iter()
-            .enumerate()
-            .map(|(index, (old, _))| (old.clone(), index))
-            .collect();
-        for node in nodes.iter() {
-            let mut rekeyed = seed_map
+    let seed_map = keyed_node_replacements(&changes);
+    let node_positions: BTreeMap<CheckedNodeId, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.node_id.clone(), index))
+        .collect();
+    let mut dependents = vec![Vec::new(); nodes.len()];
+    let mut unresolved = vec![0usize; nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        let mut dependencies = BTreeSet::new();
+        for id in core::iter::once(&node.node_id).chain(
+            seed_map
                 .get(&node.node_id)
-                .map(|(_, replacement)| replacement)
-                .unwrap_or(&node.node_id)
-                .clone();
-            if let Some(replacement) = with_keyed_operands(&rekeyed, &previous_map) {
-                rekeyed = replacement;
-            }
-            if rekeyed != node.node_id {
-                match change_positions.get(&node.node_id).copied() {
-                    Some(index) => changes[index].1 = rekeyed,
-                    None => {
-                        change_positions.insert(node.node_id.clone(), changes.len());
-                        changes.push((node.node_id.clone(), rekeyed));
+                .map(|(_, replacement)| replacement),
+        ) {
+            for segment in &id.path {
+                if let filament_contract_model::CheckedNodePathSegment::Node(operand) = segment {
+                    if let Some(&dependency) = node_positions.get(operand.as_ref()) {
+                        if dependency != index {
+                            dependencies.insert(dependency);
+                        }
                     }
                 }
             }
         }
-        if changes == previous {
-            settled = true;
-            break;
+        unresolved[index] = dependencies.len();
+        for dependency in dependencies {
+            dependents[dependency].push(index);
         }
     }
-    if !settled {
+    let mut ready = VecDeque::new();
+    for (index, &count) in unresolved.iter().enumerate() {
+        if count == 0 {
+            ready.push_back(index);
+        }
+    }
+    let mut order = Vec::with_capacity(nodes.len());
+    while let Some(index) = ready.pop_front() {
+        order.push(index);
+        for &dependent in &dependents[index] {
+            unresolved[dependent] -= 1;
+            if unresolved[dependent] == 0 {
+                ready.push_back(dependent);
+            }
+        }
+    }
+    if order.len() != nodes.len() {
         return Err(fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
-            "timed-node operand propagation did not converge",
+            "node identity dependencies are cyclic",
         ));
+    }
+    let mut change_positions: BTreeMap<CheckedNodeId, usize> = changes
+        .iter()
+        .enumerate()
+        .map(|(index, (old, _))| (old.clone(), index))
+        .collect();
+    let mut settled_changes = seed_map;
+    for index in order {
+        let node = &nodes[index];
+        let mut rekeyed = settled_changes
+            .get(&node.node_id)
+            .map(|(_, replacement)| replacement)
+            .unwrap_or(&node.node_id)
+            .clone();
+        if let Some(replacement) = with_keyed_operands(&rekeyed, &settled_changes) {
+            rekeyed = replacement;
+        }
+        if rekeyed != node.node_id {
+            match change_positions.get(&node.node_id).copied() {
+                Some(position) => changes[position].1 = rekeyed.clone(),
+                None => {
+                    change_positions.insert(node.node_id.clone(), changes.len());
+                    changes.push((node.node_id.clone(), rekeyed.clone()));
+                }
+            }
+            settled_changes.insert(
+                node.node_id.clone(),
+                (change_positions[&node.node_id], rekeyed),
+            );
+        }
     }
     let keyed_changes = keyed_node_replacements(&changes);
     for (old, new) in &changes {
