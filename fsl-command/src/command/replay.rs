@@ -163,9 +163,8 @@ mod tests {
     fn successor_replay_stops_before_opening_inputs_with_unsupported_exit() {
         let identity = "filament.value.accounting/v2";
         let request = serde_json::json!({
-            "accounting_policy": identity,
             "profile_selections": [],
-            "package": {},
+            "package": {"accounting_identity": identity},
             "dependencies": [],
             "replay_target": {},
             "source": {},

@@ -171,8 +171,7 @@ pub fn read_corpus_declared_domain(
 /// FSpec FR-336's common top-level replay request members, in the order a
 /// missing member is reported. `invocation` and `observation` are conditional
 /// on a function target and are checked after the target is decoded.
-pub const MEMBERS: [&str; 15] = [
-    "accounting_policy",
+pub const MEMBERS: [&str; 14] = [
     "profile_selections",
     "package",
     "dependencies",
@@ -240,26 +239,40 @@ pub fn read<E: From<RequestDefect>>(
         .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
     let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
         .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
+    validate_package_accounting_identity(raw_package.get().as_bytes())?;
     decode(&value, provide, package, documents, input_bytes)
 }
 
-/// Validate a replay request's closed top-level shape and fixed nested
-/// accounting identity without reading package or byte-provision inputs.
+fn validate_package_accounting_identity(package: &[u8]) -> Result<(), RequestDefect> {
+    let members: BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_slice(package).map_err(|error| {
+            RequestDefect::new("/package", format!("expected a JSON object: {error}"))
+        })?;
+    let identity = members
+        .get("accounting_identity")
+        .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok())
+        .ok_or_else(|| {
+            RequestDefect::new(
+                "/package/accounting_identity",
+                "missing or invalid identity",
+            )
+        })?;
+    if identity != "filament.value.accounting/v2" {
+        return Err(RequestDefect::new(
+            "/package/accounting_identity",
+            "expected filament.value.accounting/v2",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a replay request's closed top-level shape without reading package
+/// or byte-provision inputs.
 pub fn validate(request: &[u8]) -> Result<Value, RequestDefect> {
     let members: BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_slice(request)
             .map_err(|error| RequestDefect::new("", format!("expected a JSON object: {error}")))?;
     closed_members(members.keys().map(String::as_str))?;
-    let accounting_policy = members
-        .get("accounting_policy")
-        .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok())
-        .ok_or_else(|| RequestDefect::new("/accounting_policy", "missing or invalid identity"))?;
-    if accounting_policy != "filament.value.accounting/v2" {
-        return Err(RequestDefect::new(
-            "/accounting_policy",
-            "expected filament.value.accounting/v2",
-        ));
-    }
     let value = fsl_foundation::unique_json::read(request)
         .map_err(|error| RequestDefect::new("", error.to_string()))?
         .into_inner();

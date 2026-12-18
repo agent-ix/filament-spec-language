@@ -544,34 +544,30 @@ const MONITOR_RUN_PROTOCOL: &[Entry] = &[
 /// The members of FSpec FR-336's replay request, in the reader's order
 /// ([`crate::replay_request::MEMBERS`]).
 const REPLAY: &[Entry] = &[
+    required(crate::replay_request::MEMBERS[0], Shape::Leaf("[]")),
+    required(crate::replay_request::MEMBERS[1], Shape::Leaf(NODE_PACKAGE)),
+    required(crate::replay_request::MEMBERS[2], Shape::Leaf("[]")),
     required(
-        crate::replay_request::MEMBERS[0],
-        Shape::Leaf("\"filament.value.accounting/v2\""),
-    ),
-    required(crate::replay_request::MEMBERS[1], Shape::Leaf("[]")),
-    required(crate::replay_request::MEMBERS[2], Shape::Leaf(NODE_PACKAGE)),
-    required(crate::replay_request::MEMBERS[3], Shape::Leaf("[]")),
-    required(
-        crate::replay_request::MEMBERS[4],
+        crate::replay_request::MEMBERS[3],
         Shape::Leaf(REPLAY_TARGET),
     ),
-    required(crate::replay_request::MEMBERS[5], Shape::Leaf(SOURCE_INPUT)),
+    required(crate::replay_request::MEMBERS[4], Shape::Leaf(SOURCE_INPUT)),
     required(
-        crate::replay_request::MEMBERS[6],
+        crate::replay_request::MEMBERS[5],
         Shape::Leaf(NODE_OBLIGATION),
     ),
-    required(crate::replay_request::MEMBERS[7], Shape::Leaf("\"fsl\"")),
-    required(crate::replay_request::MEMBERS[8], Shape::Leaf("[]")),
+    required(crate::replay_request::MEMBERS[6], Shape::Leaf("\"fsl\"")),
+    required(crate::replay_request::MEMBERS[7], Shape::Leaf("[]")),
     required(
-        crate::replay_request::MEMBERS[9],
+        crate::replay_request::MEMBERS[8],
         Shape::Leaf("{\"work_units\":\"100\"}"),
     ),
-    required(crate::replay_request::MEMBERS[10], Shape::Leaf("{}")),
+    required(crate::replay_request::MEMBERS[9], Shape::Leaf("{}")),
+    required(crate::replay_request::MEMBERS[10], Shape::Leaf("null")),
     required(crate::replay_request::MEMBERS[11], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[12], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[13], Shape::Leaf("[]")),
+    required(crate::replay_request::MEMBERS[12], Shape::Leaf("[]")),
     required(
-        crate::replay_request::MEMBERS[14],
+        crate::replay_request::MEMBERS[13],
         Shape::Leaf(
             "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
         ),
@@ -1263,7 +1259,7 @@ pub fn request_example(
 
 /// The one node of the replay example's package, and the obligation that
 /// names it.
-const NODE_PACKAGE: &str = "{\"lock\":{\"sources\":[{\"authority\":\"example\",\"identity\":\"entry\"}]},\"name\":\"example\",\"semantic_graph\":{\"nodes\":[{\"check_mode\":\"linked\",\"declaration\":{\"qualified_name\":[\"entry\"]},\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"node_tag\":\"function\"}]}}";
+const NODE_PACKAGE: &str = "{\"accounting_identity\":\"filament.value.accounting/v2\",\"lock\":{\"sources\":[{\"authority\":\"example\",\"identity\":\"entry\"}]},\"name\":\"example\",\"semantic_graph\":{\"nodes\":[{\"check_mode\":\"linked\",\"declaration\":{\"qualified_name\":[\"entry\"]},\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"node_tag\":\"function\"}]}}";
 const REPLAY_TARGET: &str = "{\"arguments\":false,\"members\":{\"function\":\"entry\"},\"occurrence_key\":{\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":\"0\",\"role\":\"declaration\"},\"over\":null}";
 macro_rules! replay_invocation_json {
     () => {
