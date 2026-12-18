@@ -112,7 +112,7 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
 #[trace("FR-087-AC-3", "FSpec-FR-322-AC-684")]
 #[test]
 fn accounting_policy_refuses_malformed_and_unknown_package_bindings() {
-    let package = CheckedPackage::link(root_graph());
+    let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
     let successor = crate::emit(
         &package,
         &crate::EmitRequest::new(ceiling()).accounting_policy(AccountingPolicy::V2),
@@ -170,8 +170,11 @@ fn accounting_policy_refuses_malformed_and_unknown_package_bindings() {
 #[test]
 fn accounting_policy_refuses_mixed_dependencies_before_admission() {
     let dependency_name = "test/accounting";
+    let (_, root_source) =
+        package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
+    let root_graph = root_source.checker_record();
     let linked = crate::link_with_accounting_policy(
-        root_graph(),
+        root_graph.clone(),
         vec![import(dependency_name, dependency(dependency_name))],
         ceiling(),
         AccountingPolicy::V2,
@@ -207,7 +210,7 @@ fn accounting_policy_refuses_mixed_dependencies_before_admission() {
     };
     let legacy_root = crate::emit(
         &crate::link_with(
-            root_graph(),
+            root_graph.clone(),
             vec![import(dependency_name, dependency(dependency_name))],
             ceiling(),
         )
