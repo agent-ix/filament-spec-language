@@ -18,9 +18,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{
-    length_amount, Cancel, Charge, ChargePoint, Meter, ObjectReference, ScalarLimits,
-};
+use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
@@ -52,67 +50,6 @@ type Target<'a> = (
     PredicateRole,
     Option<&'a ObjectReference>,
 );
-
-/// Stable truth readings only. Target indices identify the fixed claim,
-/// role and binding in this phase; positions and witness paths are never
-/// retained. Storage admission precedes each retained key allocation, and
-/// a full memo simply leaves subsequent readings to the evaluator.
-struct TruthMemo {
-    values: BTreeMap<StateKey, BTreeMap<usize, bool>>,
-    storage: Meter,
-}
-
-impl TruthMemo {
-    fn new(limits: ScalarLimits, cancel: &Cancel) -> Self {
-        Self {
-            values: BTreeMap::new(),
-            storage: Meter::new(limits).with_cancel(cancel.clone()),
-        }
-    }
-
-    fn get(
-        &self,
-        key: &StateKey,
-        target: usize,
-    ) -> Result<Option<bool>, filament_exact::Incomplete> {
-        let truth = self
-            .values
-            .get(key)
-            .and_then(|values| values.get(&target))
-            .copied();
-        if truth.is_some() {
-            let mut meter = Meter::new(*self.storage.limits());
-            if let Some(cancel) = self.storage.cancel() {
-                meter = meter.with_cancel(cancel.clone());
-            }
-            meter.charge(Charge::new(ChargePoint::GraphEdge))?;
-        }
-        Ok(truth)
-    }
-
-    fn retain(&mut self, key: &StateKey, target: usize, reading: &PredicateReading) {
-        let truth = match reading {
-            PredicateReading::True => true,
-            PredicateReading::False => false,
-            PredicateReading::Undefined { .. } | PredicateReading::Refused(_) => return,
-        };
-        let retained = length_amount(key.as_bytes().len())
-            .saturating_add(length_amount(std::mem::size_of::<(StateKey, usize, bool)>()))
-            .saturating_add(128);
-        if self
-            .storage
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(retained))
-            .is_ok()
-        {
-            if let Some(values) = self.values.get_mut(key) {
-                values.insert(target, truth);
-            } else {
-                self.values
-                    .insert(key.clone(), BTreeMap::from([(target, truth)]));
-            }
-        }
-    }
-}
 
 /// What phase 0 found: per `possible` instance, each initial state's sampled
 /// witness, and the count of its walks `max_walk_steps` stopped.
@@ -254,7 +191,6 @@ impl Phase<'_, '_> {
             ));
         }
         let sampler = sampler()?;
-        let mut truths = TruthMemo::new(self.budgets.meter, self.cancel);
         let mut targets: Vec<Target<'_>> = Vec::with_capacity(instances.len());
         for view in instances {
             let Some((_, Some(target))) = view
@@ -287,7 +223,7 @@ impl Phase<'_, '_> {
                         self.limits.max_walk_steps,
                     )
                 });
-                let walk = match self.walk(&sampler, start, trace, &asked, &pending, &mut truths)? {
+                let walk = match self.walk(&sampler, start, trace, &asked)? {
                     Ok(walk) => walk,
                     Err(halt) => return Ok((sampled, Some(halt))),
                 };
@@ -350,14 +286,13 @@ impl Phase<'_, '_> {
 
     /// Walk `trace` from `initial`, reading each of `targets` at every state
     /// it visits until each has found its target or an unreadable value.
+    #[implements("FR-166-AC-1", "FR-166-AC-4")]
     fn walk(
         &self,
         sampler: &DefinitionRef,
         initial: &ModelSimState,
         trace: u64,
         targets: &[Target<'_>],
-        target_indices: &[usize],
-        truths: &mut TruthMemo,
     ) -> Result<Result<Walk, Halt>, ModelCheckRefusal> {
         let mut found: Vec<Option<Found>> = vec![None; targets.len()];
         let mut halt: Option<Result<Halt, ModelCheckRefusal>> = None;
@@ -376,7 +311,6 @@ impl Phase<'_, '_> {
             },
             |observation| {
                 let state = observation.state;
-                let key = observation.key;
                 let here = position;
                 position += 1;
                 if let Some(cancel) = cancelled(self.cancel) {
@@ -386,59 +320,25 @@ impl Phase<'_, '_> {
                 let open: Vec<usize> = (0..targets.len())
                     .filter(|index| found[*index].is_none())
                     .collect();
-                let mut known = Vec::with_capacity(open.len());
-                let mut missing = Vec::new();
-                for index in &open {
-                    let reading = match truths.get(key, target_indices[*index]) {
-                        Ok(reading) => reading,
-                        Err(incomplete) => {
-                            halt = Some(Ok(cancelled(self.cancel).unwrap_or_else(|| {
-                                stopped(
-                                    ModelCheckLimit::EvaluationMeter {
-                                        counter: incomplete.limit_kind,
-                                    },
-                                    fsl_replay_base::model_check::limits::meter_bound(
-                                        &self.budgets.meter,
-                                        incomplete.limit_kind,
-                                    ),
-                                )
-                            })));
-                            return ObserverDecision::Stop;
-                        }
-                    };
-                    if reading.is_none() {
-                        missing.push(*index);
-                    }
-                    known.push(reading);
-                }
-                let asked: Vec<Target<'_>> = missing.iter().map(|index| targets[*index]).collect();
-                let evaluated = if asked.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    self.system.state_graph_predicates(state, &asked)
-                };
+                let asked: Vec<Target<'_>> = open.iter().map(|index| targets[*index]).collect();
+                let evaluated = self
+                    .system
+                    .state_graph_predicates_with_cancel(state, &asked, self.cancel);
                 let mut readings = match evaluated {
                     Ok(readings) => readings,
                     Err(stop) => {
-                        halt = Some(expansion_stop(&stop, self.budgets));
+                        halt = Some(match cancelled(self.cancel) {
+                            Some(halt) => Ok(halt),
+                            None => expansion_stop(&stop, self.budgets),
+                        });
                         return ObserverDecision::Stop;
                     }
                 }
                 .into_iter();
-                for (index, truth) in open.into_iter().zip(known) {
-                    let reading = if let Some(truth) = truth {
-                        if truth {
-                            PredicateReading::True
-                        } else {
-                            PredicateReading::False
-                        }
-                    } else {
-                        let Some(reading) = readings.next() else {
-                            halt = Some(Err(fault("one-reading-per-target")));
-                            return ObserverDecision::Stop;
-                        };
-                        truths.retain(key, target_indices[index], &reading);
-                        reading
+                for index in open {
+                    let Some(reading) = readings.next() else {
+                        halt = Some(Err(fault("one-reading-per-target")));
+                        return ObserverDecision::Stop;
                     };
                     found[index] = match reading {
                         PredicateReading::True => Some(Found::Target(here)),
@@ -507,11 +407,9 @@ impl Phase<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CancelCause, LimitKind};
     use filament_exact::{NodeKey, ValueType};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::declaration::TypeEnvironment;
-    use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::{
         sample_request, sample_request_observed, Expansion, ExpansionStop, SampleRequest,
         TransitionSystem,
@@ -523,20 +421,98 @@ mod tests {
 
     use super::*;
 
-    fn limits() -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        }
+    #[trace("FR-166-AC-1", "FR-166-AC-4")]
+    #[test]
+    fn repeated_sampled_predicate_visits_pay_the_same_work_and_stop_at_the_bound() {
+        use crate::units::{config_object, unit, Domain, World};
+        use filament_exact::LimitKind;
+
+        let domain = Domain::config_version().with_versions_up_to(1);
+        let text = unit(
+            &domain,
+            "Config",
+            "pre Disabled using v on Config::ConfigVersion::attemptUpdate { false }\n\
+             possible Never using v { 1 + 1 = 3 }\n",
+        );
+        let world = World::new(domain, &text, &[("a", config_object(0))]);
+        let regular = crate::counter::UNLIMITED;
+        let system = ModelSystem::new(world.subject(regular).simulation).expect("the world admits");
+        let starts = system.try_initial().expect("the initial state admits");
+        assert_eq!(starts.len(), 1);
+        let claim = &world.package.checked().state_graph_claims()[0];
+        let view = InstanceView {
+            item: 0,
+            instance: 0,
+            over: None,
+            model_instance: None,
+            orbit: Vec::new(),
+            predicates: vec![(PredicateRole::Target, Some(claim))],
+        };
+        let cancel = Cancel::new();
+        let exercise = |samples, work_units| {
+            let meter = filament_exact::ScalarLimits {
+                work_units,
+                ..regular
+            };
+            system.share_evaluation_meter(meter);
+            let limits = ModelCheckLimits {
+                witness_samples: samples,
+                ..ModelCheckLimits::default()
+            };
+            let phase = Phase {
+                system: &system,
+                limits: &limits,
+                horizon: Some(0),
+                seed: 0,
+                cancel: &cancel,
+                budgets: Budgets {
+                    meter,
+                    max_candidates: 1_000_000,
+                },
+            };
+            let mut started = false;
+            let (sampled, halt) = phase
+                .run(&[&view], &starts, &mut started, None)
+                .expect("phase zero admits");
+            assert!(started);
+            assert!(matches!(sampled.witnesses(&view), [None]));
+            (
+                system.evaluation_meter().consumed(LimitKind::WorkUnits),
+                halt,
+            )
+        };
+        let (one_visit, halt) = exercise(1, u64::MAX);
+        assert!(halt.is_none());
+        assert!(one_visit > 0);
+        let (two_visits, halt) = exercise(2, u64::MAX);
+        assert!(halt.is_none());
+        assert_eq!(two_visits, 2 * one_visit);
+
+        let (cold_paid, cold_halt) = exercise(1, one_visit - 1);
+        let cold_limit = cold_halt
+            .expect("the cold predicate must be funded")
+            .limit
+            .expect("the cold work bound is named");
+        assert_eq!(
+            cold_limit.limit,
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits
+            }
+        );
+        assert_eq!(cold_limit.value, one_visit - 1);
+
+        let bound = two_visits - 1;
+        let (paid, halt) = exercise(2, bound);
+        let halt = halt.expect("the repeated predicate must be funded");
+        let limit = halt.limit.expect("the evaluation work bound is named");
+        assert_eq!(
+            limit.limit,
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits
+            }
+        );
+        assert_eq!(limit.value, bound);
+        assert_eq!(paid, one_visit + cold_paid);
     }
 
     #[derive(Serialize)]
@@ -838,104 +814,5 @@ mod tests {
         let total: usize = steps.iter().sum();
         assert!(total <= 64 * 256, "total sampled steps: {total}");
         assert_eq!(total, 1892, "total sampled steps: {steps:?}");
-    }
-
-    /// A cached truth belongs only to its state and target instance.
-    #[trace("FR-166-AC-1")]
-    #[test]
-    fn truth_memo_separates_states_and_target_instances() {
-        let mut memo = TruthMemo::new(limits(), &Cancel::new());
-        let zero = StateKey::from_canonical_bytes(b"0".to_vec());
-        let one = StateKey::from_canonical_bytes(b"1".to_vec());
-        memo.retain(&zero, 0, &PredicateReading::False);
-        memo.retain(&zero, 1, &PredicateReading::True);
-        memo.retain(&one, 0, &PredicateReading::True);
-        assert_eq!(memo.get(&zero, 0), Ok(Some(false)));
-        assert_eq!(memo.get(&zero, 1), Ok(Some(true)));
-        assert_eq!(memo.get(&one, 0), Ok(Some(true)));
-        assert_eq!(memo.get(&one, 1), Ok(None));
-    }
-
-    /// An unreadable result is evaluated again, never reused as truth.
-    #[trace("FR-166-AC-1", "FR-166-AC-5")]
-    #[test]
-    fn truth_memo_does_not_retain_unreadable_results() {
-        let mut memo = TruthMemo::new(limits(), &Cancel::new());
-        let key = StateKey::from_canonical_bytes(b"0".to_vec());
-        memo.retain(
-            &key,
-            0,
-            &PredicateReading::Refused(std::sync::Arc::new(ClauseOutcome::NotBoolean)),
-        );
-        memo.retain(
-            &key,
-            1,
-            &PredicateReading::Undefined {
-                cause: fsl_eval::temporal::UndefinedCause::Family(
-                    filament_semantic_value::catalog::UndefinedRecord {
-                        reason: filament_semantic_value::catalog::UndefinedReason::AbsentKey,
-                        fields: BTreeMap::new(),
-                    },
-                ),
-                location: None,
-            },
-        );
-        assert_eq!(memo.get(&key, 0), Ok(None));
-        assert_eq!(memo.get(&key, 1), Ok(None));
-        assert!(memo.values.is_empty());
-        assert_eq!(memo.storage.consumed(LimitKind::ResultUnits), 0);
-    }
-
-    /// Retention denial leaves no allocated cache entry and permits fallback.
-    #[trace("FR-166-AC-1", "FR-166-AC-4")]
-    #[test]
-    fn truth_memo_admits_storage_before_retaining_keys() {
-        let mut memo = TruthMemo::new(
-            ScalarLimits {
-                result_units: 0,
-                projection_bytes: 0,
-                ..limits()
-            },
-            &Cancel::new(),
-        );
-        let key = StateKey::from_canonical_bytes(b"0".to_vec());
-        memo.retain(&key, 0, &PredicateReading::False);
-        assert_eq!(memo.get(&key, 0), Ok(None));
-        assert!(memo.values.is_empty());
-        assert_eq!(memo.storage.consumed(LimitKind::ResultUnits), 0);
-    }
-
-    /// Cache hits continue to poll cancellation and admit work.
-    #[trace("FR-166-AC-4")]
-    #[test]
-    fn truth_memo_hits_admit_work_and_observe_cancellation() {
-        let cancel = Cancel::new();
-        let mut memo = TruthMemo::new(limits(), &cancel);
-        let key = StateKey::from_canonical_bytes(b"0".to_vec());
-        memo.retain(&key, 0, &PredicateReading::False);
-        assert_eq!(memo.get(&key, 0), Ok(Some(false)));
-        cancel.cancel(CancelCause::Requested);
-        assert_eq!(
-            memo.get(&key, 0).expect_err("cancelled hit").limit_kind,
-            LimitKind::WorkUnits
-        );
-
-        let mut blocked = TruthMemo::new(
-            ScalarLimits {
-                work_units: 0,
-                ..limits()
-            },
-            &Cancel::new(),
-        );
-        blocked
-            .values
-            .insert(key.clone(), BTreeMap::from([(0, false)]));
-        assert_eq!(
-            blocked
-                .get(&key, 0)
-                .expect_err("hit work admission")
-                .limit_kind,
-            LimitKind::WorkUnits
-        );
     }
 }

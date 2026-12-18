@@ -15,12 +15,14 @@ use std::ops::ControlFlow;
 
 use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 
-use super::{check_model_bounds, identity_limits, ModelSimState, ModelSystem};
-use crate::simulation::expansion::ExpansionStop;
+use super::{check_model_bounds, identity_limits, ModelFinding, ModelSimState, ModelSystem};
+use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
+use crate::simulation::order::{order_expansion, sorted_initial, Expanded, OrderedSuccessor};
+use crate::simulation::TransitionSystem;
 
 /// One position of a behaviour: the state and its full canonical key.
 #[derive(Clone, Debug)]
@@ -71,10 +73,11 @@ pub fn model_behaviours<B>(
                 key: root.key.clone(),
             }];
             let mut transitions: Vec<ModelTransition> = Vec::new();
-            let mut frames: Vec<Frame> = match successors(system, &root.state, meter)? {
-                Ok(frame) => vec![frame],
-                Err(end) => return Ok(end),
-            };
+            let mut frames: Vec<Frame> =
+                match successors(system, meter, || system.successors(&root.state))? {
+                    Ok(frame) => vec![frame],
+                    Err(end) => return Ok(end),
+                };
             while let Some(frame) = frames.last_mut() {
                 let Some(next) = frame.next() else {
                     frames.pop();
@@ -96,7 +99,7 @@ pub fn model_behaviours<B>(
                     continue;
                 }
                 let frame = match path.last() {
-                    Some(last) => successors(system, &last.state, meter)?,
+                    Some(last) => successors(system, meter, || system.successors(&last.state))?,
                     None => continue,
                 };
                 match frame {
@@ -111,16 +114,78 @@ pub fn model_behaviours<B>(
 
 /// The ordered successors of `state`, charging `graph.expand`, or why the
 /// walk ends there.
+#[implements("FR-101-AC-1", "FR-931-AC-6")]
 fn successors<B>(
     system: &ModelSystem<'_>,
-    state: &ModelSimState,
     meter: &mut Meter,
+    expand: impl FnOnce() -> Result<
+        Expansion<ModelTransition, ModelSimState, ModelFinding>,
+        ExpansionStop,
+    >,
 ) -> Result<Result<Frame, BehavioursEnd<B>>, NotSimulated> {
     if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
         return Ok(Err(BehavioursEnd::Meter(incomplete)));
     }
-    Ok(match expand(system, state, identity_limits())? {
-        Expanded::Successors { successors, .. } => Ok(successors.into_iter()),
-        Expanded::Stopped(stop) => Err(BehavioursEnd::Stopped(stop)),
-    })
+    Ok(
+        match order_expansion(
+            system,
+            expand(),
+            identity_limits(),
+            system.successor_order(),
+        )? {
+            Expanded::Successors { successors, .. } => Ok(successors.into_iter()),
+            Expanded::Stopped(stop) => Err(BehavioursEnd::Stopped(stop)),
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::model::ModelStateProvenance;
+    use crate::simulation::sampled::world::{self, initial, World};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-101-AC-1", "FR-931-AC-6")]
+    #[test]
+    fn behaviour_successors_coalesce_equal_provenance_and_stop_on_conflict() {
+        let world = World::new(&world::link());
+        let system = world.system();
+        let start = initial(&system);
+        let expansion = system.successors(&start).expect("the link expands");
+        let (transition, state) = expansion.successors.first().expect("an enabled step");
+        let changed = state
+            .clone()
+            .with_provenance(ModelStateProvenance::RestoredFromKey {
+                effect: state.reached_by().cloned(),
+            });
+        assert_ne!(state.provenance(), changed.provenance());
+        let mut meter = Meter::new(system.meter_limits());
+        let identical = successors::<()>(&system, &mut meter, || {
+            Ok(Expansion {
+                successors: vec![
+                    (transition.clone(), state.clone()),
+                    (transition.clone(), state.clone()),
+                ],
+                findings: Vec::new(),
+            })
+        })
+        .expect("the identities encode")
+        .expect("matching payloads coalesce");
+        assert_eq!(identical.len(), 1);
+
+        let conflict = successors::<()>(&system, &mut meter, || {
+            Ok(Expansion {
+                successors: vec![
+                    (transition.clone(), state.clone()),
+                    (transition.clone(), changed),
+                ],
+                findings: Vec::new(),
+            })
+        })
+        .expect("the identities encode");
+        assert!(
+            matches!(conflict, Err(BehavioursEnd::Stopped(stop)) if stop.is_internal_failure())
+        );
+    }
 }

@@ -29,6 +29,7 @@ const REFERENCE_SLOT_BYTES: u64 = 16;
 
 pub(in crate::simulation::model) struct Admission<'a> {
     meter: EvaluationMeter<'a>,
+    probability_order: bool,
     cancel: Cancel,
     compute_remaining: u64,
     kernel_capacity_remaining: u64,
@@ -36,13 +37,20 @@ pub(in crate::simulation::model) struct Admission<'a> {
 }
 
 impl Admission<'_> {
+    #[implements("FR-120-AC-36", "FSpec-FR-804-AC-8")]
     fn charge(&mut self, point: ChargePoint) -> Result<(), ReservationDenied> {
-        self.meter
-            .charge(Charge::new(point).work(Integer::one()))
-            .map_err(|denied| {
-                self.denied = Some(denied);
-                ReservationDenied
-            })
+        // The probability item's work allowance counts candidate units and
+        // clause evaluation. Fund the finite result-order preparation from
+        // its per-reading result allowance.
+        let charge = if self.probability_order {
+            Charge::new(point).work(Integer::zero()).results(1)
+        } else {
+            Charge::new(point).work(Integer::one())
+        };
+        self.meter.charge(charge).map_err(|denied| {
+            self.denied = Some(denied);
+            ReservationDenied
+        })
     }
 
     pub(in crate::simulation::model) fn visit(&mut self) -> Result<(), ExpansionStop> {
@@ -376,8 +384,11 @@ pub(in crate::simulation::model) fn with_admission<T, E>(
         meter = meter.with_cancel(cancel.clone());
     }
     let cancel = meter.cancel().cloned().unwrap_or_default();
+    let probability_order =
+        system.probability_work.is_some() && matches!(meter, EvaluationMeter::Local(_));
     let mut admission = Admission {
         meter,
+        probability_order,
         cancel,
         compute_remaining: 0,
         kernel_capacity_remaining: 0,
@@ -498,19 +509,17 @@ pub(in crate::simulation::model) fn key_stop(
 mod tests {
     use super::*;
     use crate::simulation::sampled::world::{self, World};
-    use filament_exact::WorkScope;
     use ix_trace_rs::trace;
 
     #[trace("FR-120-AC-36")]
     #[test]
     fn result_order_capacity_denies_before_key_and_output_buffer_growth() {
         let world = World::new(&world::link());
-        let mut system = world.system();
+        let system = world.system();
         let mut limits = system.meter_limits();
         limits.work_units = 1;
 
-        let scope = WorkScope::new(limits);
-        system.probability_work = Some(scope.clone());
+        system.share_evaluation_meter(limits);
         with_admission(
             &system,
             None,
@@ -532,10 +541,9 @@ mod tests {
             },
         )
         .expect("the capacity denial is observed");
-        assert_eq!(scope.consumed_work(), 1);
+        assert_eq!(system.evaluation_meter().consumed(LimitKind::WorkUnits), 1);
 
-        let scope = WorkScope::new(limits);
-        system.probability_work = Some(scope.clone());
+        system.share_evaluation_meter(limits);
         let mut output = Vec::<Value>::new();
         let stopped = with_admission(
             &system,
@@ -548,7 +556,7 @@ mod tests {
             stopped.limit,
             Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
         );
-        assert_eq!(scope.consumed_work(), 1);
+        assert_eq!(system.evaluation_meter().consumed(LimitKind::WorkUnits), 1);
         assert_eq!(output.capacity(), 0);
     }
 
@@ -559,7 +567,7 @@ mod tests {
             EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, ValueType,
         };
         let world = World::new(&world::link());
-        let mut system = world.system();
+        let system = world.system();
         let mut limits = system.meter_limits();
         limits.work_units = 2;
         let mut effective = None;
@@ -580,8 +588,7 @@ mod tests {
         // One compute block and one capacity block: a sixteen-entry
         // canonical chain is 16 * 16 bytes plus its thirty-two text bytes.
         for route in [0, 1, 2] {
-            let scope = WorkScope::new(limits);
-            system.probability_work = Some(scope.clone());
+            system.share_evaluation_meter(limits);
             with_admission(
                 &system,
                 None,
@@ -603,7 +610,7 @@ mod tests {
                 },
             )
             .expect("the canonical owned-copy grants cover this chain");
-            assert_eq!(scope.consumed_work(), 2);
+            assert_eq!(system.evaluation_meter().consumed(LimitKind::WorkUnits), 2);
         }
     }
 
@@ -611,12 +618,11 @@ mod tests {
     #[test]
     fn comparison_slot_grants_ignore_the_native_request_size() {
         let world = World::new(&world::link());
-        let mut system = world.system();
+        let system = world.system();
         let mut limits = system.meter_limits();
         limits.work_units = 1;
         for native in [32, 65_536] {
-            let scope = WorkScope::new(limits);
-            system.probability_work = Some(scope.clone());
+            system.share_evaluation_meter(limits);
             with_admission(
                 &system,
                 None,
@@ -635,7 +641,7 @@ mod tests {
                 },
             )
             .expect("one canonical cursor cell fits");
-            assert_eq!(scope.consumed_work(), 1);
+            assert_eq!(system.evaluation_meter().consumed(LimitKind::WorkUnits), 1);
         }
     }
 
@@ -644,11 +650,10 @@ mod tests {
     fn singleton_result_domain_funds_the_nested_rank_before_materialization() {
         use filament_exact::{CollectionKind, CollectionType, ValueType};
         let world = World::new(&world::link());
-        let mut system = world.system();
+        let system = world.system();
         let mut limits = system.meter_limits();
         limits.work_units = 256;
-        let scope = WorkScope::new(limits);
-        system.probability_work = Some(scope.clone());
+        system.share_evaluation_meter(limits);
         let domain = super::super::Domain::Sequence {
             collection: CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
             element: Box::new(super::super::Domain::Listed(vec![Value::Boolean(false)])),
@@ -669,7 +674,10 @@ mod tests {
             stopped.limit,
             Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
         );
-        assert_eq!(scope.consumed_work(), 256);
+        assert_eq!(
+            system.evaluation_meter().consumed(LimitKind::WorkUnits),
+            256
+        );
     }
 }
 

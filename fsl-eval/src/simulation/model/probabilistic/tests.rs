@@ -671,9 +671,10 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
             assert_eq!(actions[0].draws.len(), 1);
             assert_eq!(actions[0].draws[0].successors.len(), 1);
             if result {
-                assert!(
-                    scope.consumed_work() > 3,
-                    "ordering and the first evaluated pair are paid"
+                assert_eq!(
+                    scope.consumed_work(),
+                    3,
+                    "argument, candidate and result pair"
                 );
                 let mut limits = system.meter_limits();
                 limits.work_units = 2;
@@ -728,26 +729,36 @@ fn admits_result_order_and_denies_the_first_unfunded_pair_before_materialization
     let complete = system.actions(&start).unwrap().unwrap();
     assert_eq!(complete[0].draws[0].successors.len(), 1);
     assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 1);
-    assert!(
-        ample.consumed_work() > 3,
-        "ordering pays independently of the pair"
+    assert_eq!(
+        ample.consumed_work(),
+        3,
+        "one argument, candidate and result pair"
     );
 
-    for capacity in [2, ample.consumed_work() - 1] {
-        let scope = WorkScope::new(filament_exact::ScalarLimits {
-            work_units: capacity,
-            ..regular
-        });
+    for (limits, counter) in [
+        (
+            filament_exact::ScalarLimits {
+                work_units: 2,
+                ..regular
+            },
+            LimitKind::WorkUnits,
+        ),
+        (
+            filament_exact::ScalarLimits {
+                result_units: 0,
+                ..regular
+            },
+            LimitKind::ResultUnits,
+        ),
+    ] {
+        let scope = WorkScope::new(limits);
         system.probability_work = Some(scope.clone());
         MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
         let denied = system
             .actions(&start)
             .expect_err("the expansion cannot publish a pair");
-        assert_eq!(
-            denied.limit,
-            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
-        );
-        assert_eq!(scope.consumed_work(), capacity);
+        assert_eq!(denied.limit, Some(ExpansionLimit::EvaluationMeter(counter)));
+        assert_eq!(scope.consumed_work(), 2);
         assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 0);
     }
 }

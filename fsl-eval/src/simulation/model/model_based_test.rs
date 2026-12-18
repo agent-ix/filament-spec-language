@@ -4214,47 +4214,43 @@ fn shortest_partition_path(
     let mut transitions = 0_usize;
     let mut bounded = false;
     while let Some(mut current) = queue.pop_front() {
-        let expanded =
-            match crate::simulation::order::expand(&view, &current.state, super::identity_limits())
-            {
-                Ok(Expanded::Successors {
-                    successors,
-                    findings,
-                }) => {
-                    if let Ok(findings) = fsl_foundation::NonEmptyVec::try_from_vec(findings) {
-                        current.findings.push(crate::simulation::expansion::StateFindings {
-                            state: system
-                                .state_key(
-                                    &current.state,
-                                    filament_semantic_value::identity_limits::IdentityLimits::
-                                        default(),
-                                )?
-                                .1,
-                            depth: current.depth,
-                            findings,
-                        });
-                    }
-                    successors
+        let expanded = match expand_model_test(&view, &current.state)? {
+            Expanded::Successors {
+                successors,
+                findings,
+            } => {
+                if let Ok(findings) = fsl_foundation::NonEmptyVec::try_from_vec(findings) {
+                    current
+                        .findings
+                        .push(crate::simulation::expansion::StateFindings {
+                        state: system
+                            .state_key(
+                                &current.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )?
+                            .1,
+                        depth: current.depth,
+                        findings,
+                    });
                 }
-                Ok(Expanded::Stopped(stop)) => {
-                    let stopped_by = match stop.limit {
-                        Some(ExpansionLimit::EvaluationMeter(kind)) => {
-                            ModelOperationCoverageLimit::Accounting(kind)
-                                .stopped_by(u128::from(scalar_limit(&system.meter_limits(), kind)))
-                        }
-                        Some(ExpansionLimit::MaxCandidates) => {
-                            ModelOperationCoverageLimit::Candidates
-                                .stopped_by(u128::from(system.limits.max_candidates))
-                        }
-                        None => return Err(ModelBasedTestError::Expansion(stop)),
-                    };
-                    if stop.limit == Some(ExpansionLimit::MaxCandidates) {
-                        stops.note(stop);
+                successors
+            }
+            Expanded::Stopped(stop) => {
+                let stopped_by = match stop.limit {
+                    Some(ExpansionLimit::EvaluationMeter(kind)) => {
+                        ModelOperationCoverageLimit::Accounting(kind)
+                            .stopped_by(u128::from(scalar_limit(&system.meter_limits(), kind)))
                     }
-                    return Ok(PathSearch::Undetermined(stopped_by));
+                    Some(ExpansionLimit::MaxCandidates) => ModelOperationCoverageLimit::Candidates
+                        .stopped_by(u128::from(system.limits.max_candidates)),
+                    None => return Err(ModelBasedTestError::Expansion(stop)),
+                };
+                if stop.limit == Some(ExpansionLimit::MaxCandidates) {
+                    stops.note(stop);
                 }
-                Err(error) => return Err(ModelBasedTestError::Key(error)),
-            };
+                return Ok(PathSearch::Undetermined(stopped_by));
+            }
+        };
         if target(&current.state) {
             return build_partition_trace(system, clause, current, None, partition, stops)
                 .map(PathSearch::Found);
@@ -4457,27 +4453,24 @@ fn build_partition_trace(
         ..
     } = path;
     let view = super::ModelRunView::new(system, Some(clause.clone()));
-    let final_findings =
-        match crate::simulation::order::expand(&view, &final_state, super::identity_limits())
-            .map_err(ModelBasedTestError::Key)?
-        {
-            Expanded::Successors { findings, .. } => findings,
-            // The path to the final state is complete; only its findings are
-            // unread.
-            Expanded::Stopped(stop) if stop.limit == Some(ExpansionLimit::MaxCandidates) => {
-                stops.note(stop);
-                Vec::new()
-            }
-            Expanded::Stopped(stop) if stop.limit.is_some() => {
-                return Err(ModelBasedTestError::Expansion(stop));
-            }
-            Expanded::Stopped(_) => {
-                return Err(ModelBasedTestError::ClauseUndetermined {
-                    clause: clause.to_string(),
-                    outcome: "a partition trace stopped before its final state".to_owned(),
-                });
-            }
-        };
+    let final_findings = match expand_model_test(&view, &final_state)? {
+        Expanded::Successors { findings, .. } => findings,
+        // The path to the final state is complete; only its findings are
+        // unread.
+        Expanded::Stopped(stop) if stop.limit == Some(ExpansionLimit::MaxCandidates) => {
+            stops.note(stop);
+            Vec::new()
+        }
+        Expanded::Stopped(stop) if stop.limit.is_some() => {
+            return Err(ModelBasedTestError::Expansion(stop));
+        }
+        Expanded::Stopped(_) => {
+            return Err(ModelBasedTestError::ClauseUndetermined {
+                clause: clause.to_string(),
+                outcome: "a partition trace stopped before its final state".to_owned(),
+            });
+        }
+    };
     if let Ok(final_findings) = fsl_foundation::NonEmptyVec::try_from_vec(final_findings) {
         findings.push(crate::simulation::expansion::StateFindings {
             state: system
@@ -4884,7 +4877,10 @@ fn temporal_result(
         && !truncated
         && match states.last() {
             Some(last) => matches!(
-                crate::simulation::order::expand(&super::ModelRunView::new(system, None), last, super::identity_limits())?,
+                expand_model_test(
+                    &super::ModelRunView::new(system, None),
+                    last,
+                )?,
                 Expanded::Successors { ref successors, .. } if successors.is_empty()
             ),
             None => false,
@@ -5246,6 +5242,28 @@ fn stopped_short(trace: &ModelTrace, max_trace_length: usize) -> bool {
             .is_some_and(|provenance| matches!(provenance.stopped, StopReason::Stopped(_)))
 }
 
+/// Every MBT expansion uses the model's provenance-aware successor identity.
+/// A broken invariant must propagate even where a bounded expansion can be
+/// treated as an open prefix or a skipped state.
+#[implements("FR-101-AC-1", "FR-752-AC-22")]
+fn expand_model_test(
+    view: &super::ModelRunView<'_, '_>,
+    state: &ModelSimState,
+) -> Result<Expanded<ModelTransition, ModelSimState, ModelFinding>, ModelBasedTestError> {
+    let expanded = crate::simulation::order::expand_under(
+        view,
+        state,
+        super::identity_limits(),
+        view.system.successor_order(),
+    )?;
+    match expanded {
+        Expanded::Stopped(stop) if stop.is_internal_failure() => {
+            Err(ModelBasedTestError::Expansion(stop))
+        }
+        other => Ok(other),
+    }
+}
+
 /// Whether a sampled trace is truncated: stopped before `max_trace_length`,
 /// or, when the step setting cut that length (`step_cut`), left with a
 /// successor or a stopped expansion at its end. A reached bound at its final
@@ -5287,7 +5305,7 @@ fn sampled_truncation(
     };
     let mut steps = trace.trace.steps.iter();
     loop {
-        match crate::simulation::order::expand(&view, &state, super::identity_limits())? {
+        match expand_model_test(&view, &state)? {
             Expanded::Successors { successors, .. } => {
                 let Some(step) = steps.next() else {
                     return Ok(cut && !successors.is_empty());
@@ -5393,10 +5411,9 @@ fn operation_reachability(
             queue.push_front(current);
             break;
         }
-        let successors = match crate::simulation::order::expand(
+        let successors = match expand_model_test(
             &super::ModelRunView::new(system, None),
             &current.state,
-            super::identity_limits(),
         )? {
             Expanded::Successors { successors, .. } => successors,
             Expanded::Stopped(stop) if stop.limit == Some(ExpansionLimit::MaxCandidates) => {
@@ -5568,10 +5585,9 @@ fn first_value_bound_cut(
     let mut found = None;
     'search: while let Some(current) = queue.pop_front() {
         system.capture_cut_transitions(true);
-        let expanded = crate::simulation::order::expand(
+        let expanded = expand_model_test(
             &super::ModelRunView::new(system, None),
             &current.state,
-            super::identity_limits(),
         );
         let cut = system.capture_cut_transitions(false);
         let expanded = expanded?;
@@ -5685,10 +5701,9 @@ fn first_sampled_cut(
         let shorter = found.as_ref().map_or(states.len(), |cut| cut.prefix.len());
         for (depth, state) in states.iter().enumerate().take(shorter) {
             system.capture_cut_transitions(true);
-            let expanded = crate::simulation::order::expand(
+            let expanded = expand_model_test(
                 &super::ModelRunView::new(system, sampled.omitted_clause.cloned()),
                 state,
-                super::identity_limits(),
             );
             let cut = system.capture_cut_transitions(false);
             expanded?;
