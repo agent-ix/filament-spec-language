@@ -687,6 +687,7 @@ impl<'a> ModelSystem<'a> {
                 recommendations: None,
                 contract: &mut contract,
                 successors: &mut successors,
+                scratch: None,
                 enabled: Some(&mut enabled),
                 enabled_transitions: None,
                 selected_transitions: None,

@@ -662,6 +662,7 @@ pub(super) fn apply(
             Outputs {
                 contract: &mut *outputs.contract,
                 successors: &mut *outputs.successors,
+                scratch: outputs.scratch.as_deref_mut(),
                 enabled: outputs.enabled.as_deref_mut(),
                 enabled_transitions: outputs.enabled_transitions.as_deref_mut(),
                 recommendations: outputs.recommendations.as_deref_mut(),
@@ -703,6 +704,7 @@ fn apply_argument(
     let Outputs {
         contract,
         successors,
+        mut scratch,
         enabled,
         enabled_transitions,
         recommendations,
@@ -829,7 +831,7 @@ fn apply_argument(
                     )?;
                     continue;
                 }
-                contract.push(ContractFinding {
+                let finding = ContractFinding {
                     transition: transition_bytes.to_vec(),
                     candidate: None,
                     clause: clause.clone(),
@@ -844,7 +846,12 @@ fn apply_argument(
                         arguments: args.iter().map(|(_, value)| value.clone()).collect(),
                         post: None,
                     })),
-                });
+                };
+                if let Some(scratch) = scratch.as_deref_mut() {
+                    scratch.push_contract(contract, finding)?;
+                } else {
+                    contract.push(finding);
+                }
             }
             return Ok(());
         }
@@ -882,6 +889,7 @@ fn apply_argument(
         operation_postconditions: &clauses.operation_postconditions,
         footprint: footprint.as_ref(),
         references: reference_arguments(&args),
+        scratch: RefCell::new(scratch),
         frames,
         argument_origins,
         self_population,
@@ -1014,6 +1022,7 @@ pub(super) fn visit_operation(
                 Outputs {
                     contract: &mut contract,
                     successors: &mut successors,
+                    scratch: None,
                     enabled: None,
                     enabled_transitions: None,
                     recommendations: None,
@@ -1339,6 +1348,8 @@ pub(super) struct Outputs<'o> {
     pub(super) contract: &'o mut Vec<ContractFinding>,
     /// The successors.
     pub(super) successors: &'o mut Vec<Applied>,
+    /// Physical staging admission for the bounded FR-101 producer.
+    pub(super) scratch: Option<&'o mut super::walk::SuccessorScratch>,
     /// Each enabled argument vector, when the caller records them.
     pub(super) enabled: Option<&'o mut Vec<EnabledVector>>,
     /// Enabled transition identities when the caller needs access
@@ -1502,6 +1513,7 @@ struct Run<'w, 's, 'a> {
     /// The argument vector's reference-valued arguments, by parameter name:
     /// the only arguments the frame decision reads.
     references: References,
+    scratch: RefCell<Option<&'w mut super::walk::SuccessorScratch>>,
     /// What the frame decision found for the application's argument
     /// vectors.
     frames: &'w ArgumentFrames,
@@ -1932,6 +1944,7 @@ struct CompletionContext<'a> {
     budget: &'a mut CandidateCount,
     contract: &'a mut Vec<ContractFinding>,
     successors: &'a mut Vec<Applied>,
+    scratch: Option<&'a mut super::walk::SuccessorScratch>,
     result_independent: bool,
 }
 
@@ -2476,6 +2489,7 @@ impl Run<'_, '_, '_> {
                 // a broken internal invariant.
                 return Err(stop(BROKEN));
             };
+            let mut scratch = self.scratch.borrow_mut();
             self.complete(CompletionContext {
                 candidate: self.collection_writes(candidate, &delta, &mut field_origins)?,
                 delta: &delta,
@@ -2485,6 +2499,7 @@ impl Run<'_, '_, '_> {
                 budget,
                 contract,
                 successors,
+                scratch: scratch.as_deref_mut(),
                 result_independent: plan.result_independent,
             })?;
             if plan.stop_after_first && successors.len() > initial {
@@ -3522,6 +3537,7 @@ impl Run<'_, '_, '_> {
             budget,
             contract,
             successors,
+            mut scratch,
             result_independent,
         } = context;
         let mut effect = self.effect_of(&candidate, delta)?;
@@ -3664,16 +3680,30 @@ impl Run<'_, '_, '_> {
                     };
                     if self.walk.candidate_visitor.is_some() {
                         retain_outcome(self.walk, &applied)?;
-                        successors.try_reserve(1).map_err(|_| stop(EXHAUSTED))?;
-                        successors.push(applied);
+                        if let Some(scratch) = scratch.as_deref_mut() {
+                            scratch.push_successor(successors, applied)?;
+                        } else {
+                            successors.try_reserve(1).map_err(|_| stop(EXHAUSTED))?;
+                            successors.push(applied);
+                        }
                         continue;
                     }
                     match self.walk.result_policy {
                         super::walk::ResultPolicy::FirstResult => {
-                            successors.push(applied);
+                            if let Some(scratch) = scratch.as_deref_mut() {
+                                scratch.push_successor(successors, applied)?;
+                            } else {
+                                successors.push(applied);
+                            }
                             return Ok(());
                         }
-                        super::walk::ResultPolicy::AllResults => successors.push(applied),
+                        super::walk::ResultPolicy::AllResults => {
+                            if let Some(scratch) = scratch.as_deref_mut() {
+                                scratch.push_successor(successors, applied)?;
+                            } else {
+                                successors.push(applied);
+                            }
+                        }
                     }
                 }
                 Conjunction::DiagnosticUndecided(original) => {
@@ -3721,7 +3751,7 @@ impl Run<'_, '_, '_> {
                             continue;
                         }
                         super::key_budget::reserve(self.walk.key_policy, contract, 1)?;
-                        contract.push(ContractFinding {
+                        let finding = ContractFinding {
                             transition: self.transition_bytes.to_vec(),
                             candidate: Some(super::key_budget::copy_bytes(
                                 self.walk.key_policy,
@@ -3748,7 +3778,12 @@ impl Run<'_, '_, '_> {
                                     .collect(),
                                 post: Some((candidate.clone(), result.clone())),
                             })),
-                        });
+                        };
+                        if let Some(scratch) = scratch.as_deref_mut() {
+                            scratch.push_contract(contract, finding)?;
+                        } else {
+                            contract.push(finding);
+                        }
                     }
                 }
             }

@@ -6687,6 +6687,54 @@ impl TransitionSystem for ModelSystem<'_> {
         walk::expand_state(self, state, None)
     }
 
+    fn successors_with_scratch(
+        &self,
+        state: &Self::State,
+        scratch_bytes: usize,
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+        walk::expand_state_with_scratch(self, state, scratch_bytes)
+    }
+
+    fn successor_scratch_bytes(
+        &self,
+        transition: &Self::TransitionId,
+        state: &Self::State,
+    ) -> Option<usize> {
+        walk::ordered_successor_scratch_bytes(transition, state)
+    }
+
+    fn finding_scratch_bytes(&self, finding: &Self::Finding) -> Option<usize> {
+        walk::model_finding_scratch_bytes(finding)
+    }
+
+    fn state_key_with_scratch(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+        scratch_bytes: usize,
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        let mut scratch = super::order::KeyScratch::new(scratch_bytes);
+        let bytes = encode::bounded::model_bytes(
+            &self.model,
+            state.state(),
+            self.typing(),
+            identity,
+            &mut scratch,
+            &filament_exact::Cancel::new(),
+        )
+        .map_err(|error| match error {
+            ModelKeyError::Denied => scratch.refusal(),
+            ModelKeyError::Encoding(refusal) => refusal,
+            ModelKeyError::Unsupported(reason) => EncodingRefusal::NoEncoding(reason.to_owned()),
+            ModelKeyError::SizeOverflow => EncodingRefusal::Allocation {
+                requested: usize::MAX,
+            },
+            other => EncodingRefusal::NoEncoding(other.to_string()),
+        })?;
+        scratch.state_key(bytes)
+    }
+
     /// FR-162: symmetry, partial-order reduction and state constraints.
     fn offered_reductions(&self) -> OfferedReductions {
         OfferedReductions {

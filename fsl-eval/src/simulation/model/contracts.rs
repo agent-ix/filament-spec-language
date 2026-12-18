@@ -109,7 +109,15 @@ pub(super) fn invariant_observations(
 /// of the state whose most-specific type conforms to the clause's context, in
 /// ascending reference-key order (FR-120 "Invariants").
 pub(super) fn invariants(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
-    evaluate_invariants(walk, false, None)
+    evaluate_invariants(walk, false, None, None)
+}
+
+/// [`invariants`] with per-record physical scratch admission for FR-101.
+pub(super) fn invariants_with_scratch(
+    walk: &Walk<'_, '_>,
+    scratch: &mut super::walk::SuccessorScratch,
+) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    evaluate_invariants(walk, false, None, Some(scratch))
 }
 
 /// [`invariants`] for a state evaluated for its findings alone (FR-634
@@ -117,7 +125,7 @@ pub(super) fn invariants(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, Expan
 /// invariant undetermined for that object, with the broken evaluation's
 /// cause, and the other clauses and objects are still evaluated.
 pub(super) fn invariants_alone(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
-    evaluate_invariants(walk, true, None)
+    evaluate_invariants(walk, true, None, None)
 }
 
 /// [`invariants_alone`] for one selected invariant, so a named model-based
@@ -126,7 +134,7 @@ pub(super) fn invariant_alone(
     walk: &Walk<'_, '_>,
     name: &str,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-    evaluate_invariants(walk, true, Some(name))
+    evaluate_invariants(walk, true, Some(name), None)
 }
 
 /// The rows of `walk` in ascending reference order.
@@ -141,33 +149,66 @@ fn evaluate_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,
     selected: Option<&str>,
+    scratch: Option<&mut super::walk::SuccessorScratch>,
+) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    if let Some(scratch) = scratch {
+        scratch.with_reference_order(&walk.rows, |scratch, order| {
+            evaluate_invariants_in_order(walk, alone, selected, order, Some(scratch))
+        })
+    } else {
+        let order = reference_order(&walk.rows);
+        evaluate_invariants_in_order(walk, alone, selected, &order, None)
+    }
+}
+
+#[implements("FR-120-AC-5", "FR-120-AC-6")]
+fn evaluate_invariants_in_order(
+    walk: &Walk<'_, '_>,
+    alone: bool,
+    selected: Option<&str>,
+    order: &[usize],
+    mut scratch: Option<&mut super::walk::SuccessorScratch>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     let mut findings = Vec::new();
-    visit_invariants(walk, alone, selected, |clause, reference, reading| {
+    visit_invariants_in_order(walk, alone, selected, order, |clause, reference, reading| {
         match reading {
             ClauseEvaluationVerdict::True => {}
-            ClauseEvaluationVerdict::False => findings.push(ModelFinding::InvariantViolated {
-                clause: clause.name.clone(),
-                self_object: reference.clone(),
-                anchor: walk.state.required_anchor()?.clone(),
-            }),
+            ClauseEvaluationVerdict::False => {
+                let finding = ModelFinding::InvariantViolated {
+                    clause: clause.name.clone(),
+                    self_object: reference.clone(),
+                    anchor: walk.state.required_anchor()?.clone(),
+                };
+                if let Some(scratch) = scratch.as_deref_mut() {
+                    scratch.push_finding(&mut findings, finding)?;
+                } else {
+                    findings.push(finding);
+                }
+            }
             ClauseEvaluationVerdict::Undecided(evaluation) => {
-                findings.push(ModelFinding::InvariantUndetermined {
+                let finding = ModelFinding::InvariantUndetermined {
                     clause: clause.name.clone(),
                     self_object: reference.clone(),
                     anchor: walk.state.required_anchor()?.clone(),
                     evaluation: std::sync::Arc::new(evaluation),
-                })
+                };
+                if let Some(scratch) = scratch.as_deref_mut() {
+                    scratch.push_finding(&mut findings, finding)?;
+                } else {
+                    findings.push(finding);
+                }
             }
         }
         Ok(())
     })?;
-    findings.extend(bound_findings(
-        walk.system,
-        walk.state,
-        &walk.rows,
-        &reference_order(&walk.rows),
-    )?);
+    visit_bound_findings(walk.system, walk.state, &walk.rows, order, |finding| {
+        if let Some(scratch) = scratch.as_deref_mut() {
+            scratch.push_finding(&mut findings, finding)
+        } else {
+            findings.push(finding);
+            Ok(())
+        }
+    })?;
     Ok(findings)
 }
 
@@ -192,6 +233,23 @@ fn visit_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,
     selected: Option<&str>,
+    visit: impl FnMut(
+        &ClauseInfo,
+        &ObjectReference,
+        ClauseEvaluationVerdict,
+    ) -> Result<(), ExpansionStop>,
+) -> Result<(), ExpansionStop> {
+    let order = reference_order(&walk.rows);
+    visit_invariants_in_order(walk, alone, selected, &order, visit)
+}
+
+#[implements("FR-120-AC-5", "FR-120-AC-6", "FR-752-AC-22")]
+#[implements("FR-941-AC-16")]
+fn visit_invariants_in_order(
+    walk: &Walk<'_, '_>,
+    alone: bool,
+    selected: Option<&str>,
+    order: &[usize],
     mut visit: impl FnMut(
         &ClauseInfo,
         &ObjectReference,
@@ -199,12 +257,11 @@ fn visit_invariants(
     ) -> Result<(), ExpansionStop>,
 ) -> Result<(), ExpansionStop> {
     let system = walk.system;
-    let order = reference_order(&walk.rows);
     for clause in &system.clauses.invariants {
         if selected.is_some_and(|name| clause.name != name) {
             continue;
         }
-        for row in &order {
+        for row in order {
             let reference = &walk.rows[*row].reference;
             if !system
                 .types
@@ -304,6 +361,20 @@ fn bound_findings(
     order: &[usize],
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     let mut findings = Vec::new();
+    visit_bound_findings(system, state, rows, order, |finding| {
+        findings.push(finding);
+        Ok(())
+    })?;
+    Ok(findings)
+}
+
+fn visit_bound_findings(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    rows: &[Row],
+    order: &[usize],
+    mut visit: impl FnMut(ModelFinding) -> Result<(), ExpansionStop>,
+) -> Result<(), ExpansionStop> {
     for bound in &system.member_bounds {
         for row in order {
             let row = &rows[*row];
@@ -316,15 +387,15 @@ fn bound_findings(
                 .and_then(|value| bound.violation(value, system.types))
                 .is_some();
             if violated {
-                findings.push(ModelFinding::InvariantViolated {
+                visit(ModelFinding::InvariantViolated {
                     clause: bound.constraint.node.clone(),
                     self_object: row.reference.clone(),
                     anchor: state.required_anchor()?.clone(),
-                });
+                })?;
             }
         }
     }
-    Ok(findings)
+    Ok(())
 }
 
 /// The conjunction of a set of clauses of one kind (FR-120 "Contract

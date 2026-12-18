@@ -18,13 +18,51 @@ use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
+use crate::simulation::order::{expand_under_scratch, sort_initial, Expanded, SuccessorOrder};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
+
+/// Snapshot the memory currently available to this process from the host and
+/// its cgroup. A missing or malformed backend report is not replaced with an
+/// invented caller budget; the bounded path then has no admission capacity.
+fn current_backend_scratch_headroom() -> Option<usize> {
+    let host_available = std::fs::read_to_string("/proc/meminfo")
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            let value = line
+                .strip_prefix("MemAvailable:")?
+                .split_whitespace()
+                .next()?;
+            value.parse::<usize>().ok()?.checked_mul(1024)
+        })?;
+    let cgroups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let cgroup = cgroups.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let root = std::path::Path::new("/sys/fs/cgroup");
+    let group = root.join(cgroup.trim_start_matches('/'));
+    let mut available = host_available;
+    // A parent slice can impose a tighter cap than the process's leaf.
+    for group in group.ancestors().take_while(|path| path.starts_with(root)) {
+        let limit = match std::fs::read_to_string(group.join("memory.max")) {
+            Ok(limit) => limit,
+            // A true cgroup root has no memory.max controller file.
+            Err(error) if group == root && error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if limit.trim() == "max" {
+            continue;
+        }
+        let limit = limit.trim().parse::<usize>().ok()?;
+        let current = std::fs::read_to_string(group.join("memory.current")).ok()?;
+        let current = current.trim().parse::<usize>().ok()?;
+        available = available.min(limit.saturating_sub(current));
+    }
+    Some(available)
+}
 
 /// A finite-branching transition system the engine explores.
 ///
@@ -151,6 +189,53 @@ pub trait TransitionSystem {
         &self,
         state: &Self::State,
     ) -> ExpansionResult<Self::TransitionId, Self::State, Self::Finding>;
+
+    /// Successor-accounting producer entry with a physical scratch envelope.
+    /// Producers that can account for their owned output override this method;
+    /// the default refuses before calling the unbounded `successors` method.
+    #[doc(hidden)]
+    fn successors_with_scratch(
+        &self,
+        state: &Self::State,
+        scratch_bytes: usize,
+    ) -> ExpansionResult<Self::TransitionId, Self::State, Self::Finding> {
+        let _ = state;
+        Err(ExpansionStop::allocation(scratch_bytes.saturating_add(1)))
+    }
+
+    /// Conservative retained bytes for one successor as returned by the
+    /// bounded producer. Bounded consumers refuse systems without a footprint
+    /// implementation rather than assume the associated types are shallow.
+    #[doc(hidden)]
+    fn successor_scratch_bytes(
+        &self,
+        _transition: &Self::TransitionId,
+        _state: &Self::State,
+    ) -> Option<usize> {
+        None
+    }
+
+    /// Conservative retained bytes for one finding as returned by the
+    /// bounded producer. Bounded consumers refuse systems without a footprint
+    /// implementation rather than assume the associated type is shallow.
+    #[doc(hidden)]
+    fn finding_scratch_bytes(&self, _finding: &Self::Finding) -> Option<usize> {
+        None
+    }
+
+    /// Encode a state key under per-record physical admission. Systems with
+    /// a bounded producer supply this hook for their own identity view.
+    #[doc(hidden)]
+    fn state_key_with_scratch(
+        &self,
+        _state: &Self::State,
+        _identity: IdentityLimits,
+        scratch_bytes: usize,
+    ) -> Result<StateKey, EncodingRefusal> {
+        Err(EncodingRefusal::Allocation {
+            requested: scratch_bytes.saturating_add(1),
+        })
+    }
 
     /// The reductions this system offers a model checker (ADR-021 EI-4,
     /// FR-159): exactly the hooks below it implements. Exploration and
@@ -525,7 +610,51 @@ pub(super) fn explore<S: TransitionSystem>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     order: SuccessorOrder<S::State>,
+    poll: impl FnMut() -> bool,
+) -> Result<Exploration<S::Finding>, NotSimulated> {
+    let mut admission = super::window::FrontierAdmission::new(std::num::NonZeroUsize::MIN);
+    let mut parent_ordinal = 0usize;
+    explore_with(system, limits, identity, max_depth, poll, |system, state| {
+        // The frontier admits one parent at a time. A parallel caller
+        // divides each fresh headroom snapshot by its active window.
+        let parent_scratch = current_backend_scratch_headroom().unwrap_or(0);
+        let window = match admission.reserve(
+            parent_ordinal,
+            parent_scratch,
+            1,
+            0,
+            std::iter::once(state),
+        ) {
+            Ok(window) => window,
+            Err(stop) => return Ok(Expanded::Stopped(stop)),
+        };
+        let writer = window.start_next().expect("reserved one parent");
+        let ordinal = writer.ordinal();
+        let result = expand_under_scratch(
+            system,
+            writer.descriptor(),
+            identity,
+            order,
+            writer.scratch_bytes(),
+        );
+        writer.complete(result);
+        let (committed, result) = window.take_next().expect("serial completion is ready");
+        debug_assert_eq!(ordinal, committed);
+        parent_ordinal = committed + 1;
+        result
+    })
+}
+
+fn explore_with<S: TransitionSystem>(
+    system: &S,
+    limits: ExplorationLimits,
+    identity: IdentityLimits,
+    max_depth: Option<usize>,
     mut poll: impl FnMut() -> bool,
+    mut expand: impl FnMut(
+        &S,
+        &S::State,
+    ) -> Result<Expanded<S::TransitionId, S::State, S::Finding>, EncodingRefusal>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
     let states = system
@@ -612,7 +741,8 @@ pub(super) fn explore<S: TransitionSystem>(
                 };
             }
         };
-        let (successors, state_findings) = match expand_under(system, &state, identity, order)? {
+        let expanded = expand(system, &state)?;
+        let (successors, state_findings) = match expanded {
             Expanded::Successors {
                 successors,
                 findings,
@@ -720,14 +850,9 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(
-        system,
-        limits,
-        identity,
-        max_depth,
-        SuccessorOrder::plain(),
-        poll,
-    )
+    explore_with(system, limits, identity, max_depth, poll, |system, state| {
+        crate::simulation::order::expand(system, state, identity)
+    })
 }
 
 #[cfg(test)]
@@ -834,6 +959,40 @@ mod packed_queue_tests {
                 successors,
                 findings: Vec::new(),
             })
+        }
+
+        fn successors_with_scratch(
+            &self,
+            state: &Self::State,
+            scratch_bytes: usize,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            // This fixture has a closed upper bound of three inline pairs.
+            // Refuse before constructing its output vector.
+            let needed = std::mem::size_of::<Expansion<u64, u64, ()>>()
+                + 3 * std::mem::size_of::<(u64, u64)>() * 2;
+            if needed > scratch_bytes {
+                return Err(ExpansionStop::allocation(needed));
+            }
+            self.successors(state)
+        }
+
+        fn successor_scratch_bytes(&self, _: &u64, _: &u64) -> Option<usize> {
+            Some(std::mem::size_of::<(u64, u64)>())
+        }
+
+        fn state_key_with_scratch(
+            &self,
+            state: &u64,
+            identity: IdentityLimits,
+            scratch_bytes: usize,
+        ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal>
+        {
+            let bytes =
+                crate::simulation::order::bounded_canonical_bytes(state, identity, scratch_bytes)?;
+            let extra = bytes.capacity();
+            crate::simulation::order::KeyScratch::new(scratch_bytes.saturating_sub(extra))
+                .state_key(bytes)
         }
     }
 
@@ -970,6 +1129,34 @@ mod packed_queue_tests {
                     .collect(),
                 findings: Vec::new(),
             })
+        }
+
+        fn successors_with_scratch(
+            &self,
+            state: &u64,
+            scratch_bytes: usize,
+        ) -> Result<Expansion<u64, u64, ()>, ExpansionStop> {
+            let needed = std::mem::size_of::<Expansion<u64, u64, ()>>()
+                + 2 * std::mem::size_of::<(u64, u64)>();
+            if needed > scratch_bytes {
+                return Err(ExpansionStop::allocation(needed));
+            }
+            self.successors(state)
+        }
+
+        fn successor_scratch_bytes(&self, _: &u64, _: &u64) -> Option<usize> {
+            Some(std::mem::size_of::<(u64, u64)>())
+        }
+
+        fn state_key_with_scratch(
+            &self,
+            state: &u64,
+            identity: IdentityLimits,
+            scratch_bytes: usize,
+        ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+            let bytes = crate::simulation::order::bounded_canonical_bytes(state, identity, scratch_bytes)?;
+            let extra = bytes.capacity();
+            crate::simulation::order::KeyScratch::new(scratch_bytes.saturating_sub(extra)).state_key(bytes)
         }
     }
 

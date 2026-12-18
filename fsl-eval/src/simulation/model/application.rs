@@ -451,6 +451,7 @@ impl<'a> ModelSystem<'a> {
                 frames::Outputs {
                     contract: &mut contract,
                     successors: &mut successors,
+                    scratch: None,
                     recommendations: recommendations.as_deref_mut(),
                     enabled: None,
                     enabled_transitions: None,
@@ -682,6 +683,7 @@ impl<'a> ModelSystem<'a> {
                 frames::Outputs {
                     contract: &mut contract,
                     successors: &mut successors,
+                    scratch: None,
                     recommendations: None,
                     enabled: None,
                     enabled_transitions: None,
@@ -724,6 +726,7 @@ impl<'a> ModelSystem<'a> {
                 frames::Outputs {
                     contract: &mut contract,
                     successors: &mut successors,
+                    scratch: None,
                     recommendations: None,
                     enabled: None,
                     enabled_transitions: Some(&mut transitions),

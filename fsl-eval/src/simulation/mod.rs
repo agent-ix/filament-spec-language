@@ -39,6 +39,7 @@ mod sampled;
 pub(crate) use sampled::world as test_world;
 mod subject;
 mod trace;
+mod window;
 
 pub use choice::{weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal};
 pub use discovery::{
