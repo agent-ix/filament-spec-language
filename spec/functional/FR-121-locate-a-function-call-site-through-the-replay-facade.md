@@ -379,7 +379,7 @@ site from text.
   with the library's `package_id`; its code is `ill_typed`, cause
   `operator-ineligible`, as D-5 refuses such a use.
 - For an imported-function selection, `call_site` SHALL return the
-  library's `package_id` and v2 `package` bytes from the unit's own
+  library's `package_id` and v3 `package` bytes from the unit's own
   compile, and the function's `FunctionSite` located in that package by
   the same derivation a function selection uses: equal, member for member,
   to the `FunctionSite` `call_site` returns for a one-segment

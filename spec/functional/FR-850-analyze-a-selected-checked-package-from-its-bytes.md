@@ -63,7 +63,7 @@ A caller who already holds a checked package, such as a lane that receives a
 handoff directory or a CI step that compiled once and analyzes many times,
 has the package and may not have the source. Recompiling a provisioned
 source and comparing bytes would make the source mandatory, and would make
-the package selection a second spelling of the program selection. The root v2
+the package selection a second spelling of the program selection. The root v3
 package carries its own analysis facts: the package identity,
 the formula graph, the total source map, each named declaration's
 `declaration.qualified_name`, the `temporal_clause_names` rows, the profile
@@ -553,7 +553,7 @@ a duplicate root charge without moving an existing decode phase.
 
 - FR-620 owns the request document and its other members; this requirement
   states its `package` selection.
-- FR-027 owns the strict checked-package reader; FSpec FR-322 owns the v2
+- FR-027 owns the strict checked-package reader; FSpec FR-322 owns the v3
   package and its rows.
 - FR-281 owns analysis, negotiation, settlement and replay over the built
   package.

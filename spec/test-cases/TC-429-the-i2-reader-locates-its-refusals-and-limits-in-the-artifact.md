@@ -22,17 +22,17 @@ Scope: FR-096-AC-9, FR-096-AC-10, FR-096-AC-18.
 ## Test Procedure
 
 1. Read bytes whose `contract_version` is `filament.checked-package/v2`.
-2. Read a v2 wire whose graph has more nodes than node bound `B`.
+2. Read a v3 wire whose graph has more nodes than node bound `B`.
 3. Read bytes longer than the artifact byte ceiling.
 4. Read bytes that are not JSON.
-5. Read a v2 wire carrying one space after the opening brace.
+5. Read a v3 wire carrying one space after the opening brace.
 
 Tag the tests `#[trace("TC-429", "FR-096-AC-n")]` with the AC each backs.
 
 IR's own depth limit is IR's to delete
 (ADR-030 D-8 O-1).
 
-Every fixture is a real v2 wire mutated at one member.
+The bound and noncanonical fixtures are current v3 packages. The version-refusal fixture changes the current discriminator to v2. The malformed JSON control uses bytes that are not JSON.
 
 ## Expected Results
 

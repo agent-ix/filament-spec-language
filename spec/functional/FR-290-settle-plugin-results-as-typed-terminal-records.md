@@ -67,7 +67,7 @@ authority.
 This requirement states how a plugin's result becomes an FSL terminal record:
 
 - Every result is read with the typed FR-331 reader. A plugin receives the
-  package's v2 bytes and returns FR-331 results; it never produces a checked
+  package's v3 bytes and returns FR-331 results; it never produces a checked
   object, and IR's reader revalidates the `package_id` it was given
   (ADR-011 §4).
 - A plugin's counterexample is canonical assignments. Its item settles

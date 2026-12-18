@@ -1,12 +1,12 @@
 ---
 id: TC-1111
-title: "fsl-package keeps the checked-IR path no_std and the v2 wire behind std"
+title: "fsl-package keeps the checked-IR path no_std and the v3 wire behind std"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/NFR-015
     type: verifies
 ---
-# TC-1111: fsl-package keeps the checked-IR path no_std and the v2 wire behind std
+# TC-1111: fsl-package keeps the checked-IR path no_std and the v3 wire behind std
 
 ## Description
 

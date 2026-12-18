@@ -53,7 +53,7 @@ requirement and migrate under their own tickets.
 
 - Parsed function-declaration and function-application forms.
 - The checked-package producer this requirement builds: S1 (CST) through S4
-  (linked checked package, and its v2 emission on request).
+  (linked checked package, and its v3 emission on request).
 - The typed `QualifiedName` a caller uses to select a function, including
   the layer-6 `replay` facade's executor entry (ADR-012 §9's edge table;
   today the bare `&str` function-name lookup at
@@ -176,9 +176,9 @@ arm.
 
 A function declaration's checked identity, minted once at check from its
 content-addressed preimage, SHALL be the same identity read from the checked
-package after linking (S4) and, when v2 bytes are emitted, the same identity
-decoded from the v2 wire node. A function-application node's checked identity
-SHALL likewise survive linking and v2 emission unchanged.
+package after linking (S4) and, when v3 bytes are emitted, the same identity
+decoded from the v3 wire node. A function-application node's checked identity
+SHALL likewise survive linking and v3 emission unchanged.
 
 Every source occurrence of a function declaration or a function-application
 call, keyed by (identity, role, ordinal), SHALL resolve to the same source
@@ -221,7 +221,7 @@ the remainder. Which `Value` ticket deletes SEAM-2's `predicate` and
 
 ### This requirement's checked-package producer is #240's precondition
 
-This requirement builds S1 through S4 (and E4 v2 emission on request) for
+This requirement builds S1 through S4 (and E4 v3 emission on request) for
 function declaration and application: a checked-package producer that
 `run`, `compile` and a future backend-artifact caller can route through.
 This requirement does not add spine `compile` or spine `run`, does not
@@ -257,8 +257,8 @@ for the function family.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-065-AC-1 | Calling the function packaging/lowering public API with a checked node or verified checked-package bytes succeeds; a test that attempts to call it with a raw CST node or a raw source string fails to compile (no accepting overload or conversion exists), not merely at runtime. | Test (TC-163) |
-| FR-065-AC-2 | Given a source file declaring one function and one call to it, the function declaration's checked identity is the same value read at three points: immediately after `check`, again after S4 linking, and again after decoding the emitted v2 bytes. Reordering unrelated top-level declarations in the source leaves that identity unchanged at all three points. | Test (TC-163) |
-| FR-065-AC-3 | Given the same source file, the call's source occurrence (identity, role, ordinal) resolves to the same byte span before linking, after linking, and after decoding from v2 bytes; corrupting one byte of the occurrence's region in a hand-built alternate package makes the resolved span differ, showing the test actually reads the region rather than a constant. | Test (TC-163) |
+| FR-065-AC-2 | Given a source file declaring one function and one call to it, the function declaration's checked identity is the same value read at three points: immediately after `check`, again after S4 linking, and again after decoding the emitted v3 bytes. Reordering unrelated top-level declarations in the source leaves that identity unchanged at all three points. | Test (TC-163) |
+| FR-065-AC-3 | Given the same source file, the call's source occurrence (identity, role, ordinal) resolves to the same byte span before linking, after linking, and after decoding from v3 bytes; corrupting one byte of the occurrence's region in a hand-built alternate package makes the resolved span differ, showing the test actually reads the region rather than a constant. | Test (TC-163) |
 | FR-065-AC-4 | Given a declared function `f(x: Boolean): Boolean`, checking a call through the S3 typer admits `f(true)` as a call node of type `Boolean` whose callee is `f`; refuses `f(true, false)` (one argument too many) as `ill_typed`/`type-mismatch`; refuses `nowhere()` (a name that resolves to no function and no type) as `missing-name` naming `nowhere`; and refuses `f(1)` (an `Integer` argument against the declared `Boolean` parameter) as `ill_typed`/`type-mismatch`. | Test (TC-376) |
 | FR-065-AC-5 | Given a package that declares `f(x: Boolean): Boolean`, each of the calls `f(true)`, `f(true, false)`, `nowhere(true)` and `f(1)` receives the same verdict as the body of a parameterless `Boolean`-result declaration checked through `PackageDeclarations::check` and as a precondition clause checked through `CheckedGraph::check_clause_expression`: `f(true)` is admitted in both as a `Boolean` call to `f`; `f(true, false)` and `f(1)` are refused `ill_typed`/`type-mismatch` in both; `nowhere(true)` is refused `missing-name` naming `nowhere` in both. Written as the `decreases` measure of a declaration whose body is `true`, `f(true, false)` and `f(1)` are refused `ill_typed`/`type-mismatch` and `nowhere(true)` is refused `missing-name`. Verdicts are compared by refusal cause, not location. | Test (TC-164) |
 | FR-065-AC-6 | The layer-6 `replay` facade's executor entry, given a replay request naming a function, resolves the function by a typed `QualifiedName` against the recompiled package's declarations; a test that attempts to call the entry point with a bare `&str` in place of a `QualifiedName` fails to compile, and a request naming an unresolvable `QualifiedName` returns a typed refusal rather than matching by display-name equality. | Test (TC-166) |

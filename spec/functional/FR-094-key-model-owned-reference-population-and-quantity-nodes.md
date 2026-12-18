@@ -97,7 +97,7 @@ A domain package selects one version of an identity per check (ADR-013 O-01,
 FSpec FR-321), so within one check `package` and `node` name exactly one
 declaration. A domain package's version is no part of the id, so a change of
 the domain package that leaves a node's content unchanged yields the same
-model-owned node ids. The v2 emission writes a model-owned node's `ModelOwner`
+model-owned node ids. The v3 emission writes a model-owned node's `ModelOwner`
 as its wire `owner` member (FR-093).
 
 ### Model declaration nodes

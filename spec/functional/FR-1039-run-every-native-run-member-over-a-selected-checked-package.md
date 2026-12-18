@@ -62,7 +62,7 @@ request member that would restate one of them (a `program`, `libraries`,
 ## Inputs
 
 - `package`: exactly one of `{"file": P}` or `{"file": P, "equality": E}`,
-  `P` the path of a checked-package v2 file (FR-945) and `E` the path of
+  `P` the path of a checked-package v3 file (FR-945) and `E` the path of
   that package's equality witness file (an FR-531 equality file, the
   `equality.json` an FR-517 handoff writes), or `{"directory": D}`, the
   path of an FR-517 handoff directory holding `checked-package.json`,

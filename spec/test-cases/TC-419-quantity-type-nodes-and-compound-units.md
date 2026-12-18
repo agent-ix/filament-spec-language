@@ -42,7 +42,7 @@ For steps 1–7, the unit table admits FSpec's `dimension-length`, `dimension-ti
 4. Scan the `UnitId`-domain `match` for a `_` arm.
 5. Under FR-094-AC-8's source-declared graph (`Length`, `Time`,
    `Velocity = Length / Time`, `metre`, `second`, `mps`, `km = 1000 ×
-   metre`), emit `Trip{d: km, v: mps}` and read it back through IR's v2
+   metre`), emit `Trip{d: km, v: mps}` and read it back through IR's v3
    reader.
 6. Over FR-093-AC-36's units, check and lower `a / 3 ms` over `a: Quantity<m>`,
    `d / 3 ms` over `d: Quantity<ms>`, `d / 3 s`, `d / rational(-3, 1) ms`,
@@ -56,7 +56,7 @@ For steps 1–7, the unit table admits FSpec's `dimension-length`, `dimension-ti
    `acme/clock` (alias `G`, root `ms`) `dimension R::Time ~ G::Time by 1 R::s = 1000 G::ms;`
    and its reversed spelling; read the equivalence nodes, their ordered
    `dimension_node_ids` Package references and dependencies, and the `Time`
-   nodes; read each package back through IR's v2 reader; and read the same
+   nodes; read each package back through IR's v3 reader; and read the same
    packages with the node's `root_scale` set to `0/1`, `-1/1`, `2000/2`,
    removed, and with the base ratios not multiplying to one.
 

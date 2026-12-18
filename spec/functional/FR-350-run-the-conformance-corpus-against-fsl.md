@@ -447,8 +447,8 @@ requires every in-scope `replay` vector to run, and `xtask` decodes no
 
 The published `$defs.ReplayRequest` (the conformance-corpus `schema.json`) has
 14 required properties and is authoritative for the corpus encoding. Its
-`package` is the whole checked-package v2 document (`$ref
-urn:filament:checked-package:v2`), and its `dependencies` is a separate top-level
+`package` is the whole current checked-package document (FSpec FR-322), and
+its `dependencies` is a separate top-level
 array of `DependencyEntry` objects with `identity`, `sources` and optional
 `refinement_internals`.
 The adapter reads the request from those members and FR-071 stays unchanged:
