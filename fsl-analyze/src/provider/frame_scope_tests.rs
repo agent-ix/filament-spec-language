@@ -574,6 +574,7 @@ impl crate::analyze::LinkedResultProvider for DependencyPreservationStage {
         _cancel: &Cancel,
         _output: &mut OutputAdmission,
     ) -> Result<JsonValue, ToolFailure> {
+        use crate::provider::ProviderBoundItemView;
         use fsl_package::{EntryValueSlot, ProviderBoundItem};
 
         let entries = request.entry_values(0).unwrap_or_else(|| {
@@ -586,7 +587,9 @@ impl crate::analyze::LinkedResultProvider for DependencyPreservationStage {
             panic!("one bound operation in the admitted dependency");
         };
         assert!(
-            matches!(request.bound_item(0), Some(ProviderBoundItem::InvariantOperations(groups))
+            matches!(request.bound_item(0), Some(Ok(ProviderBoundItemView::InvariantOperations(
+                ProviderBoundItem::InvariantOperations(groups)
+            )))
             if std::ptr::eq(groups, entries.preservation()))
         );
         assert_eq!(operation.identity(), "ix://test/counter/Counter/inc");
@@ -771,6 +774,7 @@ invariant Held using m on Queue::Counter at current { true }
         .unwrap()
         .with_dependency_artifacts(&artifacts, &mut budget)
         .unwrap();
+    let native_join = Arc::new(Mutex::new(budget));
     let owner = PackageModelInput::of(&bare, &packages, Default::default()).unwrap();
     let admitted = Arc::new(AdmittedProviderPackage {
         name: emission.package().name().to_owned(),
@@ -827,6 +831,7 @@ invariant Held using m on Queue::Counter at current { true }
                 index,
                 &backend,
                 Arc::clone(&admitted),
+                Arc::clone(&native_join),
                 (routed, emit, read),
                 &packages,
                 selection,
@@ -846,6 +851,7 @@ invariant Held using m on Queue::Counter at current { true }
                 index,
                 &backend,
                 &root,
+                Arc::clone(&native_join),
                 &packages,
                 routed,
                 (emit, read),
@@ -1043,11 +1049,13 @@ abstraction CounterImpl using m {
     };
     let selection = fsl_engine_kernel::contract_selection::select_contract(&source, &claim)
         .map(|claim| contract(Some(&source), claim, input, &binding, &limits));
+    let native_join = Arc::new(Mutex::new(read.native_join_budget()));
     // Exercise a divergence across the checked-selection and admitted-provider-package seam.
     let mut item = package_contract_provider_item(
         index,
         &backend,
         admitted,
+        native_join,
         (routed, emit, read),
         &packages,
         selection,

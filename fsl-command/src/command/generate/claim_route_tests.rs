@@ -1305,6 +1305,7 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
         let direct_binding = fsl_package::BoundItem {
             item: contract.claim().clone(),
             bindings: Vec::new(),
+            value_views: Vec::new(),
         };
         let premises = Vec::new();
         let initial_cases = [];
