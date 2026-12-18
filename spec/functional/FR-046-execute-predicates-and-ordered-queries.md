@@ -159,9 +159,9 @@ predicate or query body is checked and evaluated by
 [FR-318](FR-318-check-case-expressions-and-exhaustiveness.md) and
 [FR-322](FR-322-evaluate-union-construction-and-case.md).
 
-### Successor traversal checkpoints
+### Traversal checkpoints
 
-Under `filament.value.accounting/v2`, a reached constructor slot or
+A reached constructor slot or
 collection traversal element SHALL pay one visit before consumption. One
 input slot in one traversal pays once when helpers share that visit.
 Membership SHALL pay before each tested member, and structural equality
@@ -170,11 +170,11 @@ root comparison belongs to the member test or the enclosing scalar span.
 A predicate or fold stops at the decisive occurrence, so later inputs pay
 nothing. A zero-element traversal pays no visit.
 
-The traversal owner SHALL use the selected accounting policy's checked size,
+The traversal owner SHALL use the accounting contract's checked size,
 reference envelope and bulk grant schedule (FR-255). When bulk work applies,
 the owner admits each successive compute block before that block runs and
 additional capacity before its allocation, in the order specified by the
-policy. The owner admits result retention after construction and before
+accounting contract. The owner admits result retention after construction and before
 publication. A denial of any applicable gate returns no completed
 collection. Cache reuse is permitted only when it preserves the same
 ordered events, first denials and typed stops.
@@ -192,8 +192,8 @@ ordered events, first denials and typed stops.
 | FR-046-AC-7 | Zero, exact and one-step-insufficient caller budgets distinguish completed work from resource incompleteness for predicate expansion, nested traversal and retained output; retrying starts fresh accounting without changing the selected semantics or earlier immutable inputs. | Test (TC-128) |
 | FR-046-AC-8 | Emitted calls/query records preserve original handles, binder scopes, type/unit selections and captures. Static compiler and admitted-artifact evaluation evidence remain separately identifiable; a passed earlier stage cannot stand in for an unexecuted later stage. | Test (TC-126, TC-127) |
 | FR-046-AC-9 | A predicate `isRect(s: Shape)` whose body is a `case` over `s` returns `true` for `Shape::Rect(2, 3)` and `false` for `Shape::Empty`; over a `Sequence<Shape>` holding `Shape::Empty, Shape::Rect(2, 3), Shape::Rect(2, 3)`, `contains` of `Shape::Rect(2, 3)` is `true`, `filter` by `isRect` keeps both `Rect` occurrences in order, and `count` by `isRect` is 2. | Test (TC-833) |
-| FR-046-AC-10 | Under v2, a short-circuit query over repeated ordered values stops at the decisive occurrence, charges repeated values that it reaches, and charges no following element. An empty input has zero traversal visits and its declared identity result. | Test |
-| FR-046-AC-11 | In a v2 constructor with an oversized additional capacity envelope, one short on capacity denies before the growth allocation while R is ample. With the capacity funded and R one short, the stop instead reports result retention, with no published result in either case. | Test |
+| FR-046-AC-10 | A short-circuit query over repeated ordered values stops at the decisive occurrence, grants repeated values that it reaches, and grants no following element. An empty input has zero traversal visits and its declared identity result. | Test |
+| FR-046-AC-11 | In a constructor with an oversized additional capacity envelope, one short on capacity denies before the growth allocation while R is ample. With capacity funded and R one short, the stop instead reports result retention, with no published result in either case. | Test |
 
 ## Dependencies
 

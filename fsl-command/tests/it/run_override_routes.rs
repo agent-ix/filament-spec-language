@@ -250,7 +250,7 @@ fn a_monitor_run_refuses_an_override_it_cannot_apply() {
 /// FR-255 Behavior 15: the caller's accounting counter reaches the stream,
 /// whose `incomplete` outcome names it.
 #[test]
-#[trace("FR-255-AC-39")]
+#[trace("FR-255-AC-24")]
 fn a_monitor_run_applies_the_callers_accounting_counter() {
     let (directory, path) = monitor_request(json!({}));
     std::fs::write(directory.path().join("records.jsonl"), SAMPLE_RECORDS).unwrap();
@@ -330,7 +330,7 @@ fn assert_direct_checked_work_denial(package: &fsl_package::CheckedPackage) {
 }
 
 #[test]
-#[trace("FR-255-AC-24", "FR-255-AC-39")]
+#[trace("FR-255-AC-24")]
 fn monitor_preparation_refusal_preserves_the_driver_limit_and_locus() {
     use command::{CommandLimits, MonitorPreparation, MonitorPreparationLimits, PreparationBound};
     let (_directory, path) = monitor_request_with_input(

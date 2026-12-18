@@ -786,6 +786,20 @@ pub struct ExecuteLimits {
     pub session: SessionLimits,
 }
 
+/// Convert a resolved request `evaluation.live_occurrences` bound to the
+/// evaluator's session limits without substituting a native default.
+///
+/// Request readers resolve omission to the published request default before
+/// constructing an execution route. Every resolved value, including zero,
+/// therefore flows through unchanged here.
+#[must_use]
+pub const fn resolved_session_limits(live_occurrences: u64) -> SessionLimits {
+    SessionLimits {
+        live_occurrences,
+        held: 0,
+    }
+}
+
 /// One execution's actual backend and evaluation, independent of the outcome
 /// document's backend-neutral encoding (FR-279-AC-7).
 #[derive(Debug)]
@@ -947,5 +961,21 @@ fn call_failure(failure: PrepareFailure) -> CallFailure {
         }
         PrepareFailure::Cancelled(cause) => CallFailure::Cancelled(cause),
         PrepareFailure::Fault(fault) => CallFailure::Fault(fault),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolved_session_limits;
+    use ix_trace_rs::trace;
+
+    #[trace("NFR-130-AC-4")]
+    #[test]
+    fn resolved_request_bounds_are_forwarded_without_a_fallback() {
+        for resolved in [0, 1, 1_048_576, u64::MAX] {
+            let limits = resolved_session_limits(resolved);
+            assert_eq!(limits.live_occurrences, resolved);
+            assert_eq!(limits.held, 0);
+        }
     }
 }

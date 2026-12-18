@@ -122,7 +122,7 @@ fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
     }
 }
 
-#[trace("FR-279-AC-4", "FR-294-AC-8")]
+#[trace("FR-255-AC-1")]
 #[test]
 fn execute_keeps_jit_prepare_work_out_of_the_runtime_account() {
     let package = package_of(SOURCE);

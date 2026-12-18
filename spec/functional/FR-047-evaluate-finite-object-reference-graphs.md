@@ -28,7 +28,7 @@ dereference and positive-length reachability without ambient lookup.
 
 This requirement retrospectively scopes roadmap L4 under compiler
 [#37](https://github.com/agent-ix/filament-spec-language/issues/37). It adopts the
-finite-graph extension in the immutable composed-v1 baseline without changing
+finite-graph extension in the immutable composed baseline without changing
 the historical ConfigVersion profile or inventing finite bounds for that model.
 
 ## Inputs
@@ -115,8 +115,8 @@ again. It SHALL return false only after deterministic traversal finds no target
 in the selected declared-complete snapshot domain; an isolated start in such a
 domain is false.
 
-The evaluator SHALL use the caller's `filament.value.accounting/v1` meter and the
-charge-before-work depth-first-search rules in
+The evaluator SHALL use the caller's shared `&mut Cursor` and the
+preflight-then-commit depth-first-search rules in
 [NFR-009](../non-functional/NFR-009-bound-composed-evaluation.md), over an
 explicit stack of entered storage keys rather than native recursion. Graph
 expansion charges `accounting.value_occurrences`, each graph edge inspection
@@ -140,16 +140,16 @@ repair remain outside this scope. Protocol relationships remain first-class
 relationship declarations from the domain package; they do not become fields
 merely to reuse `reaches`.
 
-### Successor reference traversal checkpoints
+### Reference traversal checkpoints
 
-Under `filament.value.accounting/v2`, the evaluator SHALL grant each
+The evaluator SHALL grant each
 reached dereference, lookup, navigation hop and population occurrence in
 checked traversal order. Reachability SHALL charge the first expansion of
 each reached full storage identity and each examined adjacency in authored
 order. An examined duplicate adjacency still pays. A reached identity
 already scheduled or expanded is not expanded again. Before consuming
 adjacency, the evaluator SHALL use shape information from funded input
-admission or admit validation work under the selected policy's bounded
+admission or admit validation work under the accounting contract's bounded
 preparation schedule (FR-046 and FR-255). A first-edge denial or completion
 does not fund a scan of the unvisited sequence. Reachability remains
 positive-length. Admitting a growth allocation, a checked semantic size
@@ -167,9 +167,9 @@ replay the reference events through the first denial or cancellation.
 | FR-047-AC-4 | Reachability is positive-length: an isolated `a` does not reach itself, while `a→a` and `a→b→a` do; a direct or longer path to another target succeeds. | Test (TC-130) |
 | FR-047-AC-5 | Deterministic depth-first search expands each full storage identity at most once, visits sibling edges in authored occurrence order and charges duplicate edges independently without changing Boolean reachability. | Test (TC-130) |
 | FR-047-AC-6 | In the field-edge form `reaches(a, b, field)`, an absent optional slot and an empty edge sequence have no outgoing edge, and a sequence edge has one edge per element in order; only `Ref(T)`, `Option(Ref(T))` and ordered `Seq(Ref(T),N)` edges are admitted by this profile, and a set, bag, optional sequence or scalar edge refuses `ill_typed`/`operator-ineligible` at the `reaches`. | Test (TC-130) |
-| FR-047-AC-7 | Zero, exact, one-step-insufficient and above-default requests under `filament.value.accounting/v1` exercise `accounting.value_occurrences` for graph expansion, `accounting.work_units` for edge inspection and `accounting.result_units` for the result, using FR-255's settings; they distinguish completed true/false results from the owning typed resource-limit outcome, and a sufficient retry starts fresh and returns the same Boolean with deterministic usage. | Test (TC-131) |
+| FR-047-AC-7 | Zero, exact, one-step-insufficient and above-default cursor bounds exercise graph expansion, edge inspection and result retention under FR-255's settings; they distinguish completed true/false results from the owning typed stop, and a sufficient retry uses a fresh cursor and returns the same Boolean with deterministic usage. | Test (TC-131) |
 | FR-047-AC-8 | On the checked route, the ConfigVersion fixtures keep their original source and model identities, with no finite numeric maximum, replacement parent relation or graph selection added, and give the `parent` member no graph semantics: an update that keeps the child's `parent` evaluates true; an update that rewrites it is refused at admission with `frame_violation`, because the frame forbids the write; a `parent` naming no row is refused at admission with `dangling_reference`. Each refusal reports the stage `Admit` and the catalog code, gives no Boolean and is not an evaluation outcome. | Test (TC-131) |
-| FR-047-AC-9 | With v2, a cyclic graph with repeated adjacencies checks each distinct reached expansion once and the reached adjacencies in checked order. Warm and cold runs under the same short allowance agree on the denied event and locus, with no partial result. | Test |
+| FR-047-AC-9 | A cyclic graph with repeated adjacencies checks each distinct reached expansion once and the reached adjacencies in checked order. Warm and cold runs under the same short cursor bound agree on the denied event and locus, with no partial result. | Test |
 
 ## Dependencies
 
