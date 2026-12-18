@@ -787,9 +787,11 @@ fn charge_graph_expand(meter: &mut Meter, discovered: u64) -> Result<(), Stop> {
     )?)
 }
 
-/// The number of nodes a walk has discovered, as a charge size.
-fn discovered_count(discovered: &BTreeSet<ObjectReference>) -> u64 {
-    u64::try_from(discovered.len()).unwrap_or(u64::MAX)
+/// The prospective number of discovered nodes, before inserting a new one.
+fn next_discovered_count(discovered: &BTreeSet<ObjectReference>) -> u64 {
+    u64::try_from(discovered.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1)
 }
 
 /// `graph.result-retain`: the walk's Boolean (`value-accounting.md`: one work
@@ -1129,6 +1131,29 @@ enum ReadStep<'s> {
     Field(&'s str),
     /// A model object's attribute.
     Attribute(&'s str),
+}
+
+/// Ordered adjacency borrowed from an admitted field slot.
+enum EdgeTargets<'a> {
+    Empty,
+    Single(&'a ObjectReference),
+    Sequence(&'a [Value]),
+}
+
+impl<'a> EdgeTargets<'a> {
+    fn iter(self) -> impl Iterator<Item = &'a ObjectReference> {
+        let (single, sequence) = match self {
+            Self::Empty => (None, &[][..]),
+            Self::Single(reference) => (Some(reference), &[][..]),
+            Self::Sequence(sequence) => (None, sequence),
+        };
+        single.into_iter().chain(sequence.iter().filter_map(|value| {
+            match value {
+                Value::Reference(reference) => Some(reference),
+                _ => None,
+            }
+        }))
+    }
 }
 
 /// Which value family a [`Machine`] evaluates (SR-750 FND-011 round 2):
@@ -6891,15 +6916,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         queue.push_back(source.clone());
         let mut found = false;
         'walk: while let Some(current) = queue.pop_front() {
-            for next in self.edge_targets(node, &current, edge)? {
+            for next in self.edge_targets(node, &current, edge)?.iter() {
                 charge_named(self.meter, ChargePoint::GraphEdge)?;
-                if next == *target {
+                if next == target {
                     found = true;
                     break 'walk;
                 }
-                if discovered.insert(next.clone()) {
+                if !discovered.contains(next) {
                     charge_named(self.meter, ChargePoint::GraphExpand)?;
-                    queue.push_back(next);
+                    discovered.insert(next.clone());
+                    queue.push_back(next.clone());
                 }
             }
         }
@@ -6974,19 +7000,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         queue.push_back(source.clone());
         let mut found = false;
         'walk: while let Some(current) = queue.pop_front() {
-            let neighbours: Vec<&ObjectReference> = match near {
-                EndSide::Source => extents.targets(relationship, &current).collect(),
-                EndSide::Target => extents.sources(relationship, &current).collect(),
+            let (targets, sources) = match near {
+                EndSide::Source => (Some(extents.targets(relationship, &current)), None),
+                EndSide::Target => (None, Some(extents.sources(relationship, &current))),
             };
-            for next in neighbours {
+            for next in targets
+                .into_iter()
+                .flatten()
+                .chain(sources.into_iter().flatten())
+            {
                 decide(next)?;
                 charge_named(self.meter, ChargePoint::GraphEdge)?;
                 if next == target {
                     found = true;
                     break 'walk;
                 }
-                if discovered.insert(next.clone()) {
-                    charge_graph_expand(self.meter, discovered_count(&discovered))?;
+                if !discovered.contains(next) {
+                    charge_graph_expand(self.meter, next_discovered_count(&discovered))?;
+                    discovered.insert(next.clone());
                     queue.push_back(next.clone());
                 }
             }
@@ -7017,7 +7048,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         node: N,
         current: &ObjectReference,
         edge: &FieldRef,
-    ) -> Result<Vec<ObjectReference>, Halt> {
+    ) -> Result<EdgeTargets<'a>, Halt> {
         let declared = self
             .world
             .types()
@@ -7037,30 +7068,29 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     /// The references an admitted `slot` of the edge field `field` holds.
-    fn slot_edge_targets(
+    fn slot_edge_targets<'o>(
         field: &FieldDeclaration,
-        slot: &FieldValue,
-    ) -> Result<Vec<ObjectReference>, Halt> {
+        slot: &'o FieldValue,
+    ) -> Result<EdgeTargets<'o>, Halt> {
         match field.value_type() {
             ValueType::Reference(_) => match (slot, field.presence()) {
                 (FieldValue::Present(Value::Reference(reference)), _) => {
-                    Ok(vec![reference.clone()])
+                    Ok(EdgeTargets::Single(reference))
                 }
                 (FieldValue::Absent | FieldValue::Null, filament_exact::Presence::Optional) => {
-                    Ok(Vec::new())
+                    Ok(EdgeTargets::Empty)
                 }
                 _ => Err(invariant("edge-reference-slot-invalid")),
             },
             ValueType::Collection(collection) if collection.kind() == CollectionKind::Sequence => {
                 match slot {
-                    FieldValue::Present(Value::Collection(collection)) => collection
-                        .elements()
-                        .iter()
-                        .map(|element| match element {
-                            Value::Reference(reference) => Ok(reference.clone()),
-                            _ => Err(invariant("edge-reference-element-expected")),
-                        })
-                        .collect(),
+                    FieldValue::Present(Value::Collection(collection)) => {
+                        let elements = collection.elements();
+                        if elements.iter().any(|value| !matches!(value, Value::Reference(_))) {
+                            return Err(invariant("edge-reference-element-expected"));
+                        }
+                        Ok(EdgeTargets::Sequence(elements))
+                    }
                     _ => Err(invariant("edge-sequence-slot-invalid")),
                 }
             }

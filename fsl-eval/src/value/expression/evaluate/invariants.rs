@@ -1438,7 +1438,9 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         assert!(m
             .edge_targets(literal.root(), &reference(), &field)
             .unwrap_or_else(|_| panic!("optional empty edge"))
-            .is_empty());
+            .iter()
+            .next()
+            .is_none());
         assert!(meter.admitted_charges().is_empty());
     }
 }
@@ -1545,7 +1547,7 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
         let targets = machine
             .edge_targets(literal.root(), &receiver, &field)
             .unwrap_or_else(|_| panic!("admitted required edge"));
-        assert_eq!(targets, vec![receiver.clone()]);
+        assert_eq!(targets.iter().collect::<Vec<_>>(), vec![&receiver]);
         let attribute = evaluator_body(
             vec![reference_type.clone()],
             |ids| NodeKind::Attribute {
