@@ -316,7 +316,7 @@ pub fn encode_smt_query(
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    encode_query(subject, item, kind, limits).map_err(super::limits::encoding_stop)
+    encode_query(subject, item, kind, limits)
 }
 
 fn encode_query(

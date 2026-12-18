@@ -60,22 +60,3 @@ pub(super) fn admit_constants(
     }
     Ok(())
 }
-
-/// A counted encoding phase may size its entire output before materializing
-/// it. Report the first unpaid emission, even if the sizing pass found later
-/// emissions too. Script bytes have their own sizing rule.
-pub(super) fn encoding_stop(mut failure: SmtEncodingRefusal) -> SmtEncodingRefusal {
-    if let SmtEncodingRefusal::Refused(Refusal::TooLarge {
-        measure,
-        value,
-        limit,
-        ..
-    }) = &mut failure
-    {
-        *value = match measure {
-            Measure::ScriptBytes => *value,
-            _ => limit.saturating_add(1),
-        };
-    }
-    failure
-}

@@ -88,7 +88,7 @@ struct Joint {
 pub fn encode_hyper_script(
     request: HyperScriptRequest<'_, '_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    encode_script(request).map_err(super::limits::encoding_stop)
+    encode_script(request)
 }
 
 fn encode_script(request: HyperScriptRequest<'_, '_>) -> Result<Vec<u8>, SmtEncodingRefusal> {
