@@ -5,7 +5,7 @@
 //! order and the record of why an exploration stopped.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
@@ -21,13 +21,21 @@ use crate::hyper::seam::{
 };
 use crate::model_subject::AtomStop;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
-use crate::simulation::{ExpansionStop, TransitionSystem};
+use crate::simulation::{AccountingPolicy, ExpansionStop, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::{AtomReading, UndefinedCause};
 
 /// `resource_exhausted`/`insufficient-next-charge`, the code of an expansion
 /// that stopped; [`HyperProductHalt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
+
+fn first_by_identity<T, K: Ord>(items: impl IntoIterator<Item = (T, K)>) -> Vec<T> {
+    let mut seen = BTreeSet::new();
+    items
+        .into_iter()
+        .filter_map(|(item, identity)| seen.insert(identity).then_some(item))
+        .collect()
+}
 
 /// One joint position's letter, or the first atom that has no value there.
 #[derive(Clone, Debug)]
@@ -128,7 +136,7 @@ impl<'r, 's> Joint<'r, 's> {
             return ExpansionStop::allocation(*requested);
         }
         if let Some(HyperProductHalt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
-            if stop.allocation_requested.is_some() {
+            if stop.allocation_requested.is_some() || stop.is_internal_failure() {
                 return *stop;
             }
         }
@@ -344,18 +352,49 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         options: &[Options],
     ) -> Result<Vec<(HyperTransition, Vec<ModelSimState>)>, ExpansionStop> {
-        let mut candidates: Vec<(Vec<u8>, HyperTransition, Vec<ModelSimState>)> = Vec::new();
+        let mut candidates: Vec<(
+            Vec<u8>,
+            HyperTransition,
+            Vec<ModelSimState>,
+            (Vec<u8>, Vec<Vec<u8>>),
+        )> = Vec::new();
+        let successor = self
+            .systems
+            .first()
+            .is_some_and(|system| system.accounting_policy() == AccountingPolicy::V2);
         for choice in cartesian(options) {
             let (steps, posts): (Vec<ComponentStep>, Vec<ModelSimState>) =
                 choice.into_iter().unzip();
             let step = HyperTransition(steps);
             let order = self.order(&step)?;
-            candidates.push((order, step, posts));
+            let mut identity = Vec::with_capacity(posts.len());
+            if successor {
+                for (system, post) in self.systems.iter().zip(&posts) {
+                    let key = system.canonical_state_key(post).map_err(|_| {
+                        self.record(HyperProductHalt::Fault(InternalFault::new(
+                            "hyper-product",
+                            "a-joint-successor-has-a-canonical-key",
+                        )))
+                    })?;
+                    identity.push(key.as_bytes().to_vec());
+                }
+            }
+            candidates.push((order.clone(), step, posts, (order, identity)));
         }
         candidates.sort_by(|left, right| left.0.cmp(&right.0));
+        if successor {
+            candidates = first_by_identity(
+                candidates
+                    .into_iter()
+                    .map(|candidate| {
+                        let identity = candidate.3.clone();
+                        (candidate, identity)
+                    }),
+            );
+        }
         Ok(candidates
             .into_iter()
-            .map(|(_, step, posts)| (step, posts))
+            .map(|(_, step, posts, _)| (step, posts))
             .collect())
     }
 
@@ -387,4 +426,19 @@ pub fn cartesian<T: Clone>(lists: &[Vec<T>]) -> Vec<Vec<T>> {
             })
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_by_identity;
+
+    #[test]
+    fn successor_product_keeps_the_first_exact_transition_and_state_tuple() {
+        let kept = first_by_identity([
+            ("first", (b"step".to_vec(), vec![b"state".to_vec()])),
+            ("repeat", (b"step".to_vec(), vec![b"state".to_vec()])),
+            ("different-state", (b"step".to_vec(), vec![b"other".to_vec()])),
+        ]);
+        assert_eq!(kept, ["first", "different-state"]);
+    }
 }

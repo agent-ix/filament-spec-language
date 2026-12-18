@@ -1845,6 +1845,10 @@ impl ModelSystem<'_> {
         self
     }
 
+    pub(crate) const fn accounting_policy(&self) -> AccountingPolicy {
+        self.search_policy
+    }
+
     /// Compare ordered findings using this request's persistent output owner.
     ///
     /// # Errors

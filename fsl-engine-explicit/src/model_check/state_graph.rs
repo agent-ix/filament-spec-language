@@ -683,7 +683,25 @@ pub fn check_state_graph(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_with_accounting(request, output_owner, cancel, None)
+    check_state_graph_under_policy(
+        request,
+        output_owner,
+        cancel,
+        fsl_foundation::budget::AccountingPolicy::V1,
+        None,
+    )
+}
+
+/// Check one graph under the caller-selected internal accounting policy.
+#[doc(hidden)]
+pub fn check_state_graph_under_policy(
+    request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    policy: fsl_foundation::budget::AccountingPolicy,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<StateGraphRun, ModelCheckRefusal> {
+    check_state_graph_with_policy(request, output_owner, cancel, policy, accounting)
 }
 
 /// Whether the item's claim is a `possible` claim.
@@ -702,6 +720,22 @@ pub fn check_state_graph_with_accounting(
     cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
+    check_state_graph_with_policy(
+        request,
+        output_owner,
+        cancel,
+        fsl_foundation::budget::AccountingPolicy::V1,
+        accounting,
+    )
+}
+
+fn check_state_graph_with_policy(
+    request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    policy: fsl_foundation::budget::AccountingPolicy,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<StateGraphRun, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -713,6 +747,7 @@ pub fn check_state_graph_with_accounting(
     };
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = ModelSystem::new(request.subject.simulation)
+        .map(|system| system.with_accounting_policy(policy))
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.

@@ -172,7 +172,8 @@ pub fn check_single_existential_capturing(
 }
 
 /// Internal route entry for the accounting contract selected by the caller.
-pub(crate) fn check_single_existential_under_policy(
+#[doc(hidden)]
+pub fn check_single_existential_under_policy(
     request: SingleExistentialRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -998,6 +999,14 @@ impl<'a> Run<'_, 'a, '_> {
             },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
             ProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
+            ProductHalt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
+                if stop.is_internal_failure() =>
+            {
+                Halt {
+                    cause: IncompleteCause::ResourceExhausted,
+                    limit: None,
+                }
+            }
             ProductHalt::Atom(stop) => return Err(super::atom_halt(stop)),
             ProductHalt::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
             ProductHalt::Fault(internal) => return Err(ModelCheckRefusal::Fault(internal)),

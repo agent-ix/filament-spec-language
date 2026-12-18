@@ -88,9 +88,11 @@ pub use graph::{
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 #[doc(hidden)]
-pub use hyper::check_hyper_capturing_reductions;
+pub use hyper::{check_hyper_capturing_reductions, check_hyper_under_policy};
 #[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
+#[doc(hidden)]
+pub use hyper::check_single_existential_under_policy;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     SingleExistentialRequest, SingleExistentialRun,
@@ -121,7 +123,8 @@ pub use relation::{
 pub use request::{RequestRefusal, SubjectContext};
 pub(crate) use scc::component_visits;
 pub use state_graph::{
-    check_state_graph, check_state_graph_with_accounting, ExploredStateGraph, GraphEdge, GraphNode,
+    check_state_graph, check_state_graph_under_policy, check_state_graph_with_accounting,
+    ExploredStateGraph, GraphEdge, GraphNode,
     GraphStats, PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest,
     StateGraphRun,
 };

@@ -292,7 +292,8 @@ pub fn check_hyper(
 
 /// Internal route entry for the accounting contract selected by the caller.
 #[doc(hidden)]
-pub(crate) fn check_hyper_under_policy(
+#[doc(hidden)]
+pub fn check_hyper_under_policy(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
     policy: fsl_foundation::budget::AccountingPolicy,
@@ -1791,6 +1792,11 @@ impl<'a> Run<'_, 'a> {
             }
             HyperProductHalt::ConstraintUndefined(cause) => {
                 return Err(HyperRefusal::ConstraintUndefined { cause }.into());
+            }
+            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
+                if stop.is_internal_failure() =>
+            {
+                Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)
             }
             HyperProductHalt::Atom(stop) => return Err(atom_halt(stop)),
             HyperProductHalt::Encoding(refusal) => {
