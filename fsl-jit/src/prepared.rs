@@ -56,6 +56,8 @@ struct Compiled {
 /// ```compile_fail,E0505
 /// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-568-AC-2")]
 /// fn held(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
 ///     drop(prepared);
@@ -66,11 +68,31 @@ struct Compiled {
 /// The control uses the entry within the borrow:
 ///
 /// ```
+/// use filament_exact::{Cancel, Meter, ScalarLimits};
 /// use fsl_foundation::QualifiedName;
 /// use fsl_jit::PreparedJit;
+/// use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+/// use fsl_semantics::model::object_environment::ObjectEnvironment;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-568-AC-2")]
 /// fn within(prepared: PreparedJit<'_>, name: &QualifiedName) {
 ///     let entry = prepared.entry(name).expect("an entry");
-///     let _ = entry.name();
+///     let cancel = Cancel::new();
+///     let mut meter = Meter::new(ScalarLimits {
+///         integer_bits: u64::MAX,
+///         decimal_digits: u64::MAX,
+///         scale_expansion: u64::MAX,
+///         text_input_bytes: u64::MAX,
+///         text_scalars: u64::MAX,
+///         normalized_scalars: u64::MAX,
+///         unit_edges: u64::MAX,
+///         value_occurrences: u64::MAX,
+///         work_units: u64::MAX,
+///         result_units: u64::MAX,
+///         projection_bytes: u64::MAX,
+///     });
+///     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
+///     let _ = entry.call(&[], &ObjectEnvironment::default(), &mut meter, &mut run, &cancel);
 ///     drop(prepared);
 /// }
 /// ```
@@ -86,6 +108,9 @@ pub struct PreparedJit<'p> {
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     ops: Vec<Op>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
+    /// Cranelift relocation records retained for integration tests only.
+    #[cfg(feature = "test-support")]
+    relocations_for_test: crate::exec::RelocationsForTest,
     // Declared last: it is dropped last, after nothing can call an entry.
     _machine: Option<Machine>,
 }
@@ -152,6 +177,8 @@ fn refused_prepared<'p>(
         compiled_clauses: BTreeMap::new(),
         ops: Vec::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
+        #[cfg(feature = "test-support")]
+        relocations_for_test: crate::exec::take_relocations_for_test(),
         _machine: None,
     }
 }
@@ -166,6 +193,8 @@ impl Jit {
         cancel: &Cancel,
         executable_memory_permitted: impl FnOnce() -> bool,
     ) -> Result<PreparedJit<'p>, PrepareFailure> {
+        #[cfg(feature = "test-support")]
+        crate::exec::clear_relocations_for_test();
         if let Some(cause) = cancel.cause() {
             return Err(PrepareFailure::Cancelled(cause));
         }
@@ -240,14 +269,7 @@ impl Jit {
                     let parameters = clause
                         .parameters()
                         .iter()
-                        .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 {
-                                None
-                            } else {
-                                type_of(value_type)
-                            }
-                        })
+                        .map(|(_, value_type)| type_of(value_type))
                         .collect::<Vec<_>>();
                     match compiler.clause_entry(index, &parameters, body) {
                         Ok(entry) => translated_clauses.push((name.clone(), entry)),
@@ -320,14 +342,7 @@ impl Jit {
                     parameters: clause
                         .parameters()
                         .iter()
-                        .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 {
-                                None
-                            } else {
-                                register_kind(value_type)
-                            }
-                        })
+                        .map(|(_, value_type)| register_kind(value_type))
                         .collect(),
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
@@ -341,6 +356,8 @@ impl Jit {
             compiled_clauses,
             ops,
             unsupported,
+            #[cfg(feature = "test-support")]
+            relocations_for_test: crate::exec::take_relocations_for_test(),
             _machine: Some(machine),
         })
     }
@@ -538,6 +555,14 @@ impl PreparedEntries for PreparedJit<'_> {
 }
 
 impl<'p> PreparedJit<'p> {
+    /// Relocations captured from this prepared value's generated blocks.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn relocations_for_test(&self) -> &crate::RelocationsForTest {
+        &self.relocations_for_test
+    }
+
     /// The callable entry of the translated function `name`, borrowed from
     /// this value: the code it enters is freed when the value drops.
     #[must_use]
@@ -644,6 +669,8 @@ impl<'p> PreparedJit<'p> {
         )?;
         let initial_live_occurrences = frame_occurrences(arguments);
         // FR-401: the scheduler charges `function.call` before the body.
+        #[cfg(feature = "test-support")]
+        crate::exec::cancel_before_first_charge_if_armed();
         if let Err(denied) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
             if let Some(cause) = cancel.tripped() {
                 return Err(CallFailure::Cancelled(cause));

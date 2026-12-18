@@ -10,7 +10,7 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
 };
 use filament_exact::{
-    planned_equality, Cancel, Decimal, Integer, Meter, Outcome, ScalarLimits, Value,
+    planned_equality, Cancel, Decimal, Integer, LimitKind, Meter, Outcome, ScalarLimits, Value,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
@@ -244,6 +244,24 @@ pub struct BackendReport {
     pub findings: Vec<Finding>,
     /// All findings, including findings beyond the retained limit.
     pub total_findings: u64,
+    /// Generated argument tuples presented to this backend (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_candidates: u64,
+    /// Generated argument tuples compared with the reference (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_compared: u64,
+    /// Generated calls given a deterministic work-budget draw (test-support only).
+    #[cfg(feature = "test-support")]
+    pub seeded_budget_draws: u64,
+    /// Generated reference calls denied by their drawn work budget (test-support only).
+    #[cfg(feature = "test-support")]
+    pub seeded_budget_incompletes: u64,
+    /// Generated reference calls that completed (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_completed: u64,
+    /// Generated reference calls that returned undefined (test-support only).
+    #[cfg(feature = "test-support")]
+    pub generated_undefined: u64,
 }
 
 /// Why a selected corpus vector could not be built into a parity case.
@@ -419,7 +437,28 @@ pub fn run_parity(
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
     let interpreter = Interpreter;
-    run_with_reference(&interpreter, backends, inputs, limits, cancel, None)
+    run_with_reference(&interpreter, backends, inputs, limits, cancel, None, None)
+}
+
+/// Test-support parity run that draws a deterministic work bound for every
+/// generated call from the run's seed and the interpreter's measured spend.
+#[cfg(feature = "test-support")]
+pub fn run_parity_with_seeded_work_budgets(
+    backends: &[BackendEntry<'_>],
+    inputs: &ParityInputs,
+    limits: &ParityLimits,
+    cancel: &Cancel,
+) -> Result<ParityReport, ParityRefusal> {
+    let interpreter = Interpreter;
+    run_with_reference(
+        &interpreter,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        None,
+        Some(inputs.seed),
+    )
 }
 
 /// Test-only parity entry point that substitutes the reference evaluator.
@@ -431,7 +470,7 @@ pub fn run_parity_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel, None)
+    run_with_reference(reference, backends, inputs, limits, cancel, None, None)
 }
 
 #[implements("FR-563-AC-21")]
@@ -449,6 +488,7 @@ pub(crate) fn run_selected(
         limits,
         cancel,
         Some(selection),
+        None,
     )
 }
 
@@ -462,7 +502,15 @@ pub(crate) fn run_selected_with_reference(
     cancel: &Cancel,
     selection: &crate::qualification::ResolvedSelection,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel, Some(selection))
+    run_with_reference(
+        reference,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        Some(selection),
+        None,
+    )
 }
 
 struct ParityFunction {
@@ -495,6 +543,8 @@ struct ParityUnit {
     id: String,
     source: Vec<u8>,
     source_files: Vec<SourceFile>,
+    #[cfg(feature = "test-support")]
+    generated_index: Option<u64>,
     package: UnitPackage,
     environment: ObjectEnvironment,
     functions: Vec<ParityFunction>,
@@ -507,6 +557,31 @@ impl ParityUnit {
             id: self.id.clone(),
             source: self.source.clone(),
             source_files: self.source_files.clone(),
+        }
+    }
+}
+
+/// Deterministic per-call draw stream, isolated by generated unit so each
+/// backend compares the same calls under the same bounds.
+#[cfg(feature = "test-support")]
+struct WorkBudgetDraw {
+    generator: ProgramGenerator,
+}
+
+#[cfg(feature = "test-support")]
+impl WorkBudgetDraw {
+    fn new(seed: u64, unit_index: u64) -> Self {
+        Self {
+            generator: ProgramGenerator::new(seed ^ unit_index.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
+        }
+    }
+
+    fn draw(&mut self, measured_spend: u64) -> u64 {
+        let value = self.generator.next();
+        if measured_spend == u64::MAX {
+            value
+        } else {
+            value % measured_spend.saturating_add(1)
         }
     }
 }
@@ -526,6 +601,7 @@ fn run_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
     selection: Option<&crate::qualification::ResolvedSelection>,
+    work_budget_seed: Option<u64>,
 ) -> Result<ParityReport, ParityRefusal> {
     if backends.is_empty() {
         return Err(ParityRefusal::EmptyScope);
@@ -548,6 +624,7 @@ fn run_with_reference(
         id: clause.id.clone(),
         source: clause.source.clone(),
         source_files: clause.source_files.clone(),
+        generated_index: None,
         package: UnitPackage::Direct(Arc::clone(&clause.package)),
         environment: ObjectEnvironment::default(),
         functions: Vec::new(),
@@ -564,6 +641,18 @@ fn run_with_reference(
             unsupported: Vec::new(),
             findings: Vec::new(),
             total_findings: 0,
+            #[cfg(feature = "test-support")]
+            generated_candidates: 0,
+            #[cfg(feature = "test-support")]
+            generated_compared: 0,
+            #[cfg(feature = "test-support")]
+            seeded_budget_draws: 0,
+            #[cfg(feature = "test-support")]
+            seeded_budget_incompletes: 0,
+            #[cfg(feature = "test-support")]
+            generated_completed: 0,
+            #[cfg(feature = "test-support")]
+            generated_undefined: 0,
         })
         .collect::<Vec<_>>();
     let mut unbuildable = Vec::new();
@@ -600,12 +689,15 @@ fn run_with_reference(
         check_cancel(cancel)?;
         unit_count = unit_count.saturating_add(1);
         compare_unit(
-            reference,
-            backends,
+            &ComparisonContext {
+                reference,
+                backends,
+                seed: inputs.seed,
+                limits,
+                cancel,
+                work_budget_seed,
+            },
             &unit,
-            inputs.seed,
-            limits,
-            cancel,
             &mut reports,
         )?;
     }
@@ -659,6 +751,8 @@ fn run_with_reference(
             id: index.to_string(),
             source_files: vec![generated_source_file(index, &source)],
             source,
+            #[cfg(feature = "test-support")]
+            generated_index: Some(index),
             package: UnitPackage::Checked(Box::new(checked)),
             environment: ObjectEnvironment::default(),
             functions,
@@ -666,12 +760,15 @@ fn run_with_reference(
         };
         unit_count = unit_count.saturating_add(1);
         compare_unit(
-            reference,
-            backends,
+            &ComparisonContext {
+                reference,
+                backends,
+                seed: inputs.seed,
+                limits,
+                cancel,
+                work_budget_seed,
+            },
             &unit,
-            inputs.seed,
-            limits,
-            cancel,
             &mut reports,
         )?;
         admitted = admitted.saturating_add(1);
@@ -817,6 +914,15 @@ fn record_unprepared_unit(
     }
 }
 
+struct ComparisonContext<'a> {
+    reference: &'a dyn SuppliedBackend,
+    backends: &'a [BackendEntry<'a>],
+    seed: u64,
+    limits: &'a ParityLimits,
+    cancel: &'a Cancel,
+    work_budget_seed: Option<u64>,
+}
+
 #[implements(
     "FR-295-AC-1",
     "FR-295-AC-2",
@@ -827,14 +933,16 @@ fn record_unprepared_unit(
     "FR-295-AC-7"
 )]
 fn compare_unit(
-    reference: &dyn SuppliedBackend,
-    backends: &[BackendEntry<'_>],
+    context: &ComparisonContext<'_>,
     unit: &ParityUnit,
-    seed: u64,
-    limits: &ParityLimits,
-    cancel: &Cancel,
     reports: &mut [BackendReport],
 ) -> Result<(), ParityRefusal> {
+    let reference = context.reference;
+    let backends = context.backends;
+    let seed = context.seed;
+    let limits = context.limits;
+    let cancel = context.cancel;
+    let work_budget_seed = context.work_budget_seed;
     let package = unit.package.package();
     let selections = selected_entries(unit);
     let reference_prepared =
@@ -1014,6 +1122,7 @@ fn compare_unit(
             reference_faults: &reference_faults,
             call_limits: &call_limits,
             environment,
+            work_budget_seed,
         })?;
         for (clause_index, clause) in unit.clauses.iter().enumerate() {
             let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
@@ -1151,6 +1260,7 @@ struct FunctionComparison<'a> {
     reference_faults: &'a std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
     call_limits: &'a CallLimits,
     environment: &'a ObjectEnvironment,
+    work_budget_seed: Option<u64>,
 }
 
 #[implements(
@@ -1173,7 +1283,16 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         reference_faults,
         call_limits,
         environment,
+        work_budget_seed,
     } = request;
+    #[cfg(feature = "test-support")]
+    let mut work_budget_draw = work_budget_seed
+        .zip(unit.generated_index)
+        .map(|(seed, index)| WorkBudgetDraw::new(seed, index));
+    #[cfg(feature = "test-support")]
+    let is_generated_unit = unit.generated_index.is_some();
+    #[cfg(not(feature = "test-support"))]
+    let _ = work_budget_seed;
     for (function_index, function) in unit.functions.iter().enumerate() {
         let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
             continue;
@@ -1203,8 +1322,33 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         }
         for arguments in &function.arguments {
             check_cancel(cancel)?;
+            #[cfg(feature = "test-support")]
+            if is_generated_unit {
+                report.generated_candidates = report.generated_candidates.saturating_add(1);
+            }
             if unsupported {
                 continue;
+            }
+            #[cfg(feature = "test-support")]
+            let mut call_accounting = limits.accounting;
+            #[cfg(not(feature = "test-support"))]
+            let call_accounting = limits.accounting;
+            #[cfg(feature = "test-support")]
+            if let Some(draw) = &mut work_budget_draw {
+                let (_, measured_spend) = call_with_spend(
+                    reference_prepared,
+                    &name,
+                    arguments,
+                    environment,
+                    call_limits,
+                    UNMETERED,
+                    cancel,
+                );
+                call_accounting.work_units = draw.draw(measured_spend);
+                #[cfg(feature = "test-support")]
+                if is_generated_unit {
+                    report.seeded_budget_draws = report.seeded_budget_draws.saturating_add(1);
+                }
             }
             let expected = call(
                 reference_prepared,
@@ -1212,9 +1356,33 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 arguments,
                 environment,
                 call_limits,
-                limits.accounting,
+                call_accounting,
                 cancel,
             );
+            #[cfg(feature = "test-support")]
+            if is_generated_unit {
+                match &expected {
+                    Ok(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(Outcome::Completed(_)),
+                        ..
+                    }) => {
+                        report.generated_completed = report.generated_completed.saturating_add(1);
+                    }
+                    Ok(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(Outcome::Undefined(_)),
+                        ..
+                    }) => {
+                        report.generated_undefined = report.generated_undefined.saturating_add(1);
+                    }
+                    _ => {}
+                }
+                if let Ok(Evaluation { outcome, .. }) = &expected {
+                    if matches!(outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(_))) {
+                        report.seeded_budget_incompletes =
+                            report.seeded_budget_incompletes.saturating_add(1);
+                    }
+                }
+            }
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
@@ -1224,7 +1392,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 arguments,
                 environment,
                 call_limits,
-                limits.accounting,
+                call_accounting,
                 cancel,
             );
             if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -1236,13 +1404,17 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 arguments,
                 environment,
                 call_limits,
-                limits.accounting,
+                call_accounting,
                 cancel,
             );
             if matches!(second, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
             report.compared = report.compared.saturating_add(1);
+            #[cfg(feature = "test-support")]
+            if is_generated_unit {
+                report.generated_compared = report.generated_compared.saturating_add(1);
+            }
             if difference(&first, &second, cancel)?.is_some() {
                 record_finding(
                     report,
@@ -1302,10 +1474,33 @@ fn call(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-        .map_err(CallFailure::Supplied)?;
+    call_with_spend(
+        prepared,
+        entry,
+        arguments,
+        environment,
+        limits,
+        accounting,
+        cancel,
+    )
+    .0
+}
+
+fn call_with_spend(
+    prepared: &dyn PreparedEntries,
+    entry: &QualifiedName,
+    arguments: &[Value],
+    environment: &ObjectEnvironment,
+    limits: &CallLimits,
+    accounting: ScalarLimits,
+    cancel: &Cancel,
+) -> (Result<Evaluation, CallFailure>, u64) {
+    let mut run = match SuppliedRun::new(SuppliedLimits::default(), cancel.clone()) {
+        Ok(run) => run,
+        Err(error) => return (Err(CallFailure::Supplied(error)), 0),
+    };
     let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
-    prepared.call(fsl_eval::execution::PreparedCall {
+    let result = prepared.call(fsl_eval::execution::PreparedCall {
         entry,
         arguments,
         environment,
@@ -1313,7 +1508,8 @@ fn call(
         meter: &mut meter,
         run: &mut run,
         cancel,
-    })
+    });
+    (result, meter.consumed(LimitKind::WorkUnits))
 }
 
 fn evaluate_clause(
@@ -1613,6 +1809,8 @@ fn corpus_units(
             Ok(Some(CorpusCase::Backend(case))) => units.push(ParityUnit {
                 id,
                 source: inputs.source(),
+                #[cfg(feature = "test-support")]
+                generated_index: None,
                 functions: vec![ParityFunction {
                     name: inputs.entry.clone(),
                     arguments: vec![case.arguments],
@@ -2025,17 +2223,42 @@ fn compile_sources_with_mode(
     .map_err(CompileStop::of_stage)?
     .into_value();
     let checked = checked.into_iter().next().ok_or(CompileStop::Fault)?;
-    let emitted = package(&checked, limits.package, cancel)
-        .map_err(CompileStop::of_stage)?
-        .into_value();
-    let wire_graph = fsl_replay::WireGraph::read_package_bytes(emitted.package().bytes())
-        .map_err(|_| CompileStop::Fault)?;
+    let wire_graph = match package(&checked, limits.package, cancel) {
+        Ok(emitted) => {
+            fsl_replay::WireGraph::read_package_bytes(emitted.into_value().package().bytes())
+                .map_err(|_| CompileStop::Fault)?
+        }
+        Err(failure) if is_unsupported_projection(&failure) => {
+            let ids = checked
+                .package()
+                .checker_record()
+                .semantic_graph()
+                .nodes()
+                .map(|node| fsl_package_base::wire_id::structural_id(&node.key()))
+                .collect::<Vec<_>>();
+            fsl_replay::WireGraph::new(&ids).map_err(|_| CompileStop::Fault)?
+        }
+        Err(failure) => return Err(CompileStop::of_stage(failure)),
+    };
     Ok(CompiledSources {
         checked,
         models: admitted_models,
         packages,
         wire_graph,
     })
+}
+
+fn is_unsupported_projection(failure: &FrontEndFailure) -> bool {
+    match failure {
+        StageFailure::Refused(refusal) => refusal.code() == Code::UnsupportedProjection,
+        StageFailure::RefusedWithPayload(refusal, _) => {
+            refusal.code() == Code::UnsupportedProjection
+        }
+        StageFailure::Limit(_)
+        | StageFailure::LimitWithPayload(..)
+        | StageFailure::Cancelled(_)
+        | StageFailure::Fault(_) => false,
+    }
 }
 
 fn admit_corpus_object_environment(
@@ -2315,6 +2538,7 @@ impl ProgramGenerator {
         value ^ (value >> 31)
     }
 
+    #[implements("FR-295-AC-5")]
     fn unit(&mut self, index: u64) -> (Vec<u8>, Vec<ParityFunction>) {
         let function_count = self.next() % 7;
         let mut source = String::from(
@@ -2328,12 +2552,15 @@ impl ProgramGenerator {
         let (typed_declaration, typed_arguments) = match index % 7 {
             0 => (
                 format!(
-                    "function {typed_name} using v(x: Decimal[-100, 100; 0, 2; nearest-even]): Decimal[-100, 100; 0, 2; nearest-even] pure {{ x }}\n"
+                    "function {typed_name} using v(x: Decimal[-100, 100; 0, 2; nearest-even], y: Decimal[1, 100; 0, 2; nearest-even]): Decimal[-100, 100; 0, 2; nearest-even] pure {{ x / y }}\n"
                 ),
-                [-9_i64, 9, -1, 1]
+                [(-9_i64, 3_i64), (9, 3), (-1, 1), (1, 3)]
                     .into_iter()
-                    .map(|coefficient| {
-                        vec![Value::Decimal(Decimal::new(Integer::from(coefficient), 0))]
+                    .map(|(x, y)| {
+                        vec![
+                            Value::Decimal(Decimal::new(Integer::from(x), 0)),
+                            Value::Decimal(Decimal::new(Integer::from(y), 0)),
+                        ]
                     })
                     .collect(),
             ),
@@ -2372,9 +2599,9 @@ impl ProgramGenerator {
             ),
             4 => (
                 format!(
-                    "function {typed_name} using v(x: Text[0, 8; nfc]): Text[0, 8; nfc] pure {{ x }}\n"
+                    "function {typed_name} using v(x: Text[0, 8; nfc]): Int[-100, 100] pure {{ convert<Int[-100, 100]>(x) }}\n"
                 ),
-                ["", "a", "é", "hi"]
+                ["", "a", "42", "-7"]
                     .into_iter()
                     .map(|value| vec![generated_text(value)])
                     .collect(),
@@ -2466,6 +2693,7 @@ mod generator_tests {
     enum KernelMutation {
         TypedCause,
         Location,
+        DecimalRounding,
     }
 
     /// TC-1387 FR-563-AC-5: unsupported report entries keep the source `::` spelling.
@@ -2527,6 +2755,16 @@ mod generator_tests {
                     }
                 }
                 KernelMutation::Location => evaluation.location = None,
+                KernelMutation::DecimalRounding => {
+                    if matches!(
+                        evaluation.outcome,
+                        FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(_)))
+                    ) {
+                        evaluation.outcome = FamilyOutcome::Evaluated(Outcome::Completed(
+                            Value::Decimal(Decimal::new(Integer::from(34_i64), 2)),
+                        ));
+                    }
+                }
             }
             Ok(evaluation)
         }
@@ -2592,6 +2830,8 @@ mod generator_tests {
                 path: "undefined.native".to_owned(),
                 bytes: source.to_vec(),
             }],
+            #[cfg(feature = "test-support")]
+            generated_index: None,
             package: UnitPackage::Checked(Box::new(compiled.checked)),
             environment: ObjectEnvironment::default(),
             functions: vec![ParityFunction {
@@ -2613,14 +2853,29 @@ mod generator_tests {
                 unsupported: Vec::new(),
                 findings: Vec::new(),
                 total_findings: 0,
+                #[cfg(feature = "test-support")]
+                generated_candidates: 0,
+                #[cfg(feature = "test-support")]
+                generated_compared: 0,
+                #[cfg(feature = "test-support")]
+                seeded_budget_draws: 0,
+                #[cfg(feature = "test-support")]
+                seeded_budget_incompletes: 0,
+                #[cfg(feature = "test-support")]
+                generated_completed: 0,
+                #[cfg(feature = "test-support")]
+                generated_undefined: 0,
             }];
             compare_unit(
-                &Interpreter,
-                &backends,
+                &ComparisonContext {
+                    reference: &Interpreter,
+                    backends: &backends,
+                    seed: DEFAULT_PARITY_SEED,
+                    limits: &ParityLimits::default(),
+                    cancel: &Cancel::new(),
+                    work_budget_seed: None,
+                },
                 &unit,
-                DEFAULT_PARITY_SEED,
-                &ParityLimits::default(),
-                &Cancel::new(),
                 &mut reports,
             )
             .expect("parity comparison completes");
@@ -2639,6 +2894,44 @@ mod generator_tests {
             assert_eq!(finding.entry, "missing");
             assert_eq!(finding.unit, "kernel-rational-zero-divisor");
         }
+    }
+
+    /// FR-295-AC-1: a corpus call with decimal rounding is compared through
+    /// the public parity runner and reports a backend value mismatch.
+    #[trace("FR-295-AC-1", "TC-1386")]
+    #[test]
+    fn corpus_decimal_rounding_fault_is_reported_by_parity() {
+        let root = tempfile::tempdir().expect("the corpus directory exists");
+        let corpus = root.path();
+        std::fs::write(
+            corpus.join("complete-v1.json"),
+            br#"{"contract_version":"filament.conformance-corpus/v1","vectors":[{"id":"decimal-rounding","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"round.native"},{"kind":"call","path":"call.json"}]},"expected":{"disposition":"value","value":{"kind":"completed","value":{"type":"decimal","value":"0.33"}}}}],"results":[],"coverage":{"primary":[],"criteria_rollups":[],"consumer_rollups":[]}}"#,
+        )
+        .expect("the corpus document is written");
+        std::fs::write(
+            corpus.join("round.native"),
+            b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction third using v(): Decimal[-100, 100; 0, 2; nearest-even] pure { decimal(1, 0) / decimal(3, 0) }\n",
+        )
+        .expect("the decimal source is written");
+        std::fs::write(
+            corpus.join("call.json"),
+            br#"{"function":"third","arguments":[],"accounting":{}}"#,
+        )
+        .expect("the call input is written");
+
+        let backend = KernelMutationBackend(KernelMutation::DecimalRounding);
+        let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &backend, None)];
+        let mut inputs = ParityInputs::new(corpus);
+        inputs.count = 0;
+        let report = run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
+            .expect("the corpus parity run completes");
+        assert_eq!(report.units, 1);
+        assert_eq!(report.backends[0].compared, 1);
+        assert_eq!(report.backends[0].findings.len(), 1);
+        assert_eq!(
+            report.backends[0].findings[0].kind,
+            FindingKind::Difference(ParityMember::CompletedValue)
+        );
     }
 
     /// TC-779 FR-295-AC-5: the seeded generator is deterministic, has bounded

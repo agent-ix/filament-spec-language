@@ -3,8 +3,8 @@
 //! outside it.
 
 use filament_eval::{
-    CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
-    UntranslatableConstruct,
+    CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
+    UnsupportedCause, UntranslatableConstruct,
 };
 use filament_exact::{Decimal, Integer, Outcome, Rational, Value, ValueType};
 use fsl_eval::execution::PreparedEntries;
@@ -15,6 +15,35 @@ use crate::common::{
     int, interpreted, jitted, jitted_call, package_of, prepare, unsupported_names,
 };
 use crate::public_execution::compared_call;
+
+fn assert_classifier_unsupported(package: &fsl_package::CheckedPackage, name: &str) {
+    let outside = fsl_eval::execution::coverage::first_outside(package, name, fsl_jit::coverage())
+        .expect("the shared coverage classifier completes")
+        .expect("the fixture uses a form outside JIT coverage");
+    let prepared = prepare(package, &[name]);
+    assert_eq!(prepared.unsupported().len(), 1);
+    let (selection, unsupported) = &prepared.unsupported()[0];
+    assert_eq!(
+        selection.name().map(|name| name.render_double_colon()),
+        Some(name.to_owned())
+    );
+    assert!(matches!(
+        &outside.construct,
+        UntranslatableConstruct::ExpressionForm(form)
+            if !fsl_jit::coverage().expression_forms.contains(form)
+    ));
+    assert_eq!(
+        unsupported.cause,
+        UnsupportedCause::Untranslatable {
+            construct: outside.construct,
+            location: outside.location,
+        }
+    );
+    assert!(matches!(
+        jitted_call(&prepared, name, &[]),
+        Err(CallFailure::Unsupported(_))
+    ));
+}
 
 #[trace("TC-1380", "FR-560-AC-1")]
 #[test]
@@ -103,6 +132,87 @@ fn the_published_coverage_lists_the_value_floor() {
             operand_types: operands,
             result_type,
         }));
+    }
+}
+
+/// A checked form outside the translator is listed by the shared coverage
+/// classifier; preparing it does not prevent other selected entries from
+/// compiling.
+#[trace("TC-1381", "FR-560-AC-4")]
+#[test]
+fn an_unlisted_case_form_is_reported_without_running_generated_code() {
+    // Generate covered entries, run each one, then replace only that entry's
+    // body with an unlisted form and verify its exact per-entry refusal.
+    for value in 0..8_i64 {
+        let next = value + 1;
+        let supported_body = format!("if true then {value} else {next}");
+        let supported_source = format!(
+            "union Shape {{ Empty, Number(Integer), }}\n\
+             function area using v(): Integer pure {{ {supported_body} }}\n\
+             function seven using v(): Integer pure {{ 7 }}\n"
+        );
+        let supported = package_of(&supported_source);
+        let supported_prepared = prepare(&supported, &["area", "seven"]);
+        assert!(supported_prepared.unsupported().is_empty());
+        assert!(matches!(
+            jitted_call(&supported_prepared, "area", &[]),
+            Ok(Evaluation {
+                outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(actual))),
+                ..
+            }) if actual == Integer::from(value)
+        ));
+
+        let outside_body =
+            format!("case Shape::Number({value}) {{ Shape::Number(n): n; Shape::Empty: {next}; }}");
+        let outside_source = supported_source.replace(&supported_body, &outside_body);
+        let package = package_of(&outside_source);
+        let prepared = prepare(&package, &["area", "seven"]);
+        assert_eq!(unsupported_names(&prepared), vec!["area".to_owned()]);
+        assert_classifier_unsupported(&package, "area");
+        assert!(matches!(
+            jitted_call(&prepared, "area", &[]),
+            Err(CallFailure::Unsupported(_))
+        ));
+        assert!(jitted_call(&prepared, "seven", &[]).is_ok());
+    }
+}
+
+/// These quantified forms are outside this backend's published coverage. The
+/// selected entry is named and refused; its unrelated supported peer runs.
+#[trace("TC-1381")]
+#[test]
+fn unlisted_forms_are_reported_on_their_selected_entries() {
+    for (name, parameters, result, body) in [
+        (
+            "for_all_entry",
+            "c: Sequence<Integer>[0, 2]",
+            "Boolean",
+            "forall(x in c: x > 0)",
+        ),
+        (
+            "some",
+            "c: Sequence<Integer>[0, 2]",
+            "Boolean",
+            "exists(x in c: x > 0)",
+        ),
+        ("presence_entry", "", "Boolean", "present(Some(3))"),
+    ] {
+        let package = package_of(&format!(
+            "function {name} using v({parameters}): {result} pure {{ {body} }}\n\
+             function seven using v(): Integer pure {{ 7 }}\n"
+        ));
+        let prepared = prepare(&package, &[name, "seven"]);
+        assert_eq!(unsupported_names(&prepared), vec![name.to_owned()]);
+        assert_eq!(
+            prepared.unsupported()[0].0.kind(),
+            fsl_eval::execution::EntryKind::Function
+        );
+        assert_classifier_unsupported(&package, name);
+        assert!(matches!(
+            jitted_call(&prepared, name, &[]),
+            Err(CallFailure::Unsupported(_))
+        ));
+        assert!(jitted_call(&prepared, "seven", &[]).is_ok());
     }
 }
 

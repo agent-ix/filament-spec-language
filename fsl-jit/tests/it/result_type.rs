@@ -2,9 +2,12 @@
 //! A function whose body proves a narrower integer range than its declared
 //! result type still prepares and runs like the interpreter (QSL-4195).
 
+use filament_checked::node::NodeKind;
 use ix_trace_rs::trace;
 
-use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_names, UNLIMITED};
+use crate::common::{
+    int, interpreted, jitted, package_of, package_of_mode, prepare, unsupported_names, UNLIMITED,
+};
 
 #[trace("FR-560-AC-2")]
 #[test]
@@ -57,6 +60,116 @@ fn contained_body_range_callee_result_feeds_caller_arithmetic() {
         let actual = jitted(&prepared, "t", &arguments, UNLIMITED);
         assert_eq!(actual.result, expected.result, "t({a})");
         assert_eq!(actual.charges, expected.charges, "t({a}) charges");
+    }
+}
+
+#[trace("FR-295-AC-2", "TC-780")]
+#[test]
+fn narrower_integer_body_uses_declared_result_type_without_changing_charges() {
+    let package = package_of(
+        "function narrow using v(a: Int[0, 9]): Int[0, 100] pure { a + a }\n\
+         function caller using v(a: Int[0, 9]): Int[0, 100] pure { narrow(a) }\n",
+    );
+    let prepared = prepare(&package, &["narrow", "caller"]);
+    assert!(unsupported_names(&prepared).is_empty());
+
+    for argument in [0, 9] {
+        let arguments = [int(argument)];
+        for function in ["narrow", "caller"] {
+            let expected = interpreted(&package, function, &arguments, UNLIMITED);
+            let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result, "{function}({argument})");
+            assert_eq!(
+                actual.charges, expected.charges,
+                "{function}({argument}) charges"
+            );
+        }
+    }
+}
+
+#[trace("FR-562-AC-6")]
+#[test]
+fn a_wider_body_refuses_linked_but_checks_its_result_at_runtime_under_kernel() {
+    let text = "language \"ix:native\" edition \"1-draft\";\n\
+                profile v = \"filament.value.complete/v1\";\n\
+                function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n\
+                function broad using v(a: Int[0, 100]): Int[0, 100] pure { a }\n\
+                function too_wide_call using v(a: Int[0, 100]): Int[0, 9] pure { broad(a) }\n";
+    let parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &parser_context,
+        fsl_foundation::SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default()
+            .with_tokens(1 << 24)
+            .with_nodes(1 << 24)
+            .with_source_bytes(1 << 26)
+            .with_work_units(1 << 40),
+    )
+    .expect("S1 reads the unit");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    let checked = declarations.check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        filament_semantic_value::checking::CheckingLimits::default()
+            .with_nodes(1 << 30)
+            .with_input_bytes(1 << 30)
+            .with_work_budget(1 << 40),
+        &fsl_eval::value::S6aRewardEvaluator,
+    );
+    let refusals = checked.expect_err("Linked cannot prove the wider body fits its result");
+    assert_eq!(refusals.len(), 2);
+    assert!(
+        refusals.iter().all(|refusal| matches!(
+            refusal.cause.as_ref(),
+            fsl_semantics::check::CheckCause::Unproved(
+                fsl_semantics::check::Obligation::Range { .. }
+            )
+        )),
+        "Linked must refuse the result with an unproved range obligation: {refusals:?}"
+    );
+
+    let package = package_of_mode(
+        "function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n\
+         function broad using v(a: Int[0, 100]): Int[0, 100] pure { a }\n\
+         function too_wide_call using v(a: Int[0, 100]): Int[0, 9] pure { broad(a) }\n",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let graph = package.checker_record().checked();
+    let functions = graph.functions();
+    let callable = functions
+        .callable("too_wide_call")
+        .expect("the call entry is checked");
+    let body = functions
+        .function_by_identity(callable.identity())
+        .expect("the call body is retained")
+        .body();
+    assert!(
+        matches!(body.kind(), NodeKind::Coerce(..)),
+        "the checked wider result reaches the JIT through its Coerce node"
+    );
+    let prepared = prepare(&package, &["too_wide", "too_wide_call"]);
+    assert!(unsupported_names(&prepared).is_empty());
+    for argument in [5, 10] {
+        let arguments = [int(argument)];
+        for function in ["too_wide", "too_wide_call"] {
+            let expected = interpreted(&package, function, &arguments, UNLIMITED);
+            let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result, "{function}({argument})");
+            assert_eq!(
+                actual.charges, expected.charges,
+                "{function}({argument}) charges"
+            );
+        }
     }
 }
 

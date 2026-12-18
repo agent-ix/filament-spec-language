@@ -85,7 +85,7 @@ fn orders_package_with_population_clause_source(
         role: Some(role.to_owned()),
         multiplicity: Some(one()),
     };
-    let records = vec![
+    let mut records = vec![
         object_type("Pump"),
         object_type("Tank"),
         DomainPackageRecord::ScalarType(ScalarTypeRecord {
@@ -123,6 +123,16 @@ fn orders_package_with_population_clause_source(
             symmetric: false,
         }),
     ];
+    records.push(DomainPackageRecord::Relationship(
+        RelationshipRecord::test_support(
+            key("relationship/Pump-next-Pump"),
+            None,
+            end("Pump", "next"),
+            end("Pump", "previous"),
+            RelationshipDirection::SourceToTarget,
+            false,
+        ),
+    ));
     let package = DomainPackage::new(DomainPackageRef::fixture("bundle.orders"), records);
     let identity = package.model_selection.identity.clone();
     let unit = format!(
@@ -178,6 +188,37 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
 #[test]
 fn jit_complete_single_member_population_count() {
     compare_clause("count(pump in M::pumps where true) = 1");
+}
+
+#[trace("TC-1381")]
+#[test]
+fn a_clause_self_reference_uses_its_frame_argument() {
+    compare_clause("self = self");
+}
+
+#[trace("TC-1381")]
+#[test]
+fn a_selected_reaches_clause_is_reported_unsupported() {
+    let package = orders_package_with_clause("reaches(self, self, M::Pump::next)");
+    let selection = EntrySelection::clause(crate::common::name("TankLevel"));
+    let prepared = Jit
+        .prepare(
+            &package,
+            std::slice::from_ref(&selection),
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|failure| panic!("the JIT prepares: {failure:?}"));
+    assert_eq!(prepared.unsupported().len(), 1);
+    let (listed, entry) = &prepared.unsupported()[0];
+    assert_eq!(*listed, selection);
+    assert!(matches!(
+        &entry.cause,
+        filament_eval::UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ExpressionForm(form),
+            ..
+        } if form == "reaches"
+    ));
 }
 
 fn compare_clause(body: &str) {

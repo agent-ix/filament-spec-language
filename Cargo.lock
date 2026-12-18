@@ -1813,6 +1813,7 @@ dependencies = [
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "fsl-cst",
  "fsl-eval",
  "fsl-forms",
@@ -1822,6 +1823,7 @@ dependencies = [
  "fsl-qualification",
  "fsl-semantics",
  "ix-trace-rs",
+ "serde_json",
  "tempfile",
 ]
 
