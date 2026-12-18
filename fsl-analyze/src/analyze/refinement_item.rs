@@ -617,6 +617,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
                     &self.limits,
+                    AccountingPolicy::V1,
                     super::ItemControl {
                         cancel,
                         output_owner,
