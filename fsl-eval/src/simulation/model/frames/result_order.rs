@@ -589,10 +589,14 @@ mod tests {
                 |admission| {
                     match route {
                         0 => assert_eq!(admission.copy_reference(&reference)?, reference),
-                        1 => assert_eq!(
-                            admission.copy_value(&value, system.identity_limits())?,
-                            value
-                        ),
+                        1 => {
+                            let Value::Reference(copied) =
+                                admission.copy_value(&value, system.identity_limits())?
+                            else {
+                                panic!("the copied value must retain its reference variant");
+                            };
+                            assert_eq!(copied, reference);
+                        }
                         _ => assert_eq!(admission.copy_type(&value_type)?, value_type),
                     }
                     Ok::<(), ExpansionStop>(())
