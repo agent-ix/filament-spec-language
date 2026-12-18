@@ -3,7 +3,9 @@
 
 use crate::certificate::subject::{subject_simulation, SubjectPackage};
 use filament_exact::{Cancel, Rational, ValueType};
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
+use fsl_eval::simulation::model::{
+    ClauseOutcome, FiniteReplayAdmissionError, ModelSimState, ModelSystem, SharedClauseOutcome,
+};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
@@ -475,9 +477,7 @@ fn check_package_plan<'a>(
     )],
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     use crate::certificate::subject::OwnClause;
-    use fsl_eval::simulation::model::{
-        ClauseSource, FiniteReplayAdmissionError, PendingPackageForm,
-    };
+    use fsl_eval::simulation::model::{ClauseSource, PendingPackageForm};
     let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
     let pending = |original| native_failure(PlanSearchError::PackageInput(Box::new(original)));
     let PlanCertificateCheckRequest {
