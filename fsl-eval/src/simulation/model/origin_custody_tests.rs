@@ -114,6 +114,8 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             expansion: ExpansionLimits {
                 max_candidates: 100,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: LIMITS,
             emit: fsl_package::EmitLimits::fixture(),
         },

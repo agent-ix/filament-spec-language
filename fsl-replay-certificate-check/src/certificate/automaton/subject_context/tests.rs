@@ -670,6 +670,8 @@ fn resolve_graph_only(
             normalization: limits.model,
             observation: Default::default(),
             expansion: ExpansionLimits { max_candidates: 1 },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: fsl_replay_base::limits::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },

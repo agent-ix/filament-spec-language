@@ -94,9 +94,9 @@ A consumer evaluates one expression per call: it evaluates a compensation's
 registration capture at registration, its activation capture at activation, and
 then its trigger guard, retry relation and recovery predicate as the protocol
 reaches them, each as its own call. The calls that the caller gives one
-`Meter` accumulate their charges in it, so a compensation's work is accounted
-once across them (FR-255's ten `filament.value.accounting/v1` counters). A call
-that passes a fresh meter is accounted alone.
+`Cursor` accumulate their charges in it, so a compensation's work is accounted
+once across them (FR-255's ten `filament.value.accounting/v2` counters). A call
+that passes a fresh cursor is accounted alone.
 
 ## Use case
 
@@ -188,18 +188,18 @@ grammar, result type or checker. `ProtocolSupply` remains the sole supply
 accepted by `evaluate_protocol_slot`.
 
 The public entry remains the S6a protocol-slot method, with the existing
-failure and meter types:
+failure and cursor types:
 
 ```rust
 pub fn evaluate_protocol_slot(
     &self,
     slot: &fsl_eval::value::ProtocolSlot,
     supply: &fsl_eval::value::ProtocolSupply<'_>,
-    meter: &mut filament_exact::Meter,
+    cursor: &mut filament_exact::Cursor,
 ) -> Result<fsl_eval::value::ProtocolSlotEvaluation, filament_eval::CallFailure>;
 ```
 
-- A `Meter` (FR-107).
+- A `Cursor` (FR-107).
 
 The slots of a protocol node:
 
@@ -265,7 +265,7 @@ FR-100's outcome mapping, unchanged: a completed value 0, an undefined result
   one call to its `evaluate` hook that FR-107 gives it. `S6aFamilyKind` gains
   no variant, and the seam matches the arm with no `_` arm.
 - `CheckedPackageEvaluation` SHALL gain `evaluate_protocol_slot(&self, slot:
-  &ProtocolSlot, supply: &ProtocolSupply, meter: &mut Meter) ->
+  &ProtocolSlot, supply: &ProtocolSupply, cursor: &mut Cursor) ->
   Result<ProtocolSlotEvaluation, CallFailure>`.
 - The evaluator SHALL be the one S6a evaluator over the package's terms. It
   holds no second interpreter and reads no serialized form: a package the
@@ -329,7 +329,7 @@ contains a row for a different model/package, evaluation-view creation SHALL
 return the typed `ViewFailure::Unsupported` with respectively
 `MissingIdentityWitness`, `UnknownIdentityWitness` or
 `ForeignIdentityWitness` at the deterministic package-wide locus. Each case
-SHALL yield no partial view, SHALL charge no evaluation meter, and SHALL leave
+SHALL yield no partial view, SHALL charge no evaluation cursor, and SHALL leave
 the successful I2 read and its staged result intact. A failed I2 read retains
 its existing staged result. This exposes the existing admission result; it
 does not add a second reader.
@@ -402,7 +402,7 @@ execution path. The sealed `CheckedPackageEvaluation` seam SHALL evaluate
 delegate slot evaluation through its view to the same `ProtocolClause` hook.
 
 View creation, term projection and slot/supply admission SHALL charge no
-evaluation counter. Once evaluation starts, the same caller meter SHALL reach
+evaluation counter. Once evaluation starts, the same caller cursor SHALL reach
 the existing machine unchanged. Admission failures SHALL retain their code,
 cause and node/member/binder locus with no charge; an impossible foreign
 handle or broken admitted projection SHALL be an `InternalFault`, never a
@@ -480,14 +480,14 @@ admit it. The identity-witness reasons are decided the same way and before the
 equality-witness reasons. Producer-row
 validation SHALL be checked after successful I2 admission and before node
 projection; any package-locus identity-witness refusal SHALL yield no partial
-view or meter charge and SHALL leave the successful I2 read intact.
+view or cursor charge and SHALL leave the successful I2 read intact.
 This is evaluation-input admission before S6a, category unsupported, exit 21;
 it SHALL yield no partial view and SHALL leave the successful I2 read intact.
 Foreign selected-model dispatch bodies and effective guards use the admitted
 checker-authored term locations from FSpec FR-322. Missing coverage refuses
 at strict package admission, before a view exists.
-View creation SHALL accept no `Meter`; it SHALL neither create, replace nor
-charge the caller's evaluation meter. Once a view exists, `read_node` SHALL
+View creation SHALL accept no `Cursor`; it SHALL neither create, replace nor
+charge the caller's evaluation cursor. Once a view exists, `read_node` SHALL
 return a complete canonical read or an invariant `InternalFault`, never a
 late unsupported projection. Projection storage and traversal SHALL remain
 within the retained I2 resource ceilings; exhaustion SHALL yield no view and
@@ -533,7 +533,7 @@ These decisions select values the protocol evaluator SHALL reach; they do not
 broaden the operators or conversions those values support. The reader SHALL
 project each listed kind through the canonical evaluation types and exact
 identity joins. Missing or inconsistent projections follow the typed
-`ViewFailure` behavior above, before a view or meter charge exists; they do not
+`ViewFailure` behavior above, before a view or cursor charge exists; they do not
 make a listed kind outside the evaluator surface. Nested Option and Collection
 types require the same joins recursively. These tracker references record
 dependencies, not new API signatures.
@@ -648,7 +648,7 @@ FR-322 admits for expression nodes. An identity FR-322 admits with no FR-400
 `NodeKind` would be a skew between the two specifications, not a reachable
 input: no test vector exercises `MissingOperationProjection`, because no package can reach it, and AC-41 is its only check. It remains the typed `ViewFailure::Unsupported`
 reason at that node's locus for such a skew, carrying the package identity, the
-node key, the node location and the operation identity, before a view or meter
+node key, the node location and the operation identity, before a view or cursor
 charge exists. Every operation identity FSL emits for a slot expression SHALL
 project, and an unsupported result for one of them is an unmet dependency under
 AC-11 and AC-15.
@@ -709,7 +709,7 @@ classified, a source-declared anchor that a protocol node of the package
 reaches and that no admitted row names is `MissingIdentityWitness`. A rejected
 row never counts as naming its anchor, and the reason reported is the first
 of AC-67's reason order among those that arise. Each yields no partial view
-and no meter
+and no cursor
 charge. Only when every row is admitted does the `Node`-locus projection run,
 where the missing IR witness kind below is reported. The reader variant of
 `read_node` then evaluates by the one `Machine`, with the same operation
@@ -741,10 +741,10 @@ Returning a forwarded scalar or a literal constant adds no result-retain
 point: its `result_units` usage is zero by S6a when no existing retain point
 was reached. Protocol slots add no counter or charge point. Admission charges
 nothing. A capture slot charges its initializer's nodes in its own call and no other call charges
-them. Across calls on one meter the charges accumulate in call order, each
+them. Across calls on one cursor the charges accumulate in call order, each
 call's charges depending on its own package, slot and supply only. Tests assert
 these relations and the boundaries measured by a call's usage `U` (exact `U`
-completes, `U` less one stops naming the counter, calls on one meter add), and
+completes, `U` less one stops naming the counter, calls on one cursor add), and
 never an absolute count.
 
 ### Selection and supply admission
@@ -854,7 +854,7 @@ check with its one record:
    succeeds SHALL FR-106 check 8 decide absent targets in complete populations
    as `dangling_reference`/`absent-target-in-complete-population`. These checks
    operate on the authority's retained admitted facts, read no bytes, perform
-   no expression evaluation and leave the caller's meter unchanged.
+   no expression evaluation and leave the caller's cursor unchanged.
 
 A source supplied as `Unavailable` is admitted by checks 4 and 5 without a
 value; check 6 does not apply to it.
@@ -886,9 +886,9 @@ value; check 6 does not apply to it.
   read (`None` for a reader-backed view whose admitted wire carries no leaf
   location for the read, FSpec FR-322-AC-310), keeping the charges already made. An `Unavailable` binder that
   evaluation does not read has no effect on the result.
-- If the meter denies a charge, then the evaluator SHALL return
+- If the cursor denies a charge, then the evaluator SHALL return
   `Outcome::Incomplete` naming the counter, `resource_exhausted`/
-  `insufficient-next-charge`, with no value and no partial value, and the meter
+  `insufficient-next-charge`, with no value and no partial value, and the cursor
   keeps what the evaluation consumed before the denial.
 - A family result is mapped as FR-090 and FR-100 map it.
 - A package holds no capture that reads itself, a capture written later or
@@ -898,16 +898,22 @@ value; check 6 does not apply to it.
 
 ### Shared accounting and determinism
 
-- The evaluator SHALL retain no state between calls except the caller's meter.
-  Calls that pass the same `&mut Meter` accumulate their charges in it; calls
-  that pass fresh meters are accounted separately. The charge a call makes
-  depends on the package, the slot and the supply alone, never on an earlier
-  call, so the total of several calls is the sum of their charges whatever
-  order they run in.
-- The evaluator SHALL be deterministic: the same package, slot, supply and
-  meter budget give the same `ProtocolSlotEvaluation` and the same charge log.
-- The evaluator SHALL read no path, environment variable, clock or search
-  location.
+The evaluator SHALL borrow the caller's exclusive `&mut Cursor`. All reached
+slots in a protocol scope reborrow that same cursor in canonical order.
+Projection, supplied-value admission and frame preparation keep their owning
+limits. Nested calls and checked traversals use the same accounting contract.
+The session owner retains a suspended slot continuation; native and
+admitted-reader resume entries use that saved continuation and cursor with the
+paid prefix and ordinal intact. A new slot entry cannot resume a suspended
+slot. Given the same admitted state, input, cursor and cancellation
+observation, both routes are deterministic.
+
+A denial reports its first denied descriptor, configured bound, paid prefix
+and attempted increment, with no slot value. Native checked and admitted-reader
+projections use the same checked occurrence when recorded by both. If the
+reader has no source occurrence at a boundary, use its admitted route position.
+A retry begins with a fresh cursor. The evaluator reads no path, environment
+variable, clock or search location.
 
 ## Acceptance Criteria
 
@@ -921,21 +927,21 @@ value; check 6 does not apply to it.
 | FR-390-AC-6 | A value of the wrong shape, a record of another type, a value outside its type's domain, a reference to another model's population and a dangling reference each refuse with the code and cause TC-1071 lists; no observation with a reference, and an incomplete population, return `Incomplete`; an observation FR-106 refuses is refused with its record. | Test (TC-1071) |
 | FR-390-AC-7 | A source supplied `Unavailable` and read returns `Unavailable` naming the binder and the read, with the charges already made; the same source in a call whose short-circuit never reads it completes. | Test (TC-1072) |
 | FR-390-AC-8 | A capture initializer whose dispatched call has a false precondition gives the capture slot an `Undefined` result with reason `precondition-false`, category undefined, exit 10; the same slot with the precondition true completes. | Test (TC-1072) |
-| FR-390-AC-9 | With usage `U` from a completed call, a meter with every charged counter at exactly its measured usage completes; with each charged counter in turn one below its usage and the others at theirs, the call returns `Incomplete` naming that counter with no value; a zero `work_units` returns `Incomplete`; a fresh meter completes the same call with the same value. Forwarded scalars and literal constants with no existing retain point have zero `result_units` by S6a; tests assert those zero usages independently of the charged-counter boundary loop. | Test (TC-1073) |
-| FR-390-AC-10 | One meter passed to a compensation's registration capture, activation capture, trigger guard, retry relation and recovery predicate in turn accumulates exactly the sum of the calls' charges; a `work_units` budget of that sum completes all of them and one below it returns `Incomplete` `work_units` at the last call; the calls in another order give the same total. | Test (TC-1073) |
-| FR-390-AC-11 | Running one call twice gives equal results and charge logs; a call over the package the contract reader returns for FR-383's emitted nodes gives the same result and charge log as over the checked package that was emitted; a refused call leaves the meter as it was. | Test (TC-1073) |
+| FR-390-AC-9 | With usage `U` from a completed call, a cursor with every charged counter at exactly its measured usage completes; with each charged counter in turn one below its usage and the others at theirs, the call returns `Incomplete` naming that counter with no value; a zero `work_units` returns `Incomplete`; a fresh cursor completes the same call with the same value. Forwarded scalars and literal constants with no existing retain point have zero `result_units` by S6a; tests assert those zero usages independently of the charged-counter boundary loop. | Test (TC-1073) |
+| FR-390-AC-10 | One cursor passed to a compensation's registration capture, activation capture, trigger guard, retry relation and recovery predicate in turn accumulates exactly the sum of the calls' charges; a `work_units` budget of that sum completes all of them and one below it returns `Incomplete` `work_units` at the last call; the calls in another order give the same total. | Test (TC-1073) |
+| FR-390-AC-11 | Running one call twice gives equal results and charge logs; a call over the package the contract reader returns for FR-383's emitted nodes gives the same result and charge log as over the checked package that was emitted; a refused call leaves the cursor as it was. | Test (TC-1073) |
 | FR-390-AC-12 | A package whose capture initializer reads itself, a later capture or another template's capture is refused at S3 (FR-381) and no package is built; a package mutated in its bytes so an activation capture's initializer reads its own binder, or another template's capture binder, is refused by the contract reader with `missing_declaration`/`missing-name` (`read` `forward` and `foreign`), and no evaluation call is possible. | Test (TC-1074) |
 | FR-390-AC-13 | With the S6a probe variant of FR-107-AC-6 added, the build fails with E0004 at exactly the checked-in S6a seam list: the arm serving state clauses and protocol slots is the one `ProtocolClause` arm. | Test (TC-1074) |
 | FR-390-AC-14 | A consumer can obtain a view from an in-process package and from a successful I2 reader result. The fsl-package view's validated single slot selector returns an opaque `TermHandle` tied to that exact view. External-crate compile-fail probes from fsl-eval and an unrelated consumer prove they cannot construct a `TermHandle` directly or from a `NodeKey`, `CheckedNode`, decoded graph, free-standing term, `ImportView`, raw bytes, integer or another view. API-surface inspection confirms the handle constructor is private to fsl-package and fsl-eval's sealed resolver delegates only the plain-data slot descriptor, with no duplicate selector or handle construction path. A refused, limited, cancelled or faulted read exposes no evaluation view. | Test |
-| FR-390-AC-15 | For every TC-1070 slot, AC-11 compares the in-process view with a view obtained by emitting and actually admitting that package's bytes: the complete result (including value, unavailable binder, catalog code/cause, location and losses) and every ordered charge-log entry are equal. Repeat for unavailable and short-circuited supplies, each AC-9 counter boundary, and AC-10's shared-meter sequence; each selection/supply refusal has the same locus and leaves its meter unchanged. No fixture recompiles source to produce the reader-side evaluation. | Test |
+| FR-390-AC-15 | For every TC-1070 slot, AC-11 compares the in-process view with a view obtained by emitting and actually admitting that package's bytes: the complete result (including value, unavailable binder, catalog code/cause, location and losses) and every ordered charge-log entry are equal. Repeat for unavailable and short-circuited supplies, each AC-9 counter boundary, and AC-10's shared-cursor sequence; each selection/supply refusal has the same locus and leaves its cursor unchanged. No fixture recompiles source to produce the reader-side evaluation. | Test |
 | FR-390-AC-16 | Inspection finds one fsl-package slot selector behind `AdmittedEvaluationView` and one existing machine/ProtocolClause execution path for both input variants, using FR-400's single generic `NodeKind` read vocabulary and no checked-term reconstruction, new `construct` caller, duplicate fsl-eval selector or second family dispatch. The fsl-package descriptor is its own public plain-data input type and grants no mint authority; fsl-eval's sealed resolver delegates that descriptor and never constructs a `TermHandle`. fsl-package imports no layer-5 selection type. With `std` off the in-process view compiles without IR; the reader-result entry is absent, and the existing no_std closure acquires no dependency on IR or `std`. | Inspection |
-| FR-390-AC-17 | An admitted IR type without a kernel representation yields `ViewFailure::Unsupported` before any view exists, with `unknown_required_feature`/`unsupported-feature`, the affected package and `Node` locus containing its `NodeKey` and `Location`, and `MissingTypeRepresentation`; missing, unknown or foreign QSL-1377 producer rows yield `MissingIdentityWitness`, `UnknownIdentityWitness` or `ForeignIdentityWitness`, respectively, at the deterministic `Package` locus after successful I2 admission and before node projection. Each identity-witness refusal yields no partial view or meter charge and leaves successful I2 admission intact. A missing literal, operation or binding projection yields its corresponding typed reason at the affected `Node` locus. A projection-resource limit yields `Limit`, no partial view. A handle from another owner returns an invariant fault rather than a node. | Test |
+| FR-390-AC-17 | An admitted IR type without a kernel representation yields `ViewFailure::Unsupported` before any view exists, with `unknown_required_feature`/`unsupported-feature`, the affected package and `Node` locus containing its `NodeKey` and `Location`, and `MissingTypeRepresentation`; missing, unknown or foreign QSL-1377 producer rows yield `MissingIdentityWitness`, `UnknownIdentityWitness` or `ForeignIdentityWitness`, respectively, at the deterministic `Package` locus after successful I2 admission and before node projection. Each identity-witness refusal yields no partial view or cursor charge and leaves successful I2 admission intact. A missing literal, operation or binding projection yields its corresponding typed reason at the affected `Node` locus. A projection-resource limit yields `Limit`, no partial view. A handle from another owner returns an invariant fault rather than a node. | Test |
 | FR-390-AC-18 | Reader views resolve Boolean, bounded Integer, record/composite and Reference<Node> identities of TC-1070 fixture E to the exact kernel values/types of the in-process view, including recursively nested Option/Collection values used by a slot. AC-11/15 fail if a required FSL-emitted type is reported unsupported; unsupported cases cannot replace any required result/log comparison. | Test |
-| FR-390-AC-19 | A bare `view.total` read and an explicit `deref(view).total` read over the same observation retain their respective in-process charge logs through emitted-package admission and `NodeRead`, including FR-107's explicit-dereference charge distinction. If the representation erases that distinction, view creation returns `MissingChargeSemantics` before a view or meter charge exists, and AC-11 remains unmet; equal completed values or an unsupported result cannot pass the required parity comparison. | Test |
-| FR-390-AC-20 | TC-1071 row 20 uses a successful immutable observation authority in the typed result; although `n5` exists, `nodes` incomplete returns `CallFailure::Admission` with category incomplete, the population locus and the unchanged FSV FR-106 record. An unrelated incomplete population does not alter the successful call. The meter is unchanged on either admission failure. | Test |
-| FR-390-AC-21 | TC-1071 row 21 supplies the `Refused` result of FR-106 current-snapshot admission for another model and returns the original `invalid_model_binding`/`wrong-model-selection` record without a foreign-reference replacement. `Incomplete` preserves its kind/record and `Fault` preserves its `InternalFault`; none supplies successful authority or charges the meter. | Test |
-| FR-390-AC-22 | A malformed slot, duplicate source, unknown source, missing source and wrong-shaped value combined with a refused observation result return the corresponding check-1-through-5 failure before the observation result is inspected. With those defects absent, a reference-valued source and no observation returns the existing unavailable-observation record; a present failed result returns its original arm. All failures leave the caller's existing meter unchanged, and TC-1071 row 22 charges only its successful evaluation. | Test |
-| FR-390-AC-23 | TC-1070's E-P procedure carries one exact population declaration for every root and nested reference occurrence in a supplied source, including record, present-option and sequence paths. Its `Receipt.peer: Reference<Other>` is present in the supplied forward `Receipt` despite the selected initializer reading only `forward.total`; `Other` is not a direct protocol context, while `otherNodes` and `otherSpare` both declare `Other`. A missing, duplicate, extra or non-reference path refuses with the existing cause and typed path before observation inspection; a declaration from another model refuses `invalid_model_binding`/`wrong-model-selection`; wrong normalized identity/type refuses with its existing cause. A ghost key explicitly attributed to an empty `otherSpare` marked incomplete, or to an unlisted `otherSpare`, returns `incomplete_population`/`incomplete-scope` at that declaration node even if a matching object is present in `otherNodes`; the same ghost against a complete empty `otherSpare` returns `dangling_reference`/`absent-target-in-complete-population` for `otherSpare`. An unrelated incomplete population leaves the call admissible. Completing the seeded population then exposes any dangling reference in the recursive reference-field or relationship-end closure in FR-106 walk order. Every refusal/incomplete result retains the original shared FR-106 `AdmissionRecord`, and the meter is unchanged. | Test (TC-1070) |
+| FR-390-AC-19 | A bare `view.total` read and an explicit `deref(view).total` read over the same observation retain their respective in-process charge logs through emitted-package admission and `NodeRead`, including FR-107's explicit-dereference charge distinction. If the representation erases that distinction, view creation returns `MissingChargeSemantics` before a view or cursor charge exists, and AC-11 remains unmet; equal completed values or an unsupported result cannot pass the required parity comparison. | Test |
+| FR-390-AC-20 | TC-1071 row 20 uses a successful immutable observation authority in the typed result; although `n5` exists, `nodes` incomplete returns `CallFailure::Admission` with category incomplete, the population locus and the unchanged FSV FR-106 record. An unrelated incomplete population does not alter the successful call. The cursor is unchanged on either admission failure. | Test |
+| FR-390-AC-21 | TC-1071 row 21 supplies the `Refused` result of FR-106 current-snapshot admission for another model and returns the original `invalid_model_binding`/`wrong-model-selection` record without a foreign-reference replacement. `Incomplete` preserves its kind/record and `Fault` preserves its `InternalFault`; none supplies successful authority or charges the cursor. | Test |
+| FR-390-AC-22 | A malformed slot, duplicate source, unknown source, missing source and wrong-shaped value combined with a refused observation result return the corresponding check-1-through-5 failure before the observation result is inspected. With those defects absent, a reference-valued source and no observation returns the existing unavailable-observation record; a present failed result returns its original arm. All failures leave the caller's existing cursor unchanged, and TC-1071 row 22 charges only its successful evaluation. | Test |
+| FR-390-AC-23 | TC-1070's E-P procedure carries one exact population declaration for every root and nested reference occurrence in a supplied source, including record, present-option and sequence paths. Its `Receipt.peer: Reference<Other>` is present in the supplied forward `Receipt` despite the selected initializer reading only `forward.total`; `Other` is not a direct protocol context, while `otherNodes` and `otherSpare` both declare `Other`. A missing, duplicate, extra or non-reference path refuses with the existing cause and typed path before observation inspection; a declaration from another model refuses `invalid_model_binding`/`wrong-model-selection`; wrong normalized identity/type refuses with its existing cause. A ghost key explicitly attributed to an empty `otherSpare` marked incomplete, or to an unlisted `otherSpare`, returns `incomplete_population`/`incomplete-scope` at that declaration node even if a matching object is present in `otherNodes`; the same ghost against a complete empty `otherSpare` returns `dangling_reference`/`absent-target-in-complete-population` for `otherSpare`. An unrelated incomplete population leaves the call admissible. Completing the seeded population then exposes any dangling reference in the recursive reference-field or relationship-end closure in FR-106 walk order. Every refusal/incomplete result retains the original shared FR-106 `AdmissionRecord`, and the cursor is unchanged. | Test (TC-1070) |
 | FR-390-AC-24 | In an admitted reader-backed protocol slot, String equality compares exact scalar sequences; UUID and Timestamp equality compare their canonical payloads; these values do not coerce across kinds. `<`, `<=`, `>` and `>=` on these three native kinds remain refused at type checking under FR-056. Nested native values use these same relations and preserve the pre-emission result and ordered charge log after package admission. | Test |
 | FR-390-AC-25 | A Quantity reader projection preserves its exact declared or compound `UnitId`; two declared units of one dimension remain distinct Quantity types, and only an explicit FR-142 conversion yields the selected target unit type. A dimension name or matching exponent vector alone never selects a unit identity, and a Dimension is not admitted as a standalone runtime value. | Test |
 | FR-390-AC-26 | An alias to String, UUID, Timestamp, Quantity or Union resolves to the target's effective type and behavior without a runtime wrapper or alias-name identity. | Test |
@@ -948,9 +954,9 @@ value; check 6 does not apply to it.
 | FR-390-AC-33 | With the `Location` values of the two retry-origin `earlier.tally` rows swapped (ordinals and keys unchanged, so I2 admits the package), the two handles of the retry relation read the swapped locations. | Test (TC-1070) |
 | FR-390-AC-34 | In the package of AC-33, the halt of AC-32 reports the location of the term in `earlier.tally + 1`. | Test (TC-1070) |
 | FR-390-AC-35 | With the retry-origin `earlier.tally` row keyed to occurrence 1 removed (the occurrence-0 row remains, so I2 admits it), view creation returns `ViewFailure::Unsupported` with `MissingLocationProjection` at the `Node` locus of the `earlier.tally` application, carrying the retry origin of `Refund`, visit number 1, two visits, one row and the pointer to the remaining row's `location/origin`. | Test (TC-1070) |
-| FR-390-AC-36 | In the package of AC-35 no slot of the package has a view, and no meter was charged. | Test (TC-1070) |
-| FR-390-AC-37 | With one retry-origin row for `earlier.tally` inserted directly after the occurrence-1 `earlier.tally` row, keyed to occurrence 1 at `term_ordinal` 1, the next consecutive ordinal of that group (I2 admits it), view creation returns `MissingLocationProjection` at the `Node` locus of the `earlier.tally` application, carrying row index 2, two visits and the pointer to the `Refund` origin's first `earlier.tally` row's `location/origin`, before any view or meter charge. | Test (TC-1070) |
-| FR-390-AC-38 | With one retry-origin row added for the application `order >= 0` of fixture E's `Applied` constraint, at `term_ordinal` 1, the next consecutive ordinal after that group's one ordinal-zero row (I2 admits it), view creation returns `MissingLocationProjection` at the `Node` locus of that application, carrying the retry origin of `Refund`, row index 0, zero visits and the pointer `/checked_term_data/protocol_locations/<index of the added row>/location/origin`, before any view or meter charge. | Test (TC-1070) |
+| FR-390-AC-36 | In the package of AC-35 no slot of the package has a view, and no cursor was charged. | Test (TC-1070) |
+| FR-390-AC-37 | With one retry-origin row for `earlier.tally` inserted directly after the occurrence-1 `earlier.tally` row, keyed to occurrence 1 at `term_ordinal` 1, the next consecutive ordinal of that group (I2 admits it), view creation returns `MissingLocationProjection` at the `Node` locus of the `earlier.tally` application, carrying row index 2, two visits and the pointer to the `Refund` origin's first `earlier.tally` row's `location/origin`, before any view or cursor charge. | Test (TC-1070) |
+| FR-390-AC-38 | With one retry-origin row added for the application `order >= 0` of fixture E's `Applied` constraint, at `term_ordinal` 1, the next consecutive ordinal after that group's one ordinal-zero row (I2 admits it), view creation returns `MissingLocationProjection` at the `Node` locus of that application, carrying the retry origin of `Refund`, row index 0, zero visits and the pointer `/checked_term_data/protocol_locations/<index of the added row>/location/origin`, before any view or cursor charge. | Test (TC-1070) |
 | FR-390-AC-39 | With the `term_ordinal` of the retry-origin `earlier.tally` row keyed to occurrence 1 changed from 0 to 1 (a group with no ordinal-zero row), the FSpec FR-322 reader refuses at I2 admission with `invalid_package`/`invalid-value` at `/checked_term_data/protocol_locations` (FR-322-AC-291), and no view creation is attempted. | Test (TC-1070) |
 | FR-390-AC-40 | With a retry-origin `earlier.tally` row duplicated (same key, next to the original), the FSpec FR-322 reader refuses at I2 admission with `invalid_package`/`conflicting-definition` at `/checked_term_data/protocol_locations/<index of the duplicate>` (FSpec vector PL-R1-duplicate-term, FR-322-AC-291), and no view creation is attempted. | Test (TC-1070) |
 | FR-390-AC-41 | The reader covers each admitted expression operation in the writer catalog and every reader identity belongs to that catalog, subject to TC-3311's stated exclusions. The test `missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body` reaches `MissingOperationProjection` at view creation for a known operation without its table. TC-3311 checks that the selected guard and body retain their checked locations. | Test (TC-3311) |
@@ -984,15 +990,17 @@ value; check 6 does not apply to it.
 | FR-390-AC-69 | Over the emitted-and-admitted package of TC-1070 fixture E, a supplier that returns no identities gives `MissingIdentityWitness`; a supplier that returns the identities of a different admitted package, whether a second read of the same bytes or another fixture's package, gives `ForeignIdentityWitness`; a supplier that returns the package's own identities with a field row removed gives `UnknownIdentityWitness`; each at the `Package` locus of `UnsupportedView`. | Test (TC-1070) |
 | FR-390-AC-70 | Source-operation identity rows. S4 over fixture E carries no source-operation row. Over E-S (TC-1070's fixture E with `Node` and `step` declared by the unit's own `object Node`, FR-569) the emission carries one source-operation row for the `step` anchor (`source_authority` the unit's, `source_identity` `Node::step`, `anchor_id` the full id of the `state`/`operation_anchor` node, `structural_node` that node), and over S one for the `bump` anchor (`Order::bump`); neither is among the selected-declaration rows; each is written to `identities.json` `source_operations` and read back equal (FR-531-AC-8) | Test (TC-1407, TC-1408) |
 | FR-390-AC-71 | Reader evaluation of a slot of a protocol node that reaches a source-declared operation anchor. Passes now: the slots `Refund.retry` and `Refund.recover` of E-S, evaluated with the supplies of TC-1407 vectors S1 to S3, evaluate on the source route, and the slots of fixture E give on all three routes the results they gave before. Waits on QC-30 and on IR's FR-352 witness kind (the dependency above): the same E-S slots give on the in-process reader route and on the bytes route the value and the charge log the source route gives | Test (TC-1407) |
-| FR-390-AC-72 | Witness refusals for source-operation rows, each at the `Package` locus of `UnsupportedView` with no partial view and no meter charge. Waits on QC-30, over E-S and over TC-1408 fixture S (with `Order::bump` in place of `Node::step`): a supplier that omits the `step` row gives `MissingIdentityWitness` (E-S only: S's anchor is reached by no protocol); a row whose `source_identity` is `Node::halt`, or whose `structural_node` is a `state_clause` node, gives `UnknownIdentityWitness` and no other reason; the package's complete rows plus the row of a second emission under another source authority give `ForeignIdentityWitness` and no other reason, also when that foreign row also names the `halt` operation. A refusal of this AC precedes any `MissingSelectedJoin` of AC-73. | Test (TC-1407, TC-1408) |
+| FR-390-AC-72 | Witness refusals for source-operation rows, each at the `Package` locus of `UnsupportedView` with no partial view and no cursor charge. Waits on QC-30, over E-S and over TC-1408 fixture S (with `Order::bump` in place of `Node::step`): a supplier that omits the `step` row gives `MissingIdentityWitness` (E-S only: S's anchor is reached by no protocol); a row whose `source_identity` is `Node::halt`, or whose `structural_node` is a `state_clause` node, gives `UnknownIdentityWitness` and no other reason; the package's complete rows plus the row of a second emission under another source authority give `ForeignIdentityWitness` and no other reason, also when that foreign row also names the `halt` operation. A refusal of this AC precedes any `MissingSelectedJoin` of AC-73. | Test (TC-1407, TC-1408) |
 | FR-390-AC-73 | The source route evaluates every slot of E-S, and view creation over fixture E is unaffected and its slots evaluate. With every row admitted and no IR witness kind in the lock, view creation over E-S returns `ViewFailure::Unsupported` with `MissingSelectedJoin` at the `Node` locus of the `step` anchor reference of `Refund` and creates no view, so no slot of E-S evaluates on the reader or bytes route | Test (TC-1407) |
 | FR-390-AC-74 | Over a `repeat` with an invariant and a variant, the checked `repeat` records both and carries no proof result for either, and the checked package exposes no slot for `proof.invariant` or `proof.variant`. | Test (TC-663) |
 | FR-390-AC-75 | Over the emitted-and-admitted TC-1070 fixture E with its `Refunds` activation guard replaced by each guard of TC-1070's Rational reader vectors R1 to R4, the guard completes the same `true` value, outcome, losses and charge log through the reader view as through the checked package: R1 reads the bounded `Rational` literals `rational(1, 2)`, `rational(0, 1)` and `rational(1, 1)` and holds only if `0 < 1/2 < 1`, so a literal truncated to an integer fails it; R2 divides two `Rational` operands to the non-integer `1/2`; R3 divides the integer operands of `1 / x` under the expected type `Rational[0, 1; 1, 9]` to the non-integer `1/2`; R4 is the integer `div` of `7 div 2 = 3` and `-7 div 2 = -3` under the truncating law. R2 and R3 share the catalog identity `filament.op.rational.div` and are told apart by operand type. This bounds the vectors to that one slot and these four expressions and does not extend AC-28's listed slots. | Test (TC-1070) |
+| FR-390-AC-76 | Two ordered slots that each complete within the cursor allowance when run with fresh cursors deny at the second slot's first unpaid checked location when they share one cursor. Denial returns no second value, keeps the first slot's spend, and reports its descriptor and ordinal. Raising the bound to the exact sum completes. | Test |
+| FR-390-AC-77 | The checked source and admitted reader routes with identical location information give the same exact and one-short cursor results and first denied descriptors. A fresh retry of the denied slot begins with a new cursor and can complete within the original allowance. | Test |
 
 ## Dependencies
 
 - [FR-107](FR-107-evaluate-state-clauses-at-s6a.md): the `ProtocolClause` arm,
-  the `Meter`, the charges of an expression's nodes and the clause evaluator
+  the `Cursor`, the charges of an expression's nodes and the clause evaluator
   this requirement extends to a protocol slot;
   [FR-090](FR-090-return-a-family-outcome-or-a-typed-family-refusal.md):
   the `Evaluation` shape.

@@ -480,6 +480,8 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1 << 30,
             meter: LIMITS,
             emit: EmitLimits::fixture(),
         },
@@ -2343,6 +2345,8 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1 << 30,
             meter: LIMITS,
             emit: EmitLimits::fixture(),
         },

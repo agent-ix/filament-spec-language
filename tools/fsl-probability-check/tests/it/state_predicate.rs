@@ -389,6 +389,8 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
                 expansion: ExpansionLimits {
                     max_candidates: 100_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: fsl_replay::AccountingLimits::default().0,
                 emit: stages.package.emit(),
             },

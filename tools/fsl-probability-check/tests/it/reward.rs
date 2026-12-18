@@ -974,6 +974,8 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: fsl_replay::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },

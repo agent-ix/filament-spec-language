@@ -403,6 +403,60 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
     }
 }
 
+#[test]
+#[trace("FR-262-AC-18")]
+fn v2_package_closure_refuses_an_unqualified_continuation_before_spending() {
+    use filament_exact::accounting_v2::{
+        EventDescriptor, EventKind, EventLocus, PolicySelection, SelectedAccount,
+    };
+
+    let package = package(vec![keep()]);
+    let objects = ObjectEnvironment::default();
+    let callable = identity(&package, "keep");
+    let mut registry = Registry::new(Closure::new(&package));
+    let mut meter = Meter::new(UNLIMITED);
+    let pending = EventDescriptor {
+        kind: EventKind::FunctionCall,
+        stream_ordinal: 0,
+        phase_block: None,
+        locus: EventLocus::RoutePosition { route: 0, ordinal: 0 },
+    };
+    let mut account = SelectedAccount::select(PolicySelection::V2, UNLIMITED, pending.clone());
+    let paid = account.cursor().snapshot();
+    let result = registry.begin_call_v2(
+        PolicySelection::V2,
+        &mut account,
+        callable.clone(),
+        vec![int(5)],
+        SessionLimits::default(),
+        &objects,
+        &mut meter,
+    );
+    match result {
+        Err(CallFailure::ContinuationFootprint { callable: rejected }) => {
+            assert_eq!(rejected, callable);
+        }
+        Err(other) => panic!("expected the footprint preflight refusal, got {other:?}"),
+        Ok(_) => panic!("the package adapter does not declare a v2 footprint"),
+    }
+    assert_eq!(account.cursor().snapshot(), paid);
+    assert_eq!(account.cursor().pending(), &pending);
+    assert_eq!(meter.admission_count(), 0);
+
+    let evaluation = registry
+        .begin_call(
+            callable,
+            vec![int(5)],
+            SessionLimits::default(),
+            &objects,
+            &mut meter,
+        )
+        .expect("the ordinary entry admits the same checked input")
+        .run()
+        .expect("the checked body completes");
+    assert_eq!(completed_int(&evaluation), Some(5));
+}
+
 /// A registered host body runs in place of the interpreted body for a root
 /// application, under one `function.call`, once `Begin` has sealed the
 /// registry.

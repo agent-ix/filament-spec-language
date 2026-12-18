@@ -106,6 +106,8 @@ protocol Flow using p over (input: Boolean) on origin {
                     expansion: ExpansionLimits {
                         max_candidates: 10_000,
                     },
+                    evaluation_live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                    accounting_work_units: 1_000_000,
                     meter: LIMITS,
                     emit: fsl_package::EmitLimits::fixture(),
                 },

@@ -173,6 +173,8 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                             expansion: ExpansionLimits {
                                 max_candidates: 10_000,
                             },
+                            evaluation_live_occurrences: 1_048_576,
+                            accounting_work_units: 1_000_000,
                             meter: LIMITS,
                             emit: fsl_package::EmitLimits::fixture(),
                         },

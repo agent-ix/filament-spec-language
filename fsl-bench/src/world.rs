@@ -512,6 +512,8 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: MAX_CANDIDATES,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: AMPLE,
                 emit: fsl_package::EmitLimits::new(1 << 32),
             },

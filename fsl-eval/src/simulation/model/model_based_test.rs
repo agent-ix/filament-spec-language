@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
+use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, DEFAULT_LIVE_OCCURRENCES};
 use filament_exact::{
     EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value,
     ValueType,
@@ -957,6 +957,8 @@ fn run_model_subject(
             normalization: request.normalization,
             observation: request.observation,
             expansion: request.expansion,
+            evaluation_live_occurrences: DEFAULT_LIVE_OCCURRENCES,
+            accounting_work_units: request.accounting.work_units,
             meter: request.accounting,
             emit: request.emit,
         },

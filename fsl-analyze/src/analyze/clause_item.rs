@@ -404,6 +404,8 @@ impl<'a> ClauseSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.run.max_candidates,
                 },
+                evaluation_live_occurrences: self.limits.subject.evaluation_live_occurrences,
+                accounting_work_units: self.limits.subject.accounting_work_units,
                 meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
@@ -1678,6 +1680,8 @@ impl<'a> PackageClauseSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.run.max_candidates,
                 },
+                evaluation_live_occurrences: self.limits.subject.evaluation_live_occurrences,
+                accounting_work_units: self.limits.subject.accounting_work_units,
                 meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
@@ -2182,6 +2186,8 @@ impl<'a> PackageProtocolWork<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
+                evaluation_live_occurrences: self.limits.subject.evaluation_live_occurrences,
+                accounting_work_units: self.limits.subject.accounting_work_units,
                 meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },

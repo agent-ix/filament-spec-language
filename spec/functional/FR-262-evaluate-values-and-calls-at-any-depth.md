@@ -29,9 +29,11 @@ relationships:
 ## Description
 
 The S6a evaluator and simulation SHALL evaluate calls of any depth and
-handle values and value types of any depth, bounded by the execution budget
-under `filament.value.accounting/v1` (ADR-030 D-4.7). FSpec FR-146 defines
-execution fuel as the `work_units` limit, with one `function.call` charge per
+handle values and value types of any depth, bounded by the single execution
+accounting contract `filament.value.accounting/v2` (ADR-030 D-4.7). The
+accounting contract defines work, retention, capacity and live-occurrence
+grants; calls have no separate depth counter. FSpec FR-146 defines execution
+fuel as its W grant; this requirement carries it through FSL's evaluator.
 call and no call-depth counter; this requirement carries it through FSL's
 evaluator. Beside the work budget, the evaluator's live memory is bounded by
 the `evaluation.live_occurrences` limit of NFR-130, which counts the frames in
@@ -48,10 +50,10 @@ leaf extraction and host registration are not claimed to be implemented.
 1. **Explicit task stack.** Expression evaluation and calls SHALL run on an
    explicit heap task stack, so no evaluation step uses native recursion
    whose depth grows with the input.
-2. **Fuel.** Each call SHALL charge `function.call` under
-   `filament.value.accounting/v1`. When a charge would exceed `work_units`, the
-   evaluator SHALL return `incomplete { limit_kind: work_units, ... }` at the
-   denied charge, naming the counter, which is its setting.
+2. **Fuel.** Each call SHALL grant `function.call` under
+   the shared accounting cursor. Every reached event SHALL use the contract's
+   preflight then commit order. A denied grant returns the typed located stop
+   and unchanged paid prefix; no partial value is published.
 3. **Iterative value types.** `filament_exact::ValueType` SHALL clone, compare,
    hash, format for debug and drop over an explicit heap stack, as
    `filament_exact::Value` does, including on `no_std` targets.
@@ -114,7 +116,7 @@ The host-body registry SHALL belong to one exact checked closure. Its lifecycle
 is open for registration, then permanently sealed by its first successful
 Begin application. A failed Begin SHALL leave an open registry open. When
 Begin succeeds, the core SHALL seal the registry before any factory invocation
-or application charge and bind the session to that immutable registry. Later
+or application grant and bind the session to that immutable registry. Later
 sessions may use the same sealed registry; termination or dropping a session
 SHALL NOT reopen it. Registration and Begin SHALL have exclusive access while
 they decide admission, so a registration cannot race the sealing boundary.
@@ -134,7 +136,7 @@ A second binding SHALL be refused even when it supplies the same factory or
 an equally valid factory; registration is neither replacement nor idempotent
 acceptance. A refused registration SHALL leave every binding unchanged.
 Registration SHALL neither invoke a factory nor participate in the application
-meter. Once sealed, the registry SHALL retain its bindings for every session
+cursor. Once sealed, the registry SHALL retain its bindings for every session
 that uses it, including nested applications not yet reached. Selecting a new
 set of factories requires a fresh registry and fresh sessions, rather than
 changing an existing session's binding view.
@@ -148,13 +150,13 @@ belong to the interface implementation.
 | Operation | Inputs | Result and responsibility |
 | --- | --- | --- |
 | Register host body | Open or sealed checked-closure-bound registry; admitted callable identity and signature; resumable body factory | Typed internal admission result under the ordered policy above; accepted factory supplies fresh invocation state for each call |
-| Begin application | The registry, which holds its one selected checked closure; exact callable and completed arguments, or checked expression and parameters; admitted object environment; one `Meter`, whose installed `Cancel` handle, if it has one, is the session's handle | Pre-charge input failure, or one opaque session bound to these inputs and the sealed registry; for a callable root, the closure supplies the checked-source root call location before the session is created |
+| Begin application | The registry, which holds its one checked closure; exact callable and completed arguments, or checked expression and parameters; admitted object environment; the caller's exclusive `&mut Cursor` | Pre-grant input failure, or one opaque session bound to these inputs, the cursor and the sealed registry; for a callable root, the closure supplies the checked-source root call location before the session is created |
 | Step session | Exclusive access to that live session | Still runnable, or terminal `Evaluation` / `CallFailure` under the existing S6a contract |
-| Resume body | Invocation state; initial arguments or the matching child's evaluation; scoped access to the session meter | Continue with saved state, request a child application, or return an evaluation |
+| Resume body | Invocation state; initial arguments or the matching child's evaluation; scoped access to the session cursor | Continue with saved state, request a child application, or return an evaluation |
 
 Begin SHALL take no `Cancel` of its own. Cancellation reaches a session
-only through its meter's installed handle, which is the handle the caller
-cancels; a session whose meter has no installed handle cannot be cancelled.
+only through its cursor's installed handle, which is the handle the caller
+cancels; a session whose cursor has no installed handle cannot be cancelled.
 For a callable root, the checked-closure contract's
 `root_call_site(&NodeKey) -> Option<filament_semantic_value::location::Location>`
 accessor SHALL return the
@@ -166,50 +168,50 @@ checker's `Origin::Body { function, index }` and root path. The core SHALL
 obtain this location from the closure after successful argument admission and
 before sealing the registry, and SHALL retain it in the root session entry.
 The core SHALL use it as `Evaluation.location` when the root
-`function.call` charge is denied, including by the meter's cancellation
+`function.call` grant is denied, including by the cursor's cancellation
 handle. It SHALL NOT accept a caller-provided location for Begin, synthesize
 one from a function name or package id, use the selected unit's location for
 an imported callable, or substitute a nested `ChildRequest.site`. If an
 admitted callable has no checked body root location, Begin SHALL return
 `CallFailure::Fault` with stage `filament-eval` and invariant
-`root-call-site-absent`, no session or charge, leaving the registry open.
+`root-call-site-absent`, no session or grant, leaving the registry open.
 
 Begin's argument admission, for a callable's arguments and for a checked
-expression's parameter values, SHALL take the session's meter. The
+expression's parameter values, SHALL take the session's cursor. The
 supplied-value run it admits arguments with
 ([FR-277](FR-277-bound-every-lifecycle-operation-by-caller-limits.md))
 SHALL poll its own handle at FR-277's poll points; those
 points are the only places admission observes cancellation. Admission
-charges the meter nothing. A handle that is already cancelled, or is
-cancelled at one of those points, ends Begin with the pre-charge
+grants the cursor nothing. A handle that is already cancelled, or is
+cancelled at one of those points, ends Begin with the pre-grant
 `CallFailure::Cancelled` carrying the handle's cause, with no session and no
-`function.call` charge. Begin takes no supplied-value run from its caller:
+`function.call` grant. Begin takes no supplied-value run from its caller:
 the run it admits with is its own, at FR-277's default limits, over a
-fresh handle no caller holds, never over the meter's installed handle, so
-a handle the meter carries does not end Begin: a meter whose installed
+fresh handle no caller holds, never over the cursor's installed handle, so
+a handle the cursor carries does not end Begin: a cursor whose installed
 handle is already cancelled begins and stops at the application's
-`function.call` charge (FR-262-AC-10, FR-403-AC-4).
+`function.call` grant (FR-262-AC-10, FR-403-AC-4).
 
 A caller MAY instead admit the arguments itself, under a supplied-value run
 it holds, and then begin with them already admitted (the pre-admitted
 Begin). This is the only path on which a caller's own run takes part. The pre-admitted Begin admits nothing: it polls no handle, returns
 no admission failure and starts the session with the admitted arguments.
-The meter's installed handle is then first polled at the application's
-first meter charge, so a handle that trips at its n-th poll stops at the
-n-th meter charge, and an already-cancelled handle gives that charge's
+The cursor's installed handle is then first polled at the application's
+first cursor grant, so a handle that trips at its n-th poll stops at the
+n-th cursor grant, and an already-cancelled handle gives that grant's
 located incomplete result rather than `CallFailure::Cancelled`. The caller's
 own admission run polls only its own handle, at FR-277's poll points.
 
 A session SHALL retain its task stack, call frames, lexical bindings,
 package/import context, source locations, losses and accounting across steps.
 A session SHALL NOT be copied, rebound to another checked closure, environment
-or meter, or resumed after a terminal result. Synchronous `call` and `evaluate`
+or cursor, or resumed after a terminal result. Synchronous `call` and `evaluate`
 SHALL drive this same session until terminal with their existing result and
 input-refusal contracts.
 
 When requesting a nested application, a body SHALL return the exact admitted
 callee, completed arguments, call-site location and saved caller continuation
-to the scheduler. The scheduler SHALL validate the request, charge the call
+to the scheduler. The scheduler SHALL validate the request, grant the call
 and push the callee frame without native recursion. Validation checks that the
 callee is admitted in the session's checked closure, that the argument count
 equals its admitted signature's parameter count, and that each argument is a
@@ -220,8 +222,8 @@ must equal the parameter's
 ([FR-403](FR-403-implement-the-no-std-evaluator-in-filament-eval.md) argument
 admission check 2). For every other parameter, membership is decided in the
 type environment of the session's checked closure. Neither check uses a
-supplied-value run: each charges neither the meter nor a supplied-value
-budget, and polls no `Cancel` handle. Validation therefore never charges the meter and never observes
+supplied-value run: each grants neither the cursor nor a supplied-value
+budget, and polls no `Cancel` handle. Validation therefore never grants the cursor and never observes
 cancellation. A request that fails any of
 these checks, including a `Population` argument whose `PopulationId` the
 environment does not resolve or whose binding's declared maximum differs, is a
@@ -230,13 +232,13 @@ the session SHALL terminate with `CallFailure::Fault` carrying an
 `InternalFault` whose stage is `filament-eval` and whose invariant is
 `child-request-not-admitted`, category `internal failure`
 ([FR-090](FR-090-return-a-family-outcome-or-a-typed-family-refusal.md)). It
-terminates before the child's `function.call` charge, invokes no callee body,
+terminates before the child's `function.call` grant, invokes no callee body,
 does not resume the requesting body, and keeps earlier spend. Such a request
 SHALL NOT end the session with `CallFailure::Input`. A membership check that
 cannot decide for want of storage SHALL terminate the session with
 `CallFailure::Storage`, whose `parameter` is the index of the callee's
 parameter and whose failure is the type environment's storage failure, before
-the child's `function.call` charge and keeping earlier spend. No other failure
+the child's `function.call` grant and keeping earlier spend. No other failure
 arises from validation. While the child is active,
 the caller SHALL remain suspended. When the child completes, the scheduler
 SHALL deliver its evaluation to the matching continuation exactly once.
@@ -246,7 +248,7 @@ invocation state retaining the program position and locals after each child.
 
 A step SHALL advance one finite saved body/task transition and commit its state
 before returning control. Still runnable is a scheduling boundary, not
-`Incomplete`, a value, or a charge point. A body SHALL hand every governed
+`Incomplete`, a value, or a grant point. A body SHALL hand every governed
 nested application to the scheduler rather than recursively entering `call`,
 `evaluate`, or synchronous `Frame::call` to obtain a child's value. Each
 transition's local host work must terminate; arbitrary host recursion or
@@ -255,36 +257,37 @@ latency guarantee is allocated here.
 
 ### Fuel and terminal boundaries
 
-All frames and bodies SHALL use the same existing `filament.value.accounting/v1`
-meter, including its non-work counters. Fuel is its `work_units` limit, not a
-second budget or scheduler-step count. Source arguments SHALL evaluate left to
+All frames and bodies SHALL borrow the same `&mut Cursor` for the application
+lifetime, including host transitions and nested calls. It is the sole
+accounting state, not a second budget or scheduler-step count. Source
+arguments SHALL evaluate left to
 right before completed-input validation. Validation SHALL precede
 `function.call`, which SHALL precede binding and body execution. A checked
-expression root SHALL incur no call charge unless it reaches an application.
+expression root SHALL incur no call grant unless it reaches an application.
 
 A continuation SHALL neither replay completed work nor recharge an admitted
 call. Saving state, yielding, pushing/popping a frame and delivering a child
-SHALL add no accounting charge. Kernel operations SHALL keep their existing
-charge points and order. When a charge is denied, the core SHALL terminate
-with the existing located incomplete result at that charge, leaving the denied
-charge's counters unchanged and retaining earlier successful spend. A fresh
+SHALL add no accounting grant. Kernel operations SHALL keep their existing
+grant points and order. When a grant is denied, the core SHALL terminate
+with the existing located incomplete result at that grant, leaving the denied
+grant's counters unchanged and retaining earlier successful spend. A fresh
 invocation is required after raising limits; static totality stays unchanged.
 
-The meter SHALL poll its installed handle at every charge, as
+The cursor SHALL poll its installed handle at every grant, as
 [FR-276](FR-276-cancel-a-lifecycle-operation.md) requires, and the core SHALL
-observe cancellation only at a meter charge or, during Begin's argument
-admission, at one of FR-277's poll points. A charge the handle denies is a denied charge
-like any other: the session SHALL terminate with that charge's located
+observe cancellation only at a cursor grant or, during Begin's argument
+admission, at one of FR-277's poll points. A grant the handle denies is a denied grant
+like any other: the session SHALL terminate with that grant's located
 incomplete result, with `limit_kind: work_units` and `limit` equal to
-`consumed`, the denied charge unrecorded and earlier spend retained, whichever
-frame, body or `function.call` made the charge. The handle's `tripped()`
+`consumed`, the denied grant unrecorded and earlier spend retained, whichever
+frame, body or `function.call` made the grant. The handle's `tripped()`
 then reports the cause. The core SHALL NOT turn that result into
 `CallFailure::Cancelled`; it is the result the reference evaluator's `call`
-and `evaluate` return for the same charge. The lifecycle operation that holds
+and `evaluate` return for the same grant. The lifecycle operation that holds
 the handle reads `tripped()` and returns its own cancelled failure, as FR-276
-states. A cancellation made between two steps is observed at the next charge;
-a transition that makes no charge runs to its end. The core returns
-`CallFailure::Cancelled` only as a pre-charge Begin failure from the
+states. A cancellation made between two steps is observed at the next grant;
+a transition that makes no grant runs to its end. The core returns
+`CallFailure::Cancelled` only as a pre-grant Begin failure from the
 supplied-value run ([FR-403](FR-403-implement-the-no-std-evaluator-in-filament-eval.md)).
 When the session terminates with completion, refusal, undefinedness,
 incomplete, fault or storage failure, the core SHALL release suspended frames without executing
@@ -309,13 +312,12 @@ explicit no-quota native policy. The policy SHALL impose no byte limit, store
 no counter, add no accounting debit or cancellation poll, and make no extra
 allocation. The original native operation SHALL perform its own fallible
 allocation; an actual physical failure SHALL retain its typed failure and
-original requested size, distinct from native semantic refusal and existing
-Meter incomplete outcomes. No new caller limit, published default or usage
-field is introduced. Native Integer traversal callbacks SHALL NOT add semantic
-Meter charges beyond the caller's original prescribed schedule.
+original requested size, distinct from native semantic refusal and accounting
+stops. Native Integer traversal callbacks SHALL NOT add semantic accounting
+events beyond the prescribed schedule.
 
-The policy carries no state between calls or across session steps. Existing
-work and live-occurrence limits continue to enforce
+The cursor retains the paid prefix and pending continuation across calls and
+session steps. Work and live-occurrence grants continue to enforce
 [NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md),
 whose memory ratios are representation obligations, not byte grants. Ordinary
 Clock construction's three-root behavior is
@@ -323,24 +325,68 @@ Clock construction's three-root behavior is
 Admission, normalization, supplied-value phases, diagnostic generation and
 verdict exploration keep their existing separate owners and limits.
 
+### Continuation accounting
+
+Begin binds the session to the caller's exclusive `&mut Cursor` for its
+lifetime. All nested applications, including host transitions, reborrow that
+same cursor. A fresh execution receives a fresh cursor. Before invoking a
+body factory, the accounting owner SHALL validate the continuation footprint
+declaration for every
+reachable interpreted task and host body under
+[NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md).
+A missing, unverified or out-of-envelope declaration SHALL refuse preflight
+with zero execution spend and no factory invocation.
+
+After admitting arguments left to right, the scheduler SHALL grant one
+checked call at the root body location or nested call site before checking
+the live count or binding arguments. A post-grant live-occurrence denial
+ends the application at that call and leaves its grant paid. Return, yield,
+frame bookkeeping and delivery of a child value add no grant. A resumed
+body uses the continuation it saved and pays only for subsequently reached
+events. A body fixes the next cancellation locus from its admitted checked
+continuation before each grant that it proposes. The scheduler fixes that
+locus at a boundary that it operates. The checked conditional node, saved
+caller call site and declaring-graph body root follow the anchoring rules
+of [FR-276](FR-276-cancel-a-lifecycle-operation.md).
+
+The evaluator records scalar spans in the reached checked order before
+optimization. A span admits at most 64 checked scalar node entries. Its
+first span anchors at the checked body or expression root. Each later span
+anchors at its own next reached checked entry. End a span before a call or
+traversal boundary, at a checked branch or short-circuit decision, when
+64 entries are reached, or when its body stops. Restart at the saved
+continuation. Apply S, R, P and bulk gates from the accounting contract inside
+the reached operator, under their own applicability and order. Backend lowering
+retains boundary and continuation metadata even when it removes or folds
+checked operations. A skipped arm pays no span or other reached-work grant.
+
+The evaluator SHALL return the accounting descriptor and paid prefix on
+denial with no partial value. The scope owner observes cancellation and
+reports it under [FR-276](FR-276-cancel-a-lifecycle-operation.md). A typed
+allocation failure keeps its owning cause and leaves the cursor readable.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-262-AC-1 | On a thread with a 512 KiB stack, the recursive function `function tally using v(n: Int[0, 1000000]): Integer pure decreases(n) { if n = 0 then 0 else tally(n - 1) + 1 }` (`count` is a reserved word, so the program is spelled `tally`), called with `100000` under a `work_units` budget sized for it, completes with `100000`. With `work_units` one below the run's measured spend, the same call returns `incomplete { limit_kind: work_units }` at the denied charge, and completes once `work_units` is raised to the measured spend. | Test |
+| FR-262-AC-1 | On a thread with a 512 KiB stack, the recursive function `function tally using v(n: Int[0, 1000000]): Integer pure decreases(n) { if n = 0 then 0 else tally(n - 1) + 1 }` (`count` is a reserved word, so the program is spelled `tally`), called with `100000` under a `work_units` budget sized for it, completes with `100000`. With `work_units` one below the run's measured spend, the same call returns `incomplete { limit_kind: work_units }` at the denied grant, and completes once `work_units` is raised to the measured spend. | Test |
 | FR-262-AC-2 | On a thread with a 512 KiB stack, a recursive list value 100,000 long (`record List { head: Int[0, 9]; tail: List?; }`), built by a recursive function, evaluates under limits that fit its spend: `result_units` grows quadratically with the list's length (about 5,000,000,000 units for 100,000 levels, above `u32::MAX`) and the run sets `result_units`, like `work_units`, high enough for that spend (for example `u64::MAX / 2`); it keys as simulation state, and its state-key bytes equal the RFC 8785 text of its canonical JSON form; it compares equal to its clone, and it and its clone drop. A `ValueType` of 100,000 nested `Option`s around `Boolean` clones, compares equal to its clone, hashes equal to its clone, formats for debug and drops on the same thread. | Test |
-| FR-262-AC-3 | The core has no checker/package dependency or RT/CG access to its internals, and registration cannot create checked authority or substitute another closure. In an open registry, registering valid factory A for admitted identity F returns `Accepted`; registering valid factory B for the same identity/signature, or A again, returns `DuplicateBinding` without changing A's binding. A failed Begin leaves registration open; successful Begin seals it. Registering B for F after that Begin returns `RegistrySealed` (before duplicate), as does registering a different admitted identity. That session and later sessions keep A for F, and session termination does not reopen registration. Registration invokes neither factory and makes no application charge. | Test |
-| FR-262-AC-4 | A generated body calls a second generated body that calls an interpreted function. Stepping between every handoff and return produces the reference result and charge sequence, resumes each caller once, preserves locals and call-site locations, and never recursively invokes the evaluator. | Test |
-| FR-262-AC-5 | A source call with two argument applications charges them left to right before its own call charge and body work. Steps add no charge; a standalone literal charges no `function.call`; rejected root inputs cause no charge or body invocation. | Test |
-| FR-262-AC-6 | For AC-4's mixed-body chain let `w` be reference work spend. Limit `w` completes; `w - 1` returns the reference located incomplete result and denied charge, keeps earlier spend and leaves the denied charge unrecorded. No subsequent step can run a suspended body; a fresh invocation at `w` completes with static totality unchanged. | Test |
-| FR-262-AC-7 | A body saves a child request, and the meter's handle is cancelled with `Requested` before the next step. That step returns the located incomplete result at the child's `function.call` charge, with `limit_kind: work_units`, `limit` equal to `consumed` and the request's call-site location. The charge is not recorded, no child body is invoked, no later charge is made, and `tripped()` returns `Requested`. In two further runs, a child returns a refusal in one and an undefined outcome in the other, to a body that returns its child's outcome unchanged. In each, the requesting body is resumed exactly once with that outcome, and it returns the outcome with the reference's location and losses. The body is not resumed again, and no transition follows its return. Dropping a runnable session executes no continuation. | Test |
-| FR-262-AC-8 | A body performs charged work, saves a local, requests a child and continues with its returned value. Each body transition and child occurs exactly once across steps; prepared-entry execution matches the synchronous reference, including a kernel loss record, and unsupported preparation stays a pre-application disposition. | Test |
+| FR-262-AC-3 | The core has no checker/package dependency or RT/CG access to its internals, and registration cannot create checked authority or substitute another closure. In an open registry, registering valid factory A for admitted identity F returns `Accepted`; registering valid factory B for the same identity/signature, or A again, returns `DuplicateBinding` without changing A's binding. A failed Begin leaves registration open; successful Begin seals it. Registering B for F after that Begin returns `RegistrySealed` (before duplicate), as does registering a different admitted identity. That session and later sessions keep A for F, and session termination does not reopen registration. Registration invokes neither factory and makes no application grant. | Test |
+| FR-262-AC-4 | A generated body calls a second generated body that calls an interpreted function. Stepping between every handoff and return produces the reference result and grant sequence, resumes each caller once, preserves locals and call-site locations, and never recursively invokes the evaluator. | Test |
+| FR-262-AC-5 | A source call with two argument applications grants them left to right before its own call grant and body work. Steps add no grant; a standalone literal grants no `function.call`; rejected root inputs cause no grant or body invocation. | Test |
+| FR-262-AC-6 | For AC-4's mixed-body chain let `w` be reference work spend. Limit `w` completes; `w - 1` returns the reference located incomplete result and denied grant, keeps earlier spend and leaves the denied grant unrecorded. No subsequent step can run a suspended body; a fresh invocation at `w` completes with static totality unchanged. | Test |
+| FR-262-AC-7 | A body saves a child request, and the cursor's handle is cancelled with `Requested` before the next step. That step returns the located incomplete result at the child's `function.call` grant, with `limit_kind: work_units`, `limit` equal to `consumed` and the request's call-site location. The grant is not recorded, no child body is invoked, no later grant is made, and `tripped()` returns `Requested`. In two further runs, a child returns a refusal in one and an undefined outcome in the other, to a body that returns its child's outcome unchanged. In each, the requesting body is resumed exactly once with that outcome, and it returns the outcome with the reference's location and losses. The body is not resumed again, and no transition follows its return. Dropping a runnable session executes no continuation. | Test |
+| FR-262-AC-8 | A body performs granted work, saves a local, requests a child and continues with its returned value. Each body transition and child occurs exactly once across steps; prepared-entry execution matches the synchronous reference, including a kernel loss record, and unsupported preparation stays a pre-application disposition. | Test |
 | FR-262-AC-9 | An interface crate with only a std reference adapter does not satisfy RT's complete evaluator migration. That migration consumes the shared implementation with std disabled on RT's governed no_std target, supplies checked-input and generated-body evaluation through this interface, and leaves no RT-local evaluator copy or compatibility re-export. | Inspection |
-| FR-262-AC-10 | Begin takes no `Cancel` argument. With a meter whose installed handle is cancelled with `Deadline` at the first kernel charge a registered body makes, the session terminates with that charge's located incomplete result (`limit_kind: work_units`, `limit` equal to `consumed`), not `CallFailure::Cancelled`; `tripped()` returns `Deadline`. With the handle cancelled at a `function.call` charge, the result has the same form at that charge. When a caller cancels between two steps and the next transition makes no charge, that transition runs and the session terminates at the first charge after it. | Test |
-| FR-262-AC-11 | A registered body requests, in five runs: a `NodeKey` that no function of the closure has; the admitted `f(x: Int[0, 9]): Boolean` with two arguments; `f` with the argument `10`; a function `h(p: Population<T>[3]): Boolean` with a `Population` value whose `PopulationId` the environment does not resolve; and `h` with a `Population` value the environment resolves to a binding of declared maximum `4`. Each run terminates with `CallFailure::Fault` whose `InternalFault` has stage `filament-eval` and invariant `child-request-not-admitted`, category `internal failure`. The run makes no `function.call` charge for the child, invokes no callee body, does not resume the requesting body, and keeps the charges made before the request. In a sixth run, `h` requested with a `Population` value the environment resolves to a binding of declared maximum `3` is applied, with one `function.call` charge for it. Begin of `f` with two arguments returns `CallFailure::Input(InputRefusal::Arity)`, and Begin of `f` with `10` returns `CallFailure::Input` from argument admission, each with no charge. | Test |
-| FR-262-AC-12 | Begin of the admitted `g(x: Int[0, 9], y: Int[0, 9]): Boolean` with arguments `3` and `4`, and Begin of a checked expression with those two parameter values, each return `CallFailure::Cancelled` with no session, all of the meter's consumed counters zero and no `function.call` charge recorded, in two runs: the meter's installed handle cancelled with `Requested` before Begin (cause `Requested`); and the meter's handle tripping with `Deadline` at the supplied-value run's first poll point for the second argument (cause `Deadline`). With no handle cancelled, both Begins return a session; with a meter that has no installed handle, both Begins return a session. This criterion binds `filament-eval`'s Begin with contract admission only; the pre-admitted Begin, which `fsl-eval`'s `call`, `evaluate` and `call_supplied` use, is FR-401-AC-9's. | Test (TC-1191) |
-| FR-262-AC-13 | Begin of an own callable and of an imported dependency callable obtains each callable's checked body root `Location` from its declaring checked graph. After successful Begin, cancelling the meter's installed handle before the first `function.call` charge returns a terminal incomplete evaluation whose `location` is exactly that graph's checked body root location, with no admitted charge and no body invocation; a work-limit denial at that charge has the same location. An admitted callable whose closure cannot return that location makes Begin return `CallFailure::Fault` with stage `filament-eval`, invariant `root-call-site-absent`, no session or charge, and an open registry. Begin has no caller-supplied location parameter; nested child requests continue to use their own `site`. | Test |
-| FR-262-AC-14 | An ordinary checked expression whose original native Integer operation needs heap storage evaluates to the same original numeric value with the same complete Meter charge log and live-occurrence usage under the no-quota policy. Arming the original thread-local failing allocator at that native allocation returns its original typed physical failure and requested size, with earlier admitted charges retained and no fabricated limit or semantic refusal; disarming permits identical retry. The policy adds no byte counter, debit, cancellation poll or allocator request. The corresponding Clock expression and three-root failures are checked under FR-1040-AC-13. | Test |
+| FR-262-AC-10 | Begin takes no `Cancel` argument. With a cursor whose installed handle is cancelled with `Deadline` at the first kernel grant a registered body makes, the session terminates with that grant's located incomplete result (`limit_kind: work_units`, `limit` equal to `consumed`), not `CallFailure::Cancelled`; `tripped()` returns `Deadline`. With the handle cancelled at a `function.call` grant, the result has the same form at that grant. When a caller cancels between two steps and the next transition makes no grant, that transition runs and the session terminates at the first grant after it. | Test |
+| FR-262-AC-11 | A registered body requests, in five runs: a `NodeKey` that no function of the closure has; the admitted `f(x: Int[0, 9]): Boolean` with two arguments; `f` with the argument `10`; a function `h(p: Population<T>[3]): Boolean` with a `Population` value whose `PopulationId` the environment does not resolve; and `h` with a `Population` value the environment resolves to a binding of declared maximum `4`. Each run terminates with `CallFailure::Fault` whose `InternalFault` has stage `filament-eval` and invariant `child-request-not-admitted`, category `internal failure`. The run makes no `function.call` grant for the child, invokes no callee body, does not resume the requesting body, and keeps the grants made before the request. In a sixth run, `h` requested with a `Population` value the environment resolves to a binding of declared maximum `3` is applied, with one `function.call` grant for it. Begin of `f` with two arguments returns `CallFailure::Input(InputRefusal::Arity)`, and Begin of `f` with `10` returns `CallFailure::Input` from argument admission, each with no grant. | Test |
+| FR-262-AC-12 | Begin of the admitted `g(x: Int[0, 9], y: Int[0, 9]): Boolean` with arguments `3` and `4`, and Begin of a checked expression with those parameter values, each returns the typed pre-entry cancellation result with no session and a zero paid prefix when the cursor's installed handle is cancelled before Begin or during argument admission. With no cancellation, each Begin returns a session borrowing the cursor. The pre-admitted Begin used by `fsl-eval` follows FR-401-AC-9. | Test (TC-1191) |
+| FR-262-AC-13 | Begin of an own callable and an imported dependency callable obtains each callable's checked body root `Location` from its declaring checked graph. Cancellation before the first grant or denial at that grant returns a terminal stop at that root location, with no admitted grant and no body invocation. If the closure cannot return the root location, Begin returns the typed internal fault with no session, grant or registry seal. Begin has no caller-supplied location parameter; nested child requests continue to use their own checked `site`. | Test |
+| FR-262-AC-14 | An ordinary checked expression whose original native Integer operation needs heap storage evaluates to the same original numeric value with the same complete accounting event log and live-occurrence usage under the no-quota reservation policy. Arming the original thread-local failing allocator at that native allocation returns its original typed physical failure and requested size, with earlier admitted grants retained and no fabricated limit or semantic refusal; disarming permits identical retry. The reservation policy adds no byte counter, debit, cancellation poll or allocator request. The corresponding Clock expression and three-root failures are checked under FR-1040-AC-13. | Test |
+| FR-262-AC-15 | A host body yields after a paid transition, calls an interpreted child through the same cursor, then resumes once with its value. An explicit fresh retry starts with a fresh cursor and initial grant. | Test |
+| FR-262-AC-16 | With 65 reached scalar entries between granted boundaries, the exact cursor allowance completes and one short denies at the 65th entry, with the body root as the first span's anchor. For a reached branch the one-short run names the entry to that arm, and the skipped arm consumes nothing. The reference and folded execution report the same checked stop. | Test |
+| FR-262-AC-17 | A checked dispatch grants before selection and a separate call grants before binding the selected body. With ample work but a short live allowance the call grant stays paid and the stopped frame never binds. | Test |
+| FR-262-AC-18 | The evaluator refuses a reachable task or host body with a missing, unverified or out-of-envelope continuation declaration before selecting any plan, invoking a factory or paying a grant. The same entry with an admitted declaration reaches the first grant. | Test |
 
 ## Dependencies
 

@@ -173,6 +173,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },

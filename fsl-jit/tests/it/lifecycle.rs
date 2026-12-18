@@ -2,11 +2,14 @@
 //! FR-294, FR-561, FR-568: prepare limits, cancellation, kernel statuses
 //! passed up unchanged, and the confinement of `unsafe`.
 
-use filament_eval::CallFailure;
-use filament_exact::{Cancel, CancelCause, Integer, Value};
+use filament_eval::{
+    CallFailure, ExecutionBackendChoice, FamilyOutcome, PrepareLimitReached, PrepareSetting,
+};
+use filament_exact::{Cancel, CancelCause, ChargePoint, Integer, LimitKind, Meter, Outcome, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
-    ExecutionBackend, PrepareFailure, PrepareLimits, PreparedCall, PreparedEntries,
+    execute, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend, PrepareFailure,
+    PrepareLimits, PreparedCall, PreparedEntries, SuppliedBackends,
 };
 use fsl_jit::Jit;
 use ix_trace_rs::trace;
@@ -117,6 +120,90 @@ fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
         let result = Jit.prepare(&package, &select(&["id"]), &limits, &Cancel::new());
         assert!(matches!(result, Err(PrepareFailure::Limit(_))));
     }
+}
+
+#[trace("FR-255-AC-1")]
+#[test]
+fn execute_keeps_jit_prepare_work_out_of_the_runtime_account() {
+    let package = package_of(SOURCE);
+    let functions = package.checked().functions();
+    let id = functions.callable("id").expect("checked id");
+    let body = functions
+        .function_by_identity(id.identity())
+        .expect("id body");
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Function {
+            name: crate::common::name("id"),
+            arguments: vec![int(1)],
+            environment: Default::default(),
+        },
+        backend: ExecutionBackendChoice::Jit,
+    };
+    let backends = SuppliedBackends {
+        jit: Some(&Jit),
+        ..SuppliedBackends::default()
+    };
+    let cancel = Cancel::new();
+    let mut runtime = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let mut supply = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
+    let failure = execute(
+        &package,
+        &request,
+        &backends,
+        &ExecuteLimits {
+            prepare: PrepareLimits {
+                compile_work_units: 0,
+                ..PrepareLimits::default()
+            },
+            session: Default::default(),
+        },
+        &mut runtime,
+        &mut supply,
+        &cancel,
+    )
+    .expect_err("preparation cannot pay for its first node");
+    assert_eq!(
+        failure,
+        CallFailure::Limit(PrepareLimitReached {
+            setting: PrepareSetting::CompileWorkUnits,
+            bound: 0,
+            actual: 1,
+        })
+    );
+    assert_eq!(runtime.admission_count(), 0);
+
+    let mut runtime = Meter::new(filament_exact::ScalarLimits {
+        work_units: 0,
+        ..UNLIMITED
+    })
+    .with_cancel(cancel.clone());
+    let result = execute(
+        &package,
+        &request,
+        &backends,
+        &ExecuteLimits {
+            prepare: PrepareLimits::default(),
+            session: Default::default(),
+        },
+        &mut runtime,
+        &mut supply,
+        &cancel,
+    )
+    .expect("preparation succeeds before runtime stops");
+    assert_eq!(
+        result.evaluation.location.as_ref(),
+        Some(body.body().location())
+    );
+    assert!(matches!(
+        result.evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Incomplete(stop))
+            if stop.limit_kind == LimitKind::WorkUnits
+                && stop.limit == 0
+                && stop.consumed == 0
+                && stop.next_charge == Integer::one()
+                && stop.charge_point == ChargePoint::FunctionCall
+    ));
+    assert_eq!(runtime.admission_count(), 0);
 }
 
 #[test]

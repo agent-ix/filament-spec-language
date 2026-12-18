@@ -21,6 +21,7 @@ mod protocol_observe_only;
 mod protocol_over;
 mod protocol_population;
 mod protocol_retry_bound;
+mod protocol_slot_grants;
 mod protocol_slots;
 mod supplied_phases;
 mod witnessed_environment;

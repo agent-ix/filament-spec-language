@@ -264,6 +264,7 @@ impl RunCause {
                 .first()
                 .and_then(|diagnostic| Code::from_code(diagnostic.code()))
                 .unwrap_or(Code::RuntimeInvariant),
+            Self::MonitorPreparation(_) => Code::StageLimitExceeded,
             Self::AnalyzeEmission(cause) => cause.code(),
             Self::AnalyzeAccounting(original) => match original {
                 fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {

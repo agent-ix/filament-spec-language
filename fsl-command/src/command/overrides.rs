@@ -469,6 +469,12 @@ pub(super) fn analyze_limits(
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
     base.subject.meter = overrides.accounting_over(base.subject.meter);
+    if let Some(work_units) = overrides
+        .accounting
+        .and_then(|limits| limits.get(&fsl_foundation::AccountingSetting::WorkUnits))
+    {
+        base.subject.accounting_work_units = *work_units;
+    }
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);

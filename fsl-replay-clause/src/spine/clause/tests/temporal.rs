@@ -4265,6 +4265,8 @@ fn reemit_subject<'a>(
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 1_000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1 << 30,
                 meter: filament_exact::ScalarLimits {
                     integer_bits: 1 << 20,
                     decimal_digits: 1 << 20,

@@ -2545,6 +2545,8 @@ fn undefined_precondition_run(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates: 1 },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },

@@ -406,6 +406,8 @@ impl World {
                 normalization: ModelNormalizationLimits::default(),
                 observation: ObservationLimits::default(),
                 expansion: ExpansionLimits { max_candidates },
+                evaluation_live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                accounting_work_units: u64::MAX,
                 meter: UNLIMITED,
                 emit: fsl_package_base::EmitLimits::fixture(),
             },

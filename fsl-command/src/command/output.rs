@@ -319,6 +319,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::PlanOutputAdmission(_)
         | RunCause::AnalyzeAccounting(_)
         | RunCause::AnalyzeRefused(_)
+        | RunCause::MonitorPreparation(_)
         | RunCause::ReplayOutput { .. }
         | RunCause::ClauseOutput(_)
             if error.cause.code() == fsl_foundation::Code::StageLimitExceeded =>
@@ -694,6 +695,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::AnalyzeRefused(_)
         | RunCause::AnalyzeEmission(_)
         | RunCause::MonitorRefused(_)
+        | RunCause::MonitorPreparation(_)
         | RunCause::IntegerDivisionLaw { .. }
         | RunCause::TlSubject(_) => (types::Stage::Request, types::Details::Empty {}),
         RunCause::TlCorrespondence { value } => (

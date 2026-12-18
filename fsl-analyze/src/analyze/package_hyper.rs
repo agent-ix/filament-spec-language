@@ -108,6 +108,8 @@ impl<'a> PackageHyperSubject<'a> {
                     expansion: ExpansionLimits {
                         max_candidates: form.max_candidates,
                     },
+                    evaluation_live_occurrences: limits.subject.evaluation_live_occurrences,
+                    accounting_work_units: limits.subject.accounting_work_units,
                     meter: limits.subject.meter,
                     emit: limits.subject.emit,
                 },

@@ -1718,6 +1718,8 @@ impl AnalyzeLimits {
             protocol_selection_bound: None,
             diagnostics: None,
             subject: SubjectRunLimits {
+                evaluation_live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                accounting_work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),

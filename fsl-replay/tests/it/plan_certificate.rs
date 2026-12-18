@@ -174,6 +174,8 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1 << 30,
             meter: limits,
             emit: fsl_package::EmitLimits::fixture(),
         },

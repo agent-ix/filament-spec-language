@@ -282,6 +282,8 @@ mod tests {
                 expansion: super::super::ExpansionLimits {
                     max_candidates: 10000,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: filament_exact::ScalarLimits {
                     integer_bits: 1_000_000,
                     decimal_digits: 1_000_000,

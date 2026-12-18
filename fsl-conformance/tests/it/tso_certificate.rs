@@ -245,6 +245,8 @@ impl Documents {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
+                        evaluation_live_occurrences: 1_048_576,
+                        accounting_work_units: 1 << 30,
                         meter: ScalarLimits {
                             integer_bits: 1 << 20,
                             decimal_digits: 1 << 20,

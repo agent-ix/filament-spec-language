@@ -17,7 +17,7 @@ use fsl_analyze::monitor::{
     MonitorLimits, DEFAULT_MAX_WINDOW_VALUES, DEFAULT_RETAINED_IDENTITIES,
     DEFAULT_RETAINED_POSITIONS,
 };
-use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{AccountingLimits, CallerLimits};
@@ -135,6 +135,7 @@ impl MonitorPreparationLimits {
     /// The refusal for a preparation that reached `bound`, whose counter
     /// would have reached `actual`. It names the setting and says how to
     /// raise it.
+    #[implements("FR-255-AC-24")]
     #[must_use]
     pub fn refusal(&self, bound: PreparationBound, actual: u128) -> PreparationRefusal {
         let configured = match bound {
@@ -172,6 +173,13 @@ pub struct PreparationRefusal {
 }
 
 impl PreparationRefusal {
+    /// Retain the original locus of the preparation charge when it is known.
+    #[must_use]
+    pub fn at(mut self, locus: Locus) -> Self {
+        self.exceeded = self.exceeded.at(Some(locus));
+        self
+    }
+
     /// FSL's typed limit outcome: the setting, its kind, the configured bound
     /// and the count the refused step would have reached.
     #[must_use]
@@ -185,10 +193,14 @@ impl std::fmt::Display for PreparationRefusal {
         let setting = self.exceeded.setting().name();
         write!(
             formatter,
-            "monitor preparation reached `{setting}` (bound {}, needed {}); raise it with `--limit {setting}=<n>`",
+            "monitor preparation reached `{setting}` (bound {}, needed {})",
             self.exceeded.configured_bound(),
             self.exceeded.actual()
-        )
+        )?;
+        if let Some(locus) = self.exceeded.locus() {
+            write!(formatter, " at {locus}")?;
+        }
+        write!(formatter, "; raise it with `--limit {setting}=<n>`")
     }
 }
 
@@ -535,6 +547,12 @@ impl CommandLimits {
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
         limits.subject.meter = caller.accounting.0;
+        if let Some(work_units) = self
+            .accounting
+            .get(&fsl_foundation::AccountingSetting::WorkUnits)
+        {
+            limits.subject.accounting_work_units = *work_units;
+        }
         limits.subject.observation = caller.observation;
         limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
@@ -889,6 +907,10 @@ mod tests {
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
         assert_eq!(limits.subject.meter, published.subject.meter);
+        assert_eq!(
+            limits.subject.accounting_work_units,
+            published.subject.accounting_work_units
+        );
     }
 
     #[trace("FR-255-AC-49")]

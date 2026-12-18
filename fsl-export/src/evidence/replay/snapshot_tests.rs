@@ -90,6 +90,8 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },

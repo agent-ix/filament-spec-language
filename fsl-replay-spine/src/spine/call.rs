@@ -24,7 +24,7 @@ use crate::backends::ExecutionSupply;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
 use crate::spine::compile::CompileUnit;
-use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
+use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
     Cancel, CancelCause, Integer, Meter, Outcome, Refusal, ScalarLimits, Value, ValueType,
 };
@@ -1234,10 +1234,7 @@ fn run_compiled_with_emission(
                 backends,
                 &ExecuteLimits {
                     prepare: *prepare,
-                    session: SessionLimits {
-                        live_occurrences: call.live_occurrences,
-                        held: 0,
-                    },
+                    session: fsl_eval::execution::resolved_session_limits(call.live_occurrences),
                 },
                 &mut meter,
                 &mut supplied_run
@@ -2575,6 +2572,9 @@ pub fn convert_call_failure(failure: filament_eval::CallFailure) -> Box<RunRefus
         // reaches the outcome with its own catalog code.
         CallFailure::Unsupported(entry) => Box::new(RunRefusal::Unsupported(entry)),
         CallFailure::Limit(limit) => Box::new(RunRefusal::PrepareLimit(limit)),
+        CallFailure::ContinuationFootprint { .. } => Box::new(RunRefusal::Fault(
+            InternalFault::new("call", "v2-footprint-refusal-in-v1-call"),
+        )),
     }
 }
 

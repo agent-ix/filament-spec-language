@@ -323,6 +323,8 @@ mod tests {
             normalization: Default::default(),
             observation: Default::default(),
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
             emit: fsl_package_base::EmitLimits::fixture(),
         }

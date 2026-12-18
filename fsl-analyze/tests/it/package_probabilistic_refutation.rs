@@ -353,6 +353,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            evaluation_live_occurrences: 1_048_576,
+            accounting_work_units: 1_000_000,
             meter: UNLIMITED,
             emit: compiled.emit_limits(),
         },

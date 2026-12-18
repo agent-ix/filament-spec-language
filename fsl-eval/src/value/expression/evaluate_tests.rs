@@ -80,6 +80,54 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
+    #[test]
+    #[trace("FR-047-AC-6")]
+    fn borrowed_edge_iteration_reads_only_the_reached_element() {
+        let target = ObjectReference::new(
+            crate::test_ids::universe_id(b"reachability"),
+            crate::test_ids::effective_id(b"node"),
+            filament_exact::ObjectId::new("target").expect("a fixture object id"),
+        );
+        // Admission rejects this tail. Bypass admission here to detect an
+        // iterator that accidentally scans it while yielding the first edge.
+        let elements = [Value::Reference(target.clone()), Value::Boolean(false)];
+        let mut edges = EdgeTargets::Sequence(&elements).iter();
+        assert!(matches!(edges.next(), Some(Ok(reference)) if reference == &target));
+        assert!(matches!(edges.next(), Some(Err(Halt::Fault(fault)))
+            if fault.invariant() == "edge-reference-element-expected"));
+    }
+
+    #[test]
+    #[trace("FR-047-AC-5", "FR-047-AC-7")]
+    fn reachability_denial_leaves_the_discovered_set_and_queue_unchanged() {
+        let reference = |object| {
+            ObjectReference::new(
+                crate::test_ids::universe_id(b"reachability"),
+                crate::test_ids::effective_id(b"node"),
+                filament_exact::ObjectId::new(object).expect("a fixture object id"),
+            )
+        };
+        let source = reference("source");
+        let next = reference("next");
+        let mut walk = ReachabilityQueue::with_paid_source(&source);
+
+        assert_eq!(walk.discover(&next, Err), Err(2));
+        assert_eq!(walk.discovered, BTreeSet::from([source.clone()]));
+        assert_eq!(walk.pending, VecDeque::from([source.clone()]));
+
+        walk.discover(&next, |count| {
+            assert_eq!(count, 2);
+            Ok::<(), ()>(())
+        })
+        .expect("the first admitted discovery adds the target");
+        walk.discover(&next, |_| -> Result<(), ()> {
+            panic!("an already discovered target needs no further admission")
+        })
+        .expect("the duplicate target is already admitted");
+        assert_eq!(walk.pending, VecDeque::from([source, next]));
+        assert_eq!(walk.discovered.len(), 2);
+    }
+
     #[trace("FR-107-AC-23")]
     #[test]
     fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
@@ -1488,7 +1536,9 @@ mod tests {
             ))
         };
         let targets = |field: &FieldDeclaration, slot: &FieldValue| {
-            CheckedMachine::slot_edge_targets(field, slot).ok()
+            CheckedMachine::slot_edge_targets(field, slot)
+                .and_then(|targets| targets.iter().map(|target| target.cloned()).collect())
+                .ok()
         };
 
         let optional = FieldDeclaration::new("next", edge_type.clone(), Presence::Optional);

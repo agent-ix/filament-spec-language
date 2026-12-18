@@ -1350,7 +1350,7 @@ impl<'a> MonitorPreparation<'a> {
 /// bounds, `monitor.preparation_work_units` and `monitor.preparation_storage`
 /// ([`CommandLimits::preparation`]), but FSL enforces neither: the driver
 /// enforces them in its own monitor plan preparation, and reports a reached
-/// one with [`MonitorPreparationLimits::refusal`].
+/// one by converting [`MonitorPreparationLimits::refusal`] to [`RunCause`].
 ///
 /// # Errors
 ///
@@ -1387,6 +1387,7 @@ pub fn monitor(
 /// The callback receives the checked package, request target and caller
 /// limits before any trace records are read; the driver owns deriving and
 /// preparing its timed plan under those limits.
+#[implements("FR-255-AC-24")]
 pub fn monitor_with_target_preparer(
     path: &Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,

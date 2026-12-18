@@ -171,6 +171,8 @@ impl RefinementQuerySubject<'_> {
                 expansion: ExpansionLimits {
                     max_candidates: self.max_candidates,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: self.meter,
                 emit: self.emit,
             },
@@ -367,6 +369,8 @@ fn query_subject<'a>(
                 expansion: ExpansionLimits {
                     max_candidates: subject.max_candidates,
                 },
+                evaluation_live_occurrences: 1_048_576,
+                accounting_work_units: 1_000_000,
                 meter: subject.meter,
                 emit: subject.emit,
             },

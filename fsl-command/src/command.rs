@@ -1565,6 +1565,9 @@ pub enum RunCause {
     /// FR-644: the monitor session refused the request, with FR-643's record.
     #[error("{0}")]
     MonitorRefused(Box<fsl_analyze::monitor::MonitorRefusal>),
+    /// The driver's plan preparation reached its own allowance before the monitor ran.
+    #[error(transparent)]
+    MonitorPreparation(#[from] PreparationRefusal),
     /// An analyze run faulted while writing its document.
     #[error("the analyze run faulted")]
     AnalyzeFault,
@@ -1621,7 +1624,20 @@ pub(super) fn package_read_limit_details(
     limit: &fsl_foundation::diagnostic::LimitExceeded,
     pointer: Option<&str>,
 ) -> serde_json::Map<String, serde_json::Value> {
-    let mut details = serde_json::Map::from_iter([
+    let mut details = stage_limit_details(limit);
+    if let Some(pointer) = pointer {
+        details.insert(
+            "path".to_owned(),
+            serde_json::Value::String(pointer.to_owned()),
+        );
+    }
+    details
+}
+
+fn stage_limit_details(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
         (
             "kind".to_owned(),
             serde_json::Value::String(limit.kind().catalog_cause().to_owned()),
@@ -1638,14 +1654,7 @@ pub(super) fn package_read_limit_details(
             "setting".to_owned(),
             serde_json::Value::String(limit.setting().name().to_owned()),
         ),
-    ]);
-    if let Some(pointer) = pointer {
-        details.insert(
-            "path".to_owned(),
-            serde_json::Value::String(pointer.to_owned()),
-        );
-    }
-    details
+    ])
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -2102,6 +2111,7 @@ impl RunError {
     #[implements("FR-862-AC-3")]
     #[implements("FR-287-AC-15")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-24")]
     #[implements("FSpec-FR-461-AC-1")]
     #[implements("FR-940-AC-83")]
     #[implements("FR-259-AC-7")]
@@ -2173,6 +2183,18 @@ impl RunError {
                 ])
             }
             RunCause::MonitorRefused(refusal) => refusal.document(),
+            RunCause::MonitorPreparation(refusal) => {
+                let limit = refusal.exceeded();
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        limit.locus().map(OutcomeLocus::from),
+                        refusal.to_string(),
+                    )
+                    .with_details(Some(stage_limit_details(limit))),
+                ])
+            }
             RunCause::Replay(failure) => failure.refusal_document(),
             RunCause::ReplayOutput {
                 error,

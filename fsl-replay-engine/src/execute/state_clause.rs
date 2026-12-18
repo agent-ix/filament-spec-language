@@ -219,6 +219,9 @@ pub fn separate(
         Err(CallFailure::Unsupported(_) | CallFailure::Limit(_)) => {
             return Err(fault("interpreter-returns-no-prepare-refusal"));
         }
+        Err(CallFailure::ContinuationFootprint { .. }) => {
+            return Err(fault("v2-footprint-refusal-in-v1-call"));
+        }
     };
     match separation {
         Separation::Holds => Ok(SeparationOutcome::Holds),
