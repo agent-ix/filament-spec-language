@@ -519,7 +519,215 @@ impl<'a> BitReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::explore::explore;
+    use crate::simulation::sampled::world::{initial, Model, Operation, World};
+    use crate::simulation::{ExplorationLimits, Outcome, StateKey, Stats, TransitionSystem};
+    use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
+    use serde_json::json;
+    use std::num::NonZeroUsize;
+
+    fn cpu_batch_world(canonical_fallback: bool) -> World {
+        let package = "test/cpu-packed-batch";
+        let level = format!("ix://{package}/Level");
+        let mut fields = vec![("value", level.clone())];
+        let mut values = json!({"value": {"integer": "0"}});
+        if canonical_fallback {
+            // A valid immutable unbounded integer is not part of the
+            // successor domain, but its value has no finite packed layout.
+            fields.push(("tag", "ix://filament/native/Integer".to_owned()));
+            values["tag"] = json!({"integer": "123456789012345678901234567890"});
+        }
+        World::new(&Model {
+            package,
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Level", 0, 10)],
+            fields,
+            operations: vec![Operation {
+                name: "set",
+                parameters: vec![("n", level)],
+                modifies: vec!["value"],
+            }],
+            body: "pre Enabled using v on M::Cell::set { self.value = 0 or n <= self.value }\n\
+                   post Put using v on M::Cell::set { self.value = n }\n\
+                   invariant Safe using v on M::Cell at current { self.value != 2 and self.value != 5 }"
+                .to_owned(),
+            initial: values,
+        })
+    }
+
+    fn cpu_snapshot_key(
+        system: &super::super::ModelSystem<'_>,
+        state: &ModelSimState,
+        canonical_fallback: bool,
+    ) -> StateKey {
+        let identity = IdentityLimits::default();
+        let key = system
+            .encoded_state_key(state, identity)
+            .expect("canonical key");
+        assert_eq!(
+            system
+                .state_key_with_scratch(state, identity, 1 << 20)
+                .unwrap(),
+            key
+        );
+        let retained = system.packed_state(state).expect("retained snapshot");
+        if canonical_fallback {
+            assert!(system.pack_state(state).is_none());
+            assert!(retained.downcast_ref::<CanonicalModelSnapshot>().is_some());
+        } else {
+            let packed = system
+                .pack_state(state)
+                .expect("finite layout represents state");
+            assert_eq!(
+                system
+                    .packed_state_key(&packed)
+                    .expect("key from packed state"),
+                key
+            );
+            assert!(retained.downcast_ref::<PackedModelSnapshot>().is_some());
+        }
+        let restored = system
+            .restore_packed_state(&retained)
+            .expect("snapshot type recognized")
+            .expect("snapshot restored");
+        assert_eq!(system.encoded_state_key(&restored, identity).unwrap(), key);
+        assert_eq!(restored.provenance(), state.provenance());
+        key
+    }
+
+    /// CPU-only reference for a finite model with a partial large batch,
+    /// variable successor counts, repeated targets and two failing states.
+    /// Check the canonical identity from both representable packed payloads
+    /// and the native canonical snapshot fallback.
+    #[trace("FR-101-AC-16", "FR-101-AC-18", "FR-101-AC-21", "TC-1417")]
+    #[test]
+    fn cpu_packed_batch_matches_canonical_keys_and_competing_findings() {
+        for canonical_fallback in [false, true] {
+            let world = cpu_batch_world(canonical_fallback);
+            let system = world.system();
+            super::super::check_model_bounds(&system, 10_000).expect("finite successor domains");
+            assert_eq!(system.packed_layout().is_none(), canonical_fallback);
+            let root = initial(&system);
+            let root_key = cpu_snapshot_key(&system, &root, canonical_fallback);
+            let identity = IdentityLimits::default();
+            let level_field = &system
+                .fields
+                .values()
+                .flat_map(|fields| fields.iter())
+                .find(|field| field.name == "value")
+                .expect("fixture level field")
+                .key;
+            let level_of = |state: &ModelSimState| {
+                let object = state
+                    .state()
+                    .populations
+                    .values()
+                    .next()
+                    .unwrap()
+                    .values()
+                    .next()
+                    .unwrap();
+                let Value::Integer(value) = &object.fields[level_field] else {
+                    panic!("integer level")
+                };
+                usize::try_from(value.to_u64().expect("finite level")).expect("fixture level")
+            };
+
+            // Derive reference discovery order from the declared canonical
+            // transition and state bytes, independently of the batch merge.
+            let root_expansion = system.successors(&root).expect("root expands");
+            assert_eq!(root_expansion.successors.len(), 11);
+            assert!(root_expansion.findings.is_empty());
+            let mut parents = Vec::new();
+            for (transition, state) in root_expansion.successors {
+                let key = cpu_snapshot_key(&system, &state, canonical_fallback);
+                if key != root_key {
+                    let transition_key = system
+                        .encoded_transition_key(&transition, identity)
+                        .unwrap();
+                    parents.push((transition_key, key, state));
+                }
+            }
+            parents.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+            assert_eq!(parents.len(), 10);
+            let mut seen = crate::simulation::StateKeySet::default();
+            seen.insert(root_key.clone());
+            for (_, key, _) in &parents {
+                seen.insert(key.clone());
+            }
+            assert_eq!(seen.len(), 11);
+
+            let mut expected_findings = Vec::new();
+            let mut transitions = 11usize;
+            for (_, key, parent) in &parents {
+                let level = level_of(parent);
+                let expanded = crate::simulation::order::expand_under_scratch(
+                    &system,
+                    parent,
+                    identity,
+                    system.successor_order(),
+                    1 << 20,
+                )
+                .expect("bounded parent expansion");
+                let crate::simulation::order::Expanded::Successors {
+                    successors,
+                    findings,
+                } = expanded
+                else {
+                    panic!("finite parent must expand")
+                };
+                assert_eq!(successors.len(), level + 1);
+                transitions += successors.len();
+                assert!(successors
+                    .iter()
+                    .all(|successor| seen.contains(&successor.key)));
+                if level == 2 || level == 5 {
+                    assert!(matches!(
+                        findings.as_slice(),
+                        [super::super::ModelFinding::InvariantViolated { .. }]
+                    ));
+                    expected_findings.push(key.clone());
+                } else {
+                    assert!(findings.is_empty());
+                }
+            }
+            assert_eq!(transitions, 76);
+            assert_eq!(expected_findings.len(), 2);
+
+            for workers in [1, 2, 4, 64] {
+                let result = explore(
+                    &system,
+                    ExplorationLimits::default(),
+                    identity,
+                    None,
+                    system.successor_order(),
+                    NonZeroUsize::new(workers).unwrap(),
+                    || false,
+                )
+                .expect("CPU batch exploration");
+                assert_eq!(
+                    result.outcome,
+                    Outcome::Exhaustive(Stats {
+                        states: 11,
+                        transitions: 76,
+                        depth: 1
+                    })
+                );
+                assert_eq!(result.findings.len(), 2);
+                for (finding, key) in result.findings.iter().zip(&expected_findings) {
+                    assert_eq!(&finding.state, key);
+                    assert_eq!(finding.depth, 1);
+                    assert!(matches!(
+                        finding.findings.as_slice(),
+                        [super::super::ModelFinding::InvariantViolated { .. }]
+                    ));
+                }
+            }
+        }
+    }
 
     fn declaration(name: &str) -> DeclarationKey {
         DeclarationKey {

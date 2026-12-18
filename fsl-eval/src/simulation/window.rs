@@ -417,6 +417,90 @@ mod tests {
         assert_eq!(fresh.take_next(), Some((4, 0)));
     }
 
+    // CPU-only reference for a variable-length batch's committed successor
+    // ranges. Each descriptor is one parent's already known output count.
+    // Completion order is deliberately reversed; offsets belong to the
+    // coordinator, not the worker that happens to finish first.
+    #[trace("FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-18")]
+    #[test]
+    fn cpu_reference_batch_offsets_and_serial_fallback() {
+        type Window = FrontierWindow<'static, usize, usize>;
+        let counts = [3usize, 0, 4, 1, 2, 5, 0, 3, 2, 1, 4];
+        let offsets = [0usize, 3, 3, 7, 8, 10, 15, 15, 18, 20, 21, 25];
+        let minimum = 1024;
+        let slot = Window::slot_overhead(0) + minimum;
+        for (workers, capacity) in [(1, 64), (2, 64), (4, 64), (64, 64), (64, 1)] {
+            let mut admission = FrontierAdmission::new(NonZeroUsize::new(workers).unwrap());
+            let limit = Window::fixed_overhead() + capacity * slot;
+            let mut parent = 0;
+            let mut offset = 0usize;
+            while parent < counts.len() {
+                let window: FrontierWindow<'_, usize, usize> = admission
+                    .reserve(parent, limit, minimum, 0, counts[parent..].iter().copied())
+                    .expect("bounded CPU batch");
+                let width = workers.min(capacity).min(counts.len() - parent);
+                assert_eq!(window.len(), width);
+                let writers: Vec<_> = (0..width)
+                    .map(|_| window.start_next().expect("admitted writer"))
+                    .collect();
+                for writer in writers.into_iter().rev() {
+                    let count = *writer.descriptor();
+                    assert!(writer.complete(count));
+                }
+                assert!(window.start_next().is_none());
+                for _ in 0..width {
+                    let (ordinal, count) = window.take_next().expect("canonical parent result");
+                    assert_eq!(ordinal, parent);
+                    assert_eq!(offset, offsets[parent]);
+                    offset = offset.checked_add(count).expect("CPU prefix offset fits");
+                    parent += 1;
+                    assert_eq!(offset, offsets[parent]);
+                }
+                assert!(window.take_next().is_none());
+            }
+            assert_eq!(parent, counts.len());
+            assert_eq!(offset, 25);
+        }
+    }
+
+    #[trace("FR-101-AC-17", "FR-101-AC-18")]
+    #[test]
+    fn cpu_reference_rejects_prefix_overflow_before_admission() {
+        type Window = FrontierWindow<'static, usize, usize>;
+        let minimum = 1024;
+        let limit = Window::fixed_overhead() + 2 * (Window::slot_overhead(0) + minimum);
+        let first = usize::MAX - 1;
+        let mut admission = FrontierAdmission::new(NonZeroUsize::new(2).unwrap());
+        let pulled = Cell::new(0);
+        let descriptors = [1usize, 1].into_iter().map(|count| {
+            pulled.set(pulled.get() + 1);
+            count
+        });
+        let denied = match admission.reserve::<usize, usize>(first, limit, minimum, 0, descriptors)
+        {
+            Err(stop) => stop,
+            Ok(_) => panic!("overflowing parent prefix was admitted"),
+        };
+        assert_eq!(denied, ExpansionStop::allocation(usize::MAX));
+        assert_eq!(pulled.get(), 0);
+        // Successor offsets obey the same checked arithmetic independently
+        // of the device's representation or the number of parents admitted.
+        assert_eq!(
+            [1usize, 1].into_iter().try_fold(first, usize::checked_add),
+            None
+        );
+        let window: FrontierWindow<'_, usize, usize> = admission
+            .reserve(first, limit, minimum, 0, [1usize].into_iter())
+            .expect("the exact one-parent prefix fits");
+        let writer = window
+            .start_next()
+            .expect("admitted last representable parent");
+        assert!(writer.complete(1));
+        let (ordinal, count) = window.take_next().expect("bounded result");
+        assert_eq!(ordinal, first);
+        assert_eq!(first.checked_add(count), Some(usize::MAX));
+    }
+
     #[trace("FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-18")]
     #[test]
     fn slow_first_parent_holds_the_global_start_window_and_private_scratch() {
