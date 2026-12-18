@@ -1684,6 +1684,20 @@ fn linked_replay_accounting_vectors_retain_attempt_and_trust_rules() {
         );
     }
 
+    let mut malformed_occurrence = positive("linked-kani-observed-replay-parity");
+    malformed_occurrence["accounting"][0]["failure_detail"]["where"]["locus"]["occurrence"]
+        ["role"] = json!("not-a-checked-occurrence-role");
+    let result = run("AppendOne", post, malformed_occurrence);
+    assert!(
+        result.outcome.diagnostics().iter().any(|diagnostic| {
+            diagnostic["code"] == "invalid_result"
+                && diagnostic["cause"] == "invalid-value"
+                && diagnostic.to_string().contains("/accounting/0")
+        }),
+        "malformed occurrence role: {:?}",
+        result.outcome.diagnostics()
+    );
+
     let mut malformed = positive("linked-kani-replay-exited-without-record");
     malformed["accounting"][0]["trust_assumption"] = json!("unrecognized-runner-trust");
     let result = run("AppendOne", post, malformed);
