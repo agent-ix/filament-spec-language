@@ -9,8 +9,8 @@ use crate::simulation::model::{identity_limits, key_budget, walk::stop, BROKEN, 
 use crate::simulation::ExpansionStop;
 use filament_exact::{
     ClockPlaceReference, Integer, IntegerDecimalBudget, IntegerReserveError, NodeKey,
-    NonZeroInteger, ObjectReference, Rational, Reservation, ReservationDenied, TextType, UnitId,
-    Value, ValueFundingRequest, ValueType, VariantId,
+    NonZeroInteger, ObjectReference, Rational, ReservationDenied, TextType, UnitId, Value,
+    ValueFundingRequest, ValueType, VariantId,
 };
 
 /// A reference cursor appends logical cells, irrespective of the storage
