@@ -3272,7 +3272,8 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
         CallFailure::Body(_) => unreachable!("clause evaluation registers no host bodies"),
         storage @ (CallFailure::Storage { .. }
         | CallFailure::Supplied(_)
-        | CallFailure::UnsupportedHelper(_)) => {
+        | CallFailure::UnsupportedHelper(_)
+        | CallFailure::ContinuationFootprint { .. }) => {
             ClauseDisposition::ArgumentRefusal(convert_call_failure(storage))
         }
         // This meter holds no `Cancel` handle, so no charge is cancelled.
@@ -3555,7 +3556,8 @@ fn frame_disposition(
         Err(
             storage @ (CallFailure::Storage { .. }
             | CallFailure::Supplied(_)
-            | CallFailure::UnsupportedHelper(_)),
+            | CallFailure::UnsupportedHelper(_)
+            | CallFailure::ContinuationFootprint { .. }),
         ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
         Err(CallFailure::Cancelled(cause)) => {
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))

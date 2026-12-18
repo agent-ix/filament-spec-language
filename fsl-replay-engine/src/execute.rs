@@ -1955,6 +1955,10 @@ fn call_failure_to_replay_refusal(failure: CallFailure) -> ReplayRefusal {
         CallFailure::Unsupported(_) | CallFailure::Limit(_) => ReplayRefusal::Fault(
             InternalFault::new("call", "interpreter-returns-no-prepare-refusal"),
         ),
+        CallFailure::ContinuationFootprint { .. } => ReplayRefusal::Fault(InternalFault::new(
+            "call",
+            "v2-footprint-refusal-in-v1-call",
+        )),
     }
 }
 

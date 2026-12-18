@@ -2575,6 +2575,9 @@ pub fn convert_call_failure(failure: filament_eval::CallFailure) -> Box<RunRefus
         // reaches the outcome with its own catalog code.
         CallFailure::Unsupported(entry) => Box::new(RunRefusal::Unsupported(entry)),
         CallFailure::Limit(limit) => Box::new(RunRefusal::PrepareLimit(limit)),
+        CallFailure::ContinuationFootprint { .. } => Box::new(RunRefusal::Fault(
+            InternalFault::new("call", "v2-footprint-refusal-in-v1-call"),
+        )),
     }
 }
 
