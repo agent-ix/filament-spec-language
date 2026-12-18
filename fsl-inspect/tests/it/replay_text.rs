@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-865-AC-6 (TC-2963): `render_outcome` writes a replay outcome's
-//! `replayed` result (FR-286) as one `result <index>: <arm> <settlement>` line
-//! per entry after the header, and a refused replay with no `result` line.
+//! `render_outcome` does not publish legacy evaluator results through the
+//! successor replay outcome before scheduler settlement is available.
 
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::Category;
@@ -27,7 +26,7 @@ fn text(document: &OutcomeDocument) -> String {
 /// A legacy replay result cannot be published under the successor outcome
 /// format before scheduler settlement is available.
 #[test]
-#[trace("TC-2963", "FR-865-AC-6")]
+#[trace("FR-286-AC-44")]
 fn a_legacy_replay_result_renders_as_unsupported() {
     let success = ReplayResultVerdict::from_category(Category::Success);
     let arm = InputArmResult::settle(

@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-862: the `native-replay/2` request and the replay it runs. The
-//! request's `request` member is FSpec FR-336's replay request mapping, read
-//! by [`crate::replay_request::read`], and the replay is `fsl_replay::replay`
-//! (FR-098).
+//! FR-862: validates the `native-replay/2` request and returns an explicit
+//! unsupported capability until replay joins the evaluator scheduler cohort.
 
-use fsl_replay::settle::ReplayReport;
 use std::path::Path;
 
 use fsl_foundation::wire_format::WireFormat;
 use ix_trace_rs::implements;
-use serde_json::Value;
 
 use super::limits::CommandLimits;
-use super::{
-    accounting_binding, check_file_count, intake_with_bytes, FileCounts, NativeResult, Result,
-    RunCause, RunError, RunLimits, RunResult,
-};
+use super::{accounting_binding, Result, RunCause, RunError, RunLimits, RunResult};
 use crate::replay_request::RequestDefect;
 
 impl From<RequestDefect> for RunCause {
@@ -78,16 +71,13 @@ pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
     )
 }
 
-/// FR-862: replay the `native-replay/2` request at `path` under the caller's
-/// byte ceilings and `caller`'s settings. `replay.input_bytes`
-/// bounds the replay reads; every other set stage or accounting setting
-/// replaces the request's own entry for it.
+/// FR-862: validate the `native-replay/2` request at `path` and refuse it
+/// until the evaluator scheduler joins the accounting cohort.
 ///
 /// # Errors
 ///
-/// `invalid-request` naming `limits` when `caller` was built for another
-/// operation, before any work; the request file's read refusals, `invalid-request` naming `/format` for a request of another
-/// format, and the replay request reader's and replay's own refusals.
+/// `invalid-request` for a caller built for another operation, malformed
+/// request bindings, or an unsupported scheduler capability.
 #[implements("FR-287-AC-15")]
 pub fn replay_with_limits(
     path: &Path,
@@ -140,22 +130,14 @@ fn request_format(bytes: &[u8]) -> Option<String> {
         .map(|peek| peek.format)
 }
 
-/// Read the `native-replay/2` request `bytes`, whose byte provision files
-/// resolve against `directory` under `dependent_bytes`, and replay it.
-#[implements(
-    "FR-862-AC-2",
-    "FR-862-AC-3",
-    "FR-862-AC-5",
-    "FR-862-AC-6",
-    "FR-862-AC-7",
-    "FR-862-AC-8",
-    "FR-862-AC-16"
-)]
+/// Reject the `native-replay/2` request before reading any package or byte
+/// provision input.
+#[implements("FR-286-AC-44")]
 pub(super) fn run_bytes(
-    directory: &Path,
-    request_path: Option<&str>,
+    _directory: &Path,
+    _request_path: Option<&str>,
     bytes: &[u8],
-    dependent_bytes: usize,
+    _dependent_bytes: usize,
     caller: &CommandLimits,
 ) -> Result<RunResult> {
     accounting_binding::refuse_unimplemented(
@@ -164,75 +146,60 @@ pub(super) fn run_bytes(
         caller.has_explicit_work(),
         "the replay route does not yet supply the accounting scheduler cohort",
     )?;
-    let envelope = accounting_binding::read(bytes)?;
-    let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
-    let mut intake = intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?;
-    let mut files = 0_usize;
-    let mut request = crate::replay_request::read(
-        envelope.request.get().as_bytes(),
-        limits.input_bytes,
-        |path, _| {
-            files = files.saturating_add(1);
-            let read = check_file_count(FileCounts {
-                programs: files,
-                ..FileCounts::default()
-            })
-            .and_then(|()| {
-                let remaining = intake.remaining;
-                intake.file(path, remaining)
-            });
-            read.map_err(|cause| RunCause::ReplayBytes {
-                bytes_path: path.to_owned(),
-                cause: Box::new(cause),
-            })
-        },
-        Vec::new(),
-    )?;
-    caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
-    let work_units = request.accounting_limits.work_units;
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units,
-            output_bytes: caller.emit_output_bytes(),
-        },
-    );
-    let request = fsl_replay::decode_replay_request(request, limits);
-    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        request,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        limits,
-        &mut output_owner,
-    ));
-    match result {
-        Ok(result) => {
-            let report =
-                ReplayReport::from_result(&result, Some(&mut output_owner)).map_err(|error| {
-                    RunCause::ReplayOutput {
-                        row_position: 0,
-                        error: Box::pin(error),
-                    }
-                })?;
-            let report_json = report.to_json().map_err(|error| RunCause::ReplayOutput {
-                row_position: 0,
-                error: Box::pin(error),
-            })?;
-            let value: Value = serde_json::from_str(&report_json).map_err(RunCause::Output)?;
-            let outcome = fsl_replay::OutcomeDocument::from_replay_report(report);
-            Ok(RunResult {
-                exit_code: outcome.category().exit_code(),
-                value: NativeResult::replay_document(value),
-                outcome: Some(outcome),
-                requirements: None,
-                sources: crate::Sources::default(),
-            })
-        }
-        Err(refusal) => {
-            let outcome =
-                fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
-            Err(RunCause::Replay(Box::new(ReplayFailure {
-                refusal,
-                outcome,
-            })))
-        }
+    Err(accounting_binding::unsupported_route(
+        "the replay route does not yet supply the accounting scheduler cohort",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replay_with_limits;
+    use crate::command::{AccountingRequestRefusal, CommandLimits, RunCause, RunLimits};
+    use filament_semantic_value::catalog::Category;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-286-AC-44")]
+    fn successor_replay_stops_before_opening_inputs_with_unsupported_exit() {
+        let identity = "filament.value.accounting/v2";
+        let request = serde_json::json!({
+            "accounting_policy": identity,
+            "profile_selections": [],
+            "package": {},
+            "dependencies": [],
+            "replay_target": {},
+            "source": {},
+            "obligation_identity": {},
+            "backend": "fsl",
+            "state_environment": [],
+            "accounting_limits": {"work_units": "1"},
+            "stage_limits": {},
+            "supplied_limits": null,
+            "object_environment": null,
+            "declared_domains": [],
+            "byte_provision": []
+        });
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "format": "native-replay/2",
+            "accounting_policy": identity,
+            "request": request
+        }))
+        .expect("request encodes");
+        let directory = tempfile::tempdir().expect("temporary request directory");
+        let path = directory.path().join("request.json");
+        std::fs::write(&path, bytes).expect("request writes");
+
+        let error = replay_with_limits(&path, RunLimits::default(), &CommandLimits::replay())
+            .expect_err("the evaluator scheduler has not joined this route");
+
+        assert!(matches!(
+            &error.cause,
+            RunCause::AccountingRequest {
+                kind: AccountingRequestRefusal::Unsupported,
+                ..
+            }
+        ));
+        assert_eq!(error.category(), Category::Unsupported);
+        assert_eq!(error.category().exit_code(), 21);
     }
 }

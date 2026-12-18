@@ -175,7 +175,7 @@ pub(super) fn explicit_work(request: &RawValue, format: WireFormat, caller: bool
         WireFormat::AnalyzeRequest | WireFormat::ProveRequest => {
             Some("/limits/accounting/work_units".to_owned())
         }
-        WireFormat::GenerateRequest => Some("/limits/generate/work_units".to_owned()),
+        WireFormat::GenerateRequest => Some("/limits/accounting/work_units".to_owned()),
         WireFormat::ReplayRequest => Some("/accounting_limits/work_units".to_owned()),
         _ => None,
     };

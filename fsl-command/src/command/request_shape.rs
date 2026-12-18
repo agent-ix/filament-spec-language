@@ -271,10 +271,10 @@ const LIBRARY: &[Entry] = &[
 const CALL: &[Entry] = &[
     required("function", Shape::Leaf("\"main\"")),
     required("arguments", Shape::Leaf("[]")),
-    required(
+    Entry::Conditional(field(
         "accounting",
         Shape::Object(&[required("work_units", Shape::Leaf("100"))]),
-    ),
+    )),
 ];
 
 const PACKAGE_FILE: &str = "{\"file\":\"package.json\"}";
@@ -416,13 +416,13 @@ const ANALYZE: &[Entry] = &[
     ]),
     Entry::Optional(field("models", Shape::Objects(MODEL))),
     libraries(),
-    required(
+    Entry::Conditional(field(
         "limits",
         Shape::Object(&[required(
             "accounting",
             Shape::Object(&[required("work_units", Shape::Leaf("100"))]),
         )]),
-    ),
+    )),
 ];
 
 const PROVE_ITEM: &[Entry] = &[required("claim", Shape::Leaf("\"ClaimName\""))];
@@ -430,13 +430,13 @@ const PROVE_ITEM: &[Entry] = &[required("claim", Shape::Leaf("\"ClaimName\""))];
 const PROVE: &[Entry] = &[
     PROGRAM_OR_PACKAGE,
     required("items", Shape::ObjectsExample(PROVE_ITEM)),
-    required(
+    Entry::Conditional(field(
         "limits",
         Shape::Object(&[required(
             "accounting",
             Shape::Object(&[required("work_units", Shape::Leaf("100"))]),
         )]),
-    ),
+    )),
 ];
 
 const GENERATE_ITEM: &[Entry] = &[
@@ -465,13 +465,13 @@ const GENERATE: &[Entry] = &[
     PROGRAM_OR_PACKAGE,
     Entry::Optional(field("models", Shape::Objects(MODEL))),
     libraries(),
-    required(
+    Entry::Conditional(field(
         "limits",
         Shape::Object(&[required(
-            "generate",
+            "accounting",
             Shape::Object(&[required("work_units", Shape::Leaf("100"))]),
         )]),
-    ),
+    )),
     required("items", Shape::ObjectsExample(GENERATE_ITEM)),
     Entry::Optional(field("extensions", Shape::Objects(EXTENSION))),
     Entry::Optional(field(
@@ -570,7 +570,12 @@ const REPLAY: &[Entry] = &[
     required(crate::replay_request::MEMBERS[11], Shape::Leaf("null")),
     required(crate::replay_request::MEMBERS[12], Shape::Leaf("null")),
     required(crate::replay_request::MEMBERS[13], Shape::Leaf("[]")),
-    required(crate::replay_request::MEMBERS[14], Shape::Leaf("[]")),
+    required(
+        crate::replay_request::MEMBERS[14],
+        Shape::Leaf(
+            "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
+        ),
+    ),
     // A function target replayed from an input names the invocation it replays.
     Entry::Conditional(field("invocation", Shape::Leaf(REPLAY_INVOCATION))),
     Entry::Conditional(field(

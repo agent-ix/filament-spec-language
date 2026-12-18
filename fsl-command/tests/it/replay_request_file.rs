@@ -707,11 +707,11 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
     );
 }
 
-/// The closed request wire admits a real frame target, but generic replay
-/// reads functions. A frame's separate typed family envelope is not inferred.
+/// A successor frame request is refused before legacy replay admission while
+/// the evaluator scheduler remains outside the cohort.
 #[test]
-#[trace("FR-071-AC-14", "FR-098-AC-21", "FSpec-FR-323-AC-18")]
-fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
+#[trace("FR-286-AC-44")]
+fn successor_frame_replay_is_unsupported_until_scheduler_cohort() {
     #[path = "../../../examples/config-version/spine_unit.rs"]
     mod config_version;
     let directory = tempfile::tempdir().unwrap();
@@ -748,6 +748,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     )
     .unwrap();
     let request = json!({
+        "accounting_policy":"filament.value.accounting/v2",
         "profile_selections":[], "package":package, "dependencies":[],
         "replay_target":{"members":{"frame_operation":{
             "object":site.site.frame_operation.object.render_dotted(),
@@ -756,26 +757,13 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
         "source":{"kind":"witness","transcript":"<<<assertion|frame|controlled-boundary|>>>"},
         "obligation_identity":{"node_id":graph.wire_value(obligation.node()).unwrap(),
             "model":obligation.model().map(|model| model.as_str()),"ordinal":obligation.ordinal()},
-        "backend":"controlled-frame-boundary", "state_environment":[], "accounting_limits":{},
+        "backend":"controlled-frame-boundary", "state_environment":[], "accounting_limits":{"work_units":"100"},
         "stage_limits":{}, "supplied_limits":null,"object_environment":null,"declared_domains":[],
         "byte_provision":[
             {"authority":identity.authority,"identity":identity.identity,"bytes_path":"unit.native"},
             {"authority":"model","identity":config_version::PACKAGE_IDENTITY,"bytes_path":"model.json"}
         ]
     });
-    let wire = fsl_command::replay_request::read::<fsl_command::command::RunCause>(
-        &serde_json::to_vec(&request).unwrap(),
-        ReplayLimits::default().input_bytes,
-        |path, _| Ok(std::fs::read(directory.path().join(path)).unwrap()),
-        Vec::new(),
-    )
-    .expect("the closed frame request mapping decodes");
-    let decoded = fsl_replay::decode_replay_request(wire, ReplayLimits::default())
-        .expect("frame target and complete source provision admit independently");
-    assert_eq!(
-        decoded.replay_target().unwrap().member().unwrap(),
-        fsl_replay::TargetMember::FrameOperation
-    );
     let path = write(
         directory.path(),
         "frame.json",
@@ -787,25 +775,18 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     ))
     .err()
     .expect("generic replay cannot invent the frame-family envelope");
-    let fsl_command::command::RunCause::Replay(failure) = &error.cause else {
-        panic!("the frame mapping must reach the owning replay entry: {error:?}");
-    };
-    let fsl_replay::ReplayRefusal::WrongReplayTarget {
-        target,
-        entry,
-        member,
-    } = &failure.refusal
-    else {
-        panic!("the exact missing entry handoff is retained: {failure:?}");
-    };
+    assert!(matches!(
+        &error.cause,
+        fsl_command::command::RunCause::AccountingRequest {
+            kind: fsl_command::command::AccountingRequestRefusal::Unsupported,
+            ..
+        }
+    ));
     assert_eq!(
-        target.member().unwrap(),
-        fsl_replay::TargetMember::FrameOperation
+        error.category(),
+        filament_semantic_value::catalog::Category::Unsupported
     );
-    assert_eq!(*entry, fsl_replay::ReplayEntry::Replay);
-    assert_eq!(*member, fsl_replay::TargetMember::Function);
-    assert_eq!(failure.refusal.code().as_str(), "invalid_runtime_input");
-    assert_eq!(failure.refusal.cause(), Some("unknown-member"));
+    assert_eq!(error.category().exit_code(), 21);
 }
 
 /// FR-862-AC-2: FR-640-AC-11's replay of `entry`, read from a request file,

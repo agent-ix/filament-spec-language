@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-862, FSpec FR-336 "Replay request file": the one reader of the replay
-//! request mapping. `command::run` reads a `native-replay/2` request's
-//! `request` member with it, and the FR-350 corpus adapter reads a corpus
-//! `replay-request` file with it, so a corpus vector's request and a user's
-//! request are decoded by the same code into the same `ReplayRequestWire`.
+//! FR-862, FSpec FR-336 "Replay request file": validates the one nested
+//! replay request mapping and its fixed accounting identity. The typed reader
+//! remains closed until replay joins the evaluator scheduler cohort.
 //!
 //! The mapping is closed: a `clocks` member (FSpec FR-715: replay reads its
 //! clock configurations from the proving package), any other member outside
@@ -219,37 +217,20 @@ impl RequestDefect {
     }
 }
 
-/// Read one replay request object `request` (the bytes of FSpec FR-336's
-/// mapping) into the typed request FR-071 constructs from.
-///
-/// `provide` returns the bytes of one `byte_provision` row's `bytes_path`
-/// (the second argument is that member's pointer); the caller owns where
-/// the path resolves and the ceilings it is read under. `documents` are the
-/// definition documents the caller supplies beside the request.
-/// `input_bytes` bounds the package document's read.
+/// A valid successor replay request remains unsupported until the evaluator
+/// scheduler joins the accounting cohort. This reader refuses before package
+/// parsing, byte provisioning, or typed admission.
 ///
 /// # Errors
 ///
-/// A [`RequestDefect`] (converted into `E`) for a member outside the
-/// mapping, a missing member or a member value that does not decode, and
-/// `provide`'s own error for a byte file it cannot supply.
-#[implements("FR-862-AC-4", "FSpec-FR-336-AC-7")]
-pub fn read<E: From<RequestDefect>>(
-    request: &[u8],
-    input_bytes: u64,
-    provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
-    documents: Vec<Vec<u8>>,
-) -> Result<ReplayRequestWire, E> {
-    let value = validate(request).map_err(E::from)?;
-    let members: BTreeMap<String, &serde_json::value::RawValue> =
-        serde_json::from_slice(request)
-            .map_err(|error| RequestDefect::new("", format!("expected a JSON object: {error}")))?;
-    let raw_package = members
-        .get("package")
-        .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
-    let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
-        .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
-    decode(&value, provide, package, documents, input_bytes)
+/// A [`RequestDefect`] (converted into `E`) for a malformed mapping or the
+/// unavailable scheduler cohort.
+pub fn read(request: &[u8]) -> Result<(), RequestDefect> {
+    validate(request)?;
+    Err(RequestDefect::new(
+        "",
+        "replay is unsupported until the evaluator scheduler joins accounting",
+    ))
 }
 
 /// Validate a replay request's closed top-level shape and fixed nested

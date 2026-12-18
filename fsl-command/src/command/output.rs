@@ -234,11 +234,6 @@ impl NativeResult {
         serde_json::to_value(document).map(Self::ordinary)
     }
 
-    /// The FR-862 replay result: FR-323's `results` disposition.
-    pub(super) fn replay_document(document: Value) -> Self {
-        Self::ordinary(document)
-    }
-
     /// The FR-651 result document for several independently settled items.
     pub(super) fn items_document(document: Value) -> Self {
         Self::ordinary(document)

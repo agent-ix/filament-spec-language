@@ -36,7 +36,7 @@ fn encoded_row(result: &ReplayResult) -> Value {
     serde_json::from_str(&row).expect("encoded replay row is JSON")
 }
 
-fn assert_documents(result: ReplayResult, row: &Value, _category: Category, _exit: u8) {
+fn assert_documents(result: ReplayResult, row: &Value) {
     let encoded = OutcomeDocument::from_replay(&Ok(result));
     let case = format!("{} {}", row["arm"], row["settlement"]);
     assert_eq!(encoded.operation(), Operation::Replay, "{case}");
@@ -51,8 +51,8 @@ fn assert_documents(result: ReplayResult, row: &Value, _category: Category, _exi
 }
 
 #[test]
-#[trace("FR-862-AC-16")]
-fn reproduced_input_counterexample_keeps_its_violation_row_in_a_success_document() {
+#[trace("FR-286-AC-44")]
+fn legacy_replay_rows_are_not_published_as_successor_reports() {
     let violation = ReplayResultVerdict::from_category(Violation);
     let counterexample = ReplayResult::Input(InputArmResult::settle(
         violation,
@@ -69,12 +69,12 @@ fn reproduced_input_counterexample_keeps_its_violation_row_in_a_success_document
     assert_eq!(row["category"], "violation");
     assert_eq!(row["value"], false);
     assert_eq!(row.get("record"), Some(&Value::Null));
-    assert_documents(counterexample, &row, Success, 0);
+    assert_documents(counterexample, &row);
 }
 
 #[test]
-#[trace("FR-862-AC-16")]
-fn other_replay_settlements_keep_their_categories_and_exits() {
+#[trace("FR-286-AC-44")]
+fn legacy_replay_settlements_are_not_published_as_successor_reports() {
     let violation = ReplayResultVerdict::from_category(Violation);
     let success = ReplayResultVerdict::from_category(Success);
     let witness = |proved, category| {
@@ -233,12 +233,12 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
             22,
         ),
     ];
-    for (result, arm, settlement, category, exit) in cases {
+    for (result, arm, settlement, category, _exit) in cases {
         let row = encoded_row(&result);
         assert_eq!(row["arm"], arm);
         assert_eq!(row["settlement"], settlement, "{arm}");
         assert_eq!(row["category"], category.as_str(), "{arm} {settlement}");
-        assert_documents(result, &row, category, exit);
+        assert_documents(result, &row);
     }
 }
 

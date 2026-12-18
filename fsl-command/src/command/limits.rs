@@ -589,26 +589,6 @@ impl CommandLimits {
         }
     }
 
-    /// The replay request's `stage_limits` and `accounting_limits` with each
-    /// set setting replacing the request's entry for it.
-    pub(super) fn apply_to_replay(
-        &self,
-        stage_limits: &mut BTreeMap<String, u64>,
-        accounting: &mut filament_exact::ScalarLimits,
-    ) {
-        for (setting, bound) in &self.stage {
-            // The reader bound is an argument, not a request member.
-            if *setting != Setting::ReplayInputBytes {
-                stage_limits.insert(setting.name().to_owned(), *bound);
-            }
-        }
-        let mut limits = AccountingLimits(*accounting);
-        for (setting, bound) in &self.accounting {
-            limits.set_bound(*setting, *bound);
-        }
-        *accounting = limits.0;
-    }
-
     fn apply(&self, caller: &mut CallerLimits) {
         for (setting, bound) in &self.stage {
             caller.set_bound(*setting, *bound);
@@ -1076,17 +1056,13 @@ mod tests {
     #[trace("TC-721")]
     #[test]
     fn every_operation_takes_each_accounting_counter() {
-        for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
+        for fresh in [CommandLimits::analyze(), monitor()] {
             for counter in AccountingSetting::ALL {
                 let mut limits = fresh.clone();
                 limits.set(SettingName::Accounting(counter), 99).unwrap();
-                let mut accounting = AccountingLimits::default();
-                let mut stage = BTreeMap::new();
-                let mut scalar = accounting.0;
-                limits.apply_to_replay(&mut stage, &mut scalar);
-                accounting.set_bound(counter, 99);
-                assert_eq!(scalar, accounting.0, "{counter}");
-                assert!(stage.is_empty());
+                assert!(limits.bounds().iter().any(|(setting, bound)| *setting
+                    == SettingName::Accounting(counter)
+                    && *bound == 99));
             }
         }
     }
@@ -1149,36 +1125,5 @@ mod tests {
                 .to_string(),
             "monitor preparation reached `monitor.preparation_work_units` (bound 5, needed 6); raise it with `--limit monitor.preparation_work_units=<n>`"
         );
-    }
-
-    /// TC-721 step 11, for the settings exposed today: `replay.input_bytes` reaches the reader argument and is
-    /// never a `stage_limits` member; every other set setting replaces the
-    /// request's entry.
-    #[trace("TC-721")]
-    #[test]
-    fn replay_input_bytes_reaches_the_reader_and_not_stage_limits() {
-        let mut limits = CommandLimits::replay();
-        assert!(limits.set_bound(Setting::ReplayInputBytes, 1234));
-        assert!(limits.set_bound(Setting::ModelCheckMaxStates, 9));
-        assert_eq!(limits.replay_input_bytes(), 1234);
-        let mut stage = BTreeMap::from([
-            ("model_check.max_states".to_owned(), 1),
-            ("s1.tokens".to_owned(), 2),
-        ]);
-        let mut accounting = AccountingLimits::default().0;
-        limits.apply_to_replay(&mut stage, &mut accounting);
-        assert_eq!(
-            stage,
-            BTreeMap::from([
-                ("model_check.max_states".to_owned(), 9),
-                ("s1.tokens".to_owned(), 2)
-            ])
-        );
-        assert!(fsl_replay::StageLimits::default()
-            .with_named("replay.input_bytes", 1)
-            .is_err());
-        assert!(fsl_replay::StageLimits::default()
-            .with_named("monitor.retained_positions", 1)
-            .is_err());
     }
 }

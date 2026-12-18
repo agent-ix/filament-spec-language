@@ -1771,7 +1771,8 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity},
         "context":"fixture","operation":"negative","self":null,
         "pre":{"identity":{"authority":observation.authority,"identity":observation.identity}}
-    })).unwrap();
+    }))
+    .unwrap();
     let snapshot_bytes = serde_json::to_vec(&json!({
         "format":"filament.state.snapshot/v1",
         "identity":{"authority":observation.authority,"identity":observation.identity},
@@ -2187,7 +2188,10 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
     let mut extra_revision = original.clone();
     let mut invocation: Value = serde_json::from_slice(&extra_revision.documents[0]).unwrap();
     invocation["identity"]["revision"] = json!("another-revision");
-    replace_invocation_artifact(&mut extra_revision, serde_json::to_vec(&invocation).unwrap());
+    replace_invocation_artifact(
+        &mut extra_revision,
+        serde_json::to_vec(&invocation).unwrap(),
+    );
 
     let mut wrong_request_observation = original.clone();
     wrong_request_observation
@@ -2391,82 +2395,18 @@ fn replay_vectors_decode_and_execute_without_a_source_file_kind() {
 }
 
 #[test]
-#[trace("TC-1325", "FR-350-AC-13", "FSpec-FR-336-AC-21")]
-fn replay_request_maps_a_closed_object_environment_and_rejects_extra_identity_members() {
+#[trace("FR-286-AC-44")]
+fn successor_replay_reader_refuses_before_typed_admission_or_provisioning() {
     let fixture = replay_fixture();
     let request_path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
-    let object_environment = json!({
-        "identity": {
-            "authority": "agent-ix",
-            "identity": "ix://fixture/environment"
-        }
-    });
-    request["object_environment"] = object_environment.clone();
+    request["accounting_policy"] = json!("filament.value.accounting/v2");
+    request["accounting_limits"]["work_units"] = json!("100");
     fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let decoded = fsl_command::replay_request::read(
-        &fs::read(&request_path).unwrap(),
-        fsl_replay::ReplayLimits::default().input_bytes,
-        |path, pointer| {
-            match pointer {
-                "/byte_provision/0/bytes_path" => assert_eq!(path, "inputs/bytes.native"),
-                "/byte_provision/1/bytes_path" => assert_eq!(path, "inputs/invocation.native"),
-                "/byte_provision/2/bytes_path" => assert_eq!(path, "inputs/observation.native"),
-                _ => panic!("unexpected byte provision pointer {pointer}"),
-            }
-            Ok::<_, fsl_command::replay_request::RequestDefect>(
-                fs::read(fixture.corpus.join(path)).unwrap(),
-            )
-        },
-        Vec::new(),
-    )
-    .expect("the valid closed identity maps to a replay request");
-    assert_eq!(
-        decoded.observation.as_ref(),
-        fixture.native_replay.as_ref().unwrap().observation.as_ref()
-    );
-    let native = fixture.native_replay.as_ref().unwrap();
-    assert_eq!(decoded.byte_provision.len(), 3);
-    assert_eq!(
-        decoded.byte_provision[1].0,
-        native.source_invocation.as_ref().unwrap().authority
-    );
-    assert_eq!(
-        decoded.byte_provision[1].1,
-        native.source_invocation.as_ref().unwrap().identity
-    );
-    assert_eq!(
-        decoded.byte_provision[2].0,
-        native.observation.as_ref().unwrap().authority
-    );
-    assert_eq!(
-        decoded.byte_provision[2].1,
-        native.observation.as_ref().unwrap().identity
-    );
-    assert_eq!(
-        decoded
-            .object_environment
-            .as_ref()
-            .expect("the object environment is retained")
-            .to_value(),
-        object_environment
-    );
-
-    request["object_environment"]["identity"]["revision"] = json!("r1");
-    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let rejected = fixture.execute(&[]);
-    let rejected_report = report(&rejected);
-    assert_eq!(rejected.outcome.code, 1, "{rejected_report}");
-    let rejected_row = &rejected_report["capabilities"][0]["vectors"][0];
-    assert_eq!(rejected_row["outcome"], "tool-failure");
-    assert_eq!(rejected_row["actual"]["cause"], "corpus-decode");
-    assert!(
-        rejected_row["actual"]["pointer"]
-            .as_str()
-            .is_some_and(|pointer| pointer == "/object_environment"),
-        "the extra member is attributed to the closed identity: {rejected_row}"
-    );
+    let rejected = fsl_command::replay_request::read(&fs::read(&request_path).unwrap())
+        .expect_err("typed admission is unavailable before scheduler cohort");
+    assert!(rejected.message().contains("scheduler joins accounting"));
 }
 
 #[test]
