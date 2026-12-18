@@ -879,3 +879,221 @@ fn an_item_that_references_no_element_is_bound_with_no_bindings() {
         })]
     );
 }
+
+fn admit_entry_value_fixture(
+    source: &CheckedPackage,
+) -> Box<filament_contract_model::CheckedPackageV2> {
+    use filament_contract_model::{
+        CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    };
+
+    let emitted = fsl_package_write::emit(
+        source,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 20)),
+    )
+    .expect("the checked fixture emits");
+    let bytes = emitted.package().bytes();
+    let domain = serde_json::to_vec(&fixture::document()).expect("the model serializes");
+    let mut evidence = emitted.evidence().clone();
+    evidence
+        .insert_domain_package_document(fixture::PACKAGE.to_owned(), domain)
+        .expect("the model is admission evidence");
+    let CheckedPackageV2ReadResult::Admitted(package) =
+        CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)
+    else {
+        panic!("the emitted fixture admits");
+    };
+    package
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-95")]
+fn admitted_entry_values_select_read_formals_and_keep_their_declarations() {
+    use super::{admitted_entry_values, EntryValueDomain, EntryValueSlot};
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::{Cancel, CancelCause, IntegerInterval};
+
+    let source = package(
+        "function incr using v(ignored: Int[0, 9], choose: Boolean, amount: Int[1, 7]): Integer pure { if choose then amount + 1 else amount }\n",
+    );
+    let item = function_item(&source);
+    let admitted = admit_entry_value_fixture(&source);
+    let mut budget = NativeJoinBudget::new(200_000, 200_000);
+    let values = admitted_entry_values(&admitted, &item, None, &mut budget, &Cancel::new())
+        .expect("the package reads the selected value-validity claim");
+    let [guard, value] = values.values() else {
+        panic!("the guard and application each contribute one formal");
+    };
+    assert!(matches!(
+        guard.slot(),
+        EntryValueSlot::Parameter { name, position: 1, anchor: None, .. } if name == "choose"
+    ));
+    assert_eq!(guard.domain(), &EntryValueDomain::Boolean);
+    assert!(guard.read());
+    assert!(
+        matches!(value.slot(), EntryValueSlot::Parameter { name, position: 2, anchor: None, .. } if name == "amount")
+    );
+    assert_eq!(
+        value.domain(),
+        &EntryValueDomain::Integer {
+            bounds: Some(IntegerInterval::new(1_i64.into(), 7_i64.into()).unwrap())
+        }
+    );
+    assert!(value.read());
+    assert!(value.members().is_empty());
+    let declaration = value
+        .declaration(&admitted)
+        .expect("the formal has a declaration occurrence");
+    assert_eq!(
+        &*admitted
+            .parameter_declaration(&declaration.node.node_id)
+            .unwrap()
+            .name,
+        "amount"
+    );
+    assert!(values.preservation().is_empty());
+
+    let mut no_work = NativeJoinBudget::new(0, 200_000);
+    assert!(matches!(
+        admitted_entry_values(&admitted, &item, None, &mut no_work, &Cancel::new()),
+        Err(super::ProofInputError::Stopped(
+            filament_contract_model::CheckedTraversalBudgetError::Exhausted { .. }
+        ))
+    ));
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Deadline);
+    assert!(matches!(
+        admitted_entry_values(&admitted, &item, None, &mut budget, &cancelled),
+        Err(super::ProofInputError::Stopped(
+            filament_contract_model::CheckedTraversalBudgetError::Cancelled {
+                cause: CancelCause::Deadline,
+                ..
+            }
+        ))
+    ));
+
+    let foreign = admit_entry_value_fixture(&package(
+        "function incr using v(ignored: Int[0, 9], choose: Boolean, amount: Int[1, 7]): Integer pure { if choose then amount + 2 else amount }\n",
+    ));
+    assert!(matches!(
+        admitted_entry_values(&foreign, &item, None, &mut budget, &Cancel::new()),
+        Err(super::ProofInputError::ProjectionUnavailable(claim)) if claim == item
+    ));
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn admitted_entry_values_keep_the_inherited_field_and_link_only_operation() {
+    use super::{admitted_entry_values, EntryValueSlot};
+    use filament_contract_model::{CheckedOccurrenceRole, NativeJoinBudget};
+
+    let source = package(
+        "invariant Versioned using v on M::Sub at current { self.f >= 0 }\n\
+         abstraction A using v {\n\
+           type M::Sub to \"store::Sub\";\n\
+           type M::Base to \"store::Base\" { f to \"f\"; };\n\
+           operation M::Base::op to \"store::Base::op\" receiver \"store\" ();\n\
+         }\n",
+    );
+    let item = clause_item(&source, "Versioned");
+    let admitted = admit_entry_value_fixture(&source);
+    let mut budget = NativeJoinBudget::new(200_000, 200_000);
+    let values = admitted_entry_values(
+        &admitted,
+        &item,
+        None,
+        &mut budget,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the admitted package exports the preservation inputs");
+    let [operation] = values.preservation() else {
+        panic!("the checked census has one bound operation");
+    };
+    assert!(operation.parameters().is_empty());
+    let field = values
+        .values()
+        .iter()
+        .find(|value| matches!(value.slot(), EntryValueSlot::Field { name, .. } if name == "f"))
+        .expect("the inherited field remains available");
+    assert!(field.read());
+    assert_eq!(field.occurrence().role, CheckedOccurrenceRole::Generated);
+    assert_eq!(field.occurrence().ordinal, 0);
+    let declaration = field
+        .declaration(&admitted)
+        .expect("the field has an admitted declaration");
+    assert_eq!(declaration.node.node_id, operation.declaring.type_id);
+    assert_ne!(declaration.node.node_id, operation.receiver.type_id);
+    let operations = admitted
+        .model_operations(&operation.receiver.type_id, 65_536)
+        .expect("the receiver has a complete census");
+    let source_links = export_invariant_operation_bindings(
+        &source,
+        &item,
+        &operation.receiver.type_id,
+        &operations,
+    )
+    .expect("source export binds the same operation");
+    assert_eq!(source_links.len(), 1);
+    assert_eq!(source_links[0].operation_node, operation.operation_node);
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-95")]
+fn admitted_entry_values_distinguish_pre_post_and_missing_frame_formals() {
+    use super::{admitted_entry_values, EntryValueSlot, ProofInputError};
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::Cancel;
+
+    let source = package(
+        "pre Ready using v on M::ConfigVersion::attemptUpdate { self.version >= n }\n\
+         post Updated using v on M::ConfigVersion::attemptUpdate { true }\n",
+    );
+    let admitted = admit_entry_value_fixture(&source);
+    let mut budget = NativeJoinBudget::new(200_000, 200_000);
+    let cancel = Cancel::new();
+    let mut read = |item| admitted_entry_values(&admitted, item, None, &mut budget, &cancel);
+
+    let pre_item = clause_item(&source, "Ready");
+    let post_item = clause_item(&source, "Updated");
+    let frame = frame_item(&source);
+    let pre = read(&pre_item).expect("the selected precondition reads");
+    let [field, parameter] = pre.values() else {
+        panic!("a no-call check reads just its two operands");
+    };
+    assert!(matches!(field.slot(), EntryValueSlot::Field { name, .. } if name == "version"));
+    assert!(
+        matches!(parameter.slot(), EntryValueSlot::Parameter { name, position: 0, anchor: Some(_), .. } if name == "n")
+    );
+    assert!(parameter.read());
+    assert!(parameter.declaration(&admitted).is_ok());
+
+    let post = read(&post_item).expect("the selected postcondition reads");
+    let parameters: Vec<_> = post
+        .values()
+        .iter()
+        .filter_map(|value| match value.slot() {
+            EntryValueSlot::Parameter { name, position, .. } => Some((name.as_str(), *position)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(parameters, [("n", 0), ("m", 1)]);
+    assert!(post
+        .values()
+        .iter()
+        .any(|value| matches!(value.slot(), EntryValueSlot::Field { name, .. } if name == "note")));
+
+    let frame_id = fsl_package_base::wire_id::structural_id(frame.node());
+    let anchor = admitted
+        .requirement_items()
+        .iter()
+        .find_map(|row| match &row.record {
+            Some(filament_contract_model::RequirementRecord::OperationContract(record))
+                if admitted.structural_key(&row.claim) == Some(&frame_id) =>
+            {
+                record.operation.as_ref()
+            }
+            _ => None,
+        })
+        .expect("the checked frame names its anchor");
+    assert!(matches!(read(&frame), Err(ProofInputError::MissingBody(actual)) if &actual == anchor));
+}

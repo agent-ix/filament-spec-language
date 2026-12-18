@@ -23,8 +23,10 @@ use ix_trace_rs::implements;
 
 use crate::CheckedPackage;
 
+mod admitted_values;
 mod entry_values;
 mod proof_job;
+pub use admitted_values::admitted_entry_values;
 pub use entry_values::{
     admitted_operation_contract, AdmittedOperationContract, EntryDeclaration,
     EntryDeclarationRefusal, EntryValue, EntryValueDomain, EntryValueSlot, EntryValues,
