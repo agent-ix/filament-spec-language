@@ -574,7 +574,10 @@ impl<'a> ModelSystem<'a> {
         let mut walk = match root {
             Some(root) => {
                 let mut walk = super::walk::walk_with_observation(
-                    self, state, std::borrow::Cow::Borrowed(&root.observation), None,
+                    self,
+                    state,
+                    std::borrow::Cow::Borrowed(&root.observation),
+                    None,
                 )?;
                 walk.rows.push(super::walk::Row {
                     population: root.context.clone(),
@@ -592,9 +595,10 @@ impl<'a> ModelSystem<'a> {
                 return Ok(super::ContractEntryOutcome::DoesNotHold);
             }
             let findings = super::contracts::invariants(&walk)?;
-            if findings.iter().any(|finding| {
-                matches!(finding, super::ModelFinding::InvariantViolated { .. })
-            }) {
+            if findings
+                .iter()
+                .any(|finding| matches!(finding, super::ModelFinding::InvariantViolated { .. }))
+            {
                 return Ok(super::ContractEntryOutcome::DoesNotHold);
             }
             if let Some(evaluation) = findings.into_iter().find_map(|finding| match finding {
@@ -620,11 +624,9 @@ impl<'a> ModelSystem<'a> {
                 continue;
             };
             let clauses = walk.model_selected(row, application, |_| true);
-            let ordinary = super::contracts::conjunction(
-                &walk,
-                &clauses.preconditions,
-                |info| Ok(frames::pre_observations(&walk, info, row, arguments)),
-            )?;
+            let ordinary = super::contracts::conjunction(&walk, &clauses.preconditions, |info| {
+                Ok(frames::pre_observations(&walk, info, row, arguments))
+            })?;
             let population = walk.observation.environment.population_node(
                 &fsl_semantics::model::key::PopulationKey::from_declaration(&row.population),
             );
@@ -639,15 +641,11 @@ impl<'a> ModelSystem<'a> {
             )?;
             return Ok(match verdict {
                 super::contracts::Conjunction::True => super::ContractEntryOutcome::Holds,
-                super::contracts::Conjunction::False(_) => {
-                    super::ContractEntryOutcome::DoesNotHold
-                }
+                super::contracts::Conjunction::False(_) => super::ContractEntryOutcome::DoesNotHold,
                 super::contracts::Conjunction::Undecided(outcomes) => outcomes
                     .first()
                     .map(|(_, evaluation)| {
-                        super::ContractEntryOutcome::Undecided(std::sync::Arc::clone(
-                            evaluation,
-                        ))
+                        super::ContractEntryOutcome::Undecided(std::sync::Arc::clone(evaluation))
                     })
                     .ok_or_else(broken)?,
                 super::contracts::Conjunction::DiagnosticUndecided(_) => {
@@ -692,7 +690,6 @@ impl<'a> ModelSystem<'a> {
                 enabled: Some(&mut enabled),
                 enabled_transitions: None,
                 selected_transitions: None,
-                charged: None,
             };
             match bound {
                 Some(bound) => frames::apply_bound(

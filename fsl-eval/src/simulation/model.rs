@@ -27,8 +27,9 @@ mod constraint;
 mod contract;
 mod contract_state;
 pub use contract_state::{
-    population_name, respell_references, ContractExecutionParts, ContractExecutionSource, ContractRootObservation,
-    ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord, StateRecordShape,
+    population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
+    ContractRootObservation, ContractStateError, ObjectShape, PopulationShape, ReadLink,
+    ReadStateRecord, StateRecordShape,
 };
 mod contracts;
 #[cfg(feature = "test-support")]
@@ -92,17 +93,16 @@ pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
-    read_prepared_tick_plan_clause,
-    run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
-    run_model_based_test, run_model_based_test_in_model, run_model_based_test_with_system,
-    run_model_based_test_with_value_bits,
-    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
-    ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
-    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
-    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
-    ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
-    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput,
-    ModelBasedTestRecord,
+    read_prepared_tick_plan_clause, run_model_based_state_invariant,
+    run_model_based_state_invariant_with_value_bits, run_model_based_test,
+    run_model_based_test_in_model, run_model_based_test_with_system,
+    run_model_based_test_with_value_bits, ClauseReading, ModelBasedAssignedValue,
+    ModelBasedCaseProvenance, ModelBasedContractEvidence, ModelBasedCounterexample,
+    ModelBasedCoverage, ModelBasedFirstValueBoundCut, ModelBasedPartitionCoverage,
+    ModelBasedProvenance, ModelBasedRetainedDisposition, ModelBasedRunLimits,
+    ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
+    ModelBasedTestDefect, ModelBasedTestDiscardCount, ModelBasedTestDiscardReason,
+    ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput, ModelBasedTestRecord,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
     ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
     ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
@@ -231,15 +231,16 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, Sta
 use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder};
-use crate::simulation::AccountingPolicy;
+use crate::simulation::order::{
+    expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder,
+};
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request_observed_using, ObservedSample,
-    ObserverDecision, SampleObservation, SampleRequest,
+    sample_request_observed_using, ObservedSample, ObserverDecision, SampleObservation,
+    SampleRequest,
 };
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
@@ -342,8 +343,7 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
 }
 
 pub(crate) use application::{
-    DiagnosticOperationInputs, DiagnosticValueInputs, FirstApplication, Observed,
-    ObservedIdentities, OperationRef,
+    DiagnosticOperationInputs, DiagnosticValueInputs, FirstApplication, Observed, OperationRef,
 };
 pub use cells::Cell;
 pub use contract::{
@@ -404,11 +404,11 @@ pub use timed::admission::{
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_native_plan_frontier, native_plan_regions, native_weighted_draw_regions,
-    weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure,
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
-    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
-    DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, ScheduledWindow, TaskArrivalKind,
+    advance_native_plan_frontier, advance_timed, native_plan_regions, native_weighted_draw_regions,
+    sample_timed, sample_timed_from, sample_timed_race, step_rewards, weighted_plan_regions,
+    AtOrigin, BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval,
+    DelaySet, DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario, PlanRegionFailure, ScheduledWindow, TaskArrivalKind,
     TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
     TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading, TimedSample,
     TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal,
@@ -1217,7 +1217,9 @@ impl SharedClauseOutcome {
     /// Keep an already shared native timed reading without a new table.
     #[implements("FR-090-AC-27", "FR-1012-AC-19")]
     pub fn from_reading(original: std::sync::Arc<ClauseOutcome>) -> Self {
-        Self { owner: ClauseOutcomeOwner::Reading(original) }
+        Self {
+            owner: ClauseOutcomeOwner::Reading(original),
+        }
     }
 
     #[implements("FR-090-AC-27", "FR-1012-AC-19")]
@@ -1232,7 +1234,12 @@ impl SharedClauseOutcome {
         owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
         index: usize,
     ) -> Self {
-        Self { owner: ClauseOutcomeOwner::Conjunction { entries: owner, index } }
+        Self {
+            owner: ClauseOutcomeOwner::Conjunction {
+                entries: owner,
+                index,
+            },
+        }
     }
     #[cfg(test)]
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
@@ -1346,9 +1353,7 @@ fn replay_model_trace(
 
 impl ModelSystem<'_> {
     fn successor_order(&self) -> SuccessorOrder<ModelSimState> {
-        SuccessorOrder::checking(self.search_policy, |left, right| {
-            left.provenance() == right.provenance()
-        })
+        SuccessorOrder::checking(|left, right| left.provenance() == right.provenance())
     }
 }
 
@@ -1722,7 +1727,6 @@ pub struct ModelSystem<'a> {
     fields: BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
-    search_policy: AccountingPolicy,
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     /// Finite replay only. Retain the original charge behind an expansion stop.
@@ -1738,9 +1742,6 @@ pub struct ModelSystem<'a> {
     footprints: footprints::FootprintCache,
     /// [`Self::universe_declaring`] per field, computed once.
     declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,
-    /// The attempts' applications already computed, by observed state and
-    /// attempt: see [`application::AppliedMemo`].
-    applied: application::AppliedMemo,
     /// The map-key names of the run's state keys: see
     /// [`encode::KeyNames`].
     key_names: encode::KeyNames,
@@ -3194,10 +3195,17 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<Self, FiniteReplayAdmissionError> {
         let selected = Self::select_model(&request, model)?;
         let selections = fsl_semantics::model::observation::ModelSelections::new(
-            &selected, request.input.source_packages,
+            &selected,
+            request.input.source_packages,
         );
         let system = Self::over_scoped(
-            request, selections, Some(cancel), None, None, InitialSet::Snapshots, Some(ledger),
+            request,
+            selections,
+            Some(cancel),
+            None,
+            None,
+            InitialSet::Snapshots,
+            Some(ledger),
         )?;
         system.check_rewards_with_cancel(Some(cancel))?;
         Ok(system)
@@ -3206,7 +3214,8 @@ impl<'a> ModelSystem<'a> {
     fn select_model(
         request: &ModelSimulationRequest<'_>,
         model: &str,
-    ) -> Result<Vec<filament_checked::model::domain_package::DomainPackageRef>, AdmissionFailure> {
+    ) -> Result<Vec<filament_checked::model::domain_package::DomainPackageRef>, AdmissionFailure>
+    {
         let selected: Vec<_> = request
             .input
             .model_selections
@@ -3286,14 +3295,8 @@ impl<'a> ModelSystem<'a> {
         other_models: Option<&StateModel>,
         initial: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
-        let system = Self::over_without_replay(
-            request,
-            selections,
-            cancel,
-            other_models,
-            None,
-            initial,
-        )?;
+        let system =
+            Self::over_without_replay(request, selections, cancel, other_models, None, initial)?;
         system.check_rewards_with_cancel(cancel)?;
         Ok(system)
     }
@@ -3405,34 +3408,41 @@ impl<'a> ModelSystem<'a> {
 
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
-        let snapshot_clock_shapes: Vec<_> = clock_size_places.iter()
+        let snapshot_clock_shapes: Vec<_> = clock_size_places
+            .iter()
             .filter(|selected| selected.needs_snapshot_shape() || selected.needs_snapshot_map())
-            .map(|selected| fsl_semantics::model::observation::ClockSnapshotShape {
-                owner: selected.field.owner(),
-                path: selected.field.path(),
-                presence: selected.field.presence_bit(),
-                cell: &selected.cell,
-            })
+            .map(
+                |selected| fsl_semantics::model::observation::ClockSnapshotShape {
+                    owner: selected.field.owner(),
+                    path: selected.field.path(),
+                    presence: selected.field.presence_bit(),
+                    cell: &selected.cell,
+                },
+            )
             .collect();
         for document in &request.initial {
             visit()?;
             let (state, anchor, environment) = if snapshot_clock_shapes.is_empty() {
                 match other_models {
-                Some(all_models) => model.admit_initial_scoped_with_origins(
-                    all_models,
-                    request.snapshots,
-                    document,
-                    request.limits.observation,
-                ),
-                None => model.admit_initial_with_origins(
-                    request.snapshots,
-                    document,
-                    request.limits.observation,
-                ),
+                    Some(all_models) => model.admit_initial_scoped_with_origins(
+                        all_models,
+                        request.snapshots,
+                        document,
+                        request.limits.observation,
+                    ),
+                    None => model.admit_initial_with_origins(
+                        request.snapshots,
+                        document,
+                        request.limits.observation,
+                    ),
                 }
             } else {
                 model.admit_initial_with_clock_shapes(
-                    other_models, request.snapshots, document, request.limits.observation, &snapshot_clock_shapes,
+                    other_models,
+                    request.snapshots,
+                    document,
+                    request.limits.observation,
+                    &snapshot_clock_shapes,
                 )
             }?;
             for population in universes.keys() {
@@ -3687,7 +3697,10 @@ impl<'a> ModelSystem<'a> {
 
         let authored_record_orders = model.record_orders();
         let record_orders = domain::record_orders(types, &authored_record_orders);
-        let clock_size_record_orders = if clock_size_places.iter().any(clock_size::SelectedPlace::needs_snapshot_shape) {
+        let clock_size_record_orders = if clock_size_places
+            .iter()
+            .any(clock_size::SelectedPlace::needs_snapshot_shape)
+        {
             authored_record_orders
         } else {
             BTreeMap::new()
@@ -3753,21 +3766,22 @@ impl<'a> ModelSystem<'a> {
             fields,
             populations,
             limits: request.limits.expansion,
-            search_policy: AccountingPolicy::V1,
             meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             replay_denial: replay.map(|_| std::sync::OnceLock::new()),
             diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
-            shared_meter: plan_ledger::PlanLedger::initial_shared_meter(replay, request.limits.meter),
+            shared_meter: plan_ledger::PlanLedger::initial_shared_meter(
+                replay,
+                request.limits.meter,
+            ),
             shared_accounting: std::sync::atomic::AtomicBool::new(replay.is_some()),
             plan_evaluation_epoch: std::sync::atomic::AtomicU64::new(0),
             shared_limits: std::sync::Mutex::new(request.limits.meter),
             request_cancel: std::sync::Mutex::new(replay.and(cancel.cloned())),
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
-            applied: application::AppliedMemo::default(),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             tester_quantities: std::sync::atomic::AtomicBool::new(false),
@@ -5467,19 +5481,28 @@ impl<'a> ModelSystem<'a> {
         if let Some(ordinal) = self.evaluator().own_field_ordinal(owner, name) {
             return Some(ordinal);
         }
-        let mut names = self.types.attributes(owner.clone()).into_iter().flatten()
+        let mut names = self
+            .types
+            .attributes(owner.clone())
+            .into_iter()
+            .flatten()
             .filter(|attribute| attribute.owner() == *owner)
-            .map(|attribute| attribute.field().name().to_owned()).collect::<Vec<_>>();
+            .map(|attribute| attribute.field().name().to_owned())
+            .collect::<Vec<_>>();
         for timed in self.input.timed_models {
             for clock in timed.clocks().iter().filter(|clock| clock.owner() == owner) {
-                if let Some(filament_checked::model::timed::ClockPlaceStep::Field(name)) = clock.path().first() {
+                if let Some(filament_checked::model::timed::ClockPlaceStep::Field(name)) =
+                    clock.path().first()
+                {
                     names.push(name.clone());
                 }
             }
         }
         names.sort_unstable();
         names.dedup();
-        names.binary_search_by(|candidate| candidate.as_str().cmp(name)).ok()
+        names
+            .binary_search_by(|candidate| candidate.as_str().cmp(name))
+            .ok()
     }
 
     #[implements("FR-281-AC-22", "FR-120-AC-38")]
@@ -5517,17 +5540,15 @@ impl<'a> ModelSystem<'a> {
                 roots.push((node, base, value_type));
                 return;
             }
-            let value_type =
-                if tester_quantities
-                    && matches!(
-                        value_type,
-                        ValueType::BoundedQuantity(_) | ValueType::CarriedQuantity(_)
-                    )
-                {
-                    value_type
-                } else {
-                    root_classification_type(&value_type)
-                };
+            let value_type = if tester_quantities
+                && matches!(
+                    value_type,
+                    ValueType::BoundedQuantity(_) | ValueType::CarriedQuantity(_)
+                ) {
+                value_type
+            } else {
+                root_classification_type(&value_type)
+            };
             let size_bits = self
                 .max_value_bits
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -5663,7 +5684,8 @@ impl<'a> ModelSystem<'a> {
                     continue;
                 };
                 let owner = attribute.owner();
-                let Some(ordinal) = self.own_field_ordinal(&owner, attribute.field().name())
+                let Some(ordinal) = self
+                    .own_field_ordinal(&owner, attribute.field().name())
                     .and_then(|ordinal| u32::try_from(ordinal).ok())
                 else {
                     continue;
@@ -5695,7 +5717,8 @@ impl<'a> ModelSystem<'a> {
         }
         for (owner, named) in &clock_fields {
             for (name, key) in named {
-                if let Some(ordinal) = self.own_field_ordinal(owner, name)
+                if let Some(ordinal) = self
+                    .own_field_ordinal(owner, name)
                     .and_then(|ordinal| u32::try_from(ordinal).ok())
                 {
                     field_homes.insert(key, (owner.clone(), ordinal));
@@ -7004,11 +7027,7 @@ pub fn explore_model(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
-    crate::simulation::not_simulated::check_requires_bound(
-        &roots,
-        system.types,
-        position_limit,
-    )?;
+    crate::simulation::not_simulated::check_requires_bound(&roots, system.types, position_limit)?;
     explore(
         system,
         limits,
@@ -7265,7 +7284,9 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 identity_limits(),
                 system.successor_order(),
             )
-            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?;
+            .map_err(|refusal| {
+                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+            })?;
             let Expanded::Successors { successors, .. } = expansion else {
                 continue;
             };
@@ -7364,40 +7385,40 @@ fn rebuild_model_trace(
 
     for index in 0..=requested.len() {
         let (successors, at_state) =
-            match expand_under(&view, &current, identity_limits(), system.successor_order()).map_err(
-                |refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)),
-            )?
-        {
-            Expanded::Successors {
-                successors,
-                findings,
-            } => (successors, findings),
-            Expanded::Stopped(stop) => {
-                if index < requested.len() {
-                    return Ok(None);
+            match expand_under(&view, &current, identity_limits(), system.successor_order())
+                .map_err(|refusal| {
+                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                })? {
+                Expanded::Successors {
+                    successors,
+                    findings,
+                } => (successors, findings),
+                Expanded::Stopped(stop) => {
+                    if index < requested.len() {
+                        return Ok(None);
+                    }
+                    let state_findings = view.findings_at_stop(&current);
+                    if let Ok(state_findings) =
+                        fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                    {
+                        let (_, state_key) = system
+                            .state_key(
+                                &current,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .map_err(|refusal| {
+                                ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+                            })?;
+                        findings.push(StateFindings {
+                            state: state_key,
+                            depth: index,
+                            findings: state_findings,
+                        });
+                    }
+                    stopped = Some(StopReason::Stopped(stop.cause));
+                    break;
                 }
-                let state_findings = view.findings_at_stop(&current);
-                if let Ok(state_findings) =
-                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                {
-                    let (_, state_key) = system
-                        .state_key(
-                            &current,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .map_err(|refusal| {
-                            ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                        })?;
-                    findings.push(StateFindings {
-                        state: state_key,
-                        depth: index,
-                        findings: state_findings,
-                    });
-                }
-                stopped = Some(StopReason::Stopped(stop.cause));
-                break;
-            }
-        };
+            };
         if let Ok(at_state) = fsl_foundation::NonEmptyVec::try_from_vec(at_state) {
             let (_, state_key) = system
                 .state_key(
@@ -7639,190 +7660,25 @@ pub fn sample_model_runs(
     })
 }
 
-/// The expansions of one run's sampled walks, kept so that a state the walks
-/// reach again is expanded once. An expansion is a function of the state's
-/// key and anchor alone (each expansion draws a fresh budget), so a hit is
-/// the expansion the system would return. The run that makes the memo owns
-/// it; it holds every state its walks reached and is dropped with the run.
-#[derive(Default)]
-pub struct WalkMemo {
-    expansions: std::cell::RefCell<
-        BTreeMap<crate::simulation::StateKey, AnchoredExpansions<SharedModelExpansion>>,
-    >,
-    ordered: std::cell::RefCell<
-        std::collections::BTreeMap<
-            crate::simulation::StateKey,
-            AnchoredExpansions<OrderedModelExpansion>,
-        >,
-    >,
-    retained: std::cell::RefCell<Option<filament_exact::Meter>>,
+/// Expand the visited model state and order its successors under live cancellation.
+#[implements("FR-166-AC-1")]
+fn ordered_model_expansion(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    cancel: Option<&filament_exact::Cancel>,
+) -> Result<
+    Expanded<ModelTransition, ModelSimState, ModelFinding>,
+    fsl_foundation::diagnostic::EncodingRefusal,
+> {
+    order_expansion(
+        system,
+        walk::expand_state_with_cancel(system, state, None, cancel),
+        identity_limits(),
+        system.successor_order(),
+    )
 }
 
-type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
-
-type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
-type SharedModelExpansion = std::sync::Arc<ModelExpansion>;
-type OrderedModelExpansion = std::sync::Arc<Expanded<ModelTransition, ModelSimState, ModelFinding>>;
-
-impl WalkMemo {
-    /// An empty memo.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// `system`'s expansion of `state`, computed once per state key and
-    /// anchor.
-    ///
-    /// # Errors
-    ///
-    /// [`ExpansionStop`] as `system` returns it; a stop is not kept.
-    #[implements("FR-101-AC-2")]
-    pub fn successors(
-        &self,
-        system: &ModelSystem<'_>,
-        state: &ModelSimState,
-    ) -> Result<
-        std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
-        ExpansionStop,
-    > {
-        if system.search_policy == AccountingPolicy::V2 {
-            return system.successors(state).map(std::sync::Arc::new);
-        }
-        let Ok(key) = system.canonical_state_key_ref(state) else {
-            return system.successors(state).map(std::sync::Arc::new);
-        };
-        if let Some(anchors) = self.expansions.borrow().get(key) {
-            if let Some((_, found)) = anchors
-                .iter()
-                .find(|(anchor, _)| anchor.as_ref() == state.anchor())
-            {
-                return Ok(found.clone());
-            }
-        }
-        let expanded = std::sync::Arc::new(system.successors(state)?);
-        self.expansions
-            .borrow_mut()
-            .entry(key.clone())
-            .or_default()
-            .push((state.anchor().cloned(), expanded.clone()));
-        Ok(expanded)
-    }
-
-    #[implements("FR-166-AC-1")]
-    fn ordered_expansion(
-        &self,
-        system: &ModelSystem<'_>,
-        state: &ModelSimState,
-        key: &crate::simulation::StateKey,
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
-        use filament_exact::{Charge, ChargePoint, Meter};
-        if system.search_policy == AccountingPolicy::V2 {
-            return self.cached_ordered_expansion(system, state, key, cancel);
-        }
-        let mut work = Meter::new(system.meter);
-        if let Some(cancel) = cancel {
-            work = work.with_cancel(cancel.clone());
-        }
-        if let Err(incomplete) = work.charge(Charge::new(ChargePoint::GraphEdge)) {
-            return Ok(std::sync::Arc::new(Expanded::Stopped(walk::exhausted(
-                crate::simulation::ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
-            ))));
-        }
-        self.cached_ordered_expansion(system, state, key, cancel)
-    }
-
-    #[implements("FR-166-AC-1")]
-    fn cached_ordered_expansion(
-        &self,
-        system: &ModelSystem<'_>,
-        state: &ModelSimState,
-        key: &crate::simulation::StateKey,
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
-
-        if system.search_policy == AccountingPolicy::V2 {
-            return order_expansion(
-                system,
-                walk::expand_state_with_cancel(system, state, None, cancel),
-                identity_limits(),
-                system.successor_order(),
-            )
-            .map(std::sync::Arc::new);
-        }
-        let anchor = state.anchor();
-        if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
-            anchors
-                .iter()
-                .find(|(held, _)| held.as_ref() == anchor)
-                .map(|(_, expanded)| expanded)
-        }) {
-            return Ok(found.clone());
-        }
-        let expanded = expand_under(system, state, identity_limits(), system.successor_order())?;
-        let Expanded::Successors {
-            successors,
-            findings,
-        } = &expanded
-        else {
-            return Ok(std::sync::Arc::new(expanded));
-        };
-        // Refusals, undefined evaluations and incomplete readings are never
-        // stable memo values. A violated invariant is a state-and-anchor fact.
-        if findings
-            .iter()
-            .any(|finding| !matches!(finding, ModelFinding::InvariantViolated { .. }))
-        {
-            return Ok(std::sync::Arc::new(expanded));
-        }
-        let mut units = length_amount(key.as_bytes().len())
-            .saturating_add(length_amount(format!("{:?}", anchor).len()))
-            .saturating_add(256);
-        for successor in successors {
-            units = units
-                .saturating_add(length_amount(successor.key.as_bytes().len()).saturating_mul(2))
-                .saturating_add(length_amount(
-                    system.transition_key(&successor.transition)?.len(),
-                ))
-                .saturating_add(1024);
-        }
-        for finding in findings {
-            if let ModelFinding::InvariantViolated { clause, anchor, .. } = finding {
-                units = units
-                    .saturating_add(length_amount(clause.len()))
-                    .saturating_add(length_amount(anchor.name.len()))
-                    .saturating_add(length_amount(key.as_bytes().len()))
-                    .saturating_add(1024);
-            }
-        }
-        let mut retained = self.retained.borrow_mut();
-        let meter = retained.get_or_insert_with(|| {
-            let meter = Meter::new(system.meter);
-            if let Some(cancel) = cancel {
-                meter.with_cancel(cancel.clone())
-            } else {
-                meter
-            }
-        });
-        let admitted = meter
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
-            .is_ok();
-        let expanded = std::sync::Arc::new(expanded);
-        if admitted {
-            let mut ordered = self.ordered.borrow_mut();
-            if let Some(anchors) = ordered.get_mut(key) {
-                anchors.push((anchor.cloned(), expanded.clone()));
-            } else {
-                ordered.insert(key.clone(), vec![(anchor.cloned(), expanded.clone())]);
-            }
-        }
-        Ok(expanded)
-    }
-}
-
-/// The seeded model walk's limits and draw identity. A memo is scoped to
-/// this run's subject and predicate context.
+/// The seeded model walk's limits and draw identity.
 pub struct ModelWalkSettings<'a> {
     /// The requires-bound position ceiling.
     pub position_limit: u64,
@@ -7834,12 +7690,12 @@ pub struct ModelWalkSettings<'a> {
     pub trace: u64,
     /// The greatest number of transitions drawn.
     pub max_steps: usize,
-    /// The run's cancellation handle, polled on memo hits.
+    /// The run's cancellation handle, polled during expansion.
     pub cancel: Option<&'a filament_exact::Cancel>,
 }
 
 /// [`sample_model_walk`] with the already encoded state key at each visited
-/// position and bounded reuse of canonical ordered expansions.
+/// position and canonical ordered expansions.
 ///
 /// # Errors
 /// The same admission and encoding refusals as [`sample_model_walk`].
@@ -7847,7 +7703,6 @@ pub fn sample_model_walk_keyed(
     system: &ModelSystem<'_>,
     initial: usize,
     settings: ModelWalkSettings<'_>,
-    memo: &WalkMemo,
     end: impl FnMut(&ModelSimState, &crate::simulation::StateKey) -> bool,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
@@ -7874,18 +7729,17 @@ pub fn sample_model_walk_keyed(
             identity: identity_limits(),
         },
         end,
-        |state, key| memo.ordered_expansion(system, state, key, settings.cancel),
+        |state, _| ordered_model_expansion(system, state, settings.cancel),
     )
 }
 
-/// FR-166's incremental model walk with memoized canonical expansions. The
+/// FR-166's incremental model walk with canonical expansions. The
 /// observer sees every visited state after its expansion and before the next
 /// successor is selected.
 pub fn sample_model_walk_observed_keyed(
     system: &ModelSystem<'_>,
     initial: &ModelSimState,
     settings: ModelWalkSettings<'_>,
-    memo: &WalkMemo,
     observer: impl FnMut(
         &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>,
     ) -> ObserverDecision,
@@ -7912,7 +7766,7 @@ pub fn sample_model_walk_observed_keyed(
             max_steps: settings.max_steps,
             identity: identity_limits(),
         },
-        |state, key| memo.ordered_expansion(system, state, key, settings.cancel),
+        |state, _| ordered_model_expansion(system, state, settings.cancel),
         observer,
     )
 }
@@ -7989,7 +7843,6 @@ pub fn sample_model_walk(
     seed: u64,
     trace: u64,
     max_steps: usize,
-    memo: Option<&WalkMemo>,
     mut end: impl FnMut(&ModelSimState) -> bool,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
@@ -8013,20 +7866,12 @@ pub fn sample_model_walk(
         max_steps,
         identity: identity_limits(),
     };
-    match memo {
-        Some(memo) => crate::simulation::sample::sample_request_using(
-            &view,
-            request,
-            |state, _| end(state),
-            |state, key| memo.cached_ordered_expansion(system, state, key, None),
-        ),
-        None => crate::simulation::sample::sample_request_using(
-            &view,
-            request,
-            |state, _| end(state),
-            |state, _| expand_under(&view, state, identity_limits(), system.successor_order()),
-        ),
-    }
+    crate::simulation::sample::sample_request_using(
+        &view,
+        request,
+        |state, _| end(state),
+        |state, _| ordered_model_expansion(system, state, None),
+    )
 }
 
 /// The effect of each step of a trace that replayed: the state each step's

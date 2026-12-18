@@ -2,8 +2,8 @@
 //! Recover a rejected observation without offering it to exploration.
 
 use super::{
-    default_expansion_stop, Cursor, Cut, ExpansionStop, Gathered, MemoryModel, ObservedIdentities,
-    ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
+    default_expansion_stop, Cursor, Cut, ExpansionStop, Gathered, MemoryModel, ProtocolState,
+    ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
 };
 use ix_trace_rs::implements;
 
@@ -56,9 +56,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 begin()?;
                 let mut budget = self.model.budget();
-                let identities = ObservedIdentities::new(&state.model);
                 let accesses = self
-                    .state_accesses_observing(state, &mut budget, &identities)
+                    .state_accesses(state, &mut budget)
                     .map_err(|stop| stopped(stop, budget.cancelled))?;
                 let mut gathered = Gathered {
                     rejected: Some(Vec::new()),
@@ -83,7 +82,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             },
                             after,
                             &accesses,
-                            &identities,
                             gathered,
                         )
                     },

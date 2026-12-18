@@ -72,7 +72,7 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
     let snapshots = BTreeMap::from([(initial.clone(), SNAPSHOT.to_vec())]);
     let sampler =
         DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").expect("the sampler");
-    let draw = |policy, workers, max_draws, work_units| {
+    let draw = |workers, max_draws, work_units| {
         let request = StatisticalRequest {
             subject: ModelSubject {
                 simulation: ModelSimulationRequest {
@@ -114,7 +114,6 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
         let outcome = check_statistical_inner(
             request,
             &cancel,
-            policy,
             None,
             Some(&mut |system, _| {
                 consumed = system.fresh_meter().consumed(LimitKind::WorkUnits);
@@ -123,19 +122,14 @@ fn repeated_model_predicate_stops_at_the_same_visit_with_parallel_workers() {
         .expect("the run settles");
         (outcome, consumed)
     };
-    let (calibrated, first_read) = draw(AccountingPolicy::V2, 1, 1, 1024);
+    let (calibrated, first_read) = draw(1, 1, 1024);
     assert!(matches!(calibrated, StatisticalOutcome::Stopped {
         stop: StatisticalStop::Limit { .. }, partial, ..
     } if partial.samples == 1 && partial.draws == 1));
     assert!(first_read > 0);
-    let (warm, cached_prefix) = draw(AccountingPolicy::V1, 1, 2, first_read);
-    assert!(matches!(warm, StatisticalOutcome::Stopped {
-        stop: StatisticalStop::Limit { .. }, partial, ..
-    } if partial.samples == 2 && partial.draws == 2));
-    assert_eq!(cached_prefix, first_read);
 
     let stop = |workers| {
-        let (outcome, paid) = draw(AccountingPolicy::V2, workers, 2, first_read);
+        let (outcome, paid) = draw(workers, 2, first_read);
         let StatisticalOutcome::Stopped {
             stop: StatisticalStop::Expansion(stop),
             partial,

@@ -17,14 +17,13 @@ use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
-use crate::simulation::AccountingPolicy;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
 
 /// A finite-branching transition system the engine explores.
@@ -721,7 +720,14 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(system, limits, identity, max_depth, SuccessorOrder::plain(AccountingPolicy::V1), poll)
+    explore(
+        system,
+        limits,
+        identity,
+        max_depth,
+        SuccessorOrder::plain(),
+        poll,
+    )
 }
 
 #[cfg(test)]
@@ -777,8 +783,7 @@ mod packed_queue_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        explore, ExplorationLimits, Limit, Outcome, PackedPayload, AccountingPolicy, Stats,
-        TransitionSystem,
+        explore, ExplorationLimits, Limit, Outcome, PackedPayload, Stats, TransitionSystem,
     };
     use crate::simulation::order::SuccessorOrder;
     use crate::simulation::trace::replay_under;
@@ -816,7 +821,8 @@ mod packed_queue_tests {
         fn successors(
             &self,
             state: &Self::State,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
             let mut successors = Vec::new();
             if *state == 0 {
                 if self.distinct {
@@ -833,15 +839,15 @@ mod packed_queue_tests {
 
     #[trace("FR-101-AC-5", "FR-101-AC-7", "FSpec-FR-181-AC-16")]
     #[test]
-    fn duplicate_successor_does_not_spend_a_transition_under_successor_policy() {
+    fn duplicate_successor_does_not_spend_a_transition() {
         let identity = IdentityLimits::default();
-        let run = |policy, distinct| {
+        let run = |distinct| {
             explore(
                 &RepeatedEdges { distinct },
                 ExplorationLimits::default().with_max_transitions(1),
                 identity,
                 None,
-                SuccessorOrder::plain(policy),
+                SuccessorOrder::plain(),
                 || false,
             )
             .expect("the system is encodable")
@@ -863,26 +869,26 @@ mod packed_queue_tests {
             frontier: vec![key(0), key(1)],
             limit: Limit::Transitions(1),
         };
-        assert_eq!(run(AccountingPolicy::V1, false), bounded);
-        assert_eq!(
-            run(AccountingPolicy::V2, false),
-            Outcome::Exhaustive(stats)
-        );
-        assert_eq!(run(AccountingPolicy::V2, true), bounded);
+        assert_eq!(run(false), Outcome::Exhaustive(stats));
+        assert_eq!(run(true), bounded);
 
         let inconsistent = explore(
             &repeated,
             ExplorationLimits::default().with_max_transitions(1),
             identity,
             None,
-            SuccessorOrder::checking(AccountingPolicy::V2, |_, _| false),
+            SuccessorOrder::checking(|_, _| false),
             || false,
         )
         .expect("keys are encodable");
         assert_eq!(
             inconsistent.outcome,
             Outcome::Stopped {
-                stats: Stats { states: 1, transitions: 0, depth: 0 },
+                stats: Stats {
+                    states: 1,
+                    transitions: 0,
+                    depth: 0
+                },
                 frontier: vec![key(0)],
                 cause: filament_semantic_value::catalog::CatalogCode::new(
                     "runtime_invariant",
@@ -901,19 +907,18 @@ mod packed_queue_tests {
             findings: Vec::new(),
             provenance: None,
         };
-        let replay = |policy, ordinal| {
+        let replay = |ordinal| {
             replay_under(
                 &repeated,
                 &trace_with_ordinal(ordinal),
                 identity,
-                SuccessorOrder::plain(policy),
+                SuccessorOrder::plain(),
                 |_, _| Ok::<_, Infallible>(true),
             )
         };
-        assert!(replay(AccountingPolicy::V1, 1).is_ok());
-        assert!(replay(AccountingPolicy::V2, 0).is_ok());
+        assert!(replay(0).is_ok());
         assert!(matches!(
-            replay(AccountingPolicy::V2, 1),
+            replay(1),
             Err(crate::simulation::ReplayWithError::Replay(
                 crate::simulation::ReplayError::MissingTransition {
                     step: 0,
@@ -981,7 +986,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            SuccessorOrder::plain(AccountingPolicy::V1),
+            SuccessorOrder::plain(),
             || false,
         )
         .expect("packed run explores");
@@ -991,7 +996,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            SuccessorOrder::plain(AccountingPolicy::V1),
+            SuccessorOrder::plain(),
             || false,
         )
         .expect("ordinary run explores");

@@ -40,8 +40,6 @@ pub(crate) use sampled::world as test_world;
 mod subject;
 mod trace;
 
-pub(crate) use fsl_foundation::budget::AccountingPolicy;
-
 pub use choice::{weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal};
 pub use discovery::{
     enumerate_request, sampled_coverage, Coverage, Discovered, Enumeration, EnumerationBounds,

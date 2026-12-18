@@ -25,7 +25,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     sample_model_walk_observed_keyed, ModelSimState, ModelSystem, ModelWalkSettings,
-    PredicateReading, WalkMemo,
+    PredicateReading,
 };
 use fsl_eval::simulation::{
     NotSimulated, ObservedSample, ObserverDecision, SampleExpansion, SampleObservation,
@@ -220,8 +220,6 @@ pub(super) struct Phase<'r, 'a> {
     pub(super) seed: u64,
     pub(super) cancel: &'r Cancel,
     pub(super) budgets: Budgets,
-    /// The expansions phase 0's walks share: each state is expanded once.
-    pub(super) walks: WalkMemo,
 }
 
 impl Phase<'_, '_> {
@@ -376,7 +374,6 @@ impl Phase<'_, '_> {
                 max_steps: step_ceiling(self.limits, self.horizon),
                 cancel: Some(self.cancel),
             },
-            &self.walks,
             |observation| {
                 let state = observation.state;
                 let key = observation.key;

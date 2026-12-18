@@ -9,11 +9,11 @@ use ix_trace_rs::implements;
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
-use crate::simulation::{NotSimulated, AccountingPolicy};
+use crate::simulation::NotSimulated;
 use core::convert::Infallible;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// One executed transition and the ordinal of the chosen matching successor.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -195,7 +195,7 @@ pub fn replay_with<S, E>(
 where
     S: TransitionSystem,
 {
-    replay_under(system, trace, identity, SuccessorOrder::plain(AccountingPolicy::V1), compare)
+    replay_under(system, trace, identity, SuccessorOrder::plain(), compare)
 }
 
 pub(super) fn replay_under<S, E>(

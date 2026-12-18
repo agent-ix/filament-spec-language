@@ -28,29 +28,17 @@ use ix_trace_rs::implements;
 mod diagnostic;
 mod output;
 pub use diagnostic::{
-    identity_code, identity_details, transition_code, transition_details,
     admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
     admit_value_funding_request, admit_value_funding_request_using, diagnostic_configured_limit,
-    DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext,
-    DiagnosticMeasurement, DiagnosticPreparationBudget, DiagnosticProjectionError,
-    DiagnosticReadContext, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
-    DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
+    identity_code, identity_details, transition_code, transition_details, DiagnosticCause,
+    DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext, DiagnosticMeasurement,
+    DiagnosticPreparationBudget, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticStop,
+    DiagnosticUsage, DiagnosticWarningStream, DiagnosticWireError, RequestDiagnostics,
+    VerdictCancellation,
 };
 #[cfg(target_has_atomic = "64")]
 pub use diagnostic::{DiagnosticBudget, DiagnosticMeter};
 pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
-
-/// Internal engine behavior for the admitted search accounting contract.
-///
-/// This type is shared by workspace engines. The request layer selects the
-/// contract and owns its wire identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccountingPolicy {
-    /// Preserve work and settlement under `filament.value.accounting/v1`.
-    V1,
-    /// Execute logical visits and merge rules under `filament.value.accounting/v2`.
-    V2,
-}
 
 /// Why a `Budget` refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]

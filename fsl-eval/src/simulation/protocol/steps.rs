@@ -54,7 +54,7 @@ use crate::simulation::model::FootprintError;
 use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::model::{
     Applied, CandidateCount, ClauseEvaluationVerdict, ClauseOutcome, FirstApplication,
-    ModelFinding, ModelSimState, Observed, ObservedIdentities, OperationRef, EXHAUSTED,
+    ModelFinding, ModelSimState, Observed, OperationRef, EXHAUSTED,
 };
 use crate::simulation::subject::Cut;
 
@@ -287,8 +287,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         identity: IdentityLimits,
     ) -> Result<Keyed<M>, ModelKeyExpansionError> {
         let mut budget = self.model.budget();
-        let identities = ObservedIdentities::new(&state.model);
-        let accesses = self.state_accesses_observing(state, &mut budget, &identities)?;
+        let accesses = self.state_accesses(state, &mut budget)?;
         let access_findings = accesses
             .shared()
             .iter()
@@ -351,7 +350,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 },
                                 Cursor::Exit(node),
                                 &accesses,
-                                &identities,
                                 gathered,
                             )
                         },
@@ -389,7 +387,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 },
                                 Cursor::Enter(awaited.then),
                                 &accesses,
-                                &identities,
                                 gathered,
                             )
                         },
@@ -442,22 +439,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// EN-1 MA-1: classify the applications admitted at each live thread's
     /// current observation. Potential footprints are used only to enumerate
     /// memory-model reads that may back a later enabled application.
+    #[implements("FR-220-AC-11", "FR-220-AC-15", "FR-224-AC-7", "FR-224-AC-8")]
     pub(super) fn state_accesses(
         &self,
         state: &ProtocolState<M>,
         budget: &mut CandidateCount,
-    ) -> Result<StateWeakAccesses, ExpansionStop> {
-        self.state_accesses_observing(state, budget, &ObservedIdentities::new(&state.model))
-    }
-
-    /// [`Self::state_accesses`], each observation of `state`'s model
-    /// identified through `identities`.
-    #[implements("FR-220-AC-11", "FR-220-AC-15", "FR-224-AC-7", "FR-224-AC-8")]
-    fn state_accesses_observing(
-        &self,
-        state: &ProtocolState<M>,
-        budget: &mut CandidateCount,
-        identities: &ObservedIdentities<'_>,
     ) -> Result<StateWeakAccesses, ExpansionStop> {
         let mut applications = Vec::new();
         let mut readers = Vec::new();
@@ -523,13 +509,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         continue;
                     };
                     // Every attempt of the observation reads the same probe
-                    // and the same messages of a location, so each is
-                    // observed, and its memo identity encoded, once.
-                    let probe = self.model.observed_from(
-                        self.memory
-                            .observe(&state.memory, &observation_path, &state.model),
-                        identities,
-                    );
+                    // and the same messages of a location.
+                    let probe = self.model.observed(self.memory.observe(
+                        &state.memory,
+                        &observation_path,
+                        &state.model,
+                    ));
                     let mut reads_at: BTreeMap<&Location, Vec<Observed<'_>>> = BTreeMap::new();
                     for node in attempt_nodes.iter().copied() {
                         let Some(attempt) = self.program.attempts.get(&node) else {
@@ -564,7 +549,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 location,
                                 reads
                                     .into_iter()
-                                    .map(|read| self.model.observed_from(read.observed, identities))
+                                    .map(|read| self.model.observed(read.observed))
                                     .collect(),
                             );
                         }
@@ -593,7 +578,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 if attempt.constraint.is_some() || package_constraint {
                                     self.model
                                         .apply_attempt(
-                                            &format!("{node:?}"),
                                             observed,
                                             &operation,
                                             &select,
@@ -609,7 +593,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 } else {
                                     self.model
                                         .enabled_attempt(
-                                            &format!("{node:?}"),
                                             observed,
                                             &operation,
                                             &select,
@@ -810,13 +793,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         step: ThreadStep<'_>,
         after: Cursor,
         accesses: &StateWeakAccesses,
-        identities: &ObservedIdentities<'_>,
         gathered: &mut Gathered<M>,
     ) -> Result<(), ModelKeyExpansionError> {
         match self.program.control(step.node)?.step {
             ControlStep::Attempt => {
                 if self.gate(state, step.path, GatedStep::Attempt) {
-                    self.attempt(state, step, after, accesses, identities, gathered)?;
+                    self.attempt(state, step, after, accesses, gathered)?;
                 }
             }
             ControlStep::Send => {
@@ -1845,7 +1827,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         step: ThreadStep<'_>,
         after: Cursor,
         accesses: &StateWeakAccesses,
-        identities: &ObservedIdentities<'_>,
         gathered: &mut Gathered<M>,
     ) -> Result<(), ExpansionStop> {
         let ThreadStep {
@@ -1891,18 +1872,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 probe_state.set_cell(cell, read.value.clone());
             }
         }
-        let probe = self
-            .model
-            .observed_from(Cow::Owned(probe_state), identities);
-        let attempt_tag = format!("{node:?}");
-        let probe_applications = self.model.apply_attempt(
-            &attempt_tag,
-            &probe,
-            &operation,
-            &select,
-            None,
-            &mut gathered.budget,
-        )?;
+        let probe = self.model.observed(Cow::Owned(probe_state));
+        let probe_applications =
+            self.model
+                .apply_attempt(&probe, &operation, &select, None, &mut gathered.budget)?;
         gathered
             .findings
             .extend(probe_applications.findings.iter().cloned());
@@ -1958,8 +1931,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             if !locked.is_empty() {
                 for candidate in locked {
                     self.locked_multi_attempt(
-                        state, ordinal, path, node, after, &text, accesses, &candidate, identities,
-                        gathered,
+                        state, ordinal, path, node, after, &text, accesses, &candidate, gathered,
                     )?;
                 }
                 return Ok(());
@@ -1973,12 +1945,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .map(|(location, reads)| {
                 let reads = reads
                     .into_iter()
-                    .map(|read| {
-                        (
-                            self.model.observed_from(read.observed, identities),
-                            read.choice,
-                        )
-                    })
+                    .map(|read| (self.model.observed(read.observed), read.choice))
                     .collect();
                 (location, reads)
             })
@@ -1987,7 +1954,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for (location, reads) in &reading {
             for (observed, choice) in reads {
                 let applications = self.model.apply_attempt(
-                    &attempt_tag,
                     observed,
                     &operation,
                     &select,
@@ -2399,7 +2365,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         text: &str,
         accesses: &StateWeakAccesses,
         candidate: &ModelTransition,
-        identities: &ObservedIdentities<'_>,
         gathered: &mut Gathered<M>,
     ) -> Result<(), ExpansionStop> {
         let key = ThreadAttempt {
@@ -2436,9 +2401,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             };
             observation.set_cell(cell, latest.observed.cell(cell).cloned());
         }
-        let observed = self
-            .model
-            .observed_from(Cow::Owned(observation), identities);
+        let observed = self.model.observed(Cow::Owned(observation));
         let attempt = self
             .program
             .attempts
@@ -2446,14 +2409,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or_else(|| ProtocolRefusal::fault("an-attempt-node-is-an-attempt"))?;
         let operation = self.operation(node)?;
         let select = |clause| attempt.contracts.contains(&clause);
-        let applications = self.model.apply_attempt(
-            &format!("{node:?}"),
-            &observed,
-            &operation,
-            &select,
-            None,
-            &mut gathered.budget,
-        )?;
+        let applications =
+            self.model
+                .apply_attempt(&observed, &operation, &select, None, &mut gathered.budget)?;
         gathered
             .findings
             .extend(applications.findings.iter().cloned());

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! V2 admission for result domain traversal, encoding and ordering.
+//! Admission for result domain traversal, encoding and ordering.
 
 use std::cmp::Ordering;
 
@@ -98,7 +98,7 @@ struct Entry {
     ordinal: usize,
 }
 
-#[implements("FR-120-AC-36")]
+#[implements("FR-120-AC-36", "FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
 pub(super) fn admitted(
     walk: &Walk<'_, '_>,
     count: u128,

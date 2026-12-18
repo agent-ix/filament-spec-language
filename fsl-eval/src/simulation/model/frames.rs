@@ -83,50 +83,21 @@ enum OrderedResults {
     Diagnostic(Box<Domain>, Vec<u128>),
 }
 
-#[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
-fn order_result_candidates(
-    candidates: Vec<Value>,
-    typing: Typing<'_>,
-) -> Result<Vec<Value>, ExpansionStop> {
-    let mut keyed = Vec::with_capacity(candidates.len());
-    for value in candidates {
-        let bytes = filament_canonical::to_vec(&value_enc(&value, typing), text_limits())
-            .map_err(|_| stop(BROKEN))?;
-        keyed.push((bytes, value));
-    }
-    let mut incomparable = false;
-    keyed.sort_by(|(left_bytes, left), (right_bytes, right)| {
-        let value_order = match (left, right) {
-            (Value::Float(left), Value::Float(right)) => {
-                Some(left.total_order_key().cmp(&right.total_order_key()))
-            }
-            _ => filament_exact::compare_keys(left, right),
-        };
-        incomparable |= value_order.is_none();
-        value_order
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left_bytes.cmp(right_bytes))
-    });
-    if incomparable {
-        return Err(stop(BROKEN));
-    }
-    keyed.dedup_by(|left, right| left.0 == right.0);
-    if keyed.len() as u128 > RESULT_ORDER_LIMIT {
-        return Err(stop(EXHAUSTED));
-    }
-    Ok(keyed.into_iter().map(|(_, value)| value).collect())
-}
-
 #[cfg(test)]
 mod result_order_tests {
-    use super::super::encode::Typing;
-    use super::order_result_candidates;
+    use super::super::walk::walk_of;
+    use super::result_order;
+    use crate::simulation::sampled::world::{self, initial, World};
     use filament_exact::{IeeeValue, Value};
     use ix_trace_rs::trace;
 
     #[trace("FSpec-FR-804-AC-6")]
     #[test]
     fn float32_and_float64_invocation_results_use_total_order() {
+        let world = World::new(&world::link());
+        let system = world.system();
+        let state = initial(&system);
+        let walk = walk_of(&system, &state, None).expect("a model walk");
         for (values, expected) in [
             (
                 vec![
@@ -152,8 +123,9 @@ mod result_order_tests {
                 ],
             ),
         ] {
-            let ordered = order_result_candidates(values, Typing::none())
-                .expect("the finite IEEE values are comparable");
+            let ordered =
+                result_order::admitted(&walk, values.len() as u128, values.into_iter().map(Ok))
+                    .expect("the finite IEEE values are comparable");
             let bits: Vec<_> = ordered
                 .into_iter()
                 .map(|value| match value {
@@ -183,7 +155,9 @@ pub(super) fn finite_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        if let Some(values) = finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type) {
+        if let Some(values) =
+            finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type)
+        {
             return Some(values);
         }
     }
@@ -231,7 +205,8 @@ pub(super) fn finite_state_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type) {
+        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type)
+        {
             return Some(values);
         }
     }
@@ -329,7 +304,10 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     (!values.is_empty()).then_some(values)
 }
 
-fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(node: N, result_slot: usize) -> bool {
+fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    node: N,
+    result_slot: usize,
+) -> bool {
     match node.kind() {
         NodeKind::Local(slot) => *slot == result_slot,
         NodeKind::Coerce(inner, _) => result_local(node.at(*inner), result_slot),
@@ -608,7 +586,7 @@ pub(super) fn apply(
             break;
         };
         // Every argument vector counts, even if its precondition rejects it.
-        let (args, argument_origins) = budget.materialize(walk.system.search_policy, || {
+        let (args, argument_origins) = budget.materialize(|| {
             if walk.diagnostic_origin_constructor.is_some() {
                 let (args, origins) =
                     diagnostic_arguments_of(walk, application, &domains, &digits)?;
@@ -635,7 +613,6 @@ pub(super) fn apply(
                 enabled_transitions: outputs.enabled_transitions.as_deref_mut(),
                 recommendations: outputs.recommendations.as_deref_mut(),
                 selected_transitions: outputs.selected_transitions,
-                charged: outputs.charged.as_deref_mut(),
             },
         )?;
     }
@@ -677,7 +654,6 @@ fn apply_argument(
         enabled_transitions,
         recommendations,
         selected_transitions,
-        charged,
     } = outputs;
     let system = walk.system;
     let preconditions = &clauses.preconditions;
@@ -853,7 +829,6 @@ fn apply_argument(
         operation_postconditions: &clauses.operation_postconditions,
         footprint: footprint.as_ref(),
         references: reference_arguments(&args),
-        result_order_cache: RefCell::new(None),
         frames,
         argument_origins,
         self_population,
@@ -862,13 +837,9 @@ fn apply_argument(
     // FR-220 access classification needs only whether this transition
     // completes when no attempt constraint reads a completed result. Keep
     // the transition only if at least one candidate post-state succeeds.
-    let before = budget.used();
     if let Some(transitions) = enabled_transitions {
         let mut first_successor = Vec::new();
         let completes = application_run.first_candidate(budget, contract, &mut first_successor)?;
-        if let Some(charged) = charged {
-            charged.push((transition.clone(), budget.used() - before));
-        }
         if completes {
             transitions.push(transition);
         }
@@ -877,9 +848,6 @@ fn apply_argument(
 
     let first = successors.len();
     application_run.candidates(budget, contract, successors)?;
-    if let Some(charged) = charged {
-        charged.push((transition.clone(), budget.used() - before));
-    }
     if let Some(enabled) = enabled {
         enabled.push(EnabledVector {
             transition,
@@ -997,7 +965,6 @@ pub(super) fn visit_operation(
                     enabled_transitions: None,
                     recommendations: None,
                     selected_transitions: None,
-                    charged: None,
                 },
             )?;
             debug_assert!(contract.is_empty());
@@ -1175,9 +1142,7 @@ pub(super) fn precondition_cases(
     let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
-        let args = budget.materialize(walk.system.search_policy, || {
-            arguments_of(application, &domains, &digits)
-        })?;
+        let args = budget.materialize(|| arguments_of(application, &domains, &digits))?;
         cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
@@ -1203,7 +1168,13 @@ pub(super) fn precondition_case_bound(
         return Ok(Vec::new());
     };
     budget.charge()?;
-    Ok(vec![precondition_case(walk, row, application, clause, args)?])
+    Ok(vec![precondition_case(
+        walk,
+        row,
+        application,
+        clause,
+        args,
+    )?])
 }
 
 /// The precondition `clause` of `application` at `row` and the argument
@@ -1323,9 +1294,6 @@ pub(super) struct Outputs<'o> {
     /// An exact set of candidate transition identities to check. Candidate
     /// enumeration and its budget charges still cover the full domain.
     pub(super) selected_transitions: Option<&'o std::collections::BTreeSet<ModelTransition>>,
-    /// The candidates each enabled argument vector charged beyond its own
-    /// count, by transition identity, when the caller records them.
-    pub(super) charged: Option<&'o mut Vec<(ModelTransition, u64)>>,
 }
 
 /// One argument vector of an application whose effective precondition holds
@@ -1481,8 +1449,6 @@ struct Run<'w, 's, 'a> {
     /// The argument vector's reference-valued arguments, by parameter name:
     /// the only arguments the frame decision reads.
     references: References,
-    /// Canonical result values for the current post-state object universe.
-    result_order_cache: RefCell<Option<(Vec<ObjectReference>, Vec<Value>)>>,
     /// What the frame decision found for the application's argument
     /// vectors.
     frames: &'w ArgumentFrames,
@@ -2957,17 +2923,6 @@ impl Run<'_, '_, '_> {
         let Some(result_type) = self.application.declaration.result() else {
             return Ok(None);
         };
-        let reuse_order = self.walk.system.search_policy == crate::simulation::AccountingPolicy::V1;
-        if reuse_order && self.walk.diagnostic_value_constructor.is_none() {
-            if let Some((_, values)) = self
-                .result_order_cache
-                .borrow()
-                .as_ref()
-                .filter(|(references, _)| references == post_references)
-            {
-                return Ok(Some(OrderedResults::Ordinary(values.clone())));
-            }
-        }
         let domain = match post_populations {
             Some(populations) => {
                 self.walk
@@ -2983,29 +2938,26 @@ impl Run<'_, '_, '_> {
             let declaring = &self.application.declaring;
             let name = &self.application.name;
             let values = match system.source_package() {
-                Some(package) => system.finite_native_result_values(package, declaring, name, result_type),
-                None if self.walk.candidate_visitor.is_some() => {
-                    system.finite_package_result_values(declaring, name, result_type).map_err(|original| {
-                        self.walk.plan_candidate_failure.borrow_mut()
+                Some(package) => {
+                    system.finite_native_result_values(package, declaring, name, result_type)
+                }
+                None if self.walk.candidate_visitor.is_some() => system
+                    .finite_package_result_values(declaring, name, result_type)
+                    .map_err(|original| {
+                        self.walk
+                            .plan_candidate_failure
+                            .borrow_mut()
                             .get_or_insert(super::NativeCandidateError::Preparation(original));
                         stop(BROKEN)
-                    })?
-                }
+                    })?,
                 None => None,
-            }.ok_or_else(|| stop(BROKEN))?;
-            let values = if reuse_order {
-                order_result_candidates(values, self.walk.system.typing())?
-            } else {
-                result_order::admitted(
-                    self.walk,
-                    values.len() as u128,
-                    values.into_iter().map(Ok),
-                )?
-            };
-            if reuse_order {
-                *self.result_order_cache.borrow_mut() =
-                    Some((post_references.to_vec(), values.clone()));
             }
+            .ok_or_else(|| stop(BROKEN))?;
+            let values = result_order::admitted(
+                self.walk,
+                values.len() as u128,
+                values.into_iter().map(Ok),
+            )?;
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -3023,14 +2975,7 @@ impl Run<'_, '_, '_> {
         }
         let count = domain.len();
         let candidates = (0..count).map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)));
-        let values = if reuse_order {
-            order_result_candidates(candidates.collect::<Result<_, _>>()?, self.walk.system.typing())?
-        } else {
-            result_order::admitted(self.walk, count, candidates)?
-        };
-        if reuse_order {
-            *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), values.clone()));
-        }
+        let values = result_order::admitted(self.walk, count, candidates)?;
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
@@ -3200,7 +3145,8 @@ impl Run<'_, '_, '_> {
                 let (value, origins, first_occurrences) =
                     self.computed(&candidate, delta, info, write, field_origins.as_deref())?;
                 let mut next = candidate.clone();
-                let next_object = next.object_mut(&self.row.population, &self.row.key)
+                let next_object = next
+                    .object_mut(&self.row.population, &self.row.key)
                     .ok_or_else(|| stop(BROKEN))?;
                 next_object.fields.insert(field.key.clone(), value.clone());
                 if self.decide(&next)?.is_err() {
@@ -3210,21 +3156,33 @@ impl Run<'_, '_, '_> {
                     // These cells are the selected collection's state evidence.
                     // Require the actual member's grant even for equal data rows
                     // whose carried clock shapes might differ.
-                    if !self.writable()?.get(&self.row.population)
+                    if !self
+                        .writable()?
+                        .get(&self.row.population)
                         .and_then(|objects| objects.get(self.row.key.as_str()))
                         .is_some_and(|fields| fields.contains(&field.key))
                     {
                         continue;
                     }
-                    let provenance = slot_provenance(&value, first_occurrences)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    let before = self.walk.state.state().populations.get(&self.row.population)
+                    let provenance =
+                        slot_provenance(&value, first_occurrences).ok_or_else(|| stop(BROKEN))?;
+                    let before = self
+                        .walk
+                        .state
+                        .state()
+                        .populations
+                        .get(&self.row.population)
                         .and_then(|objects| objects.get(self.row.key.as_str()))
                         .ok_or_else(|| stop(BROKEN))?;
-                    let next_object = next.object_mut(&self.row.population, &self.row.key)
+                    let next_object = next
+                        .object_mut(&self.row.population, &self.row.key)
                         .ok_or_else(|| stop(BROKEN))?;
                     system.carry_clock_size_shapes(
-                        field, before, next_object, &provenance, self.walk.key_policy,
+                        field,
+                        before,
+                        next_object,
+                        &provenance,
+                        self.walk.key_policy,
                     )?;
                     Some(provenance)
                 } else {
@@ -3239,7 +3197,10 @@ impl Run<'_, '_, '_> {
                 }
                 let provenance =
                     slot_provenance(&value, occurrences).ok_or_else(|| stop(BROKEN))?;
-                if shape_origins.as_ref().is_some_and(|first| first != &provenance) {
+                if shape_origins
+                    .as_ref()
+                    .is_some_and(|first| first != &provenance)
+                {
                     return Err(stop(COLLECTION_WRITE));
                 }
                 written.push(WrittenSlots {
@@ -3547,34 +3508,34 @@ impl Run<'_, '_, '_> {
                     MATERIALIZED_RESULT_PAIRS.with(|count| count.set(count.get() + 1));
                 }
                 Ok(match (&plain, &ordered) {
-                (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
-                (None, Some(OrderedResults::Ordinary(values))) => Some(
-                    values
-                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
-                        .cloned()
-                        .ok_or_else(|| stop(BROKEN))?,
-                ),
-                (None, Some(OrderedResults::Diagnostic(domain, order))) => {
-                    let index = *order
-                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    if self.walk.diagnostic_origin_constructor.is_some() {
-                        let (value, origins) = self
-                            .walk
-                            .chosen_origins(domain, index)?
+                    (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
+                    (None, Some(OrderedResults::Ordinary(values))) => Some(
+                        values
+                            .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
+                            .cloned()
+                            .ok_or_else(|| stop(BROKEN))?,
+                    ),
+                    (None, Some(OrderedResults::Diagnostic(domain, order))) => {
+                        let index = *order
+                            .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
                             .ok_or_else(|| stop(BROKEN))?;
-                        result_origins = Some(origins);
-                        Some(value)
-                    } else {
-                        Some(domain.nth(index).ok_or_else(|| stop(BROKEN))?)
+                        if self.walk.diagnostic_origin_constructor.is_some() {
+                            let (value, origins) = self
+                                .walk
+                                .chosen_origins(domain, index)?
+                                .ok_or_else(|| stop(BROKEN))?;
+                            result_origins = Some(origins);
+                            Some(value)
+                        } else {
+                            Some(domain.nth(index).ok_or_else(|| stop(BROKEN))?)
+                        }
                     }
-                }
-                (None, None) => None,
-                (Some(_), Some(_)) => return Err(stop(BROKEN)),
+                    (None, None) => None,
+                    (Some(_), Some(_)) => return Err(stop(BROKEN)),
                 })
             };
             let result = if has_result {
-                budget.materialize(self.walk.system.search_policy, build_result)?
+                budget.materialize(build_result)?
             } else {
                 build_result()?
             };
@@ -3849,12 +3810,16 @@ fn frame_objects(objects: &StateObjects, snapshot_shapes: bool) -> Vec<FrameObje
             object: key.as_ref(),
             type_identity: object.type_identity.clone(),
             fields: if snapshot_shapes {
-                object.fields.iter()
+                object
+                    .fields
+                    .iter()
                     .filter(|(field, _)| field.package != super::clock_size::SHAPE_CELL_PACKAGE)
                     .map(|(field, value)| (field.clone(), value))
                     .collect()
             } else {
-                object.fields.iter()
+                object
+                    .fields
+                    .iter()
                     .map(|(field, value)| (field.clone(), value))
                     .collect()
             },

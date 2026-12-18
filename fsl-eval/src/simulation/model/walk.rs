@@ -205,23 +205,12 @@ impl CandidateCount {
     #[implements("FR-120-AC-36")]
     pub(super) fn materialize<T>(
         &mut self,
-        policy: crate::simulation::AccountingPolicy,
         build: impl FnOnce() -> Result<T, ExpansionStop>,
     ) -> Result<T, ExpansionStop> {
-        use crate::simulation::AccountingPolicy;
-
-        match policy {
-            AccountingPolicy::V1 => {
-                let value = build()?;
-                self.charge()?;
-                Ok(value)
-            }
-            AccountingPolicy::V2 => {
-                self.charge()?;
-                build()
-            }
-        }
+        self.charge()?;
+        build()
     }
+
     /// The candidates counted so far.
     pub(super) const fn used(&self) -> u64 {
         self.used
@@ -2448,7 +2437,6 @@ fn expand<'s>(
                     enabled: enabled.as_deref_mut(),
                     enabled_transitions: None,
                     selected_transitions: None,
-                    charged: None,
                 },
             )?;
         }
@@ -2840,7 +2828,6 @@ mod selected_cache_tests {
                     enabled: None,
                     enabled_transitions: None,
                     selected_transitions: None,
-                    charged: None,
                 },
             )
             .expect("selected application evaluates");

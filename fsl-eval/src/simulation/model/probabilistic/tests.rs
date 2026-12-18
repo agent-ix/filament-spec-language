@@ -601,7 +601,6 @@ fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
     let world = World::new(&model);
     for cap in [3, 4] {
         let mut system = world.system_within(cap);
-        system.search_policy = crate::simulation::AccountingPolicy::V2;
         let scope = WorkScope::new(system.meter_limits());
         system.probability_work = Some(scope.clone());
         let start = initial(&system);
@@ -623,18 +622,18 @@ fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
 #[trace("FR-120-AC-36")]
 #[test]
 fn the_unfunded_trial_is_not_materialized_under_successor_accounting() {
-    use crate::simulation::{ExpansionLimit, AccountingPolicy};
+    use crate::simulation::ExpansionLimit;
 
     let mut calls = 0;
     let mut budget = super::super::walk::CandidateCount::new(1);
     let value = budget
-        .materialize(AccountingPolicy::V2, || {
+        .materialize(|| {
             calls += 1;
             Ok(10)
         })
         .expect("the first trial is funded");
     assert_eq!(value, 10);
-    let next = budget.materialize(AccountingPolicy::V2, || {
+    let next = budget.materialize(|| {
         calls += 1;
         Ok(20)
     });
@@ -671,17 +670,18 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
             assert_eq!(actions.len(), 1);
             assert_eq!(actions[0].draws.len(), 1);
             assert_eq!(actions[0].draws[0].successors.len(), 1);
-            assert_eq!(
-                scope.consumed_work(),
-                if result { 3 } else { 2 },
-                "argument + unchanged candidate + first evaluated result only"
-            );
             if result {
+                assert!(
+                    scope.consumed_work() > 3,
+                    "ordering and the first evaluated pair are paid"
+                );
                 let mut limits = system.meter_limits();
                 limits.work_units = 2;
                 let scope = WorkScope::new(limits);
                 system.probability_work = Some(scope.clone());
-                let stopped = system.actions(&start).expect_err("first result pair is unfunded");
+                let stopped = system
+                    .actions(&start)
+                    .expect_err("first result pair is unfunded");
                 assert_eq!(
                     stopped.limit,
                     Some(crate::simulation::ExpansionLimit::EvaluationMeter(
@@ -689,6 +689,12 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
                     ))
                 );
                 assert_eq!(scope.consumed_work(), 2);
+            } else {
+                assert_eq!(
+                    scope.consumed_work(),
+                    2,
+                    "argument and unchanged candidate only"
+                );
             }
         };
         exercise(world.system());
@@ -700,9 +706,9 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
 
 #[trace("FR-120-AC-36")]
 #[test]
-fn v2_admits_result_order_and_denies_the_first_unfunded_pair_before_materialization() {
+fn admits_result_order_and_denies_the_first_unfunded_pair_before_materialization() {
     use super::super::frames::MATERIALIZED_RESULT_PAIRS;
-    use crate::simulation::{AccountingPolicy, ExpansionLimit};
+    use crate::simulation::ExpansionLimit;
     use filament_exact::{LimitKind, WorkScope};
 
     let mut model = world::link();
@@ -714,7 +720,6 @@ fn v2_admits_result_order_and_denies_the_first_unfunded_pair_before_materializat
     }];
     let world = World::with_queries(&model, &[("noop", world::BOOLEAN)]);
     let mut system = world.system();
-    system.search_policy = AccountingPolicy::V2;
     let regular = system.meter_limits();
     let ample = WorkScope::new(regular);
     system.probability_work = Some(ample.clone());
@@ -723,7 +728,10 @@ fn v2_admits_result_order_and_denies_the_first_unfunded_pair_before_materializat
     let complete = system.actions(&start).unwrap().unwrap();
     assert_eq!(complete[0].draws[0].successors.len(), 1);
     assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 1);
-    assert!(ample.consumed_work() > 3, "ordering pays independently of the pair");
+    assert!(
+        ample.consumed_work() > 3,
+        "ordering pays independently of the pair"
+    );
 
     for capacity in [2, ample.consumed_work() - 1] {
         let scope = WorkScope::new(filament_exact::ScalarLimits {
@@ -732,7 +740,9 @@ fn v2_admits_result_order_and_denies_the_first_unfunded_pair_before_materializat
         });
         system.probability_work = Some(scope.clone());
         MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
-        let denied = system.actions(&start).expect_err("the expansion cannot publish a pair");
+        let denied = system
+            .actions(&start)
+            .expect_err("the expansion cannot publish a pair");
         assert_eq!(
             denied.limit,
             Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
@@ -1654,11 +1664,7 @@ fn not_markov_complete_key_fallback_keeps_the_later_minimum_work_boundary() {
         limit: u64,
     }
     impl KeyPolicy for Keys {
-        fn row_key(
-            &self,
-            _: &super::ModelSystem<'_>,
-            _: &Value,
-        ) -> Result<Vec<u8>, ExpansionStop> {
+        fn row_key(&self, _: &super::ModelSystem<'_>, _: &Value) -> Result<Vec<u8>, ExpansionStop> {
             Ok(Vec::new())
         }
 
@@ -2051,18 +2057,12 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
 
 #[trace("FR-101-AC-1", "FR-101-AC-2")]
 #[test]
-fn walk_and_transition_memos_reuse_shared_canonical_results() {
+fn transition_memo_reuses_shared_canonical_results() {
     let world = World::new(&world::link());
     let system = world.system();
     let state = initial(&system);
-    let memo = super::super::WalkMemo::new();
-    let first = memo.successors(&system, &state).expect("expands");
-    let repeated = memo.successors(&system, &state.clone()).expect("memo hit");
-    assert!(
-        std::sync::Arc::ptr_eq(&first, &repeated),
-        "cache hits share the expansion rather than clone its states"
-    );
-    let (transition, successor) = first.successors.first().expect("the model has a successor");
+    let first = system.successors(&state).expect("expands");
+    let (transition, _) = first.successors.first().expect("the model has a successor");
     let key = system
         .shared_transition_key(transition)
         .expect("transition key");
@@ -2078,36 +2078,22 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
         )
         .expect("reference encoding")
     );
-    let anchor = successor
-        .required_anchor()
-        .expect("an actual handler anchor")
-        .clone();
-    assert_ne!(state.anchor(), Some(&anchor));
-    let other = super::super::ModelSimState::anchored(state.state().clone(), anchor);
-    let other_expansion = memo
-        .successors(&system, &other)
-        .expect("another anchor expands");
-    assert!(
-        !std::sync::Arc::ptr_eq(&first, &other_expansion),
-        "equal state bytes with another observation anchor are separate cache entries"
-    );
 }
 
 #[trace("FR-101-AC-4", "FR-120-AC-35")]
 #[test]
-fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
-    use crate::simulation::model::{sample_model_walk_keyed, ModelWalkSettings, WalkMemo};
-    use crate::simulation::{AccountingPolicy, StopReason, BOUND_POSITIONS};
+fn repeated_walk_reaches_the_first_unfunded_candidate() {
+    use crate::simulation::model::{sample_model_walk_keyed, ModelWalkSettings};
+    use crate::simulation::{StopReason, BOUND_POSITIONS};
     use filament_exact::WorkScope;
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::selection::DefinitionRef;
 
     let world = World::new(&world::link());
     let mut system = world.system();
-    let memo = WalkMemo::new();
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .expect("the pinned sampler");
-    let draw = |system: &super::ModelSystem<'_>, memo: &WalkMemo| {
+    let draw = |system: &super::ModelSystem<'_>| {
         sample_model_walk_keyed(
             system,
             0,
@@ -2119,43 +2105,41 @@ fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
                 max_steps: 1,
                 cancel: None,
             },
-            memo,
             |_, _| false,
         )
         .expect("the model admits a walk")
     };
-    let warm = draw(&system, &memo);
+    let warm = draw(&system);
     assert_eq!(warm.steps.len(), 1);
-    let warm_entries = memo.ordered.borrow().len();
-    assert!(warm_entries > 0);
     let mut limits = system.meter_limits();
     limits.work_units = 0;
     let scope = WorkScope::new(limits);
     system.probability_work = Some(scope.clone());
-    let v1 = draw(&system, &memo);
-    assert_eq!(v1.steps, warm.steps);
 
-    system.search_policy = AccountingPolicy::V2;
-    let cold_memo = WalkMemo::new();
-    let cold = draw(&system, &cold_memo);
-    let repeated = draw(&system, &memo);
+    let mut cold_system = world.system();
+    let cold_scope = WorkScope::new(limits);
+    cold_system.probability_work = Some(cold_scope.clone());
+    let cold = draw(&cold_system);
+    let repeated = draw(&system);
     assert!(repeated.steps.is_empty());
     assert_eq!(repeated.initial, cold.initial);
     assert_eq!(repeated.provenance, cold.provenance);
     assert_eq!(repeated.findings.len(), cold.findings.len());
     assert_eq!(
         repeated.provenance.expect("provenance").stopped,
-        StopReason::Stopped(CatalogCode::new("resource_exhausted", "insufficient-next-charge"))
+        StopReason::Stopped(CatalogCode::new(
+            "resource_exhausted",
+            "insufficient-next-charge"
+        ))
     );
     assert_eq!(scope.consumed_work(), 0);
-    assert_eq!(memo.ordered.borrow().len(), warm_entries);
-    assert!(cold_memo.ordered.borrow().is_empty());
+    assert_eq!(cold_scope.consumed_work(), 0);
 }
 
 #[trace("FR-101-AC-3", "FR-101-AC-4")]
 #[test]
-fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
-    use crate::simulation::model::{sample_model_walk, WalkMemo};
+fn a_zero_work_model_walk_repeats_the_same_no_successor_trace() {
+    use crate::simulation::model::sample_model_walk;
     use crate::simulation::{StopReason, BOUND_POSITIONS};
     let model = world::Model {
         package: "test/memo-noop",
@@ -2176,29 +2160,18 @@ fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
         "filament.simulation.sampler/v1",
     )
     .expect("the pinned sampler");
-    let memo = WalkMemo::new();
-    let draw = |memo| {
-        sample_model_walk(
-            &system,
-            0,
-            BOUND_POSITIONS,
-            &sampler,
-            17,
-            23,
-            8,
-            memo,
-            |_| false,
-        )
-        .expect("the no-operation subject admits a walk")
+    let draw = || {
+        sample_model_walk(&system, 0, BOUND_POSITIONS, &sampler, 17, 23, 8, |_| false)
+            .expect("the no-operation subject admits a walk")
     };
-    let ordinary = draw(None);
+    let ordinary = draw();
     assert!(ordinary.steps.is_empty());
     assert_eq!(
         ordinary.provenance.as_ref().expect("provenance").stopped,
         StopReason::NoSuccessors
     );
     for _ in 0..2 {
-        let replayed = draw(Some(&memo));
+        let replayed = draw();
         assert_eq!(replayed.initial, ordinary.initial);
         assert_eq!(replayed.steps, ordinary.steps);
         assert_eq!(replayed.provenance, ordinary.provenance);

@@ -642,13 +642,13 @@ fn assert_sample_trace_fields(
     }
 }
 
-/// Canonical expansion reuse preserves every draw, ordinal, state key,
+/// Canonical expansion preserves every draw, ordinal, state key,
 /// finding position and provenance of the public model sampler.
 #[trace("FR-166-AC-1", "FR-166-AC-3", "FR-166-AC-4")]
 #[test]
 fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
     use fsl_eval::simulation::model::{
-        sample_model_walk, sample_model_walk_keyed, ModelWalkSettings, WalkMemo,
+        sample_model_walk, sample_model_walk_keyed, ModelWalkSettings,
     };
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let system = system(&world, AB);
@@ -657,7 +657,6 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
         "filament.simulation.sampler/v1",
     )
     .expect("sampler");
-    let memo = WalkMemo::new();
     let cancel = Cancel::new();
     for (seed, trace) in [(0, 0), (7, 3)] {
         let ordinary = sample_model_walk(
@@ -668,7 +667,6 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
             seed,
             trace,
             12,
-            None,
             |_| false,
         )
         .expect("ordinary walk");
@@ -683,7 +681,6 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
                 max_steps: 12,
                 cancel: Some(&cancel),
             },
-            &memo,
             |_, _| false,
         )
         .expect("keyed walk");
@@ -696,13 +693,13 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
     }
 }
 
-/// Storage saturation falls back to ordinary expansion; cancellation on
-/// both misses and hits stops before a transition is selected.
+/// Cancellation stops before a transition is selected, regardless of the
+/// configured result storage allowance.
 #[trace("FR-166-AC-1", "FR-166-AC-4")]
 #[test]
-fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
+fn keyed_model_walks_observe_cancellation() {
     use fsl_eval::simulation::model::{
-        sample_model_walk, sample_model_walk_keyed, ModelWalkSettings, WalkMemo,
+        sample_model_walk, sample_model_walk_keyed, ModelWalkSettings,
     };
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let sampler = filament_semantic_value::selection::DefinitionRef::new(
@@ -723,7 +720,6 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
                 .simulation,
         )
         .expect("admits");
-        let memo = WalkMemo::new();
         let cancel = Cancel::new();
         let settings = || ModelWalkSettings {
             position_limit: fsl_eval::simulation::BOUND_POSITIONS,
@@ -741,17 +737,16 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
             7,
             3,
             12,
-            None,
             |_| false,
         )
         .expect("ordinary walk");
-        let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
-            .expect("keyed walk");
+        let keyed =
+            sample_model_walk_keyed(&system, 0, settings(), |_, _| false).expect("keyed walk");
         assert_sample_trace_fields(&system, &keyed, &ordinary);
         assert_eq!(keyed.steps.len(), 12);
         cancel.cancel(CancelCause::Requested);
-        let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
-            .expect("stopped walk");
+        let stopped =
+            sample_model_walk_keyed(&system, 0, settings(), |_, _| false).expect("stopped walk");
         assert!(stopped.steps.is_empty());
         assert!(matches!(
             stopped.provenance.expect("provenance").stopped,

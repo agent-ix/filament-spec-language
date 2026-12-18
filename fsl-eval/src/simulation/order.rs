@@ -6,9 +6,8 @@
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use crate::simulation::AccountingPolicy;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 /// One initial state, keyed before admission.
@@ -96,25 +95,21 @@ pub(crate) fn expand<S: TransitionSystem>(
     state: &S::State,
     identity: IdentityLimits,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    expand_under(system, state, identity, SuccessorOrder::plain(AccountingPolicy::V1))
+    expand_under(system, state, identity, SuccessorOrder::plain())
 }
 
 /// Canonical pair ordering and the route-specific payload absent from the key.
 pub(super) struct SuccessorOrder<S> {
-    policy: AccountingPolicy,
     same_payload: fn(&S, &S) -> bool,
 }
 
 impl<S> SuccessorOrder<S> {
-    pub(super) fn plain(policy: AccountingPolicy) -> Self {
-        Self::checking(policy, |_, _| true)
+    pub(super) fn plain() -> Self {
+        Self::checking(|_, _| true)
     }
 
-    pub(super) const fn checking(
-        policy: AccountingPolicy,
-        same_payload: fn(&S, &S) -> bool,
-    ) -> Self {
-        Self { policy, same_payload }
+    pub(super) const fn checking(same_payload: fn(&S, &S) -> bool) -> Self {
+        Self { same_payload }
     }
 }
 
@@ -126,8 +121,8 @@ impl<S> Clone for SuccessorOrder<S> {
     }
 }
 
-/// Expand in canonical order under the run's accounting contract. The
-/// successor contract retains one occurrence of each transition and state key.
+/// Expand in canonical order, retaining one occurrence of each transition and
+/// state key pair.
 pub(super) fn expand_under<S: TransitionSystem>(
     system: &S,
     state: &S::State,
@@ -179,27 +174,25 @@ pub(super) fn order_expansion<S: TransitionSystem>(
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
     });
-    if order.policy == AccountingPolicy::V2 {
-        for [(left_bytes, left), (right_bytes, right)] in items.array_windows() {
-            if left_bytes == right_bytes
-                && left.key == right.key
-                && (left.transition != right.transition
-                    || !(order.same_payload)(&left.state, &right.state))
-            {
-                return Ok(Expanded::Stopped(ExpansionStop {
-                    cause: filament_semantic_value::catalog::CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    ),
-                    limit: None,
-                    allocation_requested: None,
-                }));
-            }
+    for [(left_bytes, left), (right_bytes, right)] in items.array_windows() {
+        if left_bytes == right_bytes
+            && left.key == right.key
+            && (left.transition != right.transition
+                || !(order.same_payload)(&left.state, &right.state))
+        {
+            return Ok(Expanded::Stopped(ExpansionStop {
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                ),
+                limit: None,
+                allocation_requested: None,
+            }));
         }
-        items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
-            a_bytes == b_bytes && a_item.key == b_item.key
-        });
     }
+    items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
+        a_bytes == b_bytes && a_item.key == b_item.key
+    });
     Ok(Expanded::Successors {
         successors: items.into_iter().map(|(_, item)| item).collect(),
         findings: expansion.findings,
