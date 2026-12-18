@@ -52,7 +52,7 @@ fn slice(text: &str, span: Span) -> &str {
 fn an_abstraction_declaration_parses_its_three_binding_forms() {
     let object = "type M::Thing to \"store::Thing\" { ready to \"is_ready\"; label to \"0\"; };";
     let population = "population M::Things to \"things\";";
-    let frame = "operation M::Thing::act to \"store::act\" receiver \"self\" (amount to \"amount\", extra to \"extra\");";
+    let frame = "operation M::Thing::act to \"store::act\" receiver \"self\" (amount to \"amount\", extra to \"extra\") result means Boolean;";
     let declaration =
         format!("abstraction Link using Complete {{ {object} {population} {frame} }}");
     let text = source(&declaration);
@@ -75,6 +75,7 @@ fn an_abstraction_declaration_parses_its_three_binding_forms() {
     assert_eq!(single(Production::ObjectBinding), object);
     assert_eq!(single(Production::PopulationBinding), population);
     assert_eq!(single(Production::FrameBinding), frame);
+    assert_eq!(single(Production::ResultView), "result means Boolean");
 
     let fields: Vec<&str> = spans_of(&parsed, Production::FieldBinding)
         .into_iter()
@@ -107,6 +108,10 @@ fn a_malformed_abstraction_declaration_fails_at_the_token_the_grammar_refuses() 
         (
             "abstraction Link using Complete { operation M::Thing::act to \"act\" receiver self (); }",
             "self",
+        ),
+        (
+            "abstraction Link using Complete { operation M::Thing::act to \"act\" receiver \"self\" () result means Boolean;; }",
+            ";",
         ),
     ] {
         let text = source(declaration);

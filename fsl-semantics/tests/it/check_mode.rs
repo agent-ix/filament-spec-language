@@ -105,6 +105,45 @@ fn an_unproved_nonzero_divisor_checks_only_under_kernel() {
     );
 }
 
+/// FR-495-AC-3: integer `div`, `rem`, and `mod` with a divisor range that
+/// includes zero are refused at the operator under `Linked`; `Kernel` leaves
+/// the obligation to the evaluator.
+#[trace("FR-495-AC-3", "TC-1284")]
+#[test]
+fn integer_div_rem_mod_with_unproved_nonzero_divisor_are_linked_obligations() {
+    for (function, operator) in [("d1", "div"), ("d1r", "rem"), ("d1m", "mod")] {
+        let source = format!(
+            "function {function} using v(a: Int[0, 9], b: Int[0, 9]): Int[0, 9] pure {{ a {operator} b }}"
+        );
+        kernel_drops(&source, |found| matches!(found, Obligation::Nonzero));
+        let refused = refusal(&source, CheckMode::Linked);
+        assert_eq!(refused.cause.cause(), Some("unproved-nonzero"));
+        assert!(matches!(
+            &refused.location.origin,
+            Origin::Body { function: found, .. } if found == function
+        ));
+        assert!(refused.location.path().is_empty());
+    }
+}
+
+/// FR-495-AC-3: an interval excluding zero and an exact nonzero guard each
+/// prove integer division under both check modes.
+#[trace("FR-495-AC-3", "TC-1284")]
+#[test]
+fn integer_division_checks_with_a_nonzero_range_or_exact_guard() {
+    let nonzero_range =
+        "function d5 using v(a: Int[0, 9], b: Int[1, 9]): Int[0, 9] pure { a div b }";
+    let guarded =
+        "function g using v(a: Int[0, 9], b: Int[0, 9]): Int[0, 9] pure { if b != 0 then a div b else 0 }";
+
+    for mode in [CheckMode::Linked, CheckMode::Kernel] {
+        check(nonzero_range, mode)
+            .unwrap_or_else(|refusals| panic!("{mode:?}, nonzero range: {refusals:?}"));
+        check(guarded, mode)
+            .unwrap_or_else(|refusals| panic!("{mode:?}, exact guard: {refusals:?}"));
+    }
+}
+
 /// An exact guard does not prove a decimal parameter divisor nonzero; the
 /// refusal remains at the division.
 #[trace("FR-093-AC-55", "TC-1232")]

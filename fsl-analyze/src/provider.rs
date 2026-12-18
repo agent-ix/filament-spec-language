@@ -4032,7 +4032,7 @@ fn linked_proof_scope(
                                     member == name && &owner == declaring
                                 }) || values.preservation().iter().any(|entry| {
                                     member == entry.binding.operation.as_ref()
-                                        && owner == entry.binding.context
+                                        && owner == entry.request_declaring
                                 })
                             })
                         })
@@ -4254,17 +4254,17 @@ fn contract_entry_values_for(
         }
         _ => return Some(EntryValues::default()),
     };
-    let preservation = match subject {
+    let (preservation, unbound) = match subject {
         ContractSubject::Invariant { .. } => invariant_preservation_operations(
             input,
             package,
             graph,
-            &context_id,
-            &effective_context,
+            dependencies,
+            (&context_id, &effective_context),
             operation_work_limit,
             missing_declaration,
         )?,
-        _ => Vec::new(),
+        _ => (Vec::new(), Vec::new()),
     };
     let claim_id = graph.wire_id(claim.node()).ok()?;
     let (reads, parameters) = if matches!(subject, ContractSubject::Frame) {
@@ -4441,7 +4441,7 @@ fn contract_entry_values_for(
             missing_declaration,
         )?);
     }
-    Some(EntryValues::new(values, preservation))
+    Some(EntryValues::new(values, preservation).with_unbound_operations(unbound))
 }
 
 fn checked_frame_anchor(
@@ -4472,14 +4472,122 @@ fn invariant_preservation_operations(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     package: &filament_contract_model::CheckedPackageV2,
     graph: &WireGraph,
-    context: &CheckedId,
-    effective_context: &filament_exact::EffectiveId,
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
+    context: (&CheckedId, &filament_exact::EffectiveId),
     operation_work_limit: u64,
     missing_declaration: &mut Option<ProofInputError>,
-) -> Option<Vec<PreservationEntryValues>> {
-    use filament_contract_model::{CheckedOperationReadErrorCode, CheckedTerm};
+) -> Option<(Vec<PreservationEntryValues>, Vec<Box<str>>)> {
+    use filament_contract_model::CheckedOperationReadErrorCode;
 
-    let view = fsl_package::BarePackage::new(package);
+    let (context, effective_context) = context;
+    let root = fsl_package::BarePackage::new(package);
+    let closure = root.dependencies();
+    let census = match package.model_operations(context, operation_work_limit) {
+        Ok(census) => census,
+        Err(error) if error.code == CheckedOperationReadErrorCode::WrongContextKind => {
+            return Some((Vec::new(), Vec::new()));
+        }
+        Err(_) => return None,
+    };
+    let effective = input
+        .operations
+        .effective(input.types, effective_context.clone());
+    let mut operations = Vec::new();
+    let mut unbound = Vec::new();
+    for member in census.operations() {
+        let declaring = member.declaring_node_id();
+        let mut owner_name = package.name();
+        let projected = (|| {
+            let (declaring_type, declaration) = effective.iter().find(|(owner, operation)| {
+                operation.name() == member.name()
+                    && context_node_id(package, graph, input, owner).as_ref() == Some(declaring)
+            })?;
+            let binding = input
+                .contract_operation_owner(declaring_type, member.name())
+                .ok()?;
+            let Some((anchor, true, owner)) = binding else {
+                return Some(None);
+            };
+            owner_name = owner;
+            let (owner_package, owner_graph) = if owner == package.name() {
+                (package, graph)
+            } else {
+                let mut documents = closure
+                    .iter()
+                    .copied()
+                    .filter(|document| document.name() == owner);
+                let document = documents.next()?;
+                if documents.next().is_some() {
+                    return None;
+                }
+                (document, &dependencies.get(owner)?.1)
+            };
+            let anchor = owner_graph.wire_id(&anchor).ok()?;
+            let owning_context = owner_graph.wire_id(&graph.key(context).ok()?).ok()?;
+            let owning_declaring = owner_graph.wire_id(&graph.key(declaring).ok()?).ok()?;
+            let view = fsl_package::BarePackage::new(owner_package);
+            if view.operation_anchor(&anchor).as_ref()
+                != Some(&(&owning_declaring, member.name().to_owned()))
+            {
+                return None;
+            }
+            let (receiver, declaring_object, binding, operation_node) = preservation_binding(
+                owner_package,
+                &owning_context,
+                &owning_declaring,
+                member.name(),
+                &anchor,
+            )?;
+            let parameters = operation_entry_parameters(
+                owner_package,
+                owner_graph,
+                &owning_declaring,
+                &anchor,
+                declaration,
+                missing_declaration,
+            )?;
+            Some(Some(PreservationEntryValues {
+                identity: member.identity().into(),
+                package: owner.into(),
+                request_declaring: declaring.clone(),
+                receiver,
+                declaring: declaring_object,
+                binding,
+                anchor,
+                operation_node,
+                parameters,
+            }))
+        })();
+        match projected {
+            Some(Some(operation)) => operations.push(operation),
+            Some(None) => unbound.push(member.identity().into()),
+            None => {
+                missing_declaration.get_or_insert_with(|| ProofInputError::PreservationOperation {
+                    operation: member.identity().into(),
+                    package: owner_name.into(),
+                });
+                return None;
+            }
+        }
+    }
+    Some((operations, unbound))
+}
+
+#[implements("FSpec-FR-331-AC-95")]
+fn preservation_binding(
+    package: &filament_contract_model::CheckedPackageV2,
+    context: &CheckedId,
+    declaring: &CheckedId,
+    name: &str,
+    anchor: &CheckedId,
+) -> Option<(
+    filament_contract_model::CheckedAbstractionObject,
+    filament_contract_model::CheckedAbstractionObject,
+    filament_contract_model::CheckedAbstractionFrame,
+    CheckedId,
+)> {
+    use filament_contract_model::CheckedTerm;
+
     let mut objects = BTreeMap::new();
     let mut frames = BTreeMap::new();
     for node in &package.resolved_graph().nodes {
@@ -4504,69 +4612,24 @@ fn invariant_preservation_operations(
             }
         }
     }
-    if frames.is_empty() {
-        return Some(Vec::new());
-    }
-    let census = match package.model_operations(context, operation_work_limit) {
-        Ok(census) => census,
-        Err(error) if error.code == CheckedOperationReadErrorCode::WrongContextKind => {
-            return Some(Vec::new());
-        }
-        Err(_) => return None,
+    let receiver = objects.get(context)?;
+    let declaring_object = objects.get(declaring)?;
+    let binding = frames.get(&(declaring, name))?;
+    let CheckedTerm::OperationAnchorBody(body) = package.term(anchor)? else {
+        return None;
     };
-    let effective = input
-        .operations
-        .effective(input.types, effective_context.clone());
-    let mut operations = Vec::new();
-    for member in census.operations() {
-        let declaring = member.declaring_node_id();
-        let Some(binding) = frames.get(&(declaring, member.name())) else {
-            continue;
-        };
-        let receiver = objects.get(context)?;
-        let declaring_object = objects.get(declaring)?;
-        let (declaring_type, declaration) = effective.iter().find(|(owner, operation)| {
-            operation.name() == member.name()
-                && context_node_id(package, graph, input, owner).as_ref() == Some(declaring)
-        })?;
-        let (anchor, bound) = input
-            .contract_operation(declaring_type, member.name())
-            .ok()??;
-        let anchor = graph.wire_id(&anchor).ok()?;
-        if !bound
-            || view.operation_anchor(&anchor).as_ref()
-                != Some(&(declaring, member.name().to_owned()))
-        {
-            return None;
-        }
-        let CheckedTerm::OperationAnchorBody(body) = package.term(&anchor)? else {
-            return None;
-        };
-        let CheckedTerm::Binding { value, .. } = &body.members[2] else {
-            return None;
-        };
-        let CheckedTerm::Reference { target: frame } = value.as_ref() else {
-            return None;
-        };
-        let parameters = operation_entry_parameters(
-            package,
-            graph,
-            declaring,
-            &anchor,
-            declaration,
-            missing_declaration,
-        )?;
-        operations.push(PreservationEntryValues {
-            identity: member.identity().into(),
-            receiver: (*receiver).clone(),
-            declaring: (*declaring_object).clone(),
-            binding: (*binding).clone(),
-            anchor,
-            operation_node: frame.clone(),
-            parameters,
-        });
-    }
-    Some(operations)
+    let CheckedTerm::Binding { value, .. } = body.members.get(2)? else {
+        return None;
+    };
+    let CheckedTerm::Reference { target: frame } = value.as_ref() else {
+        return None;
+    };
+    Some((
+        (*receiver).clone(),
+        (*declaring_object).clone(),
+        (*binding).clone(),
+        frame.clone(),
+    ))
 }
 
 #[implements("FSpec-FR-331-AC-95")]

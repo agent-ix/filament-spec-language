@@ -40,7 +40,13 @@ pub(super) fn rule_premises(
             let operations: Vec<_> = values
                 .preservation()
                 .iter()
-                .map(|operation| operation.anchor.clone())
+                .map(|operation| {
+                    (
+                        operation.anchor.clone(),
+                        operation.request_declaring.clone(),
+                        operation.binding.operation.to_string(),
+                    )
+                })
                 .collect();
             if operations.is_empty() {
                 return Some(Vec::new());
@@ -65,17 +71,20 @@ pub(super) fn rule_premises(
             if node(declaring).as_ref() != Some(anchor_owner) || name != &anchor_name {
                 return None;
             }
-            (context.clone(), vec![anchor])
+            (
+                context.clone(),
+                vec![(anchor, anchor_owner.clone(), anchor_name)],
+            )
         }
         ContractSubject::Frame => {
             let anchor = checked_frame_anchor(package, graph, claim)?;
-            let (declaring, _) = view.operation_anchor(&anchor)?;
+            let (declaring, name) = view.operation_anchor(&anchor)?;
             let context = input
                 .types
                 .object_types()
                 .map(|context| context.key())
                 .find(|context| node(context).as_ref() == Some(declaring))?;
-            (context, vec![anchor])
+            (context, vec![(anchor, declaring.clone(), name)])
         }
         _ => return Some(Vec::new()),
     };
@@ -111,9 +120,8 @@ pub(super) fn rule_premises(
         invariants: &invariants,
     };
     reader.add(&node(&context)?, PremiseTarget::Receiver, &mut premises)?;
-    for anchor in operations {
-        let (declaring, name) = view.operation_anchor(&anchor)?;
-        let operation = operation(input, &node, declaring, &name)?;
+    for (anchor, declaring, name) in operations {
+        let operation = operation(input, &node, &declaring, &name)?;
         for (position, (_, argument)) in operation.parameters().iter().enumerate() {
             let Some(ty) = (match argument {
                 ValueType::Composite(record) => Some(graph.wire_id(record).ok()?),

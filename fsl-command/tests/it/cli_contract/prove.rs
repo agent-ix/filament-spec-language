@@ -548,9 +548,9 @@ pre SkipAllowed using values on Queue::Counter::skip { true }
 invariant Held using values on Queue::Counter at current { self.value }
 invariant HeldWithSpare using values on Queue::Counter at current { self.value and self.spare >= 0 }
 abstraction CounterImpl using values {
-  type Queue::Counter to "implementation::Counter" { value to "value"; spare to "spare"; };
-  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n", details to "details");
-  operation Queue::Counter::set to "implementation::Counter::set" receiver "self" (n to "n", details to "details");
+  type Queue::Counter to "implementation::Counter" { value to "value"; spare to "spare" means Int[0, 3]; };
+  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n" means Int[0, 3], details to "details") result means Boolean;
+  operation Queue::Counter::set to "implementation::Counter::set" receiver "self" (n to "n" means Int[0, 5], details to "details") result means Boolean;
 }
 "#;
 

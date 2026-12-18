@@ -159,6 +159,11 @@ For the four QSL-1929 points, use counts 100, 250, 500 and 1,000. The Criterion
 axis provides the sampled emission time; use the probe for one-shot elapsed time
 and peak RSS. Compute and report the log-log exponent from the same four points.
 
+To capture the fixture's exact package bytes without timing a second emission,
+set `FSL_BENCH_CAPTURE_PACKAGE` to a new output path on a `package emit` probe
+invocation. The probe creates the file exclusively and refuses to overwrite an
+existing capture.
+
 The isolated replay RSS probe starts a fixture-preparation child and then a
 fresh replay child. Preparation compiles the checked fixture and writes a
 benchmark-local request artifact. The replay child reconstructs the prepared

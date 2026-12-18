@@ -18,7 +18,7 @@ use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
-use fsl_semantics::check::{AbstractionKey, CheckedBinding};
+use fsl_semantics::check::{AbstractionKey, BindingValueViews, CheckedBinding};
 use ix_trace_rs::implements;
 
 use crate::CheckedPackage;
@@ -39,6 +39,8 @@ pub struct BoundItem {
     pub item: OccurrenceKey,
     /// The bindings the item references.
     pub bindings: Vec<(AbstractionKey, CheckedBinding)>,
+    /// The checked value meanings and full member maps attached to each binding.
+    pub value_views: Vec<(AbstractionKey, BindingValueViews)>,
 }
 
 /// An operation's implementation bindings attached to its invariant claim.
@@ -281,10 +283,23 @@ fn export_elements(
     let relation = package.abstraction();
     let elements: Vec<_> = elements.into_iter().collect();
     let mut bindings = Vec::with_capacity(elements.len());
+    let mut value_views = Vec::with_capacity(elements.len());
     let mut unbound = Vec::new();
     for key in elements {
         match relation.and_then(|relation| relation.get(&key)) {
-            Some(binding) => bindings.push((key, binding.clone())),
+            Some(binding) => {
+                let views = relation
+                    .and_then(|relation| relation.value_views(&key))
+                    .cloned()
+                    .ok_or_else(|| {
+                        ExportRefusal::Fault(InternalFault::new(
+                            "package_read.export",
+                            "bound-abstraction-value-views-retained",
+                        ))
+                    })?;
+                value_views.push((key.clone(), views));
+                bindings.push((key, binding.clone()));
+            }
             None => unbound.push(UnboundElement {
                 package: key.package().to_owned(),
                 key,
@@ -299,6 +314,7 @@ fn export_elements(
             BoundItem {
                 item: item.clone(),
                 bindings,
+                value_views,
             },
             frame_binding,
         ))
