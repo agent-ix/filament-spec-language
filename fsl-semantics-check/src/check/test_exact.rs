@@ -110,3 +110,26 @@ pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     filament_exact::Origin::construct(role, ordinal, bounds(), storage())
         .expect("an admissible fixture origin")
 }
+
+/// The original declaration key `(package, node)`, admitted under the roomy
+/// context.
+pub(crate) fn original_key(package: &str, node: &str) -> filament_exact::OriginalDeclarationKey {
+    filament_exact::OriginalDeclarationKey::construct(
+        package.to_owned(),
+        node.to_owned(),
+        bounds(),
+        storage(),
+    )
+    .expect("an admissible fixture declaration key")
+}
+
+/// The effective id of `(package, node)` under `owner`, admitted under the
+/// roomy context.
+pub(crate) fn effective_id(
+    owner: Option<&filament_exact::EffectiveId>,
+    package: &str,
+    node: &str,
+) -> filament_exact::EffectiveId {
+    filament_exact::EffectiveId::construct(owner, original_key(package, node), bounds(), storage())
+        .expect("an admissible fixture effective id")
+}
