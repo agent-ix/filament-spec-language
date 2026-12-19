@@ -4494,21 +4494,27 @@ impl<'a> Typer<'a> {
                 location,
                 IllTypedCause::AmbiguousLiteral,
             )),
-            Some(ValueType::Option(payload)) => Ok(node(
-                NodeKind::Literal(CheckedLiteral(filament_exact::OptionValue::none(
-                    (**payload).clone(),
-                ))),
-                ValueType::Option(payload.clone()),
-                location,
-            )),
+            Some(ValueType::Option(payload)) => {
+                let none = filament_exact::OptionValue::construct(
+                    self.copy_type(payload.payload(), location)?,
+                    None,
+                    self.bounds(),
+                    self.storage(),
+                );
+                Ok(node(
+                    NodeKind::Literal(CheckedLiteral(self.completed(none, location)?)),
+                    ValueType::Option(payload.clone()),
+                    location,
+                ))
+            }
             Some(_) => Err(mismatch(location)),
         }
     }
 
     fn rational_literal(
         &self,
-        numerator: &Integer,
-        denominator: &Integer,
+        numerator: &fsl_forms::IntegerLiteral,
+        denominator: &fsl_forms::IntegerLiteral,
         hint: Option<&ValueType>,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
@@ -4523,28 +4529,20 @@ impl<'a> Typer<'a> {
             Some(_) => return Err(mismatch(location)),
         };
         // FR-039: a zero denominator is refused before any normalization work;
-        // the normalization (a gcd over both written integers) is then charged
-        // by their larger bit length against `s3.rational_bits`, so exhausting
-        // it is resource incompleteness and never a value (FR-039-AC-5).
-        if denominator.is_zero() {
+        // the normalization (a gcd over both written integers) is then bounded
+        // by their bit length against `s3.rational_bits`, so exhausting it is
+        // resource incompleteness and never a value (FR-039-AC-5).
+        if denominator.as_str() == "0" {
             return Err(refuse(location, CheckCause::Unproved(Obligation::Nonzero)));
         }
-        let bits = numerator.magnitude_bits().max(denominator.magnitude_bits());
-        if bits > self.limits.rational_bits() {
-            return Err(refuse(
-                location,
-                CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                    stage: CheckingStage::Typing,
-                    kind: CheckingLimitKind::RationalBits,
-                    limit: self.limits.rational_bits(),
-                    actual: u128::from(bits),
-                    region: None,
-                })),
-            ));
-        }
-        let value = Rational::new(numerator.clone(), denominator.clone())
-            .map_err(|_| refuse(location, CheckCause::Unproved(Obligation::Nonzero)))?;
-        if !domain.contains(&value) {
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let stopped = |stop| self.stopped(location, &stop);
+        let numerator = numerator.to_integer(bounds, storage).map_err(stopped)?;
+        let denominator = denominator.to_integer(bounds, storage).map_err(stopped)?;
+        let value =
+            Rational::from_parts(&numerator, &denominator, bounds, storage).map_err(stopped)?;
+        let ops = exact_ops::ExactOps::new(bounds, storage);
+        if !ops.contains_rational(domain, &value).map_err(stopped)? {
             return Err(refuse(
                 location,
                 CheckCause::Unproved(Obligation::RationalRange),
@@ -4552,7 +4550,7 @@ impl<'a> Typer<'a> {
         }
         Ok(node(
             NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
-            ValueType::Rational(domain.clone()),
+            ValueType::Rational(domain.checked_copy(bounds, storage).map_err(stopped)?),
             location,
         ))
     }
@@ -4566,7 +4564,7 @@ impl<'a> Typer<'a> {
     /// mismatch at check time, before any charge (FSpec FR-140-AC-8).
     fn decimal_literal(
         &self,
-        coefficient: &Integer,
+        coefficient: &fsl_forms::IntegerLiteral,
         scale: u32,
         hint: Option<&ValueType>,
         location: &Location,
@@ -4614,13 +4612,17 @@ impl<'a> Typer<'a> {
                 total,
             ));
         }
-        let value = Decimal::new(coefficient.clone(), scale);
-        if !domain.contains(&value) {
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let stopped = |stop| self.stopped(location, &stop);
+        let coefficient = coefficient.to_integer(bounds, storage).map_err(stopped)?;
+        let value =
+            Decimal::from_coefficient(coefficient, scale, bounds, storage).map_err(stopped)?;
+        if !domain.try_contains(&value, bounds, storage).map_err(stopped)? {
             return Err(mismatch(location));
         }
         Ok(node(
             NodeKind::Literal(CheckedLiteral(Value::Decimal(value))),
-            ValueType::Decimal(domain.clone()),
+            ValueType::Decimal(domain.checked_copy(bounds, storage).map_err(stopped)?),
             location,
         ))
     }

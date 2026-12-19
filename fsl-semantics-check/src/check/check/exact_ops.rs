@@ -5,7 +5,8 @@
 use filament_exact::{
     divide, evaluate_integer_arithmetic, order_numbers, Bounds, DivisionMember, DivisionProfile,
     Integer, IntegerArithmetic, IntegerDomain, IntegerInterval, LimitKind, Needed,
-    NumericMembershipFailure, OrderedOperands, OrderingOperator, Outcome, Rational, StorageBudget,
+    NumericMembershipFailure, OrderedOperands, OrderingOperator, Outcome, Rational, RationalDomain,
+    StorageBudget,
     Stop,
 };
 
@@ -151,22 +152,39 @@ impl<'a> ExactOps<'a> {
         let ceiling = self.bounds.limits().integer_bits;
         interval
             .try_contains_bounded(value, ceiling, self.bounds.cancel())
-            .map_err(|failure| match failure {
-                NumericMembershipFailure::UnsupportedSize {
-                    measured_bits,
-                    limit_bits,
-                    ..
-                } => Stop::ValueLimit {
-                    limit: LimitKind::IntegerBits,
-                    bound: limit_bits,
-                    needed: Needed::Exact(measured_bits),
-                },
-                NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
-            })
+            .map_err(membership_stop)
+    }
+
+    /// Whether `domain` holds `value`, under the pass's integer-size limit.
+    pub(crate) fn contains_rational(
+        self,
+        domain: &RationalDomain,
+        value: &Rational,
+    ) -> Result<bool, Stop> {
+        let ceiling = self.bounds.limits().integer_bits;
+        domain
+            .try_contains_bounded(value, ceiling, self.bounds.cancel())
+            .map_err(membership_stop)
     }
 
     /// `value / 1`.
     pub(crate) fn rational(self, value: &Integer) -> Result<Rational, Stop> {
         Rational::from_parts(value, &Integer::one(), self.bounds, self.storage)
+    }
+}
+
+/// The stop of a bounded membership test that did not complete.
+fn membership_stop(failure: NumericMembershipFailure) -> Stop {
+    match failure {
+        NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
     }
 }
