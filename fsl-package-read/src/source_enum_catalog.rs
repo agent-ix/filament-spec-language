@@ -4,16 +4,14 @@
 use std::sync::Arc;
 
 use filament_contract_model::{
-    CheckedNodeId, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
-    SelectedExactIdentities, SelectedModelEnumShapeRow,
+    CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource, SelectedExactIdentities,
+    SelectedModelEnumShapeRow,
 };
 use filament_exact::{EnumShape, NodeKey, NodeKeyView, NodePathIter, PathSegmentView, VariantId};
 use filament_semantic_value::enumeration::{EnumDeclaration, EnumMemberIndex};
 
-use crate::{native_row, NativeRowError};
-use fsl_package_base::{
-    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumUnsupportedScope,
-};
+use crate::native_row::{self, NativeChargeKind, NativeLedger, NativeRowFunding};
+use fsl_package_base::{SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumUnsupportedScope};
 
 /// A declaration classification whose metadata borrows the paid catalog.
 #[derive(Clone, Copy, Debug)]
@@ -60,7 +58,7 @@ pub mod test_support {
     pub fn node_equal(
         left: &NodeKey,
         right: &NodeKey,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
         at: NativeJoinLocus,
     ) -> Result<bool, SourceEnumCatalogError> {
         super::node_equal(left, right, budget, at)
@@ -75,24 +73,22 @@ fn locus(index: usize, form: &'static str) -> NativeJoinLocus {
 }
 
 fn charge(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
     kind: NativeChargeKind,
     amount: u128,
 ) -> Result<(), SourceEnumCatalogError> {
-    budget
-        .accounted_charge(kind, amount, at)
-        .map_err(|denied| NativeRowError::exhausted(denied, budget).into())
+    Ok(budget.row_charge(at, kind, amount)?)
 }
 
-fn work(budget: &mut NativeJoinBudget, at: NativeJoinLocus) -> Result<(), SourceEnumCatalogError> {
+fn work(budget: &mut NativeLedger<'_>, at: NativeJoinLocus) -> Result<(), SourceEnumCatalogError> {
     charge(budget, at, NativeChargeKind::Work, 1)
 }
 
 fn push<T>(
     items: &mut Vec<T>,
     item: T,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
 ) -> Result<(), SourceEnumCatalogError> {
     if items.len() == items.capacity() {
@@ -116,7 +112,7 @@ impl SourceEnumCatalog {
     pub fn from_joined(
         joined: &SelectedExactIdentities,
         model_rows: &[SelectedModelEnumShapeRow],
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<Self, SourceEnumCatalogError> {
         let at = locus(0, "source_enum_catalog");
         let has_enum_rows = joined.source_enum_rows().next().is_some() || !model_rows.is_empty();
@@ -261,7 +257,7 @@ impl SourceEnumCatalog {
     pub fn classify_shape<'a>(
         &'a self,
         shape: &EnumShape,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<EnumScope<'a>, SourceEnumCatalogError> {
         let at = locus(0, "source_enum_catalog_shape");
         work(budget, at)?;
@@ -287,7 +283,7 @@ impl SourceEnumCatalog {
     pub fn classify_variant<'a>(
         &'a self,
         variant: &VariantId,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<EnumScope<'a>, SourceEnumCatalogError> {
         let at = locus(0, "source_enum_catalog_variant");
         work(budget, at)?;
@@ -330,7 +326,7 @@ impl SourceEnumCatalog {
     pub fn unsupported_scope_refusal(
         &self,
         index: usize,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> SourceEnumCatalogError {
         let at = locus(index, "source_enum_catalog_unsupported");
         if let Err(error) = work(budget, at) {
@@ -363,7 +359,7 @@ impl SourceEnumCatalog {
 fn text_equal(
     left: &str,
     right: &str,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
 ) -> Result<bool, SourceEnumCatalogError> {
     work(budget, at)?;
@@ -384,7 +380,7 @@ fn text_equal(
 fn variant_equal(
     left: &VariantId,
     right: &VariantId,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
 ) -> Result<bool, SourceEnumCatalogError> {
     work(budget, at)?;
@@ -395,7 +391,7 @@ fn variant_equal(
 fn shape_equal(
     left: &EnumShape,
     right: &EnumShape,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
 ) -> Result<bool, SourceEnumCatalogError> {
     work(budget, at)?;
@@ -420,7 +416,7 @@ fn shape_equal(
 fn node_header(
     left: NodeKeyView<'_>,
     right: NodeKeyView<'_>,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
 ) -> Result<bool, SourceEnumCatalogError> {
     work(budget, at)?;
@@ -431,7 +427,7 @@ fn node_header(
 fn node_equal(
     left: &NodeKey,
     right: &NodeKey,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
 ) -> Result<bool, SourceEnumCatalogError> {
     if !node_header(left.view(), right.view(), budget, at)? {
@@ -466,4 +462,3 @@ fn node_equal(
         }
     }
 }
-

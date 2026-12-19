@@ -438,7 +438,11 @@ fn occurrence(
 /// "Operand index segments"): every id the package holds resolves its index
 /// segments against this graph.
 #[implements("NFR-141-AC-25")]
-pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireIdError> {
+pub(crate) fn wire_graph(
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<WireGraph, WireIdError> {
     #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
@@ -447,7 +451,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
         .iter()
         .map(|node| node.node_id.clone())
         .collect();
-    WireGraph::with_operand_rows(&ids, &graph.operand_rows)
+    WireGraph::with_operand_rows(&ids, &graph.operand_rows, bounds, storage)
 }
 
 /// Rebuild the same admitted graph through the caller-funded original codec.
@@ -456,7 +460,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
 #[implements("NFR-141-AC-25")]
 pub(crate) fn wire_graph_with(
     package: &CheckedPackageV2,
-    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    budget: &mut (impl filament_contract_model::CheckedTraversalBudget + ?Sized),
 ) -> Result<WireGraph, crate::wire_id::WireGraphPreparationError> {
     #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));

@@ -33,8 +33,8 @@ use crate::read::wire_graph;
 
 use crate::equality_file::OriginalValueType;
 use carried::{SourceRecordJson, SourceTupleJson, SourceUnionJson};
-use model_alias::ModelAliasRow;
 use filament_exact::Presence;
+use model_alias::ModelAliasRow;
 use source_enum::SourceEnumJson;
 
 /// The format of `identities.json` (FR-531 "The identity file").
@@ -340,8 +340,8 @@ impl<'p> BarePackage<'p> {
         &self,
         function: &NodeKey,
         world: &crate::BareWorld,
-        meter: &mut filament_exact::Meter,
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         crate::reader_protocol_projection::ReaderProtocolProjection,
         crate::BareProtocolPreparationError,
@@ -350,15 +350,16 @@ impl<'p> BarePackage<'p> {
             return Err(crate::BareProtocolPreparationError::ForeignWorld);
         }
         let (_, identities) = self.witness()?;
-        let walker = crate::reader_protocol_projection::BareWalker::new_with(
+        let walker = crate::reader_protocol_projection::BareWalker::new(
             self.package(),
             identities,
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
-            budget,
+            bounds,
+            storage,
         )?;
-        let caller = crate::reader_protocol_projection::PreparationCaller::new(budget, meter);
+        let caller = crate::reader_protocol_projection::PreparationCaller::borrowing(bounds, storage);
         let result = (|| {
             let mut projection = walker.project_clause_function_with(function, &caller)?;
             projection.bind_prepared_owner(self.owner());
@@ -767,29 +768,29 @@ impl<'p> BarePackage<'p> {
             }
             Err(_) => return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
         };
+        use crate::bare_units::{UnitDefinitionRefusal, UnitTableReadFailure};
         match crate::bare_units::read_unit_table(self.package, equality.source_units(), budget) {
             Ok(units) => Ok((Ok(extended), units)),
-            Err(crate::bare_units::UnitDefinitionRefusal::Read(
+            Err(UnitTableReadFailure::Stopped(stop)) => Err(
+                fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
+                    "unit_definitions",
+                )(stop))
+                .with_budget(budget),
+            ),
+            // A read refused at the caller's visit limit is the caller's; without
+            // a recorded visit denial the witness is refused rather than given a
+            // setting.
+            Err(UnitTableReadFailure::Refused(UnitDefinitionRefusal::Read(
                 filament_contract_model::nominal_reads::NominalReadCode::LimitReached,
-            )) => {
-                // A native read that reports its allowance exhausted records the
-                // unpaid charge; without one the denial is no allowance of this
-                // pass, and the witness is refused rather than given a setting.
-                let setting = match budget.first_unpaid().map(|charge| charge.kind) {
-                    Some(crate::native_row::NativeChargeKind::Work) => {
-                        fsl_foundation::Setting::I2WorkUnits
-                    }
-                    Some(crate::native_row::NativeChargeKind::Storage) => {
-                        fsl_foundation::Setting::I2NativeJoinStorage
-                    }
-                    None => return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
-                };
-                Err(
-                    fsl_package_base::NativeJoinFailure::UnitDefinitions { setting }
-                        .with_budget(budget),
-                )
+            ))) if budget.visit_denial().is_some() => {
+                Err(fsl_package_base::NativeJoinFailure::UnitDefinitions {
+                    setting: fsl_foundation::Setting::I2WorkUnits,
+                }
+                .with_budget(budget))
             }
-            Err(_) => Ok((Err(IdentityWitnessRefusal::Unknown), none)),
+            Err(UnitTableReadFailure::Refused(_)) => {
+                Ok((Err(IdentityWitnessRefusal::Unknown), none))
+            }
         }
     }
 
@@ -857,11 +858,17 @@ impl<'p> BarePackage<'p> {
                 .identities()
                 .ok_or(fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness)
                 .map_err(fsl_package_base::NativeJoinFailure::from)?;
+            let mut ledger = crate::native_row::NativeLedger::of(&*budget).map_err(|stop| {
+                fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
+                    "source_enum_catalog",
+                )(stop))
+                .with_budget(budget)
+            })?;
             self.source_enums = Some(
                 crate::SourceEnumCatalog::from_joined(
                     identities,
                     &supply.identities.model_enum_shapes,
-                    budget,
+                    &mut ledger,
                 )
                 .map_err(|error| {
                     fsl_package_base::NativeJoinFailure::from(error).with_budget(budget)
@@ -902,7 +909,13 @@ impl<'p> BarePackage<'p> {
             budget,
         ) {
             Ok(declarations) => {
-                let copy_tuples = |budget: &mut NativeJoinBudget| {
+                let mut ledger = crate::native_row::NativeLedger::of(&*budget).map_err(|stop| {
+                    fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
+                        "model_type_world",
+                    )(stop))
+                    .with_budget(budget)
+                })?;
+                let copy_tuples = |budget: &mut crate::native_row::NativeLedger<'_>| {
                     let locus = crate::native_row::start(budget, "model_tuple_world")?;
                     crate::native_row::items(budget, locus, declarations.tuples().len())?;
                     let mut tuples = Vec::new();
@@ -917,10 +930,10 @@ impl<'p> BarePackage<'p> {
                     }
                     Ok::<_, crate::NativeRowError>(tuples)
                 };
-                self.model_tuples = copy_tuples(budget).map_err(|error| {
+                self.model_tuples = copy_tuples(&mut ledger).map_err(|error| {
                     fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget)
                 })?;
-                let copy_records = |budget: &mut NativeJoinBudget| {
+                let copy_records = |budget: &mut crate::native_row::NativeLedger<'_>| {
                     let locus = crate::native_row::start(budget, "model_record_world")?;
                     crate::native_row::items(budget, locus, declarations.records().len())?;
                     let mut records = BTreeMap::new();
@@ -936,7 +949,7 @@ impl<'p> BarePackage<'p> {
                     }
                     Ok::<_, crate::NativeRowError>(records)
                 };
-                self.record_supertypes = copy_records(budget).map_err(|error| {
+                self.record_supertypes = copy_records(&mut ledger).map_err(|error| {
                     fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget)
                 })?;
                 let mut has_clocks = false;
@@ -973,14 +986,7 @@ impl<'p> BarePackage<'p> {
                     requested: None,
                     at: refusal.at,
                     form: refusal.form,
-                    work: refusal.work,
-                    denied: refusal.denied,
-                    configured_bound: refusal.denied.map(|charge| match charge.kind {
-                        crate::native_row::NativeChargeKind::Work => budget.work_limit(),
-                        crate::native_row::NativeChargeKind::Storage => {
-                            budget.storage_limit()
-                        }
-                    }),
+                    stop: refusal.stop,
                 };
                 if fsl_semantics::model::intake::is_native_budget_denial(&refusal) {
                     return Err(
@@ -996,9 +1002,9 @@ impl<'p> BarePackage<'p> {
         }
     }
 
-    /// The population catalog, read once with the budget's unconsumed work
-    /// as its work allowance and its unconsumed storage as its entries
-    /// allowance; its charges are not added to the budget (FR-533).
+    /// The population catalog, read once with the budget's unused visits as its
+    /// work allowance; its entries are bounded by the caller's live storage
+    /// owner, and its visits are not added to the budget (FR-533).
     fn read_population_catalog(
         &mut self,
         budget: &NativeJoinBudget,
@@ -1009,13 +1015,20 @@ impl<'p> BarePackage<'p> {
             CheckedModelPopulationCatalogLimits as Limits,
         };
         let limits = Limits {
-            work: budget.work_limit().saturating_sub(budget.consumed().work),
-            entries: budget
-                .storage_limit()
-                .saturating_sub(budget.consumed().storage),
+            work: budget.visit_limit().saturating_sub(budget.visits()),
+            entries: u64::MAX,
         };
-        let catalog = match self.package.selected_model_population_catalog(limits) {
+        let catalog = match self.package.selected_model_population_catalog(
+            limits,
+            budget.bounds(),
+            budget.storage(),
+        ) {
             Ok(catalog) => catalog,
+            Err(CatalogError::Stopped(stop)) => {
+                return Err(fsl_package_base::NativeJoinFailure::Rows(
+                    crate::row_ledger::stopped("population_catalog")(stop),
+                ));
+            }
             Err(CatalogError::Limit {
                 kind,
                 limit,
@@ -1072,9 +1085,7 @@ impl<'p> BarePackage<'p> {
 
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
-    pub fn equality_decisions(
-        &self,
-    ) -> &crate::reader_protocol_projection::EqualityDecisions {
+    pub fn equality_decisions(&self) -> &crate::reader_protocol_projection::EqualityDecisions {
         &self.equality
     }
 
@@ -1443,7 +1454,6 @@ struct File {
     model_tuples: Vec<model_tuple::ModelTupleJson>,
     model_unions: Vec<model_union::ModelUnionJson>,
 }
-
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -2184,7 +2194,6 @@ enum IdentityRowsJoinError {
 }
 
 impl ReadIdentityRows {
-
     pub(crate) fn source_operation_validation_work_bound(
         &self,
         package: &CheckedPackageV2,
@@ -2239,9 +2248,12 @@ impl ReadIdentityRows {
                     }
                 }
             })?;
-        self.source_enum_coverage(package, budget)
+        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+            .map_err(crate::row_ledger::stopped("source_enum_coverage"))
+            .map_err(IdentityJoinFailure::Rows)?;
+        self.source_enum_coverage(package, &mut ledger)
             .map_err(|error| {
-                if error.denied().is_some() {
+                if error.stop().is_some() {
                     IdentityJoinFailure::Rows(error)
                 } else {
                     IdentityWitnessRefusal::Unknown.into()
@@ -2253,7 +2265,7 @@ impl ReadIdentityRows {
     fn source_enum_coverage(
         &self,
         package: &CheckedPackageV2,
-        budget: &mut NativeJoinBudget,
+        budget: &mut crate::native_row::NativeLedger<'_>,
     ) -> Result<(), crate::NativeRowError> {
         let locus = crate::native_row::start(budget, "source_enum_coverage")?;
         let mut required = 0_usize;
@@ -2285,7 +2297,11 @@ impl ReadIdentityRows {
         package: &CheckedPackageV2,
         budget: &mut NativeJoinBudget,
     ) -> Result<SelectedExactIdentities, IdentityRowsJoinError> {
-        let source_enums = source_enum::copy_rows(&self.source_enums, budget)?;
+        let source_enums = {
+            let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+                .map_err(crate::row_ledger::stopped("source_enum_rows"))?;
+            source_enum::copy_rows(&self.source_enums, &mut ledger)?
+        };
         let identities = SelectedExactIdentities::from_stage_rows(
             package,
             self.declarations.iter().cloned(),
@@ -2506,7 +2522,7 @@ impl ReadIdentityRows {
                     if !is_declared_unit_kind(&unit.kind) {
                         return Err(malformed(IdentityMember::ExactIdentity));
                     }
-                    SelectedExactIdentity::DeclaredUnit(UnitId::declared(key(
+                    SelectedExactIdentity::DeclaredUnit(UnitId::Declared(key(
                         &unit.node,
                         IdentityMember::Declarations,
                         index,
@@ -2633,11 +2649,13 @@ impl ReadIdentityRows {
             }
             IdentityRowsJoinError::Rows(error) => IdentityFileRefusal::Rows(error),
         })?;
-        rows.validate_model_aliases(package, budget)?;
+        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+            .map_err(crate::row_ledger::stopped("identity-model-aliases"))?;
+        rows.validate_model_aliases(package, &mut ledger)?;
         rows.selected_source_objects(package)?;
         let work_bound = rows.source_operation_validation_work_bound(package);
         crate::native_row::work(
-            budget,
+            &mut ledger,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "read-source-operation-rows",
@@ -2648,7 +2666,6 @@ impl ReadIdentityRows {
         rows.selected_source_operations(package, work_limit)?;
         Ok(rows)
     }
-
 
     /// The rows of the in-process unit, for a package it was emitted as.
     pub fn of_rows(

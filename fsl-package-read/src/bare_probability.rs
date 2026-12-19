@@ -382,6 +382,8 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         context: &TimedReadContext<'_, '_>,
     ) -> Result<PackageProbabilityClaimForm, ProbabilityReadFailure> {
+        let bounds = context.preparation.borrow().bounds();
+        let storage = context.preparation.borrow().storage_owner();
         context.work(1)?;
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
@@ -497,6 +499,8 @@ impl BarePackage<'_> {
                 &predicate,
                 declaration_index,
                 Some(context),
+                bounds,
+                storage,
             )?;
             if let Some((level, from, within)) = elapsed_quantile {
                 let q = Rational::new(
@@ -522,6 +526,8 @@ impl BarePackage<'_> {
                     &from,
                     declaration_index,
                     Some(context),
+                    bounds,
+                    storage,
                 )?;
                 PackageProbabilityClaimBody::ElapsedQuantile {
                     q,
@@ -952,6 +958,8 @@ impl BarePackage<'_> {
     pub fn project_probability_predicate(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
@@ -966,7 +974,7 @@ impl BarePackage<'_> {
             _ => return Err(malformed()),
         };
         let predicate = self.node_key(predicate).ok_or_else(malformed)?;
-        self.project_probability_predicate_node(claim, &predicate)
+        self.project_probability_predicate_node(claim, &predicate, bounds, storage)
     }
 
     /// Project one predicate node of a supported exact package claim.
@@ -975,11 +983,15 @@ impl BarePackage<'_> {
         &self,
         claim: &OccurrenceKey,
         predicate: &NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
         self.project_probability_predicate_at(
             claim,
             predicate,
             self.probability_declaration_index(claim)?,
+            bounds,
+            storage,
         )
     }
 
@@ -993,6 +1005,8 @@ impl BarePackage<'_> {
         declaration_index: usize,
         context: &TimedReadContext<'_, '_>,
     ) -> Result<Option<fsl_semantics::check::PackageEachActivation>, ProbabilityReadFailure> {
+        let bounds = context.preparation.borrow().bounds();
+        let storage = context.preparation.borrow().storage_owner();
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
@@ -1013,7 +1027,14 @@ impl BarePackage<'_> {
             .ok_or_else(malformed)?;
         let guard = context.key(guard)?;
         let slots = self
-            .project_probability_predicate_at_in(claim, &guard, declaration_index, Some(context))?
+            .project_probability_predicate_at_in(
+                claim,
+                &guard,
+                declaration_index,
+                Some(context),
+                bounds,
+                storage,
+            )?
             .projection()
             .frame_slots();
         Ok(Some(fsl_semantics::check::PackageEachActivation {
@@ -1030,9 +1051,18 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         predicate: &NodeKey,
         declaration_index: usize,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
-        self.project_probability_predicate_at_in(claim, predicate, declaration_index, None)
-            .map_err(legacy_probability_selection)
+        self.project_probability_predicate_at_in(
+            claim,
+            predicate,
+            declaration_index,
+            None,
+            bounds,
+            storage,
+        )
+        .map_err(legacy_probability_selection)
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-940-AC-67")]
@@ -1042,6 +1072,8 @@ impl BarePackage<'_> {
         predicate: &NodeKey,
         declaration_index: usize,
         context: Option<&TimedReadContext<'_, '_>>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, ProbabilityReadFailure> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
@@ -1106,8 +1138,13 @@ impl BarePackage<'_> {
             return Err(ProbabilityReadFailure::Preparation(original));
         }
         let projection = projection.map_err(walk_failure)?;
-        let world = self.world()?;
-        if projection.has_unrepresented_types(world.types()) {
+        let world = self.world(bounds, storage)?;
+        if projection
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 UnsupportedView::missing_type(self.package().name(), predicate.clone()),
             ))

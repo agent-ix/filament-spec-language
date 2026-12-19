@@ -25,7 +25,6 @@ use ix_trace_rs::implements;
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 
-
 /// One native model prepared by this exact bare-package owner from its
 /// authenticated original world. Its model and clock authority are retained
 /// intact for all observations within the model's current native run.

@@ -5,18 +5,16 @@ use ix_trace_rs::implements;
 
 use std::cell::RefCell;
 
+use crate::input_preparation::InputPreparation;
 use crate::wire_id::{WireGraph, WireGraphPreparationError};
-use filament_contract_model::CheckedNodeId;
-use filament_exact::{
-    EffectiveId, IntegerDecimalBudget, Meter, NodeKey, Reservation, ReservationDenied, UnitId,
-    ValueType,
-};
-use fsl_foundation::budget::DiagnosticPreparationBudget;
+use filament_contract_model::{CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, EffectiveId, NodeKey, Stop, StorageBudget, UnitId, ValueType};
+use fsl_foundation::budget::DiagnosticBudget;
 
 use crate::bare_slot::BareProtocolPreparationError;
 
 mod input;
-pub(crate) use input::{with_input, LiteralOwner};
+pub(crate) use input::with_input;
 
 /// A private unwinding marker. The original error is moved into PreparationCaller,
 /// never rendered, cloned, or replaced by this marker at the paid boundary.
@@ -25,10 +23,15 @@ pub(crate) use input::{with_input, LiteralOwner};
 pub struct AdmissionStopped;
 
 /// The original reader borrows this private operation interface. Its concrete
-/// implementation owns no allowance, retained-data ledger or copy receipt.
+/// implementation owns no allowance or copy receipt: it lends the caller's
+/// value bounds, cancellation handle and live storage owner.
 /// Keeping the interface borrowed also lets TypeReader use the same owner
 /// while the enclosing builder retains its work lists.
 pub trait ReaderProvision {
+    /// The caller's value bounds and cancellation handle.
+    fn bounds(&self) -> &Bounds;
+    /// The caller's live storage owner.
+    fn storage_budget(&self) -> &StorageBudget;
     fn take_failure(&self) -> Option<BareProtocolPreparationError>;
     #[implements("FR-226-AC-13")]
     fn stopped(&self) -> BareProtocolPreparationError {
@@ -43,8 +46,16 @@ pub trait ReaderProvision {
         })
     }
     fn fail(&self, original: BareProtocolPreparationError) -> AdmissionStopped;
+    /// Record the caller's original stop and unwind.
+    #[implements("FR-226-AC-13")]
+    fn stop(&self, original: Stop) -> AdmissionStopped {
+        self.fail(WireGraphPreparationError::from(original).into())
+    }
+    /// Observe cancellation before the next step of a native allocation.
     fn permit_allocation(&self, requested: usize) -> Result<(), AdmissionStopped>;
+    /// Observe cancellation before the next traversal step.
     fn work(&self, units: usize) -> Result<(), AdmissionStopped>;
+    /// Reserve `bytes` of retained storage from the caller's live owner.
     fn storage(&self, bytes: usize) -> Result<(), AdmissionStopped>;
     fn allocation(
         &self,
@@ -141,7 +152,7 @@ pub trait ReaderProvision {
     fn copy_unit(&self, unit: &UnitId) -> Result<UnitId, AdmissionStopped>;
     fn construct_type_input(
         &self,
-        build: &mut dyn FnMut() -> Result<ValueType, filament_exact::ReservationDenied>,
+        build: &mut dyn FnMut() -> Result<ValueType, Stop>,
     ) -> Result<ValueType, AdmissionStopped>;
     fn retain_enum_members_input(
         &self,
@@ -151,29 +162,42 @@ pub trait ReaderProvision {
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, AdmissionStopped>;
 }
 
-/// Both capabilities come from the actual invocation. Diagnostic callers
-/// supply their kernel meter and native model readers supply the input loan.
-/// RefCell permits original read-only lookup methods to admit their native
-/// comparison and copy work without mutating semantic reader state.
-pub struct PreparationCaller<'a, M = &'a mut Meter> {
-    budget: RefCell<&'a mut dyn DiagnosticPreparationBudget>,
+/// The coordinate a diagnostic or paid reader preparation charges.
+pub(crate) fn reader_locus() -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "reader_preparation",
+    }
+}
+
+/// A loan of the actual invocation's bounds, cancellation handle and live
+/// storage owner. Diagnostic callers lend their diagnostic grant; native model
+/// readers lend their input preparation's owner. RefCell permits original
+/// read-only lookup methods to reserve their copies without mutating
+/// semantic reader state. Reserved bytes return to the owner when it drops.
+pub struct PreparationCaller<'a> {
+    preparation: RefCell<InputPreparation<'a>>,
     failure: RefCell<Option<BareProtocolPreparationError>>,
-    #[doc(hidden)]
-    pub meter: RefCell<M>,
 }
 
 impl<'a> PreparationCaller<'a> {
+    /// Borrow a diagnostic grant's bounds and workspace owner.
     #[implements("FR-226-AC-13")]
-    pub fn new(budget: &'a mut dyn DiagnosticPreparationBudget, meter: &'a mut Meter) -> Self {
+    pub fn new(budget: &'a DiagnosticBudget) -> Self {
+        Self::borrowing(budget.bounds(), budget.workspace())
+    }
+
+    /// Borrow the caller's original bounds and live storage owner.
+    #[implements("FR-226-AC-13")]
+    pub fn borrowing(bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
         Self {
-            budget: RefCell::new(budget),
+            preparation: RefCell::new(InputPreparation::new(bounds, storage, reader_locus())),
             failure: RefCell::new(None),
-            meter: RefCell::new(meter),
         }
     }
 }
 
-impl<M> PreparationCaller<'_, M> {
+impl<'a> PreparationCaller<'a> {
     #[implements("FR-226-AC-13")]
     pub fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         self.failure.borrow_mut().take()
@@ -182,9 +206,7 @@ impl<M> PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     pub(crate) fn admitted<T>(
         &self,
-        run: impl FnOnce(
-            &mut dyn DiagnosticPreparationBudget,
-        ) -> Result<T, BareProtocolPreparationError>,
+        run: impl FnOnce(&mut InputPreparation<'a>) -> Result<T, BareProtocolPreparationError>,
     ) -> Result<T, AdmissionStopped> {
         // A failed Option-returning lookup may unwind through an existing
         // semantic helper. No later copy, comparison or growth is permitted
@@ -192,7 +214,7 @@ impl<M> PreparationCaller<'_, M> {
         if self.failure.borrow().is_some() {
             return Err(AdmissionStopped);
         }
-        let result = run(&mut **self.budget.borrow_mut());
+        let result = run(&mut self.preparation.borrow_mut());
         match result {
             Ok(value) => Ok(value),
             Err(original) => {
@@ -201,9 +223,23 @@ impl<M> PreparationCaller<'_, M> {
             }
         }
     }
+
+    #[implements("FR-226-AC-13")]
+    fn stopped_with<T>(&self, result: Result<T, Stop>) -> Result<T, AdmissionStopped> {
+        result.map_err(|stop| ReaderProvision::stop(self, stop))
+    }
 }
 
-impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
+impl ReaderProvision for PreparationCaller<'_> {
+    fn bounds(&self) -> &Bounds {
+        // The loan's bounds outlive every borrow of this caller.
+        let preparation = self.preparation.borrow();
+        preparation.bounds()
+    }
+    fn storage_budget(&self) -> &StorageBudget {
+        let preparation = self.preparation.borrow();
+        preparation.storage_owner()
+    }
     #[implements("FR-226-AC-13")]
     fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         PreparationCaller::take_failure(self)
@@ -218,32 +254,19 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         AdmissionStopped
     }
     #[implements("FR-226-AC-13")]
-    fn permit_allocation(&self, requested: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            budget
-                .permit_allocation(requested)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            Ok(())
-        })
+    fn permit_allocation(&self, _requested: usize) -> Result<(), AdmissionStopped> {
+        self.admitted(|preparation| Ok(preparation.work(0).map_err(WireGraphPreparationError::from)?))
     }
     #[implements("FR-226-AC-13")]
-    fn work(&self, units: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            let units =
-                u64::try_from(units).map_err(|_| WireGraphPreparationError::SizeOverflow)?;
-            budget
-                .work(units)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            Ok(())
-        })
+    fn work(&self, _units: usize) -> Result<(), AdmissionStopped> {
+        self.admitted(|preparation| Ok(preparation.work(0).map_err(WireGraphPreparationError::from)?))
     }
     #[implements("FR-226-AC-13")]
     fn storage(&self, bytes: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            budget
-                .reserve(bytes)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            Ok(())
+        self.admitted(|preparation| {
+            Ok(preparation
+                .reserve_bytes(bytes as u128)
+                .map_err(WireGraphPreparationError::from)?)
         })
     }
     #[implements("FR-226-AC-13")]
@@ -260,7 +283,6 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     }
     #[implements("FR-226-AC-13")]
     fn text(&self, original: &str) -> Result<String, AdmissionStopped> {
-        self.work(original.len())?;
         self.storage(original.len())?;
         let mut copied = String::new();
         self.allocation(copied.try_reserve_exact(original.len()))?;
@@ -273,7 +295,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         index: &super::super::WireIndex<'_>,
         root: &CheckedNodeId,
     ) -> Result<Option<crate::equality_file::EqualityWitnessRefusal>, AdmissionStopped> {
-        self.admitted(|budget| Ok(index.equality_refusal_with(root, budget)?))
+        self.admitted(|preparation| Ok(index.equality_refusal_with(root, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn integer_u64(
@@ -281,18 +303,11 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         value: &filament_exact::Integer,
     ) -> Result<Option<u64>, AdmissionStopped> {
         self.work(1)?;
-        if value.is_negative() {
+        if value.is_negative() || value.magnitude_bits() > u64::from(u64::BITS) {
             return Ok(None);
         }
-        self.work(1)?;
-        if value.magnitude_bits() > u64::from(u64::BITS) {
-            return Ok(None);
-        }
-        // Exact's original canonical Integer constructors store every value
-        // in this range in an inline native representation (from_limbs and
-        // from_big_normalized). The native conversion therefore cannot enter
-        // its Large/as_big lazy-image branch after these exact range checks.
-        self.work(1)?;
+        // Exact's canonical Integer constructors store every value in this
+        // range inline, so the native conversion allocates nothing.
         Ok(value.to_u64())
     }
     #[implements("FR-226-AC-13")]
@@ -302,9 +317,12 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         node: &CheckedNodeId,
         form: &str,
     ) -> Result<Option<usize>, AdmissionStopped> {
-        self.admitted(|budget| {
+        self.admitted(|preparation| {
             Ok(crate::bare_term::declaration_index_with(
-                package, node, form, budget,
+                package,
+                node,
+                form,
+                preparation,
             )?)
         })
     }
@@ -314,56 +332,14 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         &self,
         text: &str,
     ) -> Result<Option<filament_exact::Integer>, AdmissionStopped> {
-        use filament_exact::{Integer, IntegerParseError};
-        self.work(1)?;
-        // The original reserved parser consumes at most ceil(10d/3) bits.
-        // Each decimal digit cannot visit more than ceil(bits/32) limbs;
-        // grouping digits by nineteen only decreases these visits. Pay the
-        // separate canonical-byte scan too, before invoking that native parser.
-        let work = super::integer_parse_work(text.len()).ok_or_else(|| self.overflow())?;
-        self.work(text.len())?;
-        self.work(work)?;
-        match Integer::parse_reserved(text, &mut super::rational::LimbReservation(self)) {
-            Ok(value) => Ok(Some(value)),
-            Err(IntegerParseError::NonCanonical(_)) => Ok(None),
-            Err(IntegerParseError::Reserve(filament_exact::IntegerReserveError::Denied)) => {
-                Err(AdmissionStopped)
-            }
-            Err(IntegerParseError::Reserve(original)) => {
-                Err(self.fail(WireGraphPreparationError::Integer(original).into()))
-            }
-        }
+        parse_integer(self, text)
     }
     #[implements("FR-226-AC-13")]
     fn literal_read<'a>(
         &self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, AdmissionStopped> {
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "reader_literal",
-        };
-        match term.literal_read_with_budget(&mut super::body::Traversal(self), locus) {
-            Ok(read) => Ok(read),
-            Err(filament_contract_model::CheckedLiteralReadError::Budget(_)) => {
-                Err(AdmissionStopped)
-            }
-            Err(filament_contract_model::CheckedLiteralReadError::Integer(original)) => Err(self
-                .fail(
-                    WireGraphPreparationError::Literal(
-                        filament_contract_model::CheckedLiteralReadError::Integer(original),
-                    )
-                    .into(),
-                )),
-            Err(filament_contract_model::CheckedLiteralReadError::Buffer { requested }) => {
-                Err(self.fail(
-                    WireGraphPreparationError::Literal(
-                        filament_contract_model::CheckedLiteralReadError::Buffer { requested },
-                    )
-                    .into(),
-                ))
-            }
-        }
+        literal_read(self, term)
     }
     #[implements("FR-226-AC-13")]
     fn check(&self) -> Result<(), AdmissionStopped> {
@@ -381,17 +357,11 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         index: &super::super::WireIndex<'_>,
     ) -> Result<Option<filament_exact::Value>, AdmissionStopped> {
         self.check()?;
-        let result = super::super::literal_value_using(
-            value,
-            type_id,
-            index,
-            Some(&mut *self.meter.borrow_mut()),
-            Some(self),
-        );
+        let result = super::super::literal_value_using(value, type_id, index, Some(self));
         self.check()?;
         match result {
             Some(Ok(value)) => Ok(Some(value)),
-            Some(Err(original)) => Err(self.fail(original.into())),
+            Some(Err(stop)) => Err(ReaderProvision::stop(self, stop)),
             None => Ok(None),
         }
     }
@@ -401,23 +371,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         package: &'a filament_contract_model::CheckedPackageV2,
         id: &CheckedNodeId,
     ) -> Result<Option<&'a CheckedNodeId>, AdmissionStopped> {
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "reader_structural_key",
-        };
-        match package.structural_key_with_budget(id, &mut super::body::Traversal(self), locus) {
-            Ok(key) => Ok(key),
-            Err(filament_contract_model::CheckedNodeComparisonError::Budget(_)) => {
-                Err(AdmissionStopped)
-            }
-            Err(filament_contract_model::CheckedNodeComparisonError::Allocation {
-                requested,
-                source,
-            }) => {
-                Err(self
-                    .fail(WireGraphPreparationError::NativeAllocation { requested, source }.into()))
-            }
-        }
+        structural_key(self, package, id)
     }
     #[implements("FR-226-AC-13")]
     fn object_fields<'a>(
@@ -426,12 +380,8 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, AdmissionStopped>
     {
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "reader_object_fields",
-        };
         package
-            .model_object_fields_with_budget(id, &mut super::body::Traversal(self), locus)
+            .model_object_fields_with_budget(id, &mut super::body::Traversal(self), field_locus("reader_object_fields"))
             .map_err(|original| field_error(self, original))
     }
     #[implements("FR-226-AC-13")]
@@ -441,12 +391,8 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, AdmissionStopped>
     {
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "reader_record_fields",
-        };
         package
-            .model_record_fields_with_budget(id, &mut super::body::Traversal(self), locus)
+            .model_record_fields_with_budget(id, &mut super::body::Traversal(self), field_locus("reader_record_fields"))
             .map_err(|original| field_error(self, original))
     }
     #[implements("FR-226-AC-13")]
@@ -454,13 +400,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         &self,
         reader: filament_contract_model::CheckedMemberTypeReader<'a>,
     ) -> Result<filament_contract_model::CheckedMemberTypeView<'a>, AdmissionStopped> {
-        reader.read(
-            &mut super::body::Traversal(self),
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::Package,
-                form: "reader_field_member_type",
-            },
-        )
+        member_type(self, reader)
     }
     #[implements("FR-226-AC-13")]
     fn node_kind(
@@ -468,41 +408,14 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         package: &filament_contract_model::CheckedPackageV2,
         id: &CheckedNodeId,
     ) -> Result<Option<filament_contract_model::CheckedNodeKind>, AdmissionStopped> {
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "reader_node_kind",
-        };
-        match package.node_kind_with_budget(id, &mut super::body::Traversal(self), locus) {
-            Ok(kind) => Ok(kind),
-            Err(filament_contract_model::CheckedNodeComparisonError::Budget(_)) => {
-                Err(AdmissionStopped)
-            }
-            Err(filament_contract_model::CheckedNodeComparisonError::Allocation {
-                requested,
-                source,
-            }) => {
-                Err(self
-                    .fail(WireGraphPreparationError::NativeAllocation { requested, source }.into()))
-            }
-        }
+        node_kind(self, package, id)
     }
     #[implements("FR-226-AC-13")]
     fn references<'a>(
         &self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Vec<&'a CheckedNodeId>, AdmissionStopped> {
-        self.admitted(|budget| {
-            let mut references = Vec::new();
-            crate::wire_id::visit_node_references_with(term, budget, &mut |id, budget| {
-                budget
-                    .reserve(std::mem::size_of::<&CheckedNodeId>())
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
-                references.try_reserve_exact(1)?;
-                references.push(id);
-                Ok(())
-            })?;
-            Ok(references)
-        })
+        self.admitted(|preparation| Ok(references_with(term, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn binders<'a>(
@@ -511,80 +424,11 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
-        self.admitted(|budget| {
-            let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
-            crate::introduced_binders::reach_term_with(
-                &mut |id, budget| {
-                    for node in &admitted.resolved_graph().nodes {
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        if super::compare_node_ids(&node.node_id, id, budget)?.is_eq() {
-                            return Ok(Some(node));
-                        }
-                    }
-                    Ok(None)
-                },
-                scope,
-                name,
-                &mut |node, budget| {
-                    if let Some(wanted) = name {
-                        // The existing name filter reads a Text-bearing name
-                        // member; its payload is borrowed by the native reader.
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        let Some(parameter) = super::super::parameter_name(&node.body) else {
-                            return Ok(());
-                        };
-                        let units = parameter
-                            .len()
-                            .checked_add(wanted.len())
-                            .ok_or(WireGraphPreparationError::SizeOverflow)?;
-                        budget
-                            .work(
-                                u64::try_from(units)
-                                    .map_err(|_| WireGraphPreparationError::SizeOverflow)?,
-                            )
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        if parameter != wanted {
-                            return Ok(());
-                        }
-                    }
-                    let mut at = 0;
-                    while at < found.len() {
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        match super::compare_node_ids(&found[at].node_id, &node.node_id, budget)? {
-                            std::cmp::Ordering::Equal => return Ok(()),
-                            std::cmp::Ordering::Greater => break,
-                            std::cmp::Ordering::Less => at += 1,
-                        }
-                    }
-                    budget
-                        .work(
-                            u64::try_from(found.len() - at)
-                                .map_err(|_| WireGraphPreparationError::SizeOverflow)?,
-                        )
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    budget
-                        .reserve(std::mem::size_of::<
-                            &filament_contract_model::CheckedSemanticNodeV2,
-                        >())
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    found.try_reserve_exact(1)?;
-                    found.insert(at, node);
-                    Ok::<_, WireGraphPreparationError>(())
-                },
-                budget,
-            )?;
-            Ok(found)
-        })
+        self.admitted(|preparation| Ok(binders_with(admitted, scope, name, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, AdmissionStopped> {
-        self.admitted(|budget| Ok(crate::wire_id::try_clone_node_id_with(id, budget)?))
+        self.admitted(|preparation| Ok(crate::wire_id::try_clone_node_id_with(id, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn compare_ids(
@@ -592,11 +436,11 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<std::cmp::Ordering, AdmissionStopped> {
-        self.admitted(|budget| Ok(super::compare_node_ids(left, right, budget)?))
+        self.admitted(|preparation| Ok(super::compare_node_ids(left, right, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn key(&self, graph: &WireGraph, id: &CheckedNodeId) -> Result<NodeKey, AdmissionStopped> {
-        self.admitted(|budget| Ok(graph.try_key_with(id, budget)?))
+        self.admitted(|preparation| Ok(graph.try_key_with(id, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn compare_keys(
@@ -604,37 +448,32 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         left: &NodeKey,
         right: &NodeKey,
     ) -> Result<std::cmp::Ordering, AdmissionStopped> {
-        self.admitted(|budget| {
-            crate::wire_id::admit_node_key_comparisons_with(left, 1, budget)?;
-            crate::wire_id::admit_node_key_comparisons_with(right, 1, budget)?;
-            Ok(left.cmp(right))
+        self.admitted(|preparation| {
+            Ok(crate::wire_id::compare_node_keys_native(left, right, preparation)
+                .map_err(WireGraphPreparationError::from)?)
         })
     }
     #[implements("FR-226-AC-13")]
     fn admit_key_index(&self, key: &NodeKey, entries: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
+        self.admitted(|preparation| {
             Ok(crate::wire_id::admit_node_key_comparisons_with(
-                key, entries, budget,
+                key,
+                entries,
+                preparation,
             )?)
         })
     }
     #[implements("FR-226-AC-13")]
     fn admit_key_copy(&self, key: &NodeKey) -> Result<(), AdmissionStopped> {
         self.retain_key_input(key)?;
-        self.storage(8)
+        self.storage(std::mem::size_of::<NodeKey>())
     }
 
     #[implements("FR-226-AC-13")]
-    fn retain_key_input(&self, key: &NodeKey) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            budget
-                .work(1)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            budget
-                .retain_node_input(key)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            Ok(())
-        })
+    fn retain_key_input(&self, _key: &NodeKey) -> Result<(), AdmissionStopped> {
+        // The structural key and its backing remain in the index; a copy
+        // shares them.
+        self.work(1)
     }
     #[implements("FR-226-AC-13")]
     fn copy_key(&self, key: &NodeKey) -> Result<NodeKey, AdmissionStopped> {
@@ -647,191 +486,186 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
         left: &EffectiveId,
         right: &EffectiveId,
     ) -> Result<bool, AdmissionStopped> {
-        // EffectiveId owns an original flat chain. Native derived Eq only
-        // reads these slices/strings and allocates no stack or image.
-        for value in [left, right] {
-            self.work(1)?;
-            for original in value.owner_chain() {
-                self.work(1)?;
-                self.work(original.package().len())?;
-                self.work(original.node().len())?;
-            }
-        }
+        // EffectiveId owns a flat chain; derived Eq only reads its slices.
+        self.work(1)?;
         Ok(left == right)
     }
     #[implements("FR-226-AC-13")]
     fn copy_effective(&self, identity: &EffectiveId) -> Result<EffectiveId, AdmissionStopped> {
-        self.admitted(|budget| {
-            budget
-                .work(1)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            budget
-                .retain_effective_input(identity)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            super::type_copy::admit_effective_copy_work(
-                identity,
-                budget,
-                &mut || WireGraphPreparationError::Denied,
-                &mut || WireGraphPreparationError::SizeOverflow,
-            )?;
-            identity
-                .try_clone_with(&mut |requested| budget.permit_allocation(requested))
-                .map_err(|original| {
-                    match original {
-                        filament_exact::IdentityCopyError::Policy(_) => {
-                            WireGraphPreparationError::Denied
-                        }
-                        filament_exact::IdentityCopyError::Allocation { requested } => {
-                            WireGraphPreparationError::IdentityCopy(
-                                filament_exact::IdentityCopyError::Allocation { requested },
-                            )
-                        }
-                        filament_exact::IdentityCopyError::Capacity { requested } => {
-                            WireGraphPreparationError::IdentityCopy(
-                                filament_exact::IdentityCopyError::Capacity { requested },
-                            )
-                        }
-                    }
-                    .into()
-                })
+        self.admitted(|preparation| {
+            crate::native_row::effective(preparation, reader_locus(), identity)
+                .map_err(WireGraphPreparationError::from)?;
+            // The copy shares the identity's admitted chain owner.
+            Ok(identity.clone())
         })
     }
     #[implements("FR-226-AC-13")]
     fn retain_enum_members_input(
         &self,
-        members: &filament_semantic_value::enumeration::EnumMemberIndex,
+        _members: &filament_semantic_value::enumeration::EnumMemberIndex,
     ) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            Ok(budget
-                .retain_enum_members_input(members)
-                .map_err(|_| WireGraphPreparationError::Denied)?)
-        })
+        // Shared index retained in the package. The builder separately pays
+        // for its outgoing handle, with no second copy of the entries.
+        self.work(1)
     }
 
     #[implements("FR-226-AC-13")]
     fn copy_unit(&self, unit: &UnitId) -> Result<UnitId, AdmissionStopped> {
         self.admit_unit_copy(unit)?;
-        self.admitted(|budget| {
-            unit.try_clone_with_budget(&mut CopyPermission(budget))
-                .map_err(|original| {
-                    match original {
-                        filament_exact::IntegerReserveError::Denied => {
-                            WireGraphPreparationError::Denied
-                        }
-                        original @ filament_exact::IntegerReserveError::Allocation { .. } => {
-                            WireGraphPreparationError::Integer(original)
-                        }
-                    }
-                    .into()
-                })
-        })
+        // The copy shares the unit's admitted node and term owners.
+        Ok(unit.clone())
     }
 
     #[implements("FR-226-AC-13")]
     fn admit_unit_copy(&self, unit: &UnitId) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            budget
-                .retain_unit_input(unit)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            match unit {
-                UnitId::Declared(_) => budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?,
-                UnitId::Compound(terms) => {
-                    for _ in terms.iter() {
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        budget
-                            .reserve(8)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                    }
-                }
-            }
-            Ok(())
+        self.admitted(|preparation| {
+            Ok(crate::native_row::unit(preparation, reader_locus(), unit)
+                .map_err(WireGraphPreparationError::from)?)
         })
     }
 
     #[implements("FR-226-AC-13")]
     fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            fsl_foundation::budget::admit_integer_logical_storage(
-                value,
-                budget,
-                &mut || WireGraphPreparationError::Denied,
-                &mut || WireGraphPreparationError::SizeOverflow,
-            )?;
-            let work = u64::try_from(value.copy_footprint().limbs)
-                .map_err(|_| WireGraphPreparationError::SizeOverflow)?;
-            budget
-                .work(work)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
-            Ok(())
+        self.admitted(|preparation| {
+            Ok(crate::native_row::integer(preparation, reader_locus(), value)
+                .map_err(WireGraphPreparationError::from)?)
         })
     }
-    #[implements("FR-226-AC-13")]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn construct_type_input(
         &self,
-        build: &mut dyn FnMut() -> Result<ValueType, filament_exact::ReservationDenied>,
+        build: &mut dyn FnMut() -> Result<ValueType, Stop>,
     ) -> Result<ValueType, AdmissionStopped> {
-        self.admitted(|budget| {
-            budget
-                .construct_type_input(&mut |_| build())
-                .map_err(|_| WireGraphPreparationError::Denied.into())
-        })
+        self.work(1)?;
+        self.stopped_with(build())
     }
     #[implements("FR-226-AC-13")]
     fn admit_type_copy(&self, value: &ValueType) -> Result<(), AdmissionStopped> {
-        self.admitted(|budget| {
-            super::admit_exact_type_copy(
-                value,
-                budget,
-                &mut || WireGraphPreparationError::Denied,
-                &mut || WireGraphPreparationError::SizeOverflow,
-            )?;
-            Ok(())
+        self.admitted(|preparation| {
+            Ok(crate::native_row::value_type(preparation, reader_locus(), value)
+                .map_err(WireGraphPreparationError::from)?)
         })
     }
     #[implements("FR-226-AC-13")]
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, AdmissionStopped> {
-        self.admit_type_copy(value)?;
-        self.admitted(|_| Ok(value.clone()))
+        self.check()?;
+        self.stopped_with(value.checked_copy(self.bounds(), self.storage_budget()))
     }
 }
 
-/// The descriptor's same logical owned fields were admitted by the controlled
-/// input hook. Native copy work remains real work; native allocator requests
-/// are permission events rather than another retained debit for those fields.
-struct CopyPermission<'a>(&'a mut dyn DiagnosticPreparationBudget);
-impl Reservation for CopyPermission<'_> {
-    #[implements("FR-226-AC-13")]
-    fn reserve(&mut self, requested: usize) -> Result<(), ReservationDenied> {
-        self.0.permit_allocation(requested)
+/// Parse canonical integer text under the caller's bounds and storage owner.
+/// A non-canonical spelling is no projection.
+#[implements("FR-226-AC-13")]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub(super) fn parse_integer(
+    caller: &dyn ReaderProvision,
+    text: &str,
+) -> Result<Option<filament_exact::Integer>, AdmissionStopped> {
+    caller.check()?;
+    match filament_exact::Integer::parse_canonical(text, caller.bounds(), caller.storage_budget()) {
+        Ok(value) => Ok(Some(value)),
+        Err(Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling)) => Ok(None),
+        Err(stop) => Err(caller.stop(stop)),
     }
 }
-impl IntegerDecimalBudget for CopyPermission<'_> {
-    #[implements("FR-226-AC-13")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.0.work(units)
+
+fn field_locus(form: &'static str) -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form,
     }
+}
+
+/// Read a literal term under the caller's bounds and storage owner.
+#[implements("FR-226-AC-13")]
+pub(super) fn literal_read<'a>(
+    caller: &dyn ReaderProvision,
+    term: &'a filament_contract_model::CheckedTerm,
+) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, AdmissionStopped> {
+    caller.check()?;
+    term.literal_read(caller.bounds(), caller.storage_budget())
+        .map_err(|stop| caller.stop(stop))
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn structural_key<'a>(
+    caller: &dyn ReaderProvision,
+    package: &'a filament_contract_model::CheckedPackageV2,
+    id: &CheckedNodeId,
+) -> Result<Option<&'a CheckedNodeId>, AdmissionStopped> {
+    match package.structural_key_with_budget(
+        id,
+        &mut super::body::Traversal(caller),
+        field_locus("reader_structural_key"),
+    ) {
+        Ok(key) => Ok(key),
+        Err(filament_contract_model::CheckedNodeComparisonError::Budget(stop)) => {
+            Err(caller.stop(stop))
+        }
+        Err(filament_contract_model::CheckedNodeComparisonError::Allocation {
+            requested,
+            source,
+        }) => Err(caller.fail(WireGraphPreparationError::NativeAllocation { requested, source }.into())),
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn node_kind(
+    caller: &dyn ReaderProvision,
+    package: &filament_contract_model::CheckedPackageV2,
+    id: &CheckedNodeId,
+) -> Result<Option<filament_contract_model::CheckedNodeKind>, AdmissionStopped> {
+    match package.node_kind_with_budget(
+        id,
+        &mut super::body::Traversal(caller),
+        field_locus("reader_node_kind"),
+    ) {
+        Ok(kind) => Ok(kind),
+        Err(filament_contract_model::CheckedNodeComparisonError::Budget(stop)) => {
+            Err(caller.stop(stop))
+        }
+        Err(filament_contract_model::CheckedNodeComparisonError::Allocation {
+            requested,
+            source,
+        }) => Err(caller.fail(WireGraphPreparationError::NativeAllocation { requested, source }.into())),
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn member_type<'a>(
+    caller: &dyn ReaderProvision,
+    reader: filament_contract_model::CheckedMemberTypeReader<'a>,
+) -> Result<filament_contract_model::CheckedMemberTypeView<'a>, AdmissionStopped> {
+    reader
+        .read(
+            &mut super::body::Traversal(caller),
+            field_locus("reader_field_member_type"),
+        )
+        .map_err(|stop| caller.stop(stop))
 }
 
 #[implements("FR-226-AC-13")]
 pub(super) fn field_error(
     caller: &dyn ReaderProvision,
-    original: filament_contract_model::CheckedModelFieldReadError<AdmissionStopped>,
+    original: filament_contract_model::CheckedModelFieldReadError<Stop>,
 ) -> AdmissionStopped {
     use filament_contract_model::{
         CheckedModelFieldReadError as Error, CheckedNodeComparisonError as Compare,
     };
     let original = match original {
-        Error::Budget(_) | Error::Compare(Compare::Budget(_)) => return AdmissionStopped,
+        Error::Budget(stop) | Error::Compare(Compare::Budget(stop)) => return caller.stop(stop),
         Error::Object(original) => Error::Object(original),
         Error::Record(original) => Error::Record(original),
-        Error::Allocation { requested } => Error::Allocation { requested },
         Error::Compare(Compare::Allocation { requested, source }) => {
             Error::Compare(Compare::Allocation { requested, source })
+        }
+        Error::AmbiguousObjectField(name) => Error::AmbiguousObjectField(name),
+        Error::AmbiguousRecordField(name) => Error::AmbiguousRecordField(name),
+        Error::MissingDeclaringNode { field_identity } => {
+            Error::MissingDeclaringNode { field_identity }
+        }
+        Error::AmbiguousDeclaringNode { field_identity } => {
+            Error::AmbiguousDeclaringNode { field_identity }
         }
     };
     caller.fail(WireGraphPreparationError::Fields(original).into())
@@ -847,4 +681,93 @@ pub(crate) fn preparation_finish<T>(
         Some(original) => Err(original),
         None => result,
     }
+}
+
+/// The references of `term`, each retained entry reserved from `preparation`.
+#[implements("FR-226-AC-13")]
+pub(super) fn references_with<'a>(
+    term: &'a filament_contract_model::CheckedTerm,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<Vec<&'a CheckedNodeId>, WireGraphPreparationError> {
+    let mut references = Vec::new();
+        crate::wire_id::visit_node_references_with(term, preparation, &mut |id, preparation| {
+            preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
+            references.try_reserve_exact(1).map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Exact(
+                        std::mem::size_of::<&CheckedNodeId>() as u64,
+                    ),
+                })
+            })?;
+            references.push(id);
+            Ok(())
+        })
+        .map_err(|original| match original {
+            filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
+                WireGraphPreparationError::from(stop)
+            }
+            filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                requested,
+            } => WireGraphPreparationError::References(
+                filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                    requested,
+                },
+            ),
+        })?;
+    Ok(references)
+}
+
+/// The parameter nodes `scope` introduces, optionally only those named
+/// `name`, in node order; each retained entry is reserved from `preparation`.
+#[implements("FR-226-AC-13")]
+pub(super) fn binders_with<'a>(
+    admitted: &'a filament_contract_model::CheckedPackageV2,
+    scope: &filament_contract_model::CheckedTerm,
+    name: Option<&str>,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, WireGraphPreparationError> {
+    let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
+        crate::introduced_binders::reach_term_with(
+            &mut |id, preparation| {
+                for node in &admitted.resolved_graph().nodes {
+                    preparation.work(0)?;
+                    if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
+                        return Ok(Some(node));
+                    }
+                }
+                Ok(None)
+            },
+            scope,
+            name,
+            &mut |node, preparation| {
+                if let Some(wanted) = name {
+                    // The name filter reads a Text-bearing name member;
+                    // its payload is borrowed by the native reader.
+                    preparation.work(0)?;
+                    let Some(parameter) = super::super::parameter_name(&node.body) else {
+                        return Ok(());
+                    };
+                    if parameter != wanted {
+                        return Ok(());
+                    }
+                }
+                let mut at = 0;
+                while at < found.len() {
+                    preparation.work(0)?;
+                    match super::compare_node_ids(&found[at].node_id, &node.node_id, preparation)? {
+                        std::cmp::Ordering::Equal => return Ok(()),
+                        std::cmp::Ordering::Greater => break,
+                        std::cmp::Ordering::Less => at += 1,
+                    }
+                }
+                preparation.reserve_bytes(std::mem::size_of::<
+                    &filament_contract_model::CheckedSemanticNodeV2,
+                >() as u128)?;
+                found.try_reserve_exact(1)?;
+                found.insert(at, node);
+                Ok::<_, WireGraphPreparationError>(())
+            },
+            preparation,
+        )?;
+    Ok(found)
 }

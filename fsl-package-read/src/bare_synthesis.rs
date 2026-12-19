@@ -152,9 +152,13 @@ impl BarePackage<'_> {
     pub fn project_value_synthesis(
         &self,
         declaration: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSynthesis<ValueType>, BareSelectionFailure> {
         let package = self.package();
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         let nodes: BTreeMap<_, _> = package
             .resolved_graph()
             .nodes
@@ -184,15 +188,21 @@ impl BarePackage<'_> {
             binding(&node.body, "satisfies").ok_or_else(|| malformed(package, declaration))?,
         )
         .ok_or_else(|| malformed(package, declaration))?;
-        let candidate = graph
-            .key(candidate_id)
-            .map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let candidate =
+            graph
+                .key(candidate_id, bounds, storage)
+                .map_err(crate::BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))?;
         if nodes.get(candidate_id).map(|node| &node.semantic_type) != Some(domain_id) {
             return Err(malformed(package, declaration));
         }
-        let satisfies_key = graph
-            .key(satisfies_id)
-            .map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let satisfies_key =
+            graph
+                .key(satisfies_id, bounds, storage)
+                .map_err(crate::BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))?;
         let candidate_key = candidate.clone();
         let (_supply, identities) = self.witness()?;
         let walker = BareWalker::new(
@@ -201,8 +211,12 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         let domain = walker
             .declared_type(domain_id)
             .map_err(|_| malformed(package, declaration))?;
@@ -217,14 +231,19 @@ impl BarePackage<'_> {
         let candidate_slot = satisfies
             .local_slot(&candidate)
             .ok_or_else(|| malformed(package, declaration))?;
-        let world = self.world()?;
+        let world = self.world(bounds, storage)?;
         let grammar = walker
             .declared_type(grammar_id)
             .map_err(|_| malformed(package, declaration))?;
         if !fsl_semantics::check::synthesis_domain_converts(world.types(), &domain, &grammar) {
             return Err(malformed(package, declaration));
         }
-        if satisfies.has_unrepresented_types(world.types()) {
+        if satisfies
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 crate::reader_protocol_projection::UnsupportedView::missing_type(
                     package.name(),
@@ -232,31 +251,37 @@ impl BarePackage<'_> {
                 ),
             )));
         }
-        let objective = parse_objective(&node.body)
-            .map(|(direction, text, root)| {
-                let is_candidate = root == candidate_id;
-                let root_key = graph
-                    .key(root)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?;
-                let expression = walker
-                    .project_term(&root_key, std::slice::from_ref(&candidate), owner)
-                    .map_err(walk_failure)?;
-                if expression.has_unrepresented_types(world.types()) {
-                    return Err(BareSelectionFailure::Unsupported(Box::new(
-                        crate::reader_protocol_projection::UnsupportedView::missing_type(
-                            package.name(),
-                            root_key,
-                        ),
-                    )));
-                }
-                Ok(BareSynthesisObjective {
-                    direction: direction.to_owned(),
-                    text: text.to_owned(),
-                    is_candidate,
-                    expression,
+        let objective =
+            parse_objective(&node.body)
+                .map(|(direction, text, root)| {
+                    let is_candidate = root == candidate_id;
+                    let root_key = graph.key(root, bounds, storage).map_err(
+                        crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                    )?;
+                    let expression = walker
+                        .project_term(&root_key, std::slice::from_ref(&candidate), owner)
+                        .map_err(walk_failure)?;
+                    if expression
+                        .has_unrepresented_types(world.types(), bounds, storage)
+                        .map_err(crate::BareSelectionFailure::stopped(
+                            "bare-type-representation",
+                        ))?
+                    {
+                        return Err(BareSelectionFailure::Unsupported(Box::new(
+                            crate::reader_protocol_projection::UnsupportedView::missing_type(
+                                package.name(),
+                                root_key,
+                            ),
+                        )));
+                    }
+                    Ok(BareSynthesisObjective {
+                        direction: direction.to_owned(),
+                        text: text.to_owned(),
+                        is_candidate,
+                        expression,
+                    })
                 })
-            })
-            .transpose()?;
+                .transpose()?;
         Ok(BareSynthesis {
             candidate: candidate_key,
             candidate_slot,

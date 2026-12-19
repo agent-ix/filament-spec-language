@@ -15,10 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
     CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget, CheckedNodeId,
-    CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm, NativeJoinBudget,
-    NativeJoinLocus, ProtocolForm, SelectedExactIdentity, StateForm, TemporalForm,
+    CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity,
+    StateForm, TemporalForm,
 };
-use filament_exact::{EffectiveId, Identifier, NodeKey};
+use filament_exact::{Bounds, EffectiveId, Identifier, NodeKey, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
@@ -39,7 +40,7 @@ use crate::bare_slot::{
     BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
 };
 use crate::checked_views::{temporal_subject, ActivationArgument, FormulaOperation};
-use crate::native_row::{self, NativeRowError};
+use crate::native_row::{self, NativeLedger, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::read::{wire_graph, wire_graph_with};
@@ -171,6 +172,7 @@ pub(crate) fn walk_failure(failure: WalkFailure) -> BareSelectionFailure {
         | WalkFailure::FunctionResultType { view, .. } => BareSelectionFailure::Unsupported(view),
         WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
         WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+        WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
     }
 }
 
@@ -259,8 +261,12 @@ impl BareClauseFormRefusal {
         use fsl_foundation::Code;
         let (code, cause) = match self {
             Self::Use(error) => return error.catalog_code(),
-            Self::Native(error) => return crate::occurrence_source::UseSourceRefusal::Native(*error).catalog_code(),
-            Self::Allocation(_) | Self::NativeAllocation { .. } => (Code::ResourceExhausted, "allocation-failed"),
+            Self::Native(error) => {
+                return crate::occurrence_source::UseSourceRefusal::Native(*error).catalog_code()
+            }
+            Self::Allocation(_) | Self::NativeAllocation { .. } => {
+                (Code::ResourceExhausted, "allocation-failed")
+            }
             Self::Form(_) | Self::View(_) => (Code::InvalidPackage, "invalid-value"),
         };
         filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
@@ -333,9 +339,14 @@ pub(crate) trait FairnessWork {
     }
 }
 
-struct UnmeteredFairness;
+/// The plain clause-form route: no ledger, the caller's bounds and storage
+/// owner for each kernel construction.
+struct UnmeteredFairness<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
 
-impl FairnessWork for UnmeteredFairness {
+impl FairnessWork for UnmeteredFairness<'_> {
     type Error = BareClauseRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(())
@@ -351,12 +362,12 @@ impl FairnessWork for UnmeteredFairness {
     }
 }
 
-struct MeteredFairness<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct MeteredFairness<'a, 'l> {
+    budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
 
-impl FairnessWork for MeteredFairness<'_> {
+impl FairnessWork for MeteredFairness<'_, '_> {
     type Error = BareFairnessRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)
@@ -374,21 +385,28 @@ impl FairnessWork for MeteredFairness<'_> {
 
 trait FormWork: FairnessWork {
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error>;
-    fn interval(&mut self, value: &crate::CheckedOperationInterval) -> Result<(), Self::Error>;
+    /// Convert an operator interval, `None` for one that is no interval.
+    fn interval(
+        &mut self,
+        value: &crate::CheckedOperationInterval,
+    ) -> Result<Option<filament_checked::model::temporal::CheckedInterval>, Self::Error>;
 }
-impl FormWork for UnmeteredFairness {
+impl FormWork for UnmeteredFairness<'_> {
     fn value_type(&mut self, _: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(())
     }
-    fn interval(&mut self, _: &crate::CheckedOperationInterval) -> Result<(), Self::Error> {
-        Ok(())
+    fn interval(
+        &mut self,
+        value: &crate::CheckedOperationInterval,
+    ) -> Result<Option<filament_checked::model::temporal::CheckedInterval>, Self::Error> {
+        Ok(checked_interval(value, self.bounds, self.storage)?)
     }
 }
-struct MeteredForm<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct MeteredForm<'a, 'l> {
+    budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
-impl FairnessWork for MeteredForm<'_> {
+impl FairnessWork for MeteredForm<'_, '_> {
     type Error = BareClauseFormRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)
@@ -403,11 +421,14 @@ impl FairnessWork for MeteredForm<'_> {
         Ok(native_row::node(self.budget, self.locus, node)?)
     }
 }
-impl FormWork for MeteredForm<'_> {
+impl FormWork for MeteredForm<'_, '_> {
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(native_row::value_type(self.budget, self.locus, value)?)
     }
-    fn interval(&mut self, value: &crate::CheckedOperationInterval) -> Result<(), Self::Error> {
+    fn interval(
+        &mut self,
+        value: &crate::CheckedOperationInterval,
+    ) -> Result<Option<filament_checked::model::temporal::CheckedInterval>, Self::Error> {
         self.visit()?;
         if let crate::CheckedOperationInterval::Timed { lower, upper, .. } = value {
             for bound in std::iter::once(lower).chain(upper) {
@@ -415,7 +436,8 @@ impl FormWork for MeteredForm<'_> {
                 native_row::integer(self.budget, self.locus, &bound.denominator)?;
             }
         }
-        Ok(())
+        checked_interval(value, self.budget.bounds(), self.budget.owner())
+            .map_err(|stop| BareClauseRefusal::Stopped(stop).into())
     }
 }
 
@@ -427,8 +449,11 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_fairness_with_budget(
         &self,
         declaration: &CheckedNodeId,
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<Vec<FairnessConstraint>, BareFairnessRefusal> {
+        let mut ledger =
+            NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("temporal_fairness"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_fairness")?;
         let mut work = MeteredFairness { budget, locus };
         work.visit()?;
@@ -451,9 +476,13 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_constraints_with_budget<'a>(
         &'a self,
         declaration: &CheckedNodeId,
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<BareClauseConstraints<'a>, BareFairnessRefusal> {
         use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
+        let owner: &NativeJoinBudget = owner;
+        let mut ledger = NativeLedger::of(owner)
+            .map_err(crate::row_ledger::stopped("temporal_clause_constraints"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_constraints")?;
         let mut work = MeteredFairness { budget, locus };
         work.visit()?;
@@ -483,14 +512,14 @@ impl<'p> BarePackage<'p> {
             &mut work,
             false,
             |context, name, identity, constraint, work| {
-                let node = match keys.try_key(context, work.budget, work.locus) {
+                let node = match keys.try_key(context, owner, work.locus) {
                     Ok(node) => node,
                     Err(StructuralKeyMaterializationError::Wire(error)) => return Err(error.into()),
                     Err(StructuralKeyMaterializationError::Allocation(error)) => {
                         return Err(error.into());
                     }
-                    Err(StructuralKeyMaterializationError::Budget { denied, .. }) => {
-                        return Err(NativeRowError::exhausted(denied, work.budget).into());
+                    Err(StructuralKeyMaterializationError::Stopped { stop, locus }) => {
+                        return Err(NativeRowError::stopped(stop, locus).into());
                     }
                 };
                 // Identifier owns a separate copy from FairnessOperation.
@@ -940,8 +969,10 @@ impl<'p> BarePackage<'p> {
         &self,
         clause: &NodeKey,
         position: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareClauseTerm, BareSelectionFailure> {
-        self.project_clause_term(clause, ClauseTerm::Holds(position), false)?
+        self.project_clause_term(clause, ClauseTerm::Holds(position), false, bounds, storage)?
             .ok_or_else(|| SlotSelectionFailure::MalformedNode(clause.clone()).into())
     }
 
@@ -959,8 +990,10 @@ impl<'p> BarePackage<'p> {
         &self,
         clause: &NodeKey,
         position: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareClauseTerm, BareSelectionFailure> {
-        self.project_clause_term(clause, ClauseTerm::Holds(position), true)?
+        self.project_clause_term(clause, ClauseTerm::Holds(position), true, bounds, storage)?
             .ok_or_else(|| SlotSelectionFailure::MalformedNode(clause.clone()).into())
     }
 
@@ -974,8 +1007,10 @@ impl<'p> BarePackage<'p> {
     pub fn project_guard(
         &self,
         clause: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
-        self.project_clause_term(clause, ClauseTerm::Guard, false)
+        self.project_clause_term(clause, ClauseTerm::Guard, false, bounds, storage)
     }
 
     /// The initializer of capture `index` in the temporal clause `clause`,
@@ -984,8 +1019,10 @@ impl<'p> BarePackage<'p> {
         &self,
         clause: &NodeKey,
         index: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareClauseTerm, BareSelectionFailure> {
-        self.project_clause_term(clause, ClauseTerm::Capture(index), false)?
+        self.project_clause_term(clause, ClauseTerm::Capture(index), false, bounds, storage)?
             .ok_or_else(|| SlotSelectionFailure::MalformedNode(clause.clone()).into())
     }
 
@@ -1036,7 +1073,7 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         slot: filament_contract_model::CheckedUseLocationSlot,
-        budget: &mut NativeJoinBudget,
+        owner: &NativeJoinBudget,
     ) -> Result<
         filament_contract_model::CheckedUseLocationRoot,
         crate::occurrence_source::UseSourceRefusal,
@@ -1045,10 +1082,18 @@ impl<'p> BarePackage<'p> {
         if claim.origin().role().as_str() != "claim" {
             return Err(OccurrenceSourceRefusal::UnknownOccurrence.into());
         }
+        let mut ledger =
+            NativeLedger::of(owner).map_err(crate::row_ledger::stopped("temporal_use_root"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_use_root")?;
-        let declaration = self
-            .temporal_clause_node(claim.node())
-            .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
+        let declaration =
+            match self.temporal_clause_node(claim.node(), owner.bounds(), owner.storage()) {
+                Ok(declaration) => declaration,
+                Err(BareClauseRefusal::Stopped(stop)) => {
+                    return Err(crate::row_ledger::stopped("temporal_use_root")(stop).into());
+                }
+                Err(_) => return Err(OccurrenceSourceRefusal::UnknownNode.into()),
+            };
         let mut authentic = false;
         for row in self.package().temporal_clause_names().into_iter().flatten() {
             native_row::work(budget, locus, 1)?;
@@ -1096,8 +1141,10 @@ impl<'p> BarePackage<'p> {
             ClauseTerm::Aggregate(slot) => slot,
         };
         let root = self.temporal_use_root(claim, slot, budget)?;
+        let bounds = budget.bounds().clone();
+        let storage = budget.storage().clone();
         let Some(mut projected) =
-            self.project_clause_term_inner(claim.node(), term, false, false)?
+            self.project_clause_term_inner(claim.node(), term, false, false, &bounds, &storage)?
         else {
             return Ok(None);
         };
@@ -1113,8 +1160,10 @@ impl<'p> BarePackage<'p> {
         clause: &NodeKey,
         term: ClauseTerm,
         print: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
-        self.project_clause_term_inner(clause, term, print, true)
+        self.project_clause_term_inner(clause, term, print, true, bounds, storage)
     }
 
     #[ix_trace_rs::string_edge]
@@ -1126,10 +1175,14 @@ impl<'p> BarePackage<'p> {
         term: ClauseTerm,
         print: bool,
         locate: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
+            "bare-package-has-structural-keys",
+        ))?;
         let nodes: BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2> = package
             .resolved_graph()
             .nodes
@@ -1139,8 +1192,10 @@ impl<'p> BarePackage<'p> {
         let mut clause_id = None;
         for id in nodes.keys() {
             let key = graph
-                .key(id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?;
+                .key(id, bounds, storage)
+                .map_err(BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))?;
             if key == *clause {
                 clause_id = Some(*id);
                 break;
@@ -1239,8 +1294,12 @@ impl<'p> BarePackage<'p> {
                         self.equality_decisions(),
                         self.exact_type_projections(),
                         self.dependency_views(),
+                        bounds,
+                        storage,
                     )
-                    .map_err(SlotSelectionFailure::Fault)?
+                    .map_err(BareSelectionFailure::walker(
+                        "bare-walker-indexes-the-package",
+                    ))?
                     .with_populations(self);
                     return Ok(Some(BareClauseTerm {
                         projection: walker
@@ -1297,8 +1356,10 @@ impl<'p> BarePackage<'p> {
             };
             keys.push(
                 graph
-                    .key(id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+                    .key(id, bounds, storage)
+                    .map_err(BareSelectionFailure::wire(
+                        "bare-package-has-structural-keys",
+                    ))?,
             );
             classes.push(class);
         }
@@ -1308,13 +1369,19 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?
+        .map_err(BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?
         .with_populations(self);
         let walker = if print { walker.printing() } else { walker };
         let root_key = graph
-            .key(root)
-            .map_err(|_| fault("bare-package-has-structural-keys"))?;
+            .key(root, bounds, storage)
+            .map_err(BareSelectionFailure::wire(
+                "bare-package-has-structural-keys",
+            ))?;
         // The checker numbers a binder an expression introduces after every
         // binder the term is typed over, read or not: `over` and the trigger
         // for the guard, and also each capture for a `holds` condition. The
@@ -1341,8 +1408,11 @@ impl<'p> BarePackage<'p> {
         }
         .map_err(walk_failure)?;
         if !print {
-            let world = self.world()?;
-            if projection.has_unrepresented_types(world.types()) {
+            let world = self.world(bounds, storage)?;
+            if projection
+                .has_unrepresented_types(world.types(), bounds, storage)
+                .map_err(BareSelectionFailure::stopped("bare-type-representation"))?
+            {
                 return Err(BareSelectionFailure::Unsupported(Box::new(
                     UnsupportedView::missing_type(package.name(), root_key),
                 )));
@@ -1386,24 +1456,39 @@ impl<'p> BarePackage<'p> {
     pub fn protocol_operation(
         &self,
         anchor_id: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareFrameOperation, BareSelectionFailure> {
         let package = self.package();
         self.witness()?;
         let nodes = &package.resolved_graph().nodes;
         let malformed = || fault("protocol-operation-anchor-is-admitted");
-        let graph = wire_graph(package).map_err(|_| malformed())?;
-        let anchor_key = graph.key(anchor_id).map_err(|_| malformed())?;
-        let anchor = nodes
-            .iter()
-            .find(|node| {
-                package.node_kind(&node.node_id)
-                    == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
-                    && graph
-                        .key(&node.node_id)
-                        .map(|key| key == anchor_key)
-                        .unwrap_or(false)
-            })
-            .ok_or_else(malformed)?;
+        let form = "protocol-operation-anchor-is-admitted";
+        let graph =
+            wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(form))?;
+        let anchor_key = graph
+            .key(anchor_id, bounds, storage)
+            .map_err(BareSelectionFailure::wire(form))?;
+        let mut anchor = None;
+        for node in nodes {
+            if package.node_kind(&node.node_id)
+                != Some(CheckedNodeKind::State(StateForm::OperationAnchor))
+            {
+                continue;
+            }
+            match graph.key(&node.node_id, bounds, storage) {
+                Ok(key) if key == anchor_key => {
+                    anchor = Some(node);
+                    break;
+                }
+                Ok(_) => {}
+                Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                    return Err(BareSelectionFailure::stopped(form)(stop));
+                }
+                Err(_) => {}
+            }
+        }
+        let anchor = anchor.ok_or_else(malformed)?;
         let context = anchor_member(&anchor.body, "context")
             .and_then(crate::protocol_view::reference)
             .ok_or_else(malformed)?;
@@ -1459,19 +1544,26 @@ impl<'p> BarePackage<'p> {
     pub fn frame_operation(
         &self,
         frame: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareFrameOperation, BareSelectionFailure> {
         let package = self.package();
         self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
+            "bare-package-has-structural-keys",
+        ))?;
         let nodes = &package.resolved_graph().nodes;
         let mut frame_id = None;
         for node in nodes {
             if package.node_kind(&node.node_id) != Some(CheckedNodeKind::State(StateForm::Frame)) {
                 continue;
             }
-            let key = graph
-                .key(&node.node_id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?;
+            let key =
+                graph
+                    .key(&node.node_id, bounds, storage)
+                    .map_err(BareSelectionFailure::wire(
+                        "bare-package-has-structural-keys",
+                    ))?;
             if key == *frame {
                 frame_id = Some(&node.node_id);
                 break;
@@ -1541,8 +1633,10 @@ impl BarePackage<'_> {
     #[implements("FR-940-AC-77")]
     pub fn state_clause_declarations(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
-        self.read_state_clause_declarations(None)
+        self.read_state_clause_declarations(None, bounds, storage)
     }
 
     fn read_state_clause_declarations(
@@ -1551,6 +1645,8 @@ impl BarePackage<'_> {
             process::PreparedStateClauseTypes<'_>,
             Vec<clause_inventory::ClauseRow<'_>>,
         )>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
         use filament_checked::model::observation::Observation;
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
@@ -1569,19 +1665,24 @@ impl BarePackage<'_> {
         };
         let graph = match &prepared {
             Some(prepared) => std::borrow::Cow::Borrowed(prepared.graph),
-            None => std::borrow::Cow::Owned(
-                wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?,
-            ),
+            None => std::borrow::Cow::Owned(wire_graph(package, bounds, storage).map_err(
+                BareSelectionFailure::wire("bare-package-has-structural-keys"),
+            )?),
         };
         let native = prepared.as_ref().map(|prepared| prepared.native);
         let nodes = native.is_none().then(|| {
-            package.resolved_graph().nodes.iter()
+            package
+                .resolved_graph()
+                .nodes
+                .iter()
                 .map(|node| (&node.node_id, node))
                 .collect::<BTreeMap<_, _>>()
         });
-        let types = prepared.map(|prepared| self.prepared_clause_types(prepared, identities, &source_objects));
+        let types = prepared
+            .map(|prepared| self.prepared_clause_types(prepared, identities, &source_objects));
         let read_node = |id: &CheckedNodeId| match (native, &types) {
-            (Some(native), Some(types)) => native.node(package, id)
+            (Some(native), Some(types)) => native
+                .node(package, id)
                 .map_err(|error| self.clause_type_failure(types, id, error)),
             _ => Ok(nodes.as_ref().and_then(|nodes| nodes.get(id).copied())),
         };
@@ -1626,8 +1727,11 @@ impl BarePackage<'_> {
             rows.sort_by(|(_, left), (_, right)| {
                 let left = &left.declaration_region;
                 let right = &right.declaration_region;
-                (&left.source.authority, &left.source.identity, left.start)
-                    .cmp(&(&right.source.authority, &right.source.identity, right.start))
+                (&left.source.authority, &left.source.identity, left.start).cmp(&(
+                    &right.source.authority,
+                    &right.source.identity,
+                    right.start,
+                ))
             });
             rows
         };
@@ -1654,20 +1758,25 @@ impl BarePackage<'_> {
                 if additional != 0 {
                     native
                         .allocation(declarations.try_reserve_exact(additional))
-                        .map_err(|error| self.clause_type_failure(types, &row.declaration, error))?;
+                        .map_err(|error| {
+                            self.clause_type_failure(types, &row.declaration, error)
+                        })?;
                 }
             }
             let name = copy_text(&row.name)?;
             let role = filament_exact::Role::new(copy_text("claim")?);
-            let node = read_node(&row.declaration)?
-                .ok_or_else(|| fault("bare-claim-row-names-a-node"))?;
-            let key = if let (Some(native), Some(types)) = (native, &types) {
-                native.key(&graph, &node.node_id)
-                    .map_err(|error| self.clause_type_failure(types, &node.node_id, error))?
-            } else {
-                graph.key(&node.node_id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?
-            };
+            let node =
+                read_node(&row.declaration)?.ok_or_else(|| fault("bare-claim-row-names-a-node"))?;
+            let key =
+                if let (Some(native), Some(types)) = (native, &types) {
+                    native
+                        .key(&graph, &node.node_id)
+                        .map_err(|error| self.clause_type_failure(types, &node.node_id, error))?
+                } else {
+                    graph.key(&node.node_id, bounds, storage).map_err(
+                        BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                    )?
+                };
             let malformed =
                 || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(key.clone()));
             let CheckedTerm::Application {
@@ -1719,7 +1828,8 @@ impl BarePackage<'_> {
                 let declaring = match &types {
                     Some(types) => self.prepared_clause_process(types, target)?,
                     None => object(target),
-                }.ok_or_else(malformed)?;
+                }
+                .ok_or_else(malformed)?;
                 let operation = anchor_member(&anchor.body, "operation")
                     .and_then(text)
                     .ok_or_else(malformed)?;
@@ -1814,15 +1924,18 @@ impl<'p> BarePackage<'p> {
         clause: &NodeKey,
         name: &str,
         world: &crate::BareWorld,
-        meter: &mut filament_exact::Meter,
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStateClause, BareProtocolPreparationError> {
         if !world.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld);
         }
         let (_, identities) = self.witness()?;
-        let graph = wire_graph_with(self.package(), budget)?;
-        let caller = PreparationCaller::new(budget, meter);
+        let graph = wire_graph_with(
+            self.package(),
+            &mut filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage),
+        )?;
+        let caller = PreparationCaller::borrowing(bounds, storage);
         let admission = SlotAdmission(Some(&caller));
         let result = self
             .project_state_clause_using(
@@ -1830,19 +1943,19 @@ impl<'p> BarePackage<'p> {
                 name,
                 &graph,
                 &admission,
+                bounds,
+                storage,
                 || {
-                    caller
-                        .admitted(|budget| {
-                            BareWalker::new_with(
-                                self.package(),
-                                identities,
-                                self.equality_decisions(),
-                                self.exact_type_projections(),
-                                self.dependency_views(),
-                                budget,
-                            )
-                        })
-                        .map_err(|_| caller.stopped())
+                    BareWalker::new(
+                        self.package(),
+                        identities,
+                        self.equality_decisions(),
+                        self.exact_type_projections(),
+                        self.dependency_views(),
+                        bounds,
+                        storage,
+                    )
+                    .map_err(BareProtocolPreparationError::from)
                 },
                 |projection, root, _node| {
                     if projection.has_unrepresented_types_with(world.types(), &caller)? {
@@ -1863,6 +1976,8 @@ impl<'p> BarePackage<'p> {
         name: &str,
         graph: &crate::wire_id::WireGraph,
         admission: &SlotAdmission<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         make_walker: impl FnOnce() -> Result<BareWalker<'view>, BareProtocolPreparationError>,
         validate: impl FnMut(
             &mut ReaderProtocolProjection,
@@ -1876,9 +1991,9 @@ impl<'p> BarePackage<'p> {
             admission.work(1)?;
             let key = match admission.0 {
                 Some(caller) => caller.key(graph, &node.node_id)?,
-                None => graph
-                    .key(&node.node_id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+                None => graph.key(&node.node_id, bounds, storage).map_err(
+                    BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                )?,
             };
             let equal = match admission.0 {
                 Some(caller) => caller.compare_keys(&key, clause)?.is_eq(),
@@ -1896,16 +2011,28 @@ impl<'p> BarePackage<'p> {
             }
         };
         self.project_state_clause_node_using(
-            node, clause, name, graph, admission, None,
+            node,
+            clause,
+            name,
+            graph,
+            admission,
+            bounds,
+            storage,
+            None,
             || {
-                let walker = admission.map_projection_result(make_walker())?.with_populations(self);
-                Ok(move |root: &NodeKey, keys: &[NodeKey], owner| match admission.0 {
-                    Some(caller) => admission.map_projection_result(
-                        walker.project_term_with(root, keys, 0, owner, caller),
-                    ),
-                    None => walker.project_term(root, keys, owner)
-                        .map_err(|original| SlotFailure::Selection(walk_failure(original))),
-                })
+                let walker = admission
+                    .map_projection_result(make_walker())?
+                    .with_populations(self);
+                Ok(
+                    move |root: &NodeKey, keys: &[NodeKey], owner| match admission.0 {
+                        Some(caller) => admission.map_projection_result(
+                            walker.project_term_with(root, keys, 0, owner, caller),
+                        ),
+                        None => walker
+                            .project_term(root, keys, owner)
+                            .map_err(|original| SlotFailure::Selection(walk_failure(original))),
+                    },
+                )
             },
             validate,
         )
@@ -1918,6 +2045,8 @@ impl<'p> BarePackage<'p> {
         name: &str,
         graph: &crate::wire_id::WireGraph,
         admission: &SlotAdmission<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         selected_claim: Option<(&filament_contract_model::CheckedOccurrence, usize)>,
         prepare_project: impl FnOnce() -> Result<P, SlotFailure>,
         mut validate: impl FnMut(
@@ -1980,8 +2109,10 @@ impl<'p> BarePackage<'p> {
             let key = match admission.0 {
                 Some(caller) => caller.key(graph, target)?,
                 None => graph
-                    .key(target)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+                    .key(target, bounds, storage)
+                    .map_err(BareSelectionFailure::wire(
+                        "bare-package-has-structural-keys",
+                    ))?,
             };
             admission.push(&mut keys, key)?;
         }
@@ -1996,15 +2127,18 @@ impl<'p> BarePackage<'p> {
                 package,
                 &node.node_id,
                 filament_contract_model::StateForm::StateClause.as_wire(),
-            ).map_err(|_| fault("original-state-clause-declaration-index-fits"))?,
+            )
+            .map_err(|_| fault("original-state-clause-declaration-index-fits"))?,
         }
         .ok_or_else(malformed)?;
         let project = prepare_project()?;
         let root = match admission.0 {
             Some(caller) => caller.key(graph, body)?,
             None => graph
-                .key(body)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?,
+                .key(body, bounds, storage)
+                .map_err(BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))?,
         };
         let owner = filament_semantic_value::location::ExpressionOwner::StateClause {
             clause: admission.text(name)?,
@@ -2028,10 +2162,15 @@ impl<'p> BarePackage<'p> {
             for claim in claims {
                 admission.work(1)?;
                 let same = match admission.0 {
-                    Some(caller) => caller.compare_ids(&claim.declaration, &node.node_id)?.is_eq(),
+                    Some(caller) => caller
+                        .compare_ids(&claim.declaration, &node.node_id)?
+                        .is_eq(),
                     None => claim.declaration == node.node_id,
                 };
-                if !same || claim.occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim {
+                if !same
+                    || claim.occurrence.role
+                        != filament_contract_model::CheckedOccurrenceRole::Claim
+                {
                     continue;
                 }
                 admission.work(name.len())?;
@@ -2106,9 +2245,11 @@ impl<'p> BarePackage<'p> {
         &self,
         clause: &NodeKey,
         name: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareStateClause, BareSelectionFailure> {
-        let world = self.world()?;
-        self.project_state_clause_with_types(clause, name, world.types())
+        let world = self.world(bounds, storage)?;
+        self.project_state_clause_with_types(clause, name, world.types(), bounds, storage)
     }
 
     /// Project over the original model system's admitted data declarations.
@@ -2122,16 +2263,22 @@ impl<'p> BarePackage<'p> {
         clause: &NodeKey,
         name: &str,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareStateClause, BareSelectionFailure> {
         let package = self.package();
         let (_, identities) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
+            "bare-package-has-structural-keys",
+        ))?;
         let admission = SlotAdmission(None);
         let result = self.project_state_clause_using(
             clause,
             name,
             &graph,
             &admission,
+            bounds,
+            storage,
             || {
                 BareWalker::new(
                     package,
@@ -2139,10 +2286,10 @@ impl<'p> BarePackage<'p> {
                     self.equality_decisions(),
                     self.exact_type_projections(),
                     self.dependency_views(),
+                    bounds,
+                    storage,
                 )
-                .map_err(|original| {
-                    BareProtocolPreparationError::from(SlotSelectionFailure::Fault(original))
-                })
+                .map_err(BareProtocolPreparationError::from)
             },
             |projection, root, node| {
                 if let Some(row) = package
@@ -2163,7 +2310,10 @@ impl<'p> BarePackage<'p> {
                     projection
                         .select_occurrences_within(package.source_map(), &row.declaration_region);
                 }
-                if projection.has_unrepresented_types(types) {
+                if projection
+                    .has_unrepresented_types(types, bounds, storage)
+                    .map_err(BareSelectionFailure::stopped("bare-type-representation"))?
+                {
                     return Err(BareSelectionFailure::Unsupported(Box::new(
                         UnsupportedView::missing_type(package.name(), root.clone()),
                     ))
@@ -2182,7 +2332,6 @@ impl<'p> BarePackage<'p> {
     }
 }
 
-
 /// Why the package form of a temporal clause was not projected (FR-940).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareClauseRefusal {
@@ -2200,6 +2349,14 @@ pub enum BareClauseRefusal {
     /// The caller's bounds, cancellation or storage owner stopped the read;
     /// the stop is no finding about the clause.
     Stopped(filament_exact::Stop),
+}
+
+/// A structural-key failure of a clause read: a stop stays a stop.
+fn clause_wire(error: crate::wire_id::WireIdError) -> BareClauseRefusal {
+    match error {
+        crate::wire_id::WireIdError::Stopped(stop) => BareClauseRefusal::Stopped(stop),
+        _ => fault("bare-package-has-structural-keys").into(),
+    }
 }
 
 impl From<filament_exact::Stop> for BareClauseRefusal {
@@ -2225,8 +2382,10 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_node(
         &self,
         clause: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<&'p CheckedNodeId, BareClauseRefusal> {
-        self.temporal_clause_semantic_node(clause)
+        self.temporal_clause_semantic_node(clause, bounds, storage)
             .map(|node| &node.node_id)
     }
 
@@ -2240,8 +2399,10 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_profile(
         &self,
         clause: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<filament_checked::model::temporal::TemporalProfile, BareClauseRefusal> {
-        let node = self.temporal_clause_semantic_node(clause)?;
+        let node = self.temporal_clause_semantic_node(clause, bounds, storage)?;
         let CheckedTerm::Application { operation, .. } = &node.body else {
             return Err(fault("clause-profile-is-admitted").into());
         };
@@ -2263,9 +2424,11 @@ impl<'p> BarePackage<'p> {
     fn temporal_clause_semantic_node(
         &self,
         clause: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<&'p CheckedSemanticNodeV2, BareClauseRefusal> {
         let package = self.package();
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(clause_wire)?;
         for node in &package.resolved_graph().nodes {
             if package.node_kind(&node.node_id)
                 != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
@@ -2273,8 +2436,8 @@ impl<'p> BarePackage<'p> {
                 continue;
             }
             let key = graph
-                .key(&node.node_id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?;
+                .key(&node.node_id, bounds, storage)
+                .map_err(clause_wire)?;
             if key == *clause {
                 return Ok(node);
             }
@@ -2301,8 +2464,10 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim)
+        self.read_temporal_clause_form(claim, bounds, storage)
     }
 
     /// Project several authentic naming rows of this owner through one paid
@@ -2327,8 +2492,13 @@ impl<'p> BarePackage<'p> {
     fn temporal_clause_forms_for_use(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
+        // The ledger stays open while the owner is lent to the interval cursor.
+        let (bounds, storage) = (owner.bounds().clone(), owner.storage().clone());
+        let mut ledger = NativeLedger::new(&bounds, &storage)
+            .map_err(crate::row_ledger::stopped("temporal_clause_forms"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_forms")?;
         native_row::work(budget, locus, 1)?;
         self.witness().map_err(BareClauseRefusal::from)?;
@@ -2378,7 +2548,7 @@ impl<'p> BarePackage<'p> {
                     atom_span:
                         &mut |position: usize,
                               atom: &crate::checked_views::FormulaNodeUse<'_>,
-                              work: &mut MeteredForm<'_>| {
+                              work: &mut MeteredForm<'_, '_>| {
                             work.visit()?;
                             let visit = u64::try_from(position).map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
                             let selected = formula_rows.rows().get(position)
@@ -2409,39 +2579,35 @@ impl<'p> BarePackage<'p> {
                 let copied = {
                     let cursor = self
                         .package()
-                        .use_locations_with_budget(&interval_root, work.budget);
+                        .use_locations_with_budget(&interval_root, owner);
                     match cursor {
-                        Err(error)
-                            if error.error
-                                == filament_contract_model::CheckedUseLocationReadError::MissingRoot
-                                && entry.interval.is_none() =>
+                        Err(filament_contract_model::CheckedUseLocationReadError::MissingRoot)
+                            if entry.interval.is_none() =>
                         {
                             None
                         }
+                        Err(filament_contract_model::CheckedUseLocationReadError::Stopped(
+                            stop,
+                        )) => {
+                            return Err(NativeRowError::stopped(stop, work.locus).into());
+                        }
                         Err(error) => {
-                            // The original native owner's denial stays its own typed
-                            // refusal, with its first unpaid charge and locus.
-                            if matches!(
-                                error.error,
-                                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied { .. }
-                            ) {
-                                if let Some(denied) = work.budget.first_unpaid() {
-                                    return Err(crate::native_row::NativeRowError::exhausted(
-                                        denied,
-                                        work.budget,
-                                    )
-                                    .into());
-                                }
-                            }
                             return Err(crate::occurrence_source::UseSourceRefusal::Source(
-                                crate::occurrence_source::OccurrenceSourceRefusal::Use(error.error),
+                                crate::occurrence_source::OccurrenceSourceRefusal::Use(error),
                             )
                             .into());
                         }
                         Ok(mut cursor) => {
-                            let selected = cursor.next_location().map_err(|error|
-                                crate::occurrence_source::UseSourceRefusal::Source(
-                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(error)))?
+                            let selected = cursor.next_location().map_err(|error| match error {
+                                filament_contract_model::CheckedUseLocationReadError::Stopped(stop) => {
+                                    BareClauseFormRefusal::from(NativeRowError::stopped(stop, locus))
+                                }
+                                error => BareClauseFormRefusal::from(
+                                    crate::occurrence_source::UseSourceRefusal::Source(
+                                        crate::occurrence_source::OccurrenceSourceRefusal::Use(error),
+                                    ),
+                                ),
+                            })?
                                 .ok_or(crate::occurrence_source::UseSourceRefusal::Source(
                                     crate::occurrence_source::OccurrenceSourceRefusal::Use(
                                         filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;
@@ -2554,8 +2720,10 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_run_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim)
+        self.read_temporal_clause_form(claim, bounds, storage)
     }
 
     /// Select the same admitted whole-Formula use for a legacy caller whose
@@ -2566,6 +2734,8 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Vec<crate::occurrence_source::OccurrenceSource>,
         crate::occurrence_source::OccurrenceSourceRefusal,
@@ -2577,8 +2747,11 @@ impl<'p> BarePackage<'p> {
         }
         let package = self.package();
         let node = self
-            .temporal_clause_semantic_node(claim.node())
-            .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
+            .temporal_clause_semantic_node(claim.node(), bounds, storage)
+            .map_err(|refusal| match refusal {
+                BareClauseRefusal::Stopped(stop) => OccurrenceSourceRefusal::Stopped(stop),
+                _ => OccurrenceSourceRefusal::UnknownNode,
+            })?;
         let view = temporal_subject(package, &node.node_id)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
         view.name_row_of(&crate::checked_views::ClauseOccurrence {
@@ -2653,6 +2826,8 @@ impl<'p> BarePackage<'p> {
     fn read_temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         let package = self.package();
         self.witness()?;
@@ -2665,7 +2840,7 @@ impl<'p> BarePackage<'p> {
         let clause = claim.node();
         let malformed =
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(clause.clone()));
-        let node = self.temporal_clause_semantic_node(clause)?;
+        let node = self.temporal_clause_semantic_node(clause, bounds, storage)?;
         let view = temporal_subject(package, &node.node_id).map_err(|_| malformed())?;
         // W58: structurally equal clauses share one node; each declaration is
         // its own `claim` occurrence with its own name row.
@@ -2691,21 +2866,28 @@ impl<'p> BarePackage<'p> {
             FormResolution {
                 lookup: &|id: &CheckedNodeId| nodes.get(id).copied(),
                 malformed: &|| BareClauseRefusal::from(malformed()),
-                atom_span: &mut |position: usize,
-                                 _entry: &crate::checked_views::FormulaNodeUse<'_>,
-                                 _work: &mut UnmeteredFairness| {
-                    let sources = self
-                        .temporal_atom_sources(claim, position)
-                        .map_err(|_| malformed())?;
-                    match sources.as_slice() {
-                        [only] => Ok(fsl_foundation::Span {
-                            start: usize::try_from(only.region.start()).map_err(|_| malformed())?,
-                            end: usize::try_from(only.region.end()).map_err(|_| malformed())?,
-                        }),
-                        _ => Ok(region_span(&row.declaration_region)),
-                    }
-                },
-                work: &mut UnmeteredFairness,
+                atom_span:
+                    &mut |position: usize,
+                          _entry: &crate::checked_views::FormulaNodeUse<'_>,
+                          _work: &mut UnmeteredFairness<'_>| {
+                        let sources = self
+                            .temporal_atom_sources(claim, position, bounds, storage)
+                            .map_err(|refusal| match refusal {
+                                crate::occurrence_source::OccurrenceSourceRefusal::Stopped(
+                                    stop,
+                                ) => BareClauseRefusal::Stopped(stop),
+                                _ => BareClauseRefusal::from(malformed()),
+                            })?;
+                        match sources.as_slice() {
+                            [only] => Ok(fsl_foundation::Span {
+                                start: usize::try_from(only.region.start())
+                                    .map_err(|_| malformed())?,
+                                end: usize::try_from(only.region.end()).map_err(|_| malformed())?,
+                            }),
+                            _ => Ok(region_span(&row.declaration_region)),
+                        }
+                    },
+                work: &mut UnmeteredFairness { bounds, storage },
             },
         )
     }
@@ -2823,16 +3005,13 @@ impl<'p> BarePackage<'p> {
             work.visit()?;
             let interval = match &entry.interval {
                 None => None,
-                Some(interval) => {
-                    work.interval(interval)?;
-                    match checked_interval(interval) {
-                        Some(interval) => Some(interval),
-                        None => {
-                            work.node(entry.node)?;
-                            return Err(malformed().into());
-                        }
+                Some(interval) => match work.interval(interval)? {
+                    Some(interval) => Some(interval),
+                    None => {
+                        work.node(entry.node)?;
+                        return Err(malformed().into());
                     }
-                }
+                },
             };
             let operand =
                 |position: usize| entry.operands.get(position).copied().ok_or_else(malformed);
@@ -2943,12 +3122,23 @@ impl BarePackage<'_> {
     /// Every record, tuple and union declaration node of the package with
     /// the member names its body lists, in node order. The printer of an
     /// atom reads these names when no identity row selects the declaration
-    /// (FR-931 "The lowering input"). Charges nothing.
-    pub fn declared_composites(&self) -> Vec<DeclaredComposite> {
+    /// (FR-931 "The lowering input").
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop when the caller's `bounds` or `storage` stop the read.
+    pub fn declared_composites(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<DeclaredComposite>, filament_exact::Stop> {
+        use crate::wire_id::WireIdError;
         use filament_contract_model::CheckedBindingNameKind;
 
-        let Ok(graph) = wire_graph(self.package()) else {
-            return Vec::new();
+        let graph = match wire_graph(self.package(), bounds, storage) {
+            Ok(graph) => graph,
+            Err(WireIdError::Stopped(stop)) => return Err(stop),
+            Err(_) => return Ok(Vec::new()),
         };
 
         let names = |node: &CheckedSemanticNodeV2| -> Vec<String> {
@@ -2966,36 +3156,35 @@ impl BarePackage<'_> {
                 })
                 .collect()
         };
-        self.package()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let shape = if self.package().node_kind(&node.node_id)
-                    == Some(filament_contract_model::CheckedNodeKind::CompositeType(
-                        filament_contract_model::CompositeTypeForm::Record,
-                    )) {
-                    DeclaredShape::Record(names(node))
-                } else if self.package().node_kind(&node.node_id)
-                    == Some(filament_contract_model::CheckedNodeKind::CompositeType(
-                        filament_contract_model::CompositeTypeForm::Union,
-                    ))
-                {
-                    DeclaredShape::Union(names(node))
-                } else if self.package().node_kind(&node.node_id)
-                    == Some(filament_contract_model::CheckedNodeKind::CompositeType(
-                        filament_contract_model::CompositeTypeForm::Tuple,
-                    ))
-                {
-                    DeclaredShape::Tuple
-                } else {
-                    return None;
-                };
-                Some(DeclaredComposite {
-                    key: graph.key(&node.node_id).ok()?,
-                    shape,
-                })
-            })
-            .collect()
+        let mut declared = Vec::new();
+        for node in &self.package().resolved_graph().nodes {
+            let shape = if self.package().node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                    filament_contract_model::CompositeTypeForm::Record,
+                )) {
+                DeclaredShape::Record(names(node))
+            } else if self.package().node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                    filament_contract_model::CompositeTypeForm::Union,
+                ))
+            {
+                DeclaredShape::Union(names(node))
+            } else if self.package().node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                    filament_contract_model::CompositeTypeForm::Tuple,
+                ))
+            {
+                DeclaredShape::Tuple
+            } else {
+                continue;
+            };
+            let key = match graph.key(&node.node_id, bounds, storage) {
+                Ok(key) => key,
+                Err(WireIdError::Stopped(stop)) => return Err(stop),
+                Err(_) => continue,
+            };
+            declared.push(DeclaredComposite { key, shape });
+        }
+        Ok(declared)
     }
 }

@@ -3,13 +3,12 @@
 use super::*;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::WireGraphPreparationError;
-use filament_contract_model::{
-    CheckedTraversalBudget, CheckedTraversalCharge, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{CheckedTraversalBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 #[implements("FR-940-AC-67", "FR-940-AC-39")]
-pub(super) fn diagnostic_failure(failure: InputPreparationFailure) -> WireGraphPreparationError {
+pub(crate) fn diagnostic_failure(failure: InputPreparationFailure) -> WireGraphPreparationError {
     match failure {
         InputPreparationFailure::Codec(original) => original,
         _ => unreachable!("the diagnostic constructor does not borrow native admission"),
@@ -46,8 +45,8 @@ pub(crate) fn room_at<T>(
             .checked_add(additional)
             .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
             .ok_or(WireGraphPreparationError::SizeOverflow)?;
-        preparation.work(values.len() as u128)?;
-        preparation.charge(CheckedTraversalCharge::AllocationReservation { bytes, locus })?;
+        let _ = locus;
+        preparation.reserve_bytes(bytes as u128)?;
         values
             .try_reserve_exact(additional)
             .map_err(WireGraphPreparationError::Allocation)?;
@@ -101,6 +100,10 @@ use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTy
 use std::cell::RefCell;
 
 pub(crate) trait NativeLookup: NativeTypeProvision {
+    /// The invocation's value bounds and cancellation handle.
+    fn bounds(&self) -> &Bounds;
+    /// The invocation's live storage owner.
+    fn storage_budget(&self) -> &StorageBudget;
     fn text(&self, value: &str) -> Result<String, TypeError>;
     fn text_literal(
         &self,
@@ -200,6 +203,14 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    fn bounds(&self) -> &Bounds {
+        let preparation = self.preparation.borrow();
+        preparation.bounds()
+    }
+    fn storage_budget(&self) -> &StorageBudget {
+        let preparation = self.preparation.borrow();
+        preparation.storage_owner()
+    }
     #[implements("FR-752-AC-26")]
     fn text(&self, value: &str) -> Result<String, TypeError> {
         self.work(value.len())?;
@@ -287,11 +298,13 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     ) -> Result<Option<filament_exact::Text>, TypeError> {
         self.types()
             .apply(|input| {
-                input.value_with_funding(|mut before| {
-                    filament_exact::text_from_str_with_funding(value, ty, &mut before)
-                })
+                match filament_exact::text_from_str(value, ty, input.bounds(), input.storage_owner())
+                {
+                    filament_exact::Outcome::Completed(text) => Ok(Some(text)),
+                    filament_exact::Outcome::Stopped(Stop::Semantic(_)) => Ok(None),
+                    filament_exact::Outcome::Stopped(stop) => Err(stop.into()),
+                }
             })
-            .map(filament_exact::Outcome::completed)
     }
     #[implements("FR-752-AC-26")]
     fn json_object_literal(
@@ -300,11 +313,16 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     ) -> Result<Option<filament_exact::JsonObject>, TypeError> {
         self.types()
             .apply(|input| {
-                input.value_with_funding(|mut before| {
-                    filament_exact::JsonObject::from_json_text_with_funding(value, &mut before)
-                })
+                match filament_exact::JsonObject::from_json_text(
+                    value,
+                    input.bounds(),
+                    input.storage_owner(),
+                ) {
+                    Ok(object) => Ok(Some(object)),
+                    Err(Stop::Semantic(filament_exact::SemanticStop::JsonObject(_))) => Ok(None),
+                    Err(stop) => Err(stop.into()),
+                }
             })
-            .map(Result::ok)
     }
     #[implements("FR-752-AC-26")]
     fn compare_keys(
@@ -514,9 +532,11 @@ fn body_locus() -> NativeJoinLocus {
 struct ReferenceFunding<'a, 'budget>(&'a mut InputPreparation<'budget>);
 impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
     type Error = InputPreparationFailure;
-    #[implements("FR-752-AC-26")]
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        self.0.charge(event).map_err(Into::into)
+    fn bounds(&self) -> &Bounds {
+        self.0.bounds()
+    }
+    fn storage(&self) -> &StorageBudget {
+        self.0.storage_owner()
     }
 }
 
@@ -549,6 +569,12 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn work(&self, units: usize) -> Result<(), TypeError> {
         self.types().work(units)
+    }
+    fn exact(
+        &self,
+        construct: &mut dyn FnMut(&Bounds, &StorageBudget) -> Result<(), filament_exact::Stop>,
+    ) -> Result<(), TypeError> {
+        self.types().exact(construct)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError> {

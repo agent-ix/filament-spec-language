@@ -3,9 +3,8 @@
 
 use filament_checked::model::operation::OperationTable;
 use filament_checked::model::task::CheckedTaskSets;
-use filament_contract_model::{
-    NativeJoinBudget, NativeChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-};
+use crate::native_row::NativeChargeKind;
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
     package_declared_task_operation, package_task_mode_switch, package_task_release,
@@ -452,27 +451,8 @@ impl TaskFunding<'_, '_> {
         &mut self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TaskInputRefusal> {
-        use filament_contract_model::CheckedLiteralReadError as Error;
-        term.literal_read_with_budget(
-            self.0,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "task-product-literal",
-            },
-        )
-        .map_err(|error| match error {
-            Error::Budget(original) => TaskInputRefusal::Preparation(original),
-            Error::Integer(original) => TaskInputRefusal::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Literal(Error::Integer(
-                    original,
-                )),
-            ),
-            Error::Buffer { requested } => TaskInputRefusal::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Literal(Error::Buffer {
-                    requested,
-                }),
-            ),
-        })
+        term.literal_read(self.0.bounds(), self.0.storage_owner())
+            .map_err(TaskInputRefusal::Preparation)
     }
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
     fn rational(
@@ -480,31 +460,30 @@ impl TaskFunding<'_, '_> {
         read: filament_contract_model::CheckedLiteralRead<'_>,
     ) -> Result<filament_exact::Rational, TaskInputRefusal> {
         use filament_contract_model::CheckedLiteralValue;
-        match read.value {
+        let (numerator, denominator) = match read.value {
             CheckedLiteralValue::Integer(value) => {
                 self.0.work(1)?;
-                self.0.storage(1, 0)?;
-                Ok(filament_exact::Rational::from_integer(value))
+                (value, filament_exact::Integer::one())
             }
             CheckedLiteralValue::Rational {
                 numerator,
                 denominator,
-            } => self
-                .0
-                .rational(&numerator, &denominator)
-                .map_err(|error| match error {
-                    crate::input_preparation::InputPreparationFailure::Stop(original) => {
-                        TaskInputRefusal::Preparation(original)
-                    }
-                    crate::input_preparation::InputPreparationFailure::Graph(original) => {
-                        TaskInputRefusal::Graph(original)
-                    }
-                    crate::input_preparation::InputPreparationFailure::Codec(original) => {
-                        TaskInputRefusal::Codec(original)
-                    }
-                })?
-                .ok_or_else(|| PackageTaskRefusal::Time.into()),
-            _ => Err(PackageTaskRefusal::Time.into()),
-        }
+            } => (numerator, denominator),
+            _ => return Err(PackageTaskRefusal::Time.into()),
+        };
+        self.0
+            .rational(&numerator, &denominator)
+            .map_err(|error| match error {
+                crate::input_preparation::InputPreparationFailure::Stop(original) => {
+                    TaskInputRefusal::Preparation(original)
+                }
+                crate::input_preparation::InputPreparationFailure::Graph(original) => {
+                    TaskInputRefusal::Graph(original)
+                }
+                crate::input_preparation::InputPreparationFailure::Codec(original) => {
+                    TaskInputRefusal::Codec(original)
+                }
+            })?
+            .ok_or_else(|| PackageTaskRefusal::Time.into())
     }
 }

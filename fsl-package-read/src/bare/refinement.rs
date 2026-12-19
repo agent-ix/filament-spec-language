@@ -8,27 +8,33 @@ use filament_contract_model::{
 use ix_trace_rs::implements;
 
 use super::{BarePackage, ReadIdentityRows};
-use crate::{equality_file::ReadEqualityRows, native_row};
+use crate::native_row::{self, NativeLedger};
+use crate::{equality_file::ReadEqualityRows, NativeRowError};
 
 impl BarePackage<'_> {
     /// Check the supplied join inventory after the native joins. Ordinary
     /// slot reads defer witness errors until use. A refinement opens both
     /// models together, so it must check even the unused decisions here.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, which is never an incomplete supply.
     #[implements("FR-245-AC-16")]
-    pub fn has_refinement_supply(&self, budget: &mut NativeJoinBudget) -> bool {
+    pub fn has_refinement_supply(&self, owner: &NativeJoinBudget) -> Result<bool, NativeRowError> {
         let Some(supply) = self.supply() else {
-            return false;
+            return Ok(false);
         };
         let Some(equality) = supply.equality else {
-            return false;
+            return Ok(false);
         };
         let rows = supply.identities;
         if self.identities().is_none() || equality.is_foreign_to(self.package) {
-            return false;
+            return Ok(false);
         }
-        let Ok(locus) = native_row::start(budget, "refinement-supply") else {
-            return false;
-        };
+        let mut ledger =
+            NativeLedger::of(owner).map_err(crate::row_ledger::stopped("refinement-supply"))?;
+        let budget = &mut ledger;
+        let locus = native_row::start(budget, "refinement-supply")?;
         let nodes = self.package.resolved_graph().nodes.len();
         let operations = rows.source_operation_validation_work_bound(self.package);
         let work = operations
@@ -38,12 +44,10 @@ impl BarePackage<'_> {
                 (equality.facts().len() as u128)
                     .saturating_mul((equality.applications().len() as u128).saturating_add(1)),
             );
-        if native_row::work(budget, locus, work).is_err() {
-            return false;
-        }
-        self.complete_source_rows(rows, operations, budget)
+        native_row::work(budget, locus, work)?;
+        Ok(self.complete_source_rows(rows, operations, budget)?
             && self.complete_declarations(rows, equality)
-            && self.complete_equalities(equality)
+            && self.complete_equalities(equality))
     }
 
     // The native operation index validates supplied rows, including uniqueness,
@@ -53,41 +57,37 @@ impl BarePackage<'_> {
         &self,
         rows: &ReadIdentityRows,
         operations: u128,
-        budget: &mut NativeJoinBudget,
-    ) -> bool {
+        budget: &mut NativeLedger<'_>,
+    ) -> Result<bool, NativeRowError> {
         let Ok(objects) = rows.selected_source_objects(self.package) else {
-            return false;
+            return Ok(false);
         };
         let Ok(index) =
             rows.selected_source_operations(self.package, u64::try_from(operations).unwrap_or(0))
         else {
-            return false;
+            return Ok(false);
         };
         if rows.source_object_member_facts().len() != objects.rows().len()
             || rows.source_object_operations().len() != objects.rows().len()
         {
-            return false;
+            return Ok(false);
         }
         if objects.rows().len() == 0 {
-            return true;
+            return Ok(true);
         }
-        let Ok(locus) = native_row::start(budget, "refinement-source-rows") else {
-            return false;
-        };
+        let locus = native_row::start(budget, "refinement-source-rows")?;
         for node in &self.package.resolved_graph().nodes {
-            if native_row::work(budget, locus, 1).is_err() {
-                return false;
-            }
+            native_row::work(budget, locus, 1)?;
             if self.package.node_kind(&node.node_id)
                 == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
             {
                 let Some((context, _)) = self.operation_anchor(&node.node_id) else {
-                    return false;
+                    return Ok(false);
                 };
                 if objects.read(self.package, context).is_some()
                     && index.read(self.package, &node.node_id).is_err()
                 {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
@@ -95,14 +95,16 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-245-AC-16")]
-    fn aligned_object_facts(&self, rows: &ReadIdentityRows, budget: &mut NativeJoinBudget) -> bool {
-        let Ok(locus) = native_row::start(budget, "refinement-object-facts") else {
-            return false;
-        };
+    fn aligned_object_facts(
+        &self,
+        rows: &ReadIdentityRows,
+        budget: &mut NativeLedger<'_>,
+    ) -> Result<bool, NativeRowError> {
+        let locus = native_row::start(budget, "refinement-object-facts")?;
         let members = rows.source_object_member_facts();
         let actions = rows.source_object_operations();
         let Ok(units) = self.source_units() else {
-            return false;
+            return Ok(false);
         };
         let objects = rows.source_objects();
         for unit in units {
@@ -110,43 +112,39 @@ impl BarePackage<'_> {
                 let (Some(row), Some(fields), Some(operations)) =
                     (objects.get(i), members.get(i), actions.get(i))
                 else {
-                    return false;
+                    return Ok(false);
                 };
                 if fields.len() != row.members.len() || operations.len() != row.operations.len() {
-                    return false;
+                    return Ok(false);
                 }
-                if !self.operation_facts_match(row, operations, budget) {
-                    return false;
+                if !self.operation_facts_match(row, operations, budget)? {
+                    return Ok(false);
                 }
                 for (held, fact) in row.members.iter().zip(fields) {
-                    if native_row::work(budget, locus, 1).is_err()
-                        || held.name != fact.admitted_name
+                    native_row::work(budget, locus, 1)?;
+                    if held.name != fact.admitted_name
                         || held.optional != (fact.presence == filament_exact::Presence::Optional)
                         || held.type_node.is_some() != fact.value_type.is_some()
                     {
-                        return false;
+                        return Ok(false);
                     }
                     // Inherited fields retain their declaring object's facts.
                     let mut inherited = false;
                     for parent in &row.supertypes {
-                        if native_row::work(budget, locus, objects.len() as u128).is_err() {
-                            return false;
-                        }
+                        native_row::work(budget, locus, objects.len() as u128)?;
                         let Some(parent_fields) = objects
                             .iter()
                             .position(|obj| obj.structural_node == *parent)
                             .and_then(|pos| members.get(pos))
                         else {
-                            return false;
+                            return Ok(false);
                         };
-                        if native_row::work(budget, locus, parent_fields.len() as u128).is_err() {
-                            return false;
-                        }
+                        native_row::work(budget, locus, parent_fields.len() as u128)?;
                         if let Some(original) =
                             parent_fields.iter().find(|f| f.admitted_name == held.name)
                         {
                             if original != fact {
-                                return false;
+                                return Ok(false);
                             }
                             inherited = true;
                         }
@@ -158,14 +156,14 @@ impl BarePackage<'_> {
                                 unit.identity, row.source_identity, held.name
                             )
                     {
-                        return false;
+                        return Ok(false);
                     }
                 }
             }
         }
         // The existing field reader compares each direct field's Exact type
         // with its admitted type node. Alignment must be established first.
-        self.source_object_declarations().is_ok()
+        Ok(self.source_object_declarations().is_ok())
     }
 
     // A matching pair of producer rows cannot override an admitted frame.
@@ -175,43 +173,39 @@ impl BarePackage<'_> {
         &self,
         object: &filament_contract_model::SelectedSourceObjectRow,
         facts: &[fsl_package_base::SourceObjectOperationFacts],
-        budget: &mut NativeJoinBudget,
-    ) -> bool {
-        let Ok(locus) = native_row::start(budget, "refinement-operation-facts") else {
-            return false;
-        };
+        budget: &mut NativeLedger<'_>,
+    ) -> Result<bool, NativeRowError> {
+        let locus = native_row::start(budget, "refinement-operation-facts")?;
         let effects = self.package.operation_effect_rows();
         if let Some(effects) = effects {
-            if native_row::work(budget, locus, effects.len() as u128).is_err()
-                || effects
-                    .iter()
-                    .filter(|row| row.declaring == object.structural_node)
-                    .count()
-                    != facts.len()
+            native_row::work(budget, locus, effects.len() as u128)?;
+            if effects
+                .iter()
+                .filter(|row| row.declaring == object.structural_node)
+                .count()
+                != facts.len()
             {
-                return false;
+                return Ok(false);
             }
         }
         for (i, (held, fact)) in object.operations.iter().zip(facts).enumerate() {
-            if native_row::work(budget, locus, (i as u128).saturating_add(1)).is_err()
-                || held.identity != fact.identity
+            native_row::work(budget, locus, (i as u128).saturating_add(1))?;
+            if held.identity != fact.identity
                 || held.query != fact.query
                 || facts
                     .iter()
                     .take(i)
                     .any(|other| other.identity == fact.identity)
             {
-                return false;
+                return Ok(false);
             }
             if let Some(effects) = effects {
-                if native_row::work(budget, locus, effects.len() as u128).is_err() {
-                    return false;
-                }
+                native_row::work(budget, locus, effects.len() as u128)?;
                 let Some(row) = effects.iter().find(|row| {
                     row.declaring == object.structural_node
                         && row.provenance.member == fact.identity
                 }) else {
-                    return false;
+                    return Ok(false);
                 };
                 let effect = &row.effect;
                 if fact.query
@@ -220,11 +214,11 @@ impl BarePackage<'_> {
                         && effect.deletes.is_empty()
                         && effect.deletes_scoped.is_empty())
                 {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
-        true
+        Ok(true)
     }
 
     // The native joins check uniqueness, ownership and structural ids for

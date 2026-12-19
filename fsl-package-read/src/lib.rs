@@ -19,6 +19,9 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 pub mod refusal_text;
 
 #[cfg(feature = "std")]
+pub(crate) mod exact;
+
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub(crate) mod checked {
     pub(crate) use fsl_package_base::CheckedPackage;
@@ -185,6 +188,8 @@ mod plan_candidate;
 #[cfg(feature = "std")]
 mod read;
 #[cfg(feature = "std")]
+mod row_ledger;
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod source_enum_catalog;
 #[cfg(feature = "std")]
@@ -271,9 +276,8 @@ pub mod internal {
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-            budget_exhausted_refusal, budget_incomplete_refusal, checked_package_evidence,
-            incomplete_limit, read_checked_package_with_extensions, PackageAdmissionReaderFailure,
-            PackageAdmissionRefusal,
+            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
+            stopped_refusal, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
         };
     }
     pub mod plan_candidate {
@@ -341,14 +345,16 @@ pub mod internal {
 
         pub fn wire_graph(
             package: &filament_contract_model::CheckedPackageV2,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) -> Result<fsl_package_base::wire_id::WireGraph, fsl_package_base::wire_id::WireIdError>
         {
-            crate::read::wire_graph(package)
+            crate::read::wire_graph(package, bounds, storage)
         }
 
         pub fn wire_graph_with(
             package: &filament_contract_model::CheckedPackageV2,
-            budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+            budget: &mut (impl filament_contract_model::CheckedTraversalBudget + ?Sized),
         ) -> Result<
             fsl_package_base::wire_id::WireGraph,
             fsl_package_base::wire_id::WireGraphPreparationError,

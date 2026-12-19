@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure, InputPreparationStop};
-use filament_exact::Reservation;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -78,11 +77,6 @@ impl<'a, 'b> Funding<'a, 'b> {
     pub(super) fn storage(&self, units: u128, bytes: usize) -> Result<(), TimedModelError> {
         self.run(|preparation| {
             preparation.storage(units, bytes as u128)?;
-            preparation.reserve(bytes).map_err(|_| {
-                preparation
-                    .first_stop()
-                    .expect("reservation retains its original stop")
-            })?;
             Ok(())
         })
         .map(|_| ())

@@ -172,6 +172,16 @@ impl<'a> InputPreparation<'a> {
         }
     }
 
+    /// The caller's value bounds and cancellation handle.
+    pub(crate) fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    /// The caller's live storage owner.
+    pub(crate) fn storage_owner(&self) -> &'a StorageBudget {
+        self.storage
+    }
+
     /// Borrow a native join budget's bounds and storage owner at this coordinate.
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     pub fn of(budget: &'a NativeJoinBudget, locus: NativeJoinLocus) -> Self {
@@ -229,6 +239,11 @@ impl<'a> InputPreparation<'a> {
                 Err(stop)
             }
         }
+    }
+
+    /// End the loan, keeping the bytes it reserved for the value it built.
+    pub(crate) fn into_held(self) -> Option<StorageLease> {
+        self.held
     }
 
     /// The first original stop this loan recorded.

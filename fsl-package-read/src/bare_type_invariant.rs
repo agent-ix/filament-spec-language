@@ -16,8 +16,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::type_invariant::TypeSlot;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedReferenceTraversalError, ModelForm,
-    NativeJoinBudget,
-    SelectedExactIdentity,
+    NativeJoinBudget, SelectedExactIdentity,
 };
 use filament_exact::Stop;
 use filament_semantic_value::location::ExpressionOwner;
@@ -104,6 +103,8 @@ impl BarePackage<'_> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Vec<BareTypeInvariant>, BareTypeInvariantFailure> {
         let package = self.package();
+        let bounds = &filament_contract_model::CheckedTraversalBudget::bounds(budget).clone();
+        let storage = &filament_contract_model::CheckedTraversalBudget::storage(budget).clone();
         let forms = package
             .type_invariant_forms_with_budget(budget)
             .map_err(BareTypeInvariantFailure::Funding)?
@@ -112,11 +113,15 @@ impl BarePackage<'_> {
             return Ok(Vec::new());
         }
         let (_supply, identities) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         let key = |id: &CheckedNodeId| {
             graph
-                .key(id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))
+                .key(id, bounds, storage)
+                .map_err(crate::BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))
         };
         let walker = BareWalker::new(
             package,
@@ -124,11 +129,15 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))
         .map_err(BareSelectionFailure::from)?
         .with_populations(self);
-        let world = self.world()?;
+        let world = self.world(bounds, storage)?;
         let owners: BTreeMap<&CheckedNodeId, &CheckedNodeOwner> = package
             .resolved_graph()
             .nodes
@@ -187,7 +196,12 @@ impl BarePackage<'_> {
                     },
                 )
                 .map_err(walk_failure)?;
-            if projection.has_unrepresented_types(world.types()) {
+            if projection
+                .has_unrepresented_types(world.types(), bounds, storage)
+                .map_err(crate::BareSelectionFailure::stopped(
+                    "bare-type-representation",
+                ))?
+            {
                 return Err(BareSelectionFailure::Unsupported(Box::new(
                     UnsupportedView::missing_type(package.name(), body),
                 ))

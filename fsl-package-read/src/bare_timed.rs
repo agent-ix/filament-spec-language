@@ -14,9 +14,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, TimedModelForm, ValueForm,
 };
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
-use fsl_semantics::check::{
-    package_clause_operation, package_predicate_node, StateModelAssembly,
-};
+use fsl_semantics::check::{package_clause_operation, package_predicate_node, StateModelAssembly};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::source::{
@@ -131,6 +129,8 @@ impl BarePackage<'_> {
         &self,
         expression: &CheckedNodeId,
         context: &filament_exact::EffectiveId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PredicateEntry, BareSelectionFailure> {
         let mut pending = vec![expression.clone()];
         let mut visited = BTreeSet::new();
@@ -173,6 +173,8 @@ impl BarePackage<'_> {
             types,
             None,
             None,
+            bounds,
+            storage,
         )
     }
 
@@ -182,6 +184,8 @@ impl BarePackage<'_> {
     pub fn project_timed_predicate(
         &self,
         predicate: &PackagePredicate,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
         let package = self.package();
         let (_, identities) = self.witness()?;
@@ -191,8 +195,12 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         if predicate.slots() < predicate.binders().len() {
             return Err(fault("timed-predicate-has-all-binder-slots"));
         }
@@ -238,6 +246,8 @@ impl BarePackage<'_> {
         parameter_types: Vec<ValueType>,
         state_clause_owner: Option<(String, usize)>,
         type_declaration_owner: Option<String>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PredicateEntry, BareSelectionFailure> {
         if binders.len() != parameter_types.len() {
             return Err(fault("timed-predicate-types-match-binders"));
@@ -249,7 +259,7 @@ impl BarePackage<'_> {
             state_clause_owner.clone(),
             type_declaration_owner.clone(),
         );
-        let projected = self.project_timed_predicate(&provisional)?;
+        let projected = self.project_timed_predicate(&provisional, bounds, storage)?;
         let mut parameters = Vec::with_capacity(binders.len());
         let mut runtime_binders = Vec::with_capacity(binders.len());
         for (binder, value_type) in binders.iter().zip(parameter_types) {
@@ -332,13 +342,19 @@ impl BarePackage<'_> {
             };
             let bad = || BareTimedModelFailure::Unread(place.metadata.node_id.clone());
             for object in types.objects() {
-                pay(preparation, (original.declaring_type.len() as u128).saturating_add(1))?;
+                pay(
+                    preparation,
+                    (original.declaring_type.len() as u128).saturating_add(1),
+                )?;
                 if object.original_identity() != original.declaring_type.as_str() {
                     continue;
                 }
                 let mut declared = false;
                 for field in object.declared_clock_fields() {
-                    pay(preparation, (original.member_identity.len() as u128).saturating_add(1))?;
+                    pay(
+                        preparation,
+                        (original.member_identity.len() as u128).saturating_add(1),
+                    )?;
                     let (owner, member) = field.clock_place();
                     if member != original.member_identity.as_str() {
                         continue;
@@ -367,7 +383,10 @@ impl BarePackage<'_> {
                     let mut nested = false;
                     if place.path.len() > 1 {
                         for field in object.fields() {
-                            pay(preparation, (original.member_identity.len() as u128).saturating_add(1))?;
+                            pay(
+                                preparation,
+                                (original.member_identity.len() as u128).saturating_add(1),
+                            )?;
                             if field.original_identity() == original.member_identity.as_str() {
                                 nested = true;
                                 break;

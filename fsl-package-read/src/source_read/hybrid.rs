@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use crate::reader_protocol_projection::preparation::native_type::{
-    NativeTypePreparation, NativeTypeProvision,
+    exact_with, NativeTypePreparation, NativeTypeProvision,
 };
 use crate::reader_protocol_projection::{
     hybrid_range_type_native, integer_range_type, rational_range_type,
@@ -45,7 +45,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    hybrid_horizon, hybrid_horizon_with_funding, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
+    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
     CheckedHybridClaim, CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp,
     ContinuousVariable, HybridActivation, HybridCapture, HybridClock, HybridFairness,
     HybridFormula, HybridInterval, HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex,
@@ -113,6 +113,9 @@ pub enum HybridReadError {
     /// A selected read's preparation owner recorded the original failure.
     #[doc(hidden)]
     Preparation,
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    /// The stop is no judgement of the package.
+    Stopped(filament_exact::Stop),
     /// A selected package term calls a function.
     Callable {
         /// The admitted expression node of the call.
@@ -153,7 +156,7 @@ impl HybridReadError {
             | Self::CaptureTypeNotCarried { .. }
             | Self::Callable { .. }
             | Self::OccurrenceCount(_) => None,
-            Self::Preparation => None,
+            Self::Preparation | Self::Stopped(_) => None,
         }
     }
 }
@@ -170,6 +173,7 @@ fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridRe
         }
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
+        crate::reader_protocol_projection::TypeError::Stopped(stop) => HybridReadError::Stopped(stop),
     }
 }
 
@@ -351,6 +355,9 @@ impl Reader<'_, '_> {
         if let Some(native) = self.native {
             self.native_result(native.storage(1 + name.len(), name.len()))?;
             self.native_result(native.permit(name.len()))?;
+            return shape(self.native_result(exact_with(native, |bounds, storage| {
+                crate::exact::identifier(name, bounds, storage)
+            }))?);
         }
         shape(Identifier::new(name).ok())
     }
@@ -597,7 +604,7 @@ pub(crate) fn decimal_range_type_using(
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    decimal_range_type_with_native(package, id, caller, None)
+    decimal_range_type_with_native(package, id, caller, None, None)
 }
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
@@ -620,8 +627,9 @@ pub(crate) fn decimal_range_type_with_native(
     native: Option<
         &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
     >,
+    exact: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    scalar::decimal_range_type(package, id, caller, native)
+    scalar::decimal_range_type(package, id, caller, native, exact)
 }
 
 mod scalar;
@@ -1075,6 +1083,7 @@ impl Reader<'_, '_> {
                         id,
                         None,
                         Some(native),
+                        None,
                     ));
                 }
                 decimal_range_type(self.package, id).map_err(HybridReadError::Fault)
@@ -1195,16 +1204,16 @@ impl Reader<'_, '_> {
         }
 
         let horizon = if let Some(native) = self.native {
-            self.native_result(native.value_result(hybrid_horizon_with_funding(
-                &formula,
-                clock,
-                &activation,
-                &|request| native.value_funding(request),
-                &|| {
-                    native.overflow();
-                    crate::reader_protocol_projection::TypeError::Preparation
-                },
-            )))?
+            self.native_result(native.apply(|input| {
+                hybrid_horizon(
+                    &formula,
+                    clock,
+                    &activation,
+                    input.bounds(),
+                    input.storage_owner(),
+                )
+                .map_err(crate::input_preparation::InputPreparationFailure::from)
+            }))?
         } else {
             hybrid_horizon(&formula, clock, &activation)
         };

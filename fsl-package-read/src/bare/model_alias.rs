@@ -3,10 +3,10 @@
 
 use super::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
 use crate::input_preparation::{InputPreparation, InputPreparationStop};
-use crate::native_row as charge;
+use crate::native_row::{self as charge, NativeLedger};
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2, ModelForm, NativeJoinBudget,
-    NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2, ModelForm, NativeJoinLocus,
+    NativeJoinLocusSource,
 };
 use filament_exact::Identifier;
 use ix_trace_rs::implements;
@@ -74,7 +74,7 @@ impl ReadIdentityRows {
     pub(crate) fn with_model_aliases(
         mut self,
         aliases: &[(String, String)],
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<Self, IdentityFileRefusal> {
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
@@ -99,7 +99,7 @@ impl ReadIdentityRows {
     pub(super) fn validate_model_aliases(
         &self,
         package: &CheckedPackageV2,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<(), IdentityFileRefusal> {
         let mut unique = BTreeSet::new();
         for (index, row) in self.model_aliases.iter().enumerate() {
