@@ -1966,7 +1966,11 @@ impl<'wire> WireIndex<'wire> {
         } else {
             self.node(&node.semantic_type)?
         };
-        let key = self.key(&declaration.node_id).ok()?;
+        let key = match self.key(&declaration.node_id) {
+            Ok(key) => key,
+            Err(BuildError::Stopped(stop)) => return Some(Err(stop)),
+            Err(_) => return None,
+        };
         if matches!(
             self.admitted.node_kind(&declaration.node_id),
             Some(CheckedNodeKind::CompositeType(
@@ -1984,7 +1988,11 @@ impl<'wire> WireIndex<'wire> {
                 return None;
             };
             let target = reference_target(members.first()?)?;
-            self.key(target).ok()?
+            match self.key(target) {
+                Ok(key) => key,
+                Err(BuildError::Stopped(stop)) => return Some(Err(stop)),
+                Err(_) => return None,
+            }
         } else {
             key
         };
@@ -3786,7 +3794,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(caller) => caller
                 .literal_value(value, type_id, self.index)
                 .map_err(BuildError::from),
-            None => Ok(literal_value(value, type_id, self.index)),
+            None => literal_value(value, type_id, self.index).map_err(BuildError::Stopped),
         }
     }
 
@@ -6079,7 +6087,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             {
                 ValueType::JsonObject
             }
-            Err(_) => match project_literal_type_using(literal.type_id, &types) {
+            Err(_) => match project_literal_type_using(literal.type_id, &types)
+                .map_err(BuildError::Stopped)?
+            {
                 Some(value) => value,
                 None => {
                     if let Some(caller) = self.preparation {
@@ -8111,8 +8121,8 @@ fn literal_value(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
     index: &WireIndex<'_>,
-) -> Option<Value> {
-    literal_value_using(value, type_id, index, None)?.ok()
+) -> Result<Option<Value>, filament_exact::Stop> {
+    literal_value_using(value, type_id, index, None).transpose()
 }
 
 #[implements("FR-226-AC-13")]
@@ -8132,16 +8142,18 @@ fn literal_value_using(
         Literal::None => {
             let mut types = index.types();
             types.set_preparation(preparation);
-            let ValueType::Option(ref payload) = project_literal_type_using(type_id, &types)?
-            else {
+            let literal_type = match project_literal_type_using(type_id, &types) {
+                Ok(literal_type) => literal_type?,
+                Err(stop) => return Some(Err(stop)),
+            };
+            let ValueType::Option(ref payload) = literal_type else {
                 return None;
             };
-            match filament_exact::OptionValue::construct(
-                types.copy_type(payload).ok()?,
-                None,
-                bounds,
-                storage,
-            ) {
+            let payload = match type_read(types.copy_type(payload)) {
+                Ok(payload) => payload?,
+                Err(stop) => return Some(Err(stop)),
+            };
+            match filament_exact::OptionValue::construct(payload, None, bounds, storage) {
                 filament_exact::Outcome::Completed(value) => value,
                 filament_exact::Outcome::Stopped(stop) => return Some(Err(stop)),
             }
@@ -8161,7 +8173,10 @@ fn literal_value_using(
                 };
             let mut types = index.types();
             types.set_preparation(preparation);
-            let literal_type = project_literal_type_using(type_id, &types)?;
+            let literal_type = match project_literal_type_using(type_id, &types) {
+                Ok(literal_type) => literal_type?,
+                Err(stop) => return Some(Err(stop)),
+            };
             match &literal_type {
                 ValueType::Quantity(unit) => {
                     let unit = match preparation {
@@ -8232,7 +8247,10 @@ fn literal_value_using(
             ) {
                 return Some(Value::string(value, bounds, storage));
             }
-            let literal_type = project_literal_type_using(type_id, &types)?;
+            let literal_type = match project_literal_type_using(type_id, &types) {
+                Ok(literal_type) => literal_type?,
+                Err(stop) => return Some(Err(stop)),
+            };
             let ValueType::Text(text_type) = &literal_type else {
                 return None;
             };
@@ -8362,14 +8380,16 @@ fn bounded_rational_literal_type(
     error: &filament_contract_model::ExactTypeProjectionError,
     type_id: &CheckedNodeId,
     index: &TypeReader<'_>,
-) -> Option<ValueType> {
+) -> Result<Option<ValueType>, filament_exact::Stop> {
     if error.code != filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType
         || refused_kind(error.form.as_deref())
             != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Rational))
     {
-        return None;
+        return Ok(None);
     }
-    let range = index.node(type_id)?;
+    let Some(range) = index.node(type_id) else {
+        return Ok(None);
+    };
     if !has_kind(
         index.admitted,
         range,
@@ -8379,30 +8399,44 @@ fn bounded_rational_literal_type(
         .as_deref()
         .and_then(|at| index.same_id(at, &range.semantic_type))
         .unwrap_or(false)
-        || !has_kind(
-            index.admitted,
-            index.node(&range.semantic_type)?,
-            CheckedNodeKind::ScalarType(ScalarTypeForm::Rational),
-        )
+        || !index.node(&range.semantic_type).is_some_and(|scalar| {
+            has_kind(
+                index.admitted,
+                scalar,
+                CheckedNodeKind::ScalarType(ScalarTypeForm::Rational),
+            )
+        })
     {
-        return None;
+        return Ok(None);
     }
-    rational_range_type_with_reader(index, range).ok()
+    type_read(rational_range_type_with_reader(index, range))
+}
+
+/// `Some` of a read, `None` of a refused one; the caller's stop stays a stop.
+fn type_read<T>(read: Result<T, TypeError>) -> Result<Option<T>, filament_exact::Stop> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(TypeError::Stopped(stop)) => Err(stop),
+        Err(TypeError::Preparation | TypeError::Unsupported | TypeError::Fault(_)) => Ok(None),
+    }
 }
 
 #[implements("FR-226-AC-13")]
 fn project_literal_type_using(
     type_id: &CheckedNodeId,
     index: &TypeReader<'_>,
-) -> Option<ValueType> {
-    match index.projection(type_id)?.as_ref() {
-        Ok(projection) => index.copy_type(projection.value_type()).ok(),
+) -> Result<Option<ValueType>, filament_exact::Stop> {
+    let Some(projection) = index.projection(type_id) else {
+        return Ok(None);
+    };
+    match projection.as_ref() {
+        Ok(projection) => type_read(index.copy_type(projection.value_type())),
         Err(error) => {
-            if let Ok(value_type) = declared_value_type(index, type_id) {
-                return Some(value_type);
+            if let Some(value_type) = type_read(declared_value_type(index, type_id))? {
+                return Ok(Some(value_type));
             }
-            if let Some(value_type) = bounded_rational_literal_type(error, type_id, index) {
-                return Some(value_type);
+            if let Some(value_type) = bounded_rational_literal_type(error, type_id, index)? {
+                return Ok(Some(value_type));
             }
             if !matches!(error.code,
                 filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType |
@@ -8413,20 +8447,21 @@ fn project_literal_type_using(
                     ScalarTypeForm::Unit | ScalarTypeForm::Dimension
                 ))
             ) {
-                return None;
+                return Ok(None);
             }
-            let unit_node = index.node(type_id)?;
+            let Some(unit_node) = index.node(type_id) else {
+                return Ok(None);
+            };
             if !has_kind(
                 index.admitted,
                 unit_node,
                 CheckedNodeKind::ScalarType(ScalarTypeForm::Unit),
             ) {
-                return None;
+                return Ok(None);
             }
-            declared_unit(index, type_id)
-                .ok()
+            Ok(type_read(declared_unit(index, type_id))?
                 .flatten()
-                .map(ValueType::Quantity)
+                .map(ValueType::Quantity))
         }
     }
 }
@@ -8445,10 +8480,15 @@ pub fn route_types_of(
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let index = source_index(admitted, emission, identities, &mut budget)
         .map_err(RouteTypesRefusal::from)?;
+    let stopped = |stop| {
+        RouteTypesRefusal::Exhausted(fsl_package_base::NativeJoinFailure::Rows(
+            crate::row_ledger::stopped("route-types")(stop),
+        ))
+    };
     Ok(RouteTypes {
-        node: node_value_type(&index.types(), id).ok(),
-        declared: declared_value_type(&index.types(), id).ok(),
-        literal: project_literal_type_using(id, &index.types()),
+        node: type_read(node_value_type(&index.types(), id)).map_err(stopped)?,
+        declared: type_read(declared_value_type(&index.types(), id)).map_err(stopped)?,
+        literal: project_literal_type_using(id, &index.types()).map_err(stopped)?,
     })
 }
 

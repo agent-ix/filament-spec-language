@@ -220,7 +220,10 @@ impl TimedClauses<'_, '_> {
         let root = self.root;
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let graph_nodes = self.graph_nodes;
-        let predicate = package.node_key(expression).ok_or_else(bad)?;
+        let predicate = package
+            .node_key(expression, self.value_bounds, self.storage)
+            .map_err(BareTimedModelFailure::Stopped)?
+            .ok_or_else(bad)?;
         let (index, source_self) = self.predicate_site(clause_node, clause, literal_slots)?;
         let predicate_owner = (clause.to_owned(), index);
         if !graph_nodes.contains_key(expression) {
@@ -239,7 +242,10 @@ impl TimedClauses<'_, '_> {
             &mut |node| {
                 free.insert(&node.node_id);
             },
-        );
+            self.value_bounds,
+            self.storage,
+        )
+        .map_err(BareTimedModelFailure::Stopped)?;
         let mut predicate_binders = Vec::new();
         for reference in free {
             let node = graph_nodes.get(reference).ok_or_else(bad)?;

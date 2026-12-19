@@ -694,12 +694,19 @@ impl BarePackage<'_> {
                 (ProbScheduler::Workload(workload), Vec::new(), Vec::new())
             }
             ProbabilisticScheduler::Every(members) => {
+                let (bounds, storage) = ProbabilityRoute::Timed(context).limits();
                 let admitted = members
                     .iter()
                     .map(|member| {
                         let declaring = self
-                            .protocol_role_model(&member.declaring)
-                            .map_err(|_| malformed())?;
+                            .protocol_role_model(&member.declaring, bounds, storage)
+                            .map_err(|failure| {
+                                if failure.stop().is_some() {
+                                    failure
+                                } else {
+                                    malformed()
+                                }
+                            })?;
                         let kind = match member.kind {
                             filament_contract_model::CheckedFairnessKind::Weak => {
                                 FairnessKind::Weak
