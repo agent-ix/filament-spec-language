@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
-use filament_exact::Incomplete;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::letters::UndefinedCause;
@@ -63,9 +63,10 @@ pub enum TemporalOutcome {
         /// The first constraint of the checked fairness set.
         constraint: FairnessConstraint,
     },
-    /// The work budget ran out; no truth value (ADR-014 TR-5).
-    Incomplete(Incomplete),
-    /// A semantic family result was incomplete independently of the kernel meter.
+    /// The evaluation stopped on a bound or an interruption (a cancellation or
+    /// a deadline, which is never a verdict); no truth value (ADR-014 TR-5).
+    Incomplete(Box<StopRecord>),
+    /// A semantic family result was incomplete independently of any stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original family cause retained under the request's output owner.
     /// This storage form has the native meaning of [`Self::FamilyIncomplete`].
@@ -289,6 +290,11 @@ pub enum TemporalRefusal {
         /// The original cardinality refusal.
         refusal: filament_exact::Refusal,
     },
+    /// A bound or an interruption stopped the construction of a trace, as it
+    /// stops an evaluation ([`TemporalOutcome::Incomplete`]): no trace was
+    /// built, and the stop is never a verdict.
+    #[error("trace construction stopped: {0:?}")]
+    Stopped(Box<StopRecord>),
     /// An invariant of the checked clause or the evaluator broke.
     #[error("temporal evaluation broke invariant {0:?}")]
     Fault(InternalFault),
@@ -304,6 +310,9 @@ impl TemporalRefusal {
     pub fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            // A stop has its own record; this code is only the evaluator's,
+            // for a caller that holds no such record.
+            Self::Stopped(_) => CatalogCode::new("resource_exhausted", "allocation-failed"),
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::TraceTooLong
@@ -332,7 +341,9 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
-            Self::PopulationRefused { .. } => CatalogCode::new("cardinality_out_of_bound", "above-maximum"),
+            Self::PopulationRefused { .. } => {
+                CatalogCode::new("cardinality_out_of_bound", "above-maximum")
+            }
             Self::Encoding(error) => match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                     filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)

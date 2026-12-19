@@ -24,11 +24,11 @@
 //! the tuple and by replay (FR-183), so the body is evaluated with no
 //! fairness set to check.
 
+use crate::context::EvalContext;
 use std::collections::HashMap;
 
 use filament_checked::model::hyper::{CheckedHyperClause, HyperForm};
 use filament_checked::model::temporal::{Activation, CaptureSite, FormulaNodeId};
-use filament_exact::{Meter, ScalarLimits};
 
 use super::engine::{self, bad_prefix_bound, Goal, Subject};
 use super::input::TemporalTrace;
@@ -114,7 +114,7 @@ pub trait TupleLetters {
         atom: FormulaNodeId,
         joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop>;
 
     /// Source-owned components read by an atom, when the caller retains the
@@ -198,7 +198,7 @@ impl<L: TupleLetters> TemporalLetters for Lockstep<'_, L> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let keyed = self.congruent(position.index());
         if let Some(reading) = self.readings.get(&(atom, keyed)) {
@@ -211,7 +211,7 @@ impl<L: TupleLetters> TemporalLetters for Lockstep<'_, L> {
         self.scratch = self
             .reads(position.index())
             .map_err(|_| LetterStop::Fault(fault("tuple-component-readable")))?;
-        let reading = self.letters.atom(atom, position, &self.scratch, meter)?;
+        let reading = self.letters.atom(atom, position, &self.scratch, ctx)?;
         self.readings.insert((atom, keyed), reading.clone());
         Ok(reading)
     }
@@ -219,7 +219,7 @@ impl<L: TupleLetters> TemporalLetters for Lockstep<'_, L> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Err(LetterStop::Fault(fault("hyper-body-activates-on-origin")))
     }
@@ -246,35 +246,27 @@ fn subject(body: &CheckedHyperClause) -> Subject<'_> {
 /// The search evaluates the body on shorter and longer prefixes. It reaches
 /// no letter: `lockstep` is sealed, so every atom it reads is a reading the
 /// first pass made and a miss is a fault, never hidden letter work. Its node
-/// visits are the search's own and run on a meter with the caller's limits
-/// but no work cap, so locating `trace_position` does not charge the caller's
-/// work (one unit per node and joint position, FR-175 "Work").
+/// visits run on the caller's execution context, so they share its one step
+/// counter and its cancellation poll.
 fn false_position<L: TupleLetters>(
     body: &CheckedHyperClause,
     trace: TemporalTrace,
     represented: u64,
     lockstep: &mut Lockstep<'_, L>,
-    meter: &Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<TemporalPosition, TemporalOutcome>, TemporalRefusal> {
     let longest = u64::try_from(bad_prefix_bound(subject(body), trace)?)
         .map_err(|_| TemporalRefusal::TraceTooLong)?;
-    // `Err` carries the outcome of a search step the meter or a window limit
-    // stopped: it has no truth value, so it ends the evaluation.
+    // `Err` carries the outcome of a search step a stop or a window limit
+    // ended: it has no truth value, so it ends the evaluation.
     lockstep.sealed = true;
-    let mut search = Meter::new(ScalarLimits {
-        work_units: u64::MAX,
-        ..*meter.limits()
-    });
-    if let Some(cancel) = meter.cancel() {
-        search = search.with_cancel(cancel.clone());
-    }
     let mut bad = |len: u64| {
         engine::run(
             subject(body),
             TemporalTrace::Finite { len },
             Goal::Clause,
             lockstep,
-            &mut search,
+            &mut *ctx,
         )
         .map(|outcome| match outcome {
             TemporalOutcome::Violated { .. } => Ok(true),
@@ -322,7 +314,7 @@ pub fn evaluate_tuple<L: TupleLetters>(
     body: &CheckedHyperClause,
     components: &[ComponentTrace],
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     if components.len() != body.quantifiers().len() {
         return Err(TemporalRefusal::TupleArity {
@@ -347,10 +339,10 @@ pub fn evaluate_tuple<L: TupleLetters>(
         readings: HashMap::new(),
         sealed: false,
     };
-    let outcome = engine::run(subject(body), trace, Goal::Clause, &mut lockstep, meter)?;
+    let outcome = engine::run(subject(body), trace, Goal::Clause, &mut lockstep, ctx)?;
     match outcome {
         TemporalOutcome::Violated { .. } => Ok(
-            match false_position(body, trace, represented, &mut lockstep, meter)? {
+            match false_position(body, trace, represented, &mut lockstep, ctx)? {
                 Ok(at) => TemporalOutcome::Violated { at },
                 Err(stopped) => stopped,
             },
@@ -371,7 +363,7 @@ impl<L: TupleLetters> TemporalLetters for Projected<'_, L> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let reads = vec![
             ComponentPosition {
@@ -380,13 +372,13 @@ impl<L: TupleLetters> TemporalLetters for Projected<'_, L> {
             };
             self.components
         ];
-        self.letters.atom(atom, position, &reads, meter)
+        self.letters.atom(atom, position, &reads, ctx)
     }
 
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Err(LetterStop::Fault(fault("hyper-body-activates-on-origin")))
     }
@@ -414,7 +406,7 @@ pub fn evaluate_projected_prefix<L: TupleLetters>(
     body: &CheckedHyperClause,
     len: u64,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     if !matches!(body.form(), Some(HyperForm::ProjectionAligned)) {
         return Err(TemporalRefusal::NotProjectionAligned);
@@ -431,7 +423,7 @@ pub fn evaluate_projected_prefix<L: TupleLetters>(
         TemporalTrace::Finite { len },
         Goal::Clause,
         &mut projected,
-        meter,
+        ctx,
     )
 }
 
@@ -449,7 +441,7 @@ impl<L: TupleLetters> TemporalLetters for ClosedLockstep<'_, L> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = position.index();
         let reads = self
@@ -469,13 +461,13 @@ impl<L: TupleLetters> TemporalLetters for ClosedLockstep<'_, L> {
                 stutter: false,
             });
         }
-        self.letters.atom(atom, position, &self.scratch, meter)
+        self.letters.atom(atom, position, &self.scratch, ctx)
     }
 
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Err(LetterStop::Fault(fault("hyper-body-activates-on-origin")))
     }
@@ -503,7 +495,7 @@ pub fn evaluate_closed_tuple<L: TupleLetters>(
     body: &CheckedHyperClause,
     lens: &[u64],
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     if lens.len() != body.quantifiers().len() {
         return Err(TemporalRefusal::TupleArity {
@@ -529,7 +521,7 @@ pub fn evaluate_closed_tuple<L: TupleLetters>(
         TemporalTrace::Finite { len: joint },
         Goal::Clause,
         &mut lockstep,
-        meter,
+        ctx,
     )
 }
 
@@ -546,12 +538,12 @@ pub fn read_closed_atom<L: TupleLetters>(
     letters: &mut L,
     atom: FormulaNodeId,
     index: u64,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<AtomReading, LetterStop> {
     let mut lockstep = ClosedLockstep {
         letters,
         lens,
         scratch: Vec::with_capacity(lens.len()),
     };
-    TemporalLetters::atom(&mut lockstep, atom, TemporalPosition::new(index), meter)
+    TemporalLetters::atom(&mut lockstep, atom, TemporalPosition::new(index), ctx)
 }

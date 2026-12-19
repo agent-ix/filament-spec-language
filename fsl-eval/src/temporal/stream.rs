@@ -39,12 +39,13 @@
 //! caller's meter, so the work of one position is bounded by the plan and
 //! the residuals the activations hold, not by the positions already read.
 
+use crate::context::EvalContext;
 use std::collections::VecDeque;
 
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
-use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_walk::drop_children;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
@@ -56,8 +57,6 @@ use super::outcome::{
 use super::plan::{fault, slot, Base, Direction, Node, Plan, Scan, Window};
 use super::position::TemporalPosition;
 use super::window::{WindowLimitReached, WindowRefusal};
-
-const VISIT: ChargePoint = ChargePoint::TemporalVisit;
 
 /// A node's value at a position as far as the positions read decide it.
 ///
@@ -312,7 +311,7 @@ pub enum StreamStop {
     /// The stream is unchanged after this original physical allocation failure.
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// The meter ran out or the caller cancelled.
-    Incomplete(filament_exact::Incomplete),
+    Incomplete(Box<StopRecord>),
 }
 
 /// The outcome a read that stopped fixes for every longer prefix.
@@ -375,7 +374,7 @@ impl ClauseStream {
     /// incomplete reading of the positions before the origin.
     pub fn open(
         clause: &CheckedTemporalClause,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Self, StreamStop>, TemporalRefusal> {
         let profile = clause.profile();
         let reading = match profile {
@@ -457,7 +456,7 @@ impl ClauseStream {
         // Positions before the origin read every atom false (FSpec FR-092).
         let before = i128::from(before);
         for position in -before..0 {
-            if let Err(stop) = stream.step(position, |_| Tri::False, meter) {
+            if let Err(stop) = stream.step(position, |_| Tri::False, ctx) {
                 return match stop {
                     Stop::NativeConstruction(outcome) => {
                         Ok(Err(StreamStop::NativeConstruction(outcome)))
@@ -511,16 +510,18 @@ impl ClauseStream {
         clause: &CheckedTemporalClause,
         source: &mut L,
         at: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), StreamStop> {
         let mut next = self.clone();
-        match next.advance(clause, source, at, meter) {
+        match next.advance(clause, source, at, ctx) {
             Ok(()) => {
                 *self = next;
                 Ok(())
             }
             Err(Stop::NativeConstruction(outcome)) => Err(StreamStop::NativeConstruction(outcome)),
-            Err(Stop::PopulationRefused(at, refusal)) => Err(StreamStop::PopulationRefused { at, refusal }),
+            Err(Stop::PopulationRefused(at, refusal)) => {
+                Err(StreamStop::PopulationRefused { at, refusal })
+            }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
                 self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::from(cause)));
@@ -535,7 +536,9 @@ impl ClauseStream {
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
-                    Stop::PopulationRefused(at, refusal) => return Err(StreamStop::PopulationRefused { at, refusal }),
+                    Stop::PopulationRefused(at, refusal) => {
+                        return Err(StreamStop::PopulationRefused { at, refusal })
+                    }
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Encoding(error) => Ended::Encoding(error),
@@ -555,7 +558,7 @@ impl ClauseStream {
         clause: &CheckedTemporalClause,
         source: &mut L,
         at: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), Stop> {
         let index = self.len;
         self.len = index.saturating_add(1);
@@ -572,10 +575,14 @@ impl ClauseStream {
                 captured: clause.capture_site(),
                 deferred: &[],
             };
-            reader.read(source, at, TemporalPosition::new(index), meter).map_err(|stop| match stop {
-                Stop::PopulationRefused(_, refusal) => Stop::PopulationRefused(TemporalPosition::new(index), refusal),
-                stop => stop,
-            })?
+            reader
+                .read(source, at, TemporalPosition::new(index), ctx)
+                .map_err(|stop| match stop {
+                    Stop::PopulationRefused(_, refusal) => {
+                        Stop::PopulationRefused(TemporalPosition::new(index), refusal)
+                    }
+                    stop => stop,
+                })?
         } else {
             super::engine::PositionLetter::default()
         };
@@ -611,7 +618,7 @@ impl ClauseStream {
                     .map_or(Tri::Unknown, |(_, value)| *value),
                 false => Tri::Unknown,
             },
-            meter,
+            ctx,
         )?;
         self.settle_opens()?;
         let activates = self.stopped.is_none()
@@ -666,10 +673,10 @@ impl ClauseStream {
         &mut self,
         position: i128,
         atom: impl Fn(usize) -> Tri,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), Stop> {
         for index in (0..self.plan.nodes.len()).rev() {
-            meter.charge(Charge::new(VISIT))?;
+            super::visit::visit(ctx)?;
             let cell = match slot(&self.plan.nodes, index)? {
                 Node::Constant(value) => Res::Tri(Tri::of(value)),
                 Node::Atom => Res::Tri(atom(index)),
@@ -696,7 +703,7 @@ impl ClauseStream {
                     (Direction::Future, Window::From { lower }) => {
                         self.expand(index, scan, lower, None)?
                     }
-                    (Direction::Past, _) => self.past(index, scan, position, meter)?,
+                    (Direction::Past, _) => self.past(index, scan, position, ctx)?,
                 },
             };
             *self
@@ -706,7 +713,7 @@ impl ClauseStream {
         }
         let mut opens = std::mem::take(&mut self.opens);
         for open in &mut opens {
-            meter.charge(Charge::new(VISIT))?;
+            super::visit::visit(ctx)?;
             let res = std::mem::replace(&mut open.res, Res::Tri(Tri::False));
             open.res = self.progress(res)?;
         }
@@ -766,7 +773,7 @@ impl ClauseStream {
         node: usize,
         scan: Scan,
         position: i128,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Res, Stop> {
         let operand = |cells: &[Res], index: usize| -> Result<Res, Stop> {
             let cell = slot_res(cells, index)?;
@@ -786,8 +793,8 @@ impl ClauseStream {
         let since = scan.base == Base::Since;
         let base = match (&mut carry, scan.window) {
             (Carry::Window { witness, guard }, Window::Closed { lower, upper }) => {
-                self.progress_all(witness, meter)?;
-                self.progress_all(guard, meter)?;
+                self.progress_all(witness, ctx)?;
+                self.progress_all(guard, ctx)?;
                 witness.push_back(witness_cell);
                 if let Some(cell) = guard_cell {
                     guard.push_back(cell);
@@ -840,8 +847,8 @@ impl ClauseStream {
                 },
                 Window::From { lower },
             ) => {
-                self.progress_all(witness, meter)?;
-                self.progress_all(guard, meter)?;
+                self.progress_all(witness, ctx)?;
+                self.progress_all(guard, ctx)?;
                 if let Some(held) = value.take() {
                     *value = Some(self.progress(held)?);
                 }
@@ -890,9 +897,13 @@ impl ClauseStream {
         Ok(if scan.dual { not(base) } else { base })
     }
 
-    fn progress_all(&self, cells: &mut VecDeque<Res>, meter: &mut Meter) -> Result<(), Stop> {
+    fn progress_all(
+        &self,
+        cells: &mut VecDeque<Res>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), Stop> {
         for cell in cells.iter_mut() {
-            meter.charge(Charge::new(VISIT))?;
+            super::visit::visit(ctx)?;
             let res = std::mem::replace(cell, Res::Tri(Tri::False));
             *cell = self.progress(res)?;
         }
@@ -907,14 +918,14 @@ impl ClauseStream {
     /// The refusal the batch run gives over the same trace.
     pub fn outcome(
         &mut self,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<super::outcome::TemporalOutcomeView, TemporalRefusal> {
         if let Some(Ended::FamilyIncomplete(cause)) = self.ended.as_ref() {
             return Ok(super::outcome::TemporalOutcomeView::FamilyIncomplete(
                 std::sync::Arc::clone(cause),
             ));
         }
-        match self.reading_outcome(meter) {
+        match self.reading_outcome(ctx) {
             Ok(Ok(outcome)) => Ok(super::outcome::TemporalOutcomeView::Owned(outcome)),
             Ok(Err(refusal)) => Err(refusal),
             Err(Stop::Incomplete(incomplete)) => Ok(super::outcome::TemporalOutcomeView::Owned(
@@ -927,7 +938,7 @@ impl ClauseStream {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reading_outcome(
         &self,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<TemporalOutcome, TemporalRefusal>, Stop> {
         if self.len == 0 {
             return Ok(Err(TemporalRefusal::EmptyTrace));
@@ -965,7 +976,7 @@ impl ClauseStream {
             let mut tail = self.clone();
             let start = i128::from(self.len);
             for offset in 0..i128::from(self.tail) {
-                tail.step(start + offset, |_| sentinel, meter)?;
+                tail.step(start + offset, |_| sentinel, ctx)?;
             }
             let values = tail.stationary()?;
             for open in &tail.opens {
@@ -1041,10 +1052,10 @@ impl ClauseStream {
     pub fn from_state(
         clause: &CheckedTemporalClause,
         state: &[u8],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Self> {
         let carried = state::decode(state)?;
-        let mut stream = Self::open(clause, meter).ok()?.ok()?;
+        let mut stream = Self::open(clause, ctx).ok()?.ok()?;
         if carried.cells.len() != stream.cells.len()
             || carried.carries.len() != stream.carries.len()
         {
@@ -1139,7 +1150,7 @@ impl ClauseStream {
         clause: &CheckedTemporalClause,
         source: &mut L,
         at: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) {
         let Some(index) = self.stopped else {
             return;
@@ -1151,7 +1162,7 @@ impl ClauseStream {
             captured: clause.capture_site(),
             deferred: &[],
         };
-        if let Ok(letter) = reader.read(source, at, TemporalPosition::new(index), meter) {
+        if let Ok(letter) = reader.read(source, at, TemporalPosition::new(index), ctx) {
             match letter.stop {
                 Some(PositionStop::Undefined(undefined)) => self.undefined = Some(undefined),
                 Some(PositionStop::Refused(position)) => self.refused = Some(position),
@@ -1599,10 +1610,10 @@ mod walk_tests {
             None,
             false,
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        ClauseStream::open(&clause, &mut meter)
+        let mut ctx = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        ClauseStream::open(&clause, &mut ctx)
             .expect("a position profile")
-            .expect("an unlimited meter")
+            .expect("an unlimited ctx")
     }
 
     fn scan() -> Res {
