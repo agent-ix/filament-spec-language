@@ -14,13 +14,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use filament_contract_model::{CheckedModelOperations, CheckedNodeId};
-use filament_exact::Identifier;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
 use fsl_semantics::check::{AbstractionKey, BindingValueViews, CheckedBinding};
 use ix_trace_rs::implements;
 
+use crate::wire_id::WireIdError;
 use crate::CheckedPackage;
 
 /// An item with every binding it references, in ascending key order.
@@ -102,16 +103,56 @@ impl ExportRefusal {
     }
 }
 
+/// Why one export did not complete: a refusal of the item, or a stop of the
+/// caller's bounds, which is no refusal and ends the whole export.
+enum Failed {
+    Refused(ExportRefusal),
+    Stopped(Stop),
+}
+
+impl From<ExportRefusal> for Failed {
+    fn from(refusal: ExportRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<Stop> for Failed {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The refusal `refuse` builds for a key that does not decode; a stop of the
+/// caller's bounds stays a stop.
+fn key_failure(refuse: impl FnOnce() -> ExportRefusal) -> impl FnOnce(WireIdError) -> Failed {
+    move |error| match error {
+        WireIdError::Stopped(stop) => Failed::Stopped(stop),
+        _ => Failed::Refused(refuse()),
+    }
+}
+
 /// FR-307: for each of `items`, in order, the item with the bindings it
 /// references or a refusal. A package with no relation binds nothing.
+///
+/// # Errors
+///
+/// The caller's bounds or storage owner stopped the export; no item is
+/// refused for it.
 pub fn export_bindings(
     package: &CheckedPackage,
     items: &[OccurrenceKey],
-) -> Vec<Result<BoundItem, ExportRefusal>> {
-    items
-        .iter()
-        .map(|item| export_item(package, item).map(|(bound, _)| bound))
-        .collect()
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Result<BoundItem, ExportRefusal>>, Stop> {
+    let mut exported = Vec::with_capacity(items.len());
+    for item in items {
+        exported.push(match export_item(package, item, bounds, storage) {
+            Ok((bound, _)) => Ok(bound),
+            Err(Failed::Refused(refusal)) => Err(refusal),
+            Err(Failed::Stopped(stop)) => return Err(stop),
+        });
+    }
+    Ok(exported)
 }
 
 /// Export one operation link for every member of `operations`, preserving
@@ -126,13 +167,29 @@ pub fn export_invariant_operation_bindings(
     item: &OccurrenceKey,
     context: &CheckedNodeId,
     operations: &CheckedModelOperations<'_>,
-) -> Result<Vec<InvariantOperationBinding>, ExportRefusal> {
-    let context_key = fsl_package_base::wire_id::structural_key(context).map_err(|_| {
-        ExportRefusal::ForeignOperation {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<InvariantOperationBinding>, ExportRefusal>, Stop> {
+    match invariant_operation_bindings(package, item, context, operations, bounds, storage) {
+        Ok(links) => Ok(Ok(links)),
+        Err(Failed::Refused(refusal)) => Ok(Err(refusal)),
+        Err(Failed::Stopped(stop)) => Err(stop),
+    }
+}
+
+fn invariant_operation_bindings(
+    package: &CheckedPackage,
+    item: &OccurrenceKey,
+    context: &CheckedNodeId,
+    operations: &CheckedModelOperations<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<InvariantOperationBinding>, Failed> {
+    let context_key = fsl_package_base::wire_id::structural_key(context, bounds, storage)
+        .map_err(key_failure(|| ExportRefusal::ForeignOperation {
             item: item.clone(),
             operation: "invariant context".into(),
-        }
-    })?;
+        }))?;
     let checked = package.checker_record().checked();
     if !checked
         .object_nodes()
@@ -142,7 +199,8 @@ pub fn export_invariant_operation_bindings(
         return Err(ExportRefusal::ForeignOperation {
             item: item.clone(),
             operation: "invariant context".into(),
-        });
+        }
+        .into());
     }
     let item_contexts = package
         .checker_record()
@@ -153,7 +211,8 @@ pub fn export_invariant_operation_bindings(
         return Err(ExportRefusal::ForeignOperation {
             item: item.clone(),
             operation: "invariant context".into(),
-        });
+        }
+        .into());
     }
     let mut links = Vec::with_capacity(operations.operations().len());
     for operation in operations.operations() {
@@ -162,15 +221,18 @@ pub fn export_invariant_operation_bindings(
             return Err(ExportRefusal::ForeignOperation {
                 item: item.clone(),
                 operation: identity,
-            });
+            }
+            .into());
         }
         let declaring_key = fsl_package_base::wire_id::structural_key(
             operation.declaring_node_id(),
+            bounds,
+            storage,
         )
-        .map_err(|_| ExportRefusal::ForeignOperation {
+        .map_err(key_failure(|| ExportRefusal::ForeignOperation {
             item: item.clone(),
             operation: identity.clone(),
-        })?;
+        }))?;
         if !checked
             .object_nodes()
             .values()
@@ -179,13 +241,15 @@ pub fn export_invariant_operation_bindings(
             return Err(ExportRefusal::ForeignOperation {
                 item: item.clone(),
                 operation: identity,
-            });
+            }
+            .into());
         }
-        let name =
-            Identifier::new(operation.name()).map_err(|_| ExportRefusal::ForeignOperation {
+        let name = crate::exact::identifier(operation.name(), bounds, storage)?.ok_or_else(|| {
+            ExportRefusal::ForeignOperation {
                 item: item.clone(),
                 operation: identity.clone(),
-            })?;
+            }
+        })?;
         let elements = package
             .checker_record()
             .operation_item_elements(item, &context_key, &declaring_key, &name)
@@ -203,26 +267,30 @@ pub fn export_invariant_operation_bindings(
             return Err(ExportRefusal::MissingOperationFrame {
                 item: item.clone(),
                 operation: identity,
-            });
+            }
+            .into());
         };
         let (bound, frame_binding) = export_elements(package, item, elements)?;
         let Some(CheckedBinding::Frame(frame_binding)) = frame_binding else {
             return Err(ExportRefusal::MissingOperationFrame {
                 item: item.clone(),
                 operation: operation.identity().to_owned(),
-            });
+            }
+            .into());
         };
         let Some(frame_nodes) = frame_binding.frame_nodes() else {
             return Err(ExportRefusal::MissingOperationFrame {
                 item: item.clone(),
                 operation: operation.identity().to_owned(),
-            });
+            }
+            .into());
         };
         if frame_nodes.frame() != frame.frame() || frame_nodes.anchor() != frame.anchor() {
             return Err(ExportRefusal::MissingOperationFrame {
                 item: item.clone(),
                 operation: operation.identity().to_owned(),
-            });
+            }
+            .into());
         }
         let operation_node = frame.frame().clone();
         let operation_node = fsl_package_base::wire_id::structural_id(&operation_node);
@@ -238,13 +306,15 @@ pub fn export_invariant_operation_bindings(
 fn export_item(
     package: &CheckedPackage,
     item: &OccurrenceKey,
-) -> Result<(BoundItem, Option<CheckedBinding>), ExportRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(BoundItem, Option<CheckedBinding>), Failed> {
     let elements = package
         .checker_record()
-        .item_elements(item)
+        .item_elements(item, bounds, storage)?
         .ok_or_else(|| ExportRefusal::UnknownItem { item: item.clone() })?
         .map_err(ExportRefusal::Fault)?;
-    export_elements(package, item, elements)
+    Ok(export_elements(package, item, elements)?)
 }
 
 fn export_elements(

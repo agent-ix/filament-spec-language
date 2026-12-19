@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{CheckedNodeOwner, SelectedExactIdentity};
-use filament_exact::{EffectiveId, Identifier, NodeKey};
+use filament_exact::{EffectiveId, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::SourceOwner;
 use fsl_semantics::model::clock_reference::identity::{DeclarationScope, PlaceTemplate};
@@ -42,18 +42,22 @@ impl ClockDeclarations {
     pub fn clock_template(
         &self,
         clock: &CheckedClockPlace,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PlaceTemplate, ClockDeclarationResolutionError> {
         let (steps, rows) = clock_rows(clock)?;
-        self.source.clock_template_rows(&steps, &rows)
+        self.source.clock_template_rows(&steps, &rows, bounds, storage)
     }
 
     /// Recover the original inline member chain from the admitted typed rows.
     pub fn clock_origin(
         &self,
         clock: &CheckedClockPlace,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
         let (steps, rows) = clock_rows(clock)?;
-        self.source.clock_origin_rows(&steps, &rows)
+        self.source.clock_origin_rows(&steps, &rows, bounds, storage)
     }
 
     /// Build atomically from actual admitted timed-model rows. Map places
@@ -61,6 +65,8 @@ impl ClockDeclarations {
     pub fn table(
         &self,
         models: &[crate::TimedModelNodes],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ClockDeclarationTable, ClockDeclarationTableError> {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
@@ -70,7 +76,7 @@ impl ClockDeclarations {
             ) {
                 continue;
             }
-            let template = self.clock_template(clock)?;
+            let template = self.clock_template(clock, bounds, storage)?;
             let model = self.nodes.get(&clock.model);
             let owner = model
                 .and_then(|node| self.source.declaration_scope_for_node(node))
@@ -92,7 +98,7 @@ impl ClockDeclarations {
                     })?;
                 run_places.push((node, owner.clone(), template.clone()));
             }
-            entries.push((template, self.clock_origin(clock)?));
+            entries.push((template, self.clock_origin(clock, bounds, storage)?));
         }
         ClockDeclarationTable::from_entries(entries)?
             .with_source_declarations(self.source.clone())
@@ -210,12 +216,16 @@ impl BarePackage<'_> {
                     let Some(declaration) = &node.declaration else {
                         continue;
                     };
-                    let name = declaration
-                        .qualified_name
-                        .iter()
-                        .map(|part| Identifier::new(part.to_string()))
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|_| fault("admitted-source-name-is-qualified-identifiers"))?;
+                    let mut name = Vec::with_capacity(declaration.qualified_name.len());
+                    for part in &declaration.qualified_name {
+                        name.push(
+                            crate::exact::identifier(part, bounds, storage)
+                                .map_err(BareSelectionFailure::stopped("admitted-source-name"))?
+                                .ok_or_else(|| {
+                                    fault("admitted-source-name-is-qualified-identifiers")
+                                })?,
+                        );
+                    }
                     let owner = SourceOwner::new(authority.as_ref(), identity.as_ref())
                         .map_err(|_| fault("admitted-source-owner-is-valid"))?;
                     source.push(SourceDeclarationFact {
@@ -239,7 +249,8 @@ impl BarePackage<'_> {
                 }
             }
         }
-        let mut source = SourceDeclarations::from_facts(source)
+        let mut source = SourceDeclarations::from_facts(source, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("admitted-source-declarations"))?
             .map_err(|_| fault("admitted-source-declaration-provenance-is-consistent"))?
             .with_model_declarations(models);
         let aliases = match self.witness() {
@@ -265,7 +276,8 @@ impl BarePackage<'_> {
                 .cloned()
                 .ok_or_else(|| fault("source-type-row-has-admitted-node"))?;
             source
-                .retain_node_alias(&key, handle)
+                .retain_node_alias(&key, handle, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("source-type-handle"))?
                 .map_err(|_| fault("source-type-handle-joins-its-original-declaration"))?;
         }
         let mut owners = BTreeMap::new();

@@ -32,6 +32,10 @@ pub(super) struct TimedClauses<'a, 'p> {
     pub(super) place_clocks: &'a BTreeMap<CheckedNodeId, ClockId>,
     pub(super) graph_nodes: &'a BTreeMap<&'a CheckedNodeId, &'a CheckedSemanticNodeV2>,
     pub(super) graph_ids_by_key: &'a BTreeMap<filament_exact::NodeKey, CheckedNodeId>,
+    /// The caller's exact-value bounds for the read.
+    pub(super) value_bounds: &'a filament_exact::Bounds,
+    /// The caller's storage owner for the read.
+    pub(super) storage: &'a filament_exact::StorageBudget,
 }
 impl TimedClauses<'_, '_> {
     /// The original clause's receiver and source index. A literal-selected
@@ -47,7 +51,7 @@ impl TimedClauses<'_, '_> {
         if !literal_slots {
             let original = self
                 .package
-                .project_state_clause(clause_node, clause)
+                .project_state_clause(clause_node, clause, self.value_bounds, self.storage)
                 .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
             let receiver = original.binders().first().and_then(|key| self.graph_ids_by_key.get(key));
             return Ok((original.owner_index(), receiver));
@@ -103,7 +107,9 @@ impl TimedClauses<'_, '_> {
             ClockComparison::Ge => ClockOp::GreaterOrEqual,
             ClockComparison::Gt => ClockOp::Greater,
         };
-        let bound = package_rational(&checked.bound).ok_or_else(bad)?;
+        let bound = package_rational(&checked.bound, self.value_bounds, self.storage)
+            .map_err(BareTimedModelFailure::Stopped)?
+            .ok_or_else(bad)?;
         let origin = package
             .node_key(&checked.metadata.node_id)
             .ok_or_else(bad)?;
@@ -121,6 +127,8 @@ impl TimedClauses<'_, '_> {
                 state,
                 operation_table,
                 model.model(),
+                self.value_bounds,
+                self.storage,
             )?;
             return Ok(package_parameter_constraint(
                 position, comparison, bound, origin,
@@ -135,11 +143,11 @@ impl TimedClauses<'_, '_> {
             return Err(bad());
         };
         let via = package
-            .timed_owner_path(owner)
+            .timed_owner_path(owner, self.value_bounds, self.storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
             .ok_or_else(bad)?;
         let (slots, binding) = package
-            .timed_bound_slots(slots, bindings)
+            .timed_bound_slots(slots, bindings, self.value_bounds, self.storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let clock = *place_clocks.get(place).ok_or_else(bad)?;
         Ok(package_constraint(
@@ -160,7 +168,7 @@ impl TimedClauses<'_, '_> {
         let state_clauses = self.state_clauses;
 
         let frame = package
-            .protocol_operation(anchor)
+            .protocol_operation(anchor, self.value_bounds, self.storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let matching = state_clauses
             .iter()
@@ -187,8 +195,9 @@ impl TimedClauses<'_, '_> {
             .declared_by(frame.declaring.clone())
             .iter()
             .find(|declaration| declaration.name() == frame.operation)
-            .cloned()
-            .ok_or_else(bad)?;
+            .ok_or_else(bad)?
+            .checked_copy(self.value_bounds, self.storage)
+            .map_err(BareTimedModelFailure::Stopped)?;
         Ok((
             package_clause_operation(frame.declaring, declaration),
             *index,
@@ -278,7 +287,7 @@ impl TimedClauses<'_, '_> {
             .iter()
             .map(|binder| {
                 package
-                    .protocol_parameter_type(binder)
+                    .protocol_parameter_type(binder, self.value_bounds, self.storage)
                     .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -289,6 +298,8 @@ impl TimedClauses<'_, '_> {
                 parameter_types,
                 Some(predicate_owner),
                 None,
+                self.value_bounds,
+                self.storage,
             )
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         Ok(data)
@@ -313,13 +324,23 @@ impl TimedClauses<'_, '_> {
                     None => return Err(bad()),
                     Some(_) => {
                         if !package
-                            .timed_condition_is_true(&part.predicate)
+                            .timed_condition_is_true(
+                                &part.predicate,
+                                self.value_bounds,
+                                self.storage,
+                            )
                             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
                         {
                             return Err(bad());
                         }
                         let bindings =
-                            package.timed_family_binders(root, &part.binders, &part.constraints)?;
+                            package.timed_family_binders(
+                            root,
+                            &part.binders,
+                            &part.constraints,
+                            self.value_bounds,
+                            self.storage,
+                        )?;
                         if bindings.len() != 1 {
                             return Err(bad());
                         }
@@ -395,7 +416,9 @@ impl TimedClauses<'_, '_> {
             }
             let (operation, index, clause, context, _clause_node) =
                 self.operation(&reset.operation, Observation::Post)?;
-            let value = package_rational(&reset.value).ok_or_else(bad)?;
+            let value = package_rational(&reset.value, self.value_bounds, self.storage)
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
             let reset_origin = package.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
             let reset = if let CheckedResetTarget::Parameter { parameter } = &reset.target {
                 let position = package.timed_clock_parameter(
@@ -404,6 +427,8 @@ impl TimedClauses<'_, '_> {
                     state,
                     operation_table,
                     model.model(),
+                    self.value_bounds,
+                    self.storage,
                 )?;
                 package_parameter_reset(position, value, reset_origin.clone())
             } else {
@@ -419,17 +444,17 @@ impl TimedClauses<'_, '_> {
                 };
                 if !binders.is_empty()
                     || !package
-                        .timed_condition_is_true(condition)
+                        .timed_condition_is_true(condition, self.value_bounds, self.storage)
                         .map_err(|failure| BareTimedModelFailure::Selection(Box::new(failure)))?
                     || package
-                        .timed_owner_path(owner)
+                        .timed_owner_path(owner, self.value_bounds, self.storage)
                         .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
                         .is_none_or(|path| !path.is_empty())
                 {
                     return Err(bad());
                 }
                 let slots = package
-                    .timed_slot_values(slots)
+                    .timed_slot_values(slots, self.value_bounds, self.storage)
                     .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
                     .ok_or_else(bad)?;
                 let clock = *place_clocks.get(place).ok_or_else(bad)?;
@@ -466,10 +491,21 @@ impl TimedClauses<'_, '_> {
         let mut invariants = Vec::new();
         for invariant in &root.invariants {
             let bindings =
-                package.timed_family_binders(root, &invariant.binders, &invariant.bounds)?;
+                package.timed_family_binders(
+                    root,
+                    &invariant.binders,
+                    &invariant.bounds,
+                    self.value_bounds,
+                    self.storage,
+                )?;
             let context = invariant_context.clone();
             let data = package
-                .timed_self_predicate(&invariant.predicate, &context)
+                .timed_self_predicate(
+                    &invariant.predicate,
+                    &context,
+                    self.value_bounds,
+                    self.storage,
+                )
                 .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
             let bounds = invariant
                 .bounds
@@ -530,7 +566,12 @@ impl TimedClauses<'_, '_> {
             let projected = match urgency {
                 crate::UrgencyNode::When { predicate, .. } => {
                     let data = package
-                        .timed_self_predicate(predicate, invariant_context)
+                        .timed_self_predicate(
+                            predicate,
+                            invariant_context,
+                            self.value_bounds,
+                            self.storage,
+                        )
                         .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                     fsl_semantics::source::package_urgency_when(
                         "urgent when".to_owned(),

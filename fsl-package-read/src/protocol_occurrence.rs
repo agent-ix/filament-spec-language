@@ -11,7 +11,6 @@
 //! ordinal, delivery or clock observation: those are the consumer's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 use std::marker::PhantomData;
 
 use crate::wire_id::WireIdError;

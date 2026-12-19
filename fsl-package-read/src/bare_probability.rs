@@ -15,7 +15,7 @@ use filament_contract_model::{
     ProbabilisticEvent, ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget,
     ProbabilisticScheduler,
 };
-use filament_exact::{Integer, NodeKey, Rational, ValueType};
+use filament_exact::{NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
@@ -98,7 +98,7 @@ struct ProjectedProbabilityForm {
 #[implements("FR-940-AC-39")]
 /// The reduced `numerator/denominator` the two canonical decimal spellings
 /// name, or `None` when either is not one or the denominator is zero.
-fn spelled_ratio(
+pub(crate) fn spelled_ratio(
     numerator: &str,
     denominator: &str,
     bounds: &filament_exact::Bounds,
@@ -115,7 +115,7 @@ fn spelled_ratio(
 }
 
 /// A stop on the timed route, carried as the native preparation's stop.
-fn preparation_stop(stop: filament_exact::Stop) -> ProbabilityReadFailure {
+pub(crate) fn preparation_stop(stop: filament_exact::Stop) -> ProbabilityReadFailure {
     ProbabilityReadFailure::Preparation(crate::input_preparation::InputPreparationFailure::from(
         stop,
     ))

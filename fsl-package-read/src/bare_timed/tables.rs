@@ -227,7 +227,7 @@ fn same_source_text(
 
 fn preparation_failure(original: InputPreparationFailure) -> BareTimedModelFailure {
     if let Some(stop) = original.stop() {
-        BareTimedModelFailure::Stopped(stop)
+        BareTimedModelFailure::Stopped(stop.clone())
     } else {
         BareTimedModelFailure::SourceInput(Box::new(original.into()))
     }
@@ -299,6 +299,8 @@ impl BarePackage<'_> {
         state: &StateModel,
         operation_table: &OperationTable,
         shared_region: Option<&CheckedSourceRegion>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ModelTimeSource, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let unit_node = self.node_key(&root.source.unit).ok_or_else(bad)?;
@@ -353,13 +355,25 @@ impl BarePackage<'_> {
                     operation_table,
                     &self.node_key(declaring).ok_or_else(bad)?,
                     &name,
+                    bounds,
+                    storage,
                 )
-                .map_err(BareTimedModelFailure::Operation)?;
+                .map_err(|refusal| match refusal {
+                    fsl_semantics::source::PackageProbabilisticRefusal::Stopped(stop) => {
+                        BareTimedModelFailure::Stopped(stop)
+                    }
+                    refusal => BareTimedModelFailure::Operation(refusal),
+                })?;
                 if operation.model() != model.model() {
                     return Err(bad());
                 }
-                let period = package_rational(root.source.period.as_deref().ok_or_else(bad)?)
-                    .ok_or_else(bad)?;
+                let period = package_rational(
+                    root.source.period.as_deref().ok_or_else(bad)?,
+                    bounds,
+                    storage,
+                )
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
                 (
                     TimeSourceKind::Tick {
                         operation: operation.key().node.clone(),
@@ -395,8 +409,15 @@ impl BarePackage<'_> {
         model: &TimedModelDraft,
         declarations: &ClockDeclarations,
         clock_size_places: &[filament_exact::NodeKey],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<TimedPlaceTables, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
+        use fsl_semantics::model::clock_reference::normalization::ClockDeclarationResolutionError;
+        let resolution = |error: ClockDeclarationResolutionError| match error {
+            ClockDeclarationResolutionError::Stopped(stop) => BareTimedModelFailure::Stopped(stop),
+            _ => bad(),
+        };
         let mut places = Vec::new();
         let mut place_clocks = std::collections::BTreeMap::new();
         let mut joined = BTreeSet::new();
@@ -412,12 +433,12 @@ impl BarePackage<'_> {
                 Some((
                     declarations
                         .source()
-                        .clock_template_rows(clock.path(), clock.resolved_path())
-                        .map_err(|_| bad())?,
+                        .clock_template_rows(clock.path(), clock.resolved_path(), bounds, storage)
+                        .map_err(resolution)?,
                     declarations
                         .source()
-                        .clock_origin_rows(clock.path(), clock.resolved_path())
-                        .map_err(|_| bad())?,
+                        .clock_origin_rows(clock.path(), clock.resolved_path(), bounds, storage)
+                        .map_err(resolution)?,
                 ))
             };
             let mut matching = Vec::new();
@@ -434,8 +455,14 @@ impl BarePackage<'_> {
                     continue;
                 }
                 let same = if let Some((template, origin)) = &normalized {
-                    declarations.clock_template(place).map_err(|_| bad())? == *template
-                        && declarations.clock_origin(place).map_err(|_| bad())? == *origin
+                    declarations
+                        .clock_template(place, bounds, storage)
+                        .map_err(resolution)?
+                        == *template
+                        && declarations
+                            .clock_origin(place, bounds, storage)
+                            .map_err(resolution)?
+                            == *origin
                 } else {
                     // A map slot has a checked key domain and cannot use the
                     // positional ClockReference normalization. Its selected
