@@ -374,7 +374,7 @@ mod tests {
     use crate::check::lowering::test_support::view::preimage;
     use crate::check::exact_ops::completed;
     use crate::check::node_key::SourceOwner;
-    use crate::check::test_exact::{bounds, copied, exact, option_of, storage};
+    use crate::check::test_exact::{bounds, copied, exact, key_text, option_of, storage};
 
     /// A present option holding an absent one, of type
     /// `Option<Option<Int[0, 1]>>`, is an `option_value` node whose member
@@ -453,7 +453,7 @@ mod tests {
         let payload = graph
             .nodes()
             .find(|candidate| {
-                member["value"]["target"]["digest"] == json!(key_text(candidate.key()))
+                member["value"]["target"]["digest"] == json!(key_text(&candidate.key()))
             })
             .map(preimage)
             .expect("the member names a node of this graph");
