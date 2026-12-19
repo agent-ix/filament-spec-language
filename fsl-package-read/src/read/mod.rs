@@ -689,6 +689,8 @@ pub fn read_checked_package_v2_at(
             u128::try_from(bytes.len()).unwrap_or(u128::MAX),
         )));
     }
+    // The read's keys and source map are built under its own limits.
+    let execution = limits.native_join_budget();
     match read_checked_package(bytes, limits.for_ir(), evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
             if package.name() != identity.as_str() {
@@ -701,7 +703,11 @@ pub fn read_checked_package_v2_at(
                     }),
                 });
             }
-            if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
+            let plan_refusal = match crate::internal::plan_candidate_refusal(&package, &execution) {
+                Ok(refusal) => refusal,
+                Err(stop) => return Err(stopped_stage_failure(stop)),
+            };
+            if let Some(refusal) = plan_refusal {
                 let locus = Artifact::new(artifact_identity)
                     .at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref()));
                 return match locus {
@@ -712,8 +718,6 @@ pub fn read_checked_package_v2_at(
                     Err(fault) => refused(fsl_package_base::V2ReadRefusal::Fault(fault)),
                 };
             }
-            // The read's keys and source map are built under its own limits.
-            let execution = limits.native_join_budget();
             let (bounds, storage) = (execution.bounds(), execution.storage());
             let timed_models = match TimedModelNodes::from_admitted(&package, bounds, storage) {
                 Ok(models) => models,
@@ -796,8 +800,12 @@ pub fn read_checked_package_v2_at(
                 }
             }
         }
-        CheckedPackageDispatchResult::Refused(mut refusal) => {
-            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
+        CheckedPackageDispatchResult::Refused(refusal) => {
+            let refusal =
+                match crate::internal::locate_plan_candidate_refusal(bytes, refusal, &execution) {
+                    Ok(refusal) => refusal,
+                    Err(stop) => return Err(stopped_stage_failure(stop)),
+                };
             let artifact = Artifact::new(artifact_identity);
             let locus =
                 match artifact.at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref())) {
