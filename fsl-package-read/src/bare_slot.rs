@@ -239,6 +239,18 @@ impl From<SlotSelectionFailure> for BareSelectionFailure {
     }
 }
 
+impl BareSelectionFailure {
+    /// The caller's bounds, cancellation or storage owner stopped the read
+    /// of `form`; the stop is no judgement of the package.
+    pub(crate) fn stopped(form: &'static str) -> impl FnOnce(filament_exact::Stop) -> Self {
+        move |stop| {
+            Self::NativeJoin(fsl_package_base::NativeJoinFailure::Rows(
+                crate::row_ledger::stopped(form)(stop),
+            ))
+        }
+    }
+}
+
 /// One binder a slot reads.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BareSource {

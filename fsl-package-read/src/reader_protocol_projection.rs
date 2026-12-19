@@ -6104,7 +6104,10 @@ impl<'projection> TypeReader<'projection> {
         }
         if let Some(caller) = self.preparation {
             return construct(caller.bounds(), caller.storage_budget())
-                .map_err(|stop| TypeError::from(caller.stop(stop)));
+                .map_err(|stop| {
+                    caller.stop(stop);
+                    TypeError::Preparation
+                });
         }
         match self.exact {
             Some((bounds, storage)) => construct(bounds, storage).map_err(TypeError::Stopped),
