@@ -1856,7 +1856,7 @@ pub fn select_units(
             })
         })?;
         let models = parse_type_invariants(
-            parse_operation_clauses(models, source_limits)?,
+            parse_operation_clauses(models, source_limits, cancel)?,
             source_limits,
         )?;
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
@@ -2794,12 +2794,13 @@ pub(crate) fn parse_unit(
         ),
     }
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
-    build_parsed_unit(parsed, held)
+    build_parsed_unit(parsed, held, cancel)
 }
 
 fn build_parsed_unit(
     parsed: fsl_cst::ParsedSource,
     held: &HeldExtensions,
+    cancel: &Cancel,
 ) -> Result<ParsedUnitSource, StageError> {
     let raw = parsed.source().reference().clone();
     let (unit, forms_refusals) = match fsl_forms::build_unit_with_protocol_results(&parsed) {
@@ -2811,7 +2812,7 @@ fn build_parsed_unit(
                 let diagnostic = &parsed.diagnostics()[0];
                 let report = ParseReport::from_parsed(&parsed);
                 if let Some(results) =
-                    bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic)
+                    bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic, cancel)
                 {
                     return Err(StageError::with_protocol_results(refusal, results)
                         .with_parsed_report(report));
@@ -2897,6 +2898,7 @@ fn source_diagnostics_refusal(
 fn bounded_protocol_results_around_nonprotocol_diagnostic(
     parsed: &fsl_cst::ParsedSource,
     diagnostic: &fsl_cst::CompleteDiagnostic,
+    cancel: &Cancel,
 ) -> Option<Vec<super::ProtocolResult>> {
     use fsl_cst::TokenClass;
 
@@ -2904,7 +2906,7 @@ fn bounded_protocol_results_around_nonprotocol_diagnostic(
     if diagnostic_span.start >= parsed.source().text().len() {
         return None;
     }
-    let protocols = bounded_protocol_clause_declarations(parsed)?;
+    let protocols = bounded_protocol_clause_declarations(parsed, cancel)?;
     if protocols.is_empty()
         || protocols
             .iter()
@@ -2942,6 +2944,7 @@ fn bounded_protocol_results_around_nonprotocol_diagnostic(
 /// only when the resulting CST contains a top-level `ProtocolClause`.
 fn bounded_protocol_clause_declarations(
     parsed: &fsl_cst::ParsedSource,
+    cancel: &Cancel,
 ) -> Option<Vec<(String, fsl_foundation::Span)>> {
     use fsl_cst::Production;
 
@@ -2998,7 +3001,7 @@ fn bounded_protocol_clause_declarations(
             parsed.source().path(),
             isolated_text.as_bytes(),
             parsed.effective_limits(),
-            &Cancel::new(),
+            cancel,
         )
         .ok()?;
         if !isolated.is_admissible() {
@@ -3464,7 +3467,7 @@ fn select_models(
     let models = admit_models(parsed, packages, limits, cancel)?;
     let source_limits = parsed.syntax.effective_limits();
     parse_type_invariants(
-        parse_operation_clauses(models, source_limits)?,
+        parse_operation_clauses(models, source_limits, cancel)?,
         source_limits,
     )
 }
@@ -3515,6 +3518,7 @@ fn parse_type_invariants(
 fn parse_operation_clauses(
     models: SelectedModels,
     limits: SourceLimits,
+    cancel: &Cancel,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     models
@@ -3523,7 +3527,7 @@ fn parse_operation_clauses(
                 &parser_context,
                 text,
                 limits,
-                &filament_exact::Cancel::new(),
+                cancel,
             )
         })
         .map_err(|failure| {
@@ -4173,7 +4177,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     })
                 })?;
             let models = parse_type_invariants(
-                parse_operation_clauses(models, limits.source)?,
+                parse_operation_clauses(models, limits.source, cancel)?,
                 limits.source,
             )?;
             Ok::<_, Box<CompileRefusal>>(models)

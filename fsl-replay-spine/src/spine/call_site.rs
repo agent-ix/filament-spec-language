@@ -97,6 +97,7 @@ impl CallSiteContext {
         dependencies: &DependencyInput,
         clocks: &spine::RequestClocks,
         selection: &S,
+        cancel: &Cancel,
     ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
         call_site::<W, _>(
             &self.parser,
@@ -106,6 +107,7 @@ impl CallSiteContext {
             dependencies,
             clocks,
             selection,
+            cancel,
         )
     }
 }
@@ -346,6 +348,7 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
     dependencies: &DependencyInput,
     clocks: &spine::RequestClocks,
     selection: &S,
+    cancel: &Cancel,
 ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
     let CallSiteUnit {
         package_name,
@@ -358,7 +361,6 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             "package-name-is-a-library-name",
         )))
     })?;
-    let cancel = Cancel::new();
     let refusal = |failure| match spine::refusal_or_fault(failure) {
         Ok(refusal) => Box::new(CallSiteRefusal::from(*refusal)),
         Err(fault) => Box::new(CallSiteRefusal::Fault(fault)),
@@ -371,12 +373,12 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             bytes,
         },
         limits.source,
-        &cancel,
+        cancel,
         parser,
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
+    let models = spine::select(&parsed, packages, limits.model, cancel)
         .map_err(refusal)?
         .into_value();
     // FR-640: a library clause on a clock compiles under the `clocks` the
@@ -396,18 +398,18 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                cancel,
             )
         },
     )
     .map_err(refusal)?
     .into_value();
     let emitted = if clocks.is_empty() {
-        spine::package::<W>(&checked, limits.package, &cancel)
+        spine::package::<W>(&checked, limits.package, cancel)
     } else {
         let selections = spine::request_package_selections::<W>(clocks, &checked, &[&parsed])
             .map_err(|failure| Box::new(CallSiteRefusal::from(*failure)))?;
-        spine::package_with_temporal_selections::<W>(&checked, &selections, limits.package, &cancel)
+        spine::package_with_temporal_selections::<W>(&checked, &selections, limits.package, cancel)
     }
     .map_err(refusal)?
     .into_value();
