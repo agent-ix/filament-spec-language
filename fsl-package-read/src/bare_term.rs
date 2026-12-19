@@ -262,7 +262,8 @@ impl BareClauseFormRefusal {
         let (code, cause) = match self {
             Self::Use(error) => return error.catalog_code(),
             Self::Native(error) => {
-                return crate::occurrence_source::UseSourceRefusal::Native(*error).catalog_code()
+                return crate::occurrence_source::UseSourceRefusal::Native(error.clone())
+                    .catalog_code();
             }
             Self::Allocation(_) | Self::NativeAllocation { .. } => {
                 (Code::ResourceExhausted, "allocation-failed")
@@ -532,9 +533,12 @@ impl<'p> BarePackage<'p> {
                 };
                 // Identifier owns a separate copy from FairnessOperation.
                 work.text(name)?;
-                let operation = Identifier::new(name.to_owned()).map_err(|_| {
-                    BareClauseRefusal::from(fault("fairness-operation-name-is-admitted"))
-                })?;
+                let operation =
+                    crate::exact::identifier(name, work.budget.bounds(), work.budget.owner())
+                        .map_err(|stop| NativeRowError::stopped(stop, work.locus))?
+                        .ok_or_else(|| {
+                            BareClauseRefusal::from(fault("fairness-operation-name-is-admitted"))
+                        })?;
                 work.visit()?;
                 declaring.push(identity);
                 Ok(fsl_semantics::check::ClauseConstraint {
@@ -1506,7 +1510,7 @@ impl<'p> BarePackage<'p> {
         let operation = anchor_member(&anchor.body, "operation")
             .and_then(text)
             .ok_or_else(malformed)?;
-        let declaring = self.protocol_role_model(context)?;
+        let declaring = self.protocol_role_model(context, bounds, storage)?;
         Ok(BareFrameOperation {
             declaring,
             operation: operation.to_owned(),
@@ -1519,6 +1523,8 @@ impl<'p> BarePackage<'p> {
     pub fn protocol_role_model(
         &self,
         model: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<EffectiveId, BareSelectionFailure> {
         let (_supply, identities) = self.witness()?;
         if let Some(identity) = identities
@@ -1533,7 +1539,7 @@ impl<'p> BarePackage<'p> {
         {
             return Ok(identity);
         }
-        self.source_object_effective_ids()
+        self.source_object_effective_ids(bounds, storage)
             .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?
             .get(model)
             .cloned()
@@ -1600,7 +1606,7 @@ impl<'p> BarePackage<'p> {
         let operation = anchor_member(&anchor.body, "operation")
             .and_then(text)
             .ok_or_else(malformed)?;
-        let declaring = self.protocol_role_model(context)?;
+        let declaring = self.protocol_role_model(context, bounds, storage)?;
         Ok(BareFrameOperation {
             declaring,
             operation: operation.to_owned(),
@@ -1670,7 +1676,7 @@ impl BarePackage<'_> {
         let source_objects = match &prepared {
             Some(prepared) => std::borrow::Cow::Borrowed(prepared.source_objects),
             None => std::borrow::Cow::Owned(
-                self.source_object_effective_ids()
+                self.source_object_effective_ids(bounds, storage)
                     .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?,
             ),
         };
@@ -1775,7 +1781,6 @@ impl BarePackage<'_> {
                 }
             }
             let name = copy_text(&row.name)?;
-            let role = filament_exact::Role::new(copy_text("claim")?);
             let node =
                 read_node(&row.declaration)?.ok_or_else(|| fault("bare-claim-row-names-a-node"))?;
             let key =
@@ -1818,7 +1823,9 @@ impl BarePackage<'_> {
             // `self` is typed `Reference<T>`; its type projection names `T`.
             let context_type = match &types {
                 Some(types) => self.prepared_clause_receiver(types, receiver)?,
-                None => self.protocol_parameter_type_in(receiver, &source_objects)?,
+                None => {
+                    self.protocol_parameter_type_in(receiver, &source_objects, bounds, storage)?
+                }
             };
             let filament_exact::ValueType::Reference(context) = &context_type else {
                 return Err(malformed());
@@ -1854,7 +1861,8 @@ impl BarePackage<'_> {
             declarations.push(BareStateClauseDeclaration {
                 name,
                 identity: key,
-                claim: filament_exact::Origin::new(role, row.occurrence.ordinal),
+                claim: crate::exact::origin("claim", row.occurrence.ordinal, bounds, storage)
+                    .map_err(BareSelectionFailure::stopped("bare-state-clause-claim"))?,
                 context,
                 operation,
                 observation,
@@ -2319,7 +2327,13 @@ impl<'p> BarePackage<'p> {
                     })
                 {
                     projection
-                        .select_occurrences_within(package.source_map(), &row.declaration_region);
+                        .select_occurrences_within(
+                            package.source_map(),
+                            &row.declaration_region,
+                            bounds,
+                            storage,
+                        )
+                        .map_err(BareSelectionFailure::stopped("bare-state-clause-occurrences"))?;
                 }
                 if projection
                     .has_unrepresented_types(types, bounds, storage)
@@ -2791,17 +2805,20 @@ impl<'p> BarePackage<'p> {
                 filament_contract_model::CheckedUseLocationReadError::MissingRow,
             ))?;
         let application = self
-            .node_key(&row.application)
+            .node_key(&row.application, bounds, storage)
+            .map_err(OccurrenceSourceRefusal::Stopped)?
             .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
         let region = crate::read::source_region(&row.region)
             .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-            application,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(row.occurrence.role.as_wire()),
-                row.occurrence.ordinal,
-            ),
-        );
+        let origin = crate::exact::origin(
+            row.occurrence.role.as_wire(),
+            row.occurrence.ordinal,
+            bounds,
+            storage,
+        )
+        .map_err(OccurrenceSourceRefusal::Stopped)?;
+        let occurrence =
+            filament_semantic_value::provenance::OccurrenceKey::new(application, origin);
         Ok(vec![OccurrenceSource { occurrence, region }])
     }
 
@@ -2972,7 +2989,11 @@ impl<'p> BarePackage<'p> {
                     .ok_or_else(malformed)?;
                 work.value_type(value_type)?;
                 work.text(name)?;
-                Ok((name.to_owned(), value_type.clone()))
+                let (bounds, storage) = work.exact();
+                let value_type = value_type
+                    .checked_copy(bounds, storage)
+                    .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?;
+                Ok((name.to_owned(), value_type))
             };
         let over = binder(parts.over)?;
         let (activation, trigger) = match parts.activation {
@@ -3007,7 +3028,11 @@ impl<'p> BarePackage<'p> {
                 .ok_or_else(malformed)?;
             work.value_type(value_type)?;
             work.text(capture)?;
-            captures.push((capture.clone(), value_type.clone()));
+            let (bounds, storage) = work.exact();
+            let value_type = value_type
+                .checked_copy(bounds, storage)
+                .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?;
+            captures.push((capture.clone(), value_type));
         }
         let uses = parts.formula;
         work.items(uses.len())?;
