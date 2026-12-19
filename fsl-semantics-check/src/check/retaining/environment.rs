@@ -406,7 +406,11 @@ pub(in crate::check) fn build(
     let scope = scope(&mut declarations, &exec)?;
     let model_function_bodies = model_function_bodies(&declarations);
     let dispatch_tables = std::mem::take(&mut declarations.dispatch_tables);
-    let (scope, signatures) = signatures(scope, &declarations)?;
+    let (scope, signatures) = signatures(
+        scope,
+        &declarations,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+    )?;
     let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
         &declarations.synthesis_forms,
         synthesis::SynthesisCheckContext {
@@ -502,7 +506,7 @@ pub(in crate::check) fn build(
     let operation_bodies =
         operation_body_facts(&models, &model_clauses, &source, exact).map_err(&stopped)?;
     let (population_targets, result_population_targets) =
-        population_targets(&scope, &declarations.functions)?;
+        population_targets(&scope, &declarations.functions, exact)?;
     let environment = Environment {
         scope,
         signatures,
@@ -994,6 +998,7 @@ fn model_function_bodies(declarations: &PackageDeclarations) -> Vec<bool> {
 fn signatures(
     scope: Scope,
     declarations: &PackageDeclarations,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(Scope, Signatures), Vec<SemanticCheckRefusal>> {
     if let Some(index) = declarations
         .resolved_signatures
@@ -1012,8 +1017,16 @@ fn signatures(
             // `check::checked_dispatch`'s synthesized clauses: already
             // resolved from a model signature, never rendered back into
             // syntax (see that module's own doc).
-            Some((parameters, result)) => Ok((parameters.clone(), result.clone())),
-            None => resolve_signature(&scope, function, &location),
+            Some((parameters, result)) => crate::check::declaration_copy::parameters(
+                parameters,
+                exact.bounds(),
+                exact.storage(),
+            )
+            .and_then(|parameters| {
+                Ok((parameters, result.checked_copy(exact.bounds(), exact.storage())?))
+            })
+            .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)]),
+            None => resolve_signature(&scope, function, &location, exact),
         };
         match resolved {
             Ok((parameters, result)) => signatures.push(Signature {
@@ -1316,6 +1329,7 @@ fn model_roots(
 fn population_targets(
     scope: &Scope,
     functions: &[FunctionDeclaration],
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<PopulationTargets, Vec<SemanticCheckRefusal>> {
     let mut refusals = Vec::new();
     // FR-094: the object type `T` of each `Population<T>[N]` parameter,
@@ -1329,7 +1343,7 @@ fn population_targets(
         let mut targets = Vec::with_capacity(function.parameters.len());
         for (_, form) in &function.parameters {
             match type_form::population_target(
-                &scope.for_declaration(&function.name),
+                &scope.for_declaration(&function.name, exact),
                 form,
                 &location,
             ) {
@@ -1339,7 +1353,7 @@ fn population_targets(
         }
         population_targets.push(targets);
         match type_form::population_target(
-            &scope.for_declaration(&function.name),
+            &scope.for_declaration(&function.name, exact),
             &function.result,
             &location,
         ) {

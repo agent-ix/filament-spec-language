@@ -80,7 +80,7 @@ pub(crate) fn observation_of(kind: StateClauseKind) -> Observation {
 /// (`fsl_forms::AttemptForm::contracts`, unresolved): checking it needs the
 /// unit's other state clauses, which are checked at S3, not the assembler
 /// (`check::protocol_clause` binds it).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct AttemptDeclaration {
     /// The index into the owning `ProtocolDeclarationForm::declarations` of
     /// this attempt's own static declaration (`ProtocolNodeKind::Attempt`),
@@ -101,7 +101,7 @@ pub struct AttemptDeclaration {
 /// One invariant, constraint, precondition or postcondition the FR-091
 /// assembler admitted (FR-104 "Inputs"): every
 /// name of its header resolved, its body as S2 built it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StateClauseDeclaration {
     /// Invariant, constraint, precondition or postcondition.
     pub kind: StateClauseKind,
@@ -235,26 +235,33 @@ impl ClauseView<'_> {
     /// declares one, then the operation's parameters of a `pre` or `post`
     /// clause, each typed as FR-103 declares it: the slots the body is
     /// typed over, in order. An invariant binds `self` alone.
-    fn parameters(&self) -> (Vec<(String, ValueType)>, bool) {
-        let mut parameters: Vec<(String, ValueType)> = self
-            .receiver
-            .iter()
-            .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
-            .collect();
+    /// Each type is copied under `exact`.
+    fn parameters(
+        &self,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<(Vec<(String, ValueType)>, bool), filament_exact::Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let copy = |named: &[(String, ValueType)]| {
+            super::declaration_copy::parameters(named, bounds, storage)
+        };
+        let mut parameters: Vec<(String, ValueType)> = Vec::new();
+        for (name, value_type) in self.receiver.iter() {
+            parameters.push(((*name).to_owned(), value_type.checked_copy(bounds, storage)?));
+        }
         let Some(operation) = self.operation else {
-            parameters.extend(self.binders.iter().cloned());
-            return (parameters, false);
+            parameters.extend(copy(self.binders)?);
+            return Ok((parameters, false));
         };
         let result = match (self.kind, operation.declaration().result()) {
             (StateClauseKind::Postcondition, Some(result)) => {
-                parameters.push(("result".to_owned(), result.clone()));
+                parameters.push(("result".to_owned(), result.checked_copy(bounds, storage)?));
                 true
             }
             _ => false,
         };
-        parameters.extend(operation.declaration().parameters().iter().cloned());
-        parameters.extend(self.binders.iter().cloned());
-        (parameters, result)
+        parameters.extend(copy(operation.declaration().parameters())?);
+        parameters.extend(copy(self.binders)?);
+        Ok((parameters, result))
     }
 }
 
@@ -573,15 +580,17 @@ pub struct ProtocolClauseFamily;
 
 /// The one population that covers `object`, by conformance (FR-104,
 /// FR-084's `allInstances<T>`: a member type or a proper supertype of it),
-/// whether or not the unit authors a bound on it (FR-380): `Ok(None)` when
-/// none does, and the populations' keys in ascending `DeclarationKey` order
-/// when several do. A domain package population declares no maximum, so
-/// every one counts.
+/// whether or not the unit authors a bound on it (FR-380): `Ok(Ok(None))`
+/// when none does, and the populations' keys in ascending `DeclarationKey`
+/// order when several do. A domain package population declares no maximum,
+/// so every one counts. Conformance runs under `exact`; its stop is the
+/// outer error.
 pub(crate) fn population_of(
     models: &[AdmittedModel],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Result<Option<PopulationDomain>, Vec<DeclarationKey>>, filament_exact::Stop> {
     let tables: Vec<_> = models
         .iter()
         .map(|model| {
@@ -591,24 +600,30 @@ pub(crate) fn population_of(
             )
         })
         .collect();
-    fsl_semantics_model::model::state::population_candidates(&tables, object, types).map(
-        |candidate| {
-            candidate.map(|(member, ordinal, maximum)| {
-                filament_checked::construct::population_domain(member, ordinal, maximum)
-            })
-        },
-    )
+    let candidates = fsl_semantics_model::model::state::population_candidates(
+        &tables,
+        object,
+        types,
+        exact.bounds(),
+        exact.storage(),
+    )?;
+    Ok(candidates.map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    }))
 }
 
 /// Every population whose member type overlaps `object` by subtyping, in
 /// ascending declaration-key order. Temporal requirement records use this
 /// relation (FR-336); other population lookups retain their own coverage
-/// rules.
+/// rules. Conformance runs under `exact`.
 pub(crate) fn populations_overlapping(
     models: &[AdmittedModel],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Vec<PopulationDomain> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<PopulationDomain>, filament_exact::Stop> {
     let tables: Vec<_> = models
         .iter()
         .map(|model| {
@@ -618,12 +633,19 @@ pub(crate) fn populations_overlapping(
             )
         })
         .collect();
-    fsl_semantics_model::model::state::overlapping_population_candidates(&tables, object, types)
+    let candidates = fsl_semantics_model::model::state::overlapping_population_candidates(
+        &tables,
+        object,
+        types,
+        exact.bounds(),
+        exact.storage(),
+    )?;
+    Ok(candidates
         .into_iter()
         .map(|(member, ordinal, maximum)| {
             filament_checked::construct::population_domain(member, ordinal, maximum)
         })
-        .collect()
+        .collect())
 }
 
 /// The object a reachability `node` walks, when it is one: a field edge's
@@ -643,19 +665,24 @@ fn walked_object(node: CheckedNode<'_>, scope: &Scope) -> Option<EffectiveId> {
 /// The population each reachability under `root` walks among `models`
 /// (FR-104 "Requirements", FR-146 "Claim extent"), or the populations of
 /// the first walked object that more than one covers, ascending by
-/// `DeclarationKey`.
+/// `DeclarationKey`. Conformance runs under `exact`; its stop is the outer
+/// error.
 pub(crate) fn walked_populations(
     root: CheckedNode<'_>,
     models: &[AdmittedModel],
     scope: &Scope,
-) -> Result<BTreeSet<PopulationDomain>, Vec<DeclarationKey>> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Result<BTreeSet<PopulationDomain>, Vec<DeclarationKey>>, filament_exact::Stop> {
     let mut walked = BTreeSet::new();
     for node in root.descendants() {
         if let Some(object) = walked_object(node, scope) {
-            walked.extend(population_of(models, object, scope.types())?);
+            match population_of(models, object, scope.types(), exact)? {
+                Ok(domain) => walked.extend(domain),
+                Err(keys) => return Ok(Err(keys)),
+            }
         }
     }
-    Ok(walked)
+    Ok(Ok(walked))
 }
 
 /// The domain and authored bound of each population of `named` that the
@@ -884,7 +911,10 @@ fn check_clause_typed(
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
     let location = input.location;
     let mut nodes = input.nodes_used;
-    let (parameters, has_result) = form.parameters();
+    let stopped = |stop: filament_exact::Stop| super::stage_exec::stop_refusal(location, &stop);
+    let (parameters, has_result) = form
+        .parameters(super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()))
+        .map_err(stopped)?;
     let mut typer = Typer::new(
         input.scope,
         input.signatures,
@@ -987,10 +1017,12 @@ fn check_clause_typed(
     let slot_names = typer.slot_names().to_vec();
     let formed_units = typer.into_formed_units();
     let observations = observations_of(body.root(), form.observation(), parameters.len());
+    let exact = super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage());
     let facts = Definedness::new(
         parameters.len(),
         input.dispatch_tables,
         &input.scope.dispatch_operations,
+        exact,
     )
     .with_source_facts(&input.scope.facts)
     .with_observations(&observations)
@@ -1011,8 +1043,9 @@ fn check_clause_typed(
     for node in body.root().descendants() {
         if let Some(object) = walked_object(node, input.scope) {
             let end_form = matches!(node.kind(), NodeKind::ReachesEnd { .. });
-            let walked = population_of(input.models, object.clone(), input.scope.types()).map_err(
-                |keys| {
+            let walked = population_of(input.models, object.clone(), input.scope.types(), exact)
+                .map_err(stopped)?
+                .map_err(|keys| {
                     let refusal =
                         ambiguous_population(input.scope, object.clone(), &keys, node.location());
                     // FR-365: a reachability over an end refuses as a
@@ -1022,8 +1055,7 @@ fn check_clause_typed(
                     } else {
                         refusal
                     }
-                },
-            )?;
+                })?;
             if walked
                 .clone()
                 .is_some_and(|domain| domain.maximum().is_some())
@@ -1054,7 +1086,11 @@ fn check_clause_typed(
             named_bounds.extend(bound);
         }
     }
-    let body = input.scope.facts.link_populations(&body, linked);
+    let body = input
+        .scope
+        .facts
+        .link_populations(&body, linked, exact)
+        .map_err(stopped)?;
     let mut claims = vec![ClauseClaim {
         subject: ClaimSubject::Clause,
         populations: clause_populations.into_iter().collect(),
@@ -1074,7 +1110,7 @@ fn check_clause_typed(
         bounds.extend(
             walked_bound(
                 input.models,
-                domain.object(),
+                &domain.object(),
                 input.scope.types(),
                 super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
             )
@@ -1096,11 +1132,10 @@ fn check_clause_typed(
             .filter(|claim| claim.subject == ClaimSubject::Clause)
             .flat_map(|claim| claim.populations.iter().cloned())
             .collect();
-        populations.extend(populations_overlapping(
-            input.models,
-            context.clone(),
-            input.scope.types(),
-        ));
+        populations.extend(
+            populations_overlapping(input.models, context.clone(), input.scope.types(), exact)
+                .map_err(stopped)?,
+        );
         Some(populations.into_iter().collect())
     } else {
         None

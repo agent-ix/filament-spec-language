@@ -257,8 +257,9 @@ fn the_model_producers_key_through_the_forms() {
     let selection = DomainPackageRef {
         identity: "m".to_owned(),
     };
+    let exec = crate::check::stage_exec::StageExec::roomy();
     assert_eq!(
-        model_root_key(&selection).unwrap(),
+        model_root_key(&selection, exec.bounds(), exec.storage()).unwrap(),
         texts("m", &["model", "model_root"], 0)
     );
     assert_eq!(

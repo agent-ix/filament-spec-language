@@ -1076,6 +1076,27 @@ pub(super) fn type_fault_class(fault: &super::type_form::TypeFormFault) -> (Code
         | F::EmptyTextBounds
         | F::EmptyCardinality => (Code::IllTyped, "type-mismatch"),
         F::ClockNotChecked => (Code::UnsupportedConstruct, "not-yet-implemented"),
+        F::Stopped(stop) => stop_class(stop),
+    }
+}
+
+/// The catalog code and tag a kernel stop refuses with, the classes
+/// [`CheckCause::Stopped`] uses.
+pub(super) fn stop_class(stop: &filament_exact::Stop) -> (Code, &'static str) {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { .. } => (Code::Cancelled, "cancelled"),
+        Stop::ValueLimit { .. } => (Code::StageLimitExceeded, "insufficient-next-charge"),
+        Stop::Physical(PhysicalStop::Allocation { .. }) => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            (Code::ResourceExhausted, "reservation-size-overflow")
+        }
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        Stop::Semantic(_) => (Code::RuntimeInvariant, "established-invariant-broken"),
     }
 }
 
@@ -1951,7 +1972,7 @@ pub enum TemporalCause {
     /// package's unit graph.
     TimeQuantity {
         /// Why the unit is not a time unit (boxed: an affine unit's offset
-        /// is an exact rational).
+        /// is rendered text).
         cause: Box<TimeUnitCause>,
         /// The unit name's span; for a task's time value (FSL FR-246), the span of
         /// the whole quantity.
@@ -2262,7 +2283,7 @@ impl ClockSelectionFault {
 
 /// Why a quantity's unit is not a time unit (FR-230 "The time dimension and
 /// its units"), in the order the checker reads it.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TimeUnitCause {
     /// The unit graph has no base dimension named `Time`.
     NoTimeDimension {
@@ -2290,9 +2311,13 @@ pub enum TimeUnitCause {
     AffineUnit {
         /// The unit as written.
         name: String,
-        /// The composed offset.
-        offset: filament_exact::Rational,
+        /// The composed offset's canonical text, rendered under the check's
+        /// bounds.
+        offset: String,
     },
+    /// Reading the unit stopped under the check's bounds or storage; the
+    /// stop is the observed cause, not a finding about the unit.
+    Stopped(filament_exact::Stop),
 }
 
 impl TimeUnitCause {
@@ -2304,6 +2329,7 @@ impl TimeUnitCause {
             Self::NotTimeDimension { .. }
             | Self::OtherTimeDimension { .. }
             | Self::AffineUnit { .. } => Code::IllTyped,
+            Self::Stopped(stop) => stop_class(stop).0,
         }
     }
 
@@ -2314,6 +2340,7 @@ impl TimeUnitCause {
             Self::NotTimeDimension { .. }
             | Self::OtherTimeDimension { .. }
             | Self::AffineUnit { .. } => "type-mismatch",
+            Self::Stopped(stop) => stop_class(stop).1,
         }
     }
 }

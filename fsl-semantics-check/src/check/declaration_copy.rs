@@ -34,6 +34,19 @@ pub(crate) fn value_types(
     Ok(copy)
 }
 
+/// A bounded copy of the named types `parameters`, in order.
+pub(crate) fn parameters(
+    parameters: &[(String, filament_exact::ValueType)],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(String, filament_exact::ValueType)>, Stop> {
+    let mut copy = vector(parameters.len())?;
+    for (name, value_type) in parameters {
+        copy.push((name.clone(), value_type.checked_copy(bounds, storage)?));
+    }
+    Ok(copy)
+}
+
 /// A bounded copy of one field declaration.
 pub(crate) fn field(
     field: &FieldDeclaration,
