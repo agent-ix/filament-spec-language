@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
+use filament_exact::{EffectiveId, Identifier, NodeKey, Stop, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -2523,6 +2523,36 @@ pub enum AbstractionNodeRefusal {
     Internal(Box<InternalFault>),
 }
 
+/// Why [`SourceCheckedGraph::abstraction_nodes`] produced no nodes: the
+/// relation's refusal, or the kernel stop that ended keying a node.
+enum NodesFailure {
+    Refused(AbstractionNodeRefusal),
+    Stopped(Stop),
+}
+
+impl NodesFailure {
+    /// A key the kernel refused for its content is `refused`; any other stop
+    /// ends the work as the stop it is.
+    fn keyed(stop: Stop, refused: AbstractionNodeRefusal) -> Self {
+        match stop {
+            Stop::Semantic(_) => Self::Refused(refused),
+            stop => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<AbstractionNodeRefusal> for NodesFailure {
+    fn from(refusal: AbstractionNodeRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<NodeKeyRefusal> for NodesFailure {
+    fn from(refusal: NodeKeyRefusal) -> Self {
+        Self::Refused(refusal.into())
+    }
+}
+
 /// Separates a broken check invariant from an authored, typed refusal.
 pub(super) fn classify_node_refusal(
     reason: AbstractionNodeRefusal,
@@ -2697,13 +2727,27 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// An [`AbstractionNodeRefusal`] when a binding names no object type node
+    /// The kernel [`Stop`] of keying a node under `exact`; inside it, an
+    /// [`AbstractionNodeRefusal`] when a binding names no object type node
     /// or a Rust path has no segments.
     #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
     pub fn abstraction_nodes(
         &self,
         relation: &CheckedAbstractionRelation,
-    ) -> Result<AbstractionNodes, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Result<AbstractionNodes, AbstractionNodeRefusal>, Stop> {
+        match self.relation_nodes(relation, exact) {
+            Ok(nodes) => Ok(Ok(nodes)),
+            Err(NodesFailure::Refused(refusal)) => Ok(Err(refusal)),
+            Err(NodesFailure::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    fn relation_nodes(
+        &self,
+        relation: &CheckedAbstractionRelation,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<AbstractionNodes, NodesFailure> {
         let mut support = Support::default();
         let mut objects = Vec::new();
         let mut populations = Vec::new();
@@ -2712,7 +2756,7 @@ impl SourceCheckedGraph {
         for (key, binding) in relation.iter() {
             match (key, binding) {
                 (AbstractionKey::Object(declaration), CheckedBinding::Object(value)) => {
-                    let target = self.object_target(declaration, &mut support)?;
+                    let target = self.object_target(declaration, &mut support, exact)?;
                     let value_types = self
                         .source_value_members(&target)
                         .or_else(|| {
@@ -2771,7 +2815,7 @@ impl SourceCheckedGraph {
                 }
                 (AbstractionKey::Population(declaration), CheckedBinding::Population(value)) => {
                     populations.push(PopulationEntry::new(
-                        self.population_target(declaration, &mut support)?,
+                        self.population_target(declaration, &mut support, exact)?,
                         rust_path(&value.collection)?,
                     ));
                 }
@@ -2780,7 +2824,7 @@ impl SourceCheckedGraph {
                     CheckedBinding::Relationship(value),
                 ) => {
                     relationships.push(RelationshipEntry::new(
-                        self.relationship_target(declaration, &mut support)?,
+                        self.relationship_target(declaration, &mut support, exact)?,
                         rust_path(&value.collection)?,
                         value.source.as_str().to_owned(),
                         value.target.as_str().to_owned(),
@@ -2796,7 +2840,7 @@ impl SourceCheckedGraph {
                 }
                 (AbstractionKey::Frame(operation), CheckedBinding::Frame(checked)) => {
                     let value = checked.binding();
-                    let context = self.object_target(&operation.declaring, &mut support)?;
+                    let context = self.object_target(&operation.declaring, &mut support, exact)?;
                     let authored_views =
                         relation.value_views(&AbstractionKey::Frame(operation.clone()));
                     let result_type_node =
@@ -2808,11 +2852,11 @@ impl SourceCheckedGraph {
                         }
                         (None, None) => None,
                         (None, Some(_)) => {
-                            return Err(AbstractionNodeRefusal::Internal(Box::new(
-                                InternalFault::new(
+                            return Err(NodesFailure::Refused(AbstractionNodeRefusal::Internal(
+                                Box::new(InternalFault::new(
                                     "check.abstraction",
                                     "unit-operation-has-no-result-view",
-                                ),
+                                )),
                             )));
                         }
                     };
@@ -2867,8 +2911,11 @@ impl SourceCheckedGraph {
                     | CheckedBinding::Relationship(_)
                     | CheckedBinding::Frame(_),
                 ) => {
-                    return Err(AbstractionNodeRefusal::Internal(Box::new(
-                        InternalFault::new("check.abstraction", "binding-kind-matches-key-kind"),
+                    return Err(NodesFailure::Refused(AbstractionNodeRefusal::Internal(
+                        Box::new(InternalFault::new(
+                            "check.abstraction",
+                            "binding-kind-matches-key-kind",
+                        )),
                     )));
                 }
             }
@@ -2889,8 +2936,10 @@ impl SourceCheckedGraph {
             "abstraction_relation",
             operands,
             0,
+            exact.bounds(),
+            exact.storage(),
         )
-        .map_err(|_| AbstractionNodeRefusal::UnkeyedRelation)?;
+        .map_err(|stop| NodesFailure::keyed(stop, AbstractionNodeRefusal::UnkeyedRelation))?;
         let node = SemanticNode::abstraction_relation(key, term);
         Ok(AbstractionNodes {
             relation: node,
@@ -2908,7 +2957,8 @@ impl SourceCheckedGraph {
         &self,
         declaration: &DeclarationKey,
         support: &mut Support,
-    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<NodeKey, NodesFailure> {
         let refused = || AbstractionNodeRefusal::NotAnObjectTypeNode {
             key: declaration.clone(),
         };
@@ -2923,8 +2973,11 @@ impl SourceCheckedGraph {
         }
         // A domain record whose node is not an `object_type` (a systems
         // interface) keys to another node than this content does.
-        if object_type_node_key(declaration).map_err(|_| refused())? != key {
-            return Err(refused());
+        if object_type_node_key(declaration, exact.bounds(), exact.storage())
+            .map_err(|stop| NodesFailure::keyed(stop, refused()))?
+            != key
+        {
+            return Err(refused().into());
         }
         let owner = ModelOwner::new(declaration.package.clone(), declaration.node.clone())
             .map_err(|_| refused())?;
@@ -2942,11 +2995,13 @@ impl SourceCheckedGraph {
         &self,
         declaration: &DeclarationKey,
         support: &mut Support,
-    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<NodeKey, NodesFailure> {
         let refused = || AbstractionNodeRefusal::NotAPopulationNode {
             key: declaration.clone(),
         };
-        let key = population_node_key(declaration).map_err(|_| refused())?;
+        let key = population_node_key(declaration, exact.bounds(), exact.storage())
+            .map_err(|stop| NodesFailure::keyed(stop, refused()))?;
         let owner = ModelOwner::new(declaration.package.clone(), declaration.node.clone())
             .map_err(|_| refused())?;
         let node = SemanticNode::declared(key.clone(), population_node_content(owner));
@@ -2960,7 +3015,8 @@ impl SourceCheckedGraph {
         &self,
         declaration: &DeclarationKey,
         support: &mut Support,
-    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<NodeKey, NodesFailure> {
         let record = self
             .selected_model_views()
             .values()
@@ -2970,9 +3026,14 @@ impl SourceCheckedGraph {
             .ok_or_else(|| AbstractionNodeRefusal::NotARelationshipNode {
                 key: declaration.clone(),
             })?;
-        let key = record_node_key(record)
-            .map_err(|_| AbstractionNodeRefusal::NotARelationshipNode {
-                key: declaration.clone(),
+        let key = record_node_key(record, exact.bounds(), exact.storage())
+            .map_err(|stop| {
+                NodesFailure::keyed(
+                    stop,
+                    AbstractionNodeRefusal::NotARelationshipNode {
+                        key: declaration.clone(),
+                    },
+                )
             })?
             .ok_or_else(|| AbstractionNodeRefusal::NotARelationshipNode {
                 key: declaration.clone(),

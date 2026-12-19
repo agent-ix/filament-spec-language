@@ -2719,7 +2719,8 @@ fn finish_step_relations(
             })?;
             Some(
                 graph
-                    .abstraction_nodes(relation)
+                    .abstraction_nodes(relation, exact)
+                    .map_err(|stop| vec![self::stage_exec::stop_refusal(&location, &stop)])?
                     .map_err(|reason| {
                         vec![SemanticCheckRefusal {
                             location: location.clone(),

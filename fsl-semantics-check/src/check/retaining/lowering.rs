@@ -1746,20 +1746,19 @@ fn lower_relations(
                 });
                 continue;
             };
-            match model_root_key(model.selection()) {
+            let exact = lowering.exact();
+            match model_root_key(model.selection(), exact.bounds(), exact.storage()) {
                 Ok(key) => subjects.push((alias.clone(), key)),
-                Err(_) => refusals.push(SemanticCheckRefusal {
-                    location: hyper_clause::lowering::hyper_location(
-                        index,
-                        hyper_clause::lowering::Site::Relation(index),
-                    ),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "S4",
-                            "step-relation-model-root-keyed",
+                Err(stop) => {
+                    refusals.push(crate::check::stage_exec::stop_refusal(
+                        &hyper_clause::lowering::hyper_location(
+                            index,
+                            hyper_clause::lowering::Site::Relation(index),
                         ),
-                    )))),
-                }),
+                        &stop,
+                    ));
+                    return Err(Halt);
+                }
             }
         }
         match lowering.step_relation(&lowering::StepRelationInput {
@@ -2103,9 +2102,25 @@ fn lower_claims<'l>(
         }
         let mut subject_roots = Vec::with_capacity(clause.aliases().len());
         for alias in clause.aliases() {
-            let root = scope
-                .declared_model(models, clause.name(), alias.as_str())
-                .and_then(|model| model_root_key(model.selection()).ok());
+            let exact = lowering.exact();
+            let root = match scope.declared_model(models, clause.name(), alias.as_str()) {
+                Some(model) => {
+                    match model_root_key(model.selection(), exact.bounds(), exact.storage()) {
+                        Ok(root) => Some(root),
+                        Err(stop) => {
+                            refusals.push(crate::check::stage_exec::stop_refusal(
+                                &hyper_clause::lowering::hyper_location(
+                                    index,
+                                    hyper_clause::lowering::Site::Claim,
+                                ),
+                                &stop,
+                            ));
+                            return Err(Halt);
+                        }
+                    }
+                }
+                None => None,
+            };
             match root {
                 Some(root) => subject_roots.push(root),
                 None => refusals.push(SemanticCheckRefusal {

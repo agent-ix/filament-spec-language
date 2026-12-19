@@ -871,20 +871,15 @@ fn decide(
             return Ok(Err(non_canonical()));
         };
         let [first, second] = preimage.dimensions();
-        let key = match crate::check::derived_node_key(
+        let key = crate::check::derived_node_key(
             package_name,
             NodeTag::ScalarType,
             "dimension_equivalence",
             vec![PathSegment::Node(first), PathSegment::Node(second)],
             0,
-        ) {
-            Ok(key) => key,
-            Err(refusal) => {
-                return Ok(Err(fault(AssemblyCause::nominal(
-                    super::nominal_key_refusal(refusal),
-                ))))
-            }
-        };
+            exact.bounds(),
+            exact.storage(),
+        )?;
         equivalences.push(DimensionEquivalence {
             key,
             dimensions: preimage.dimensions(),

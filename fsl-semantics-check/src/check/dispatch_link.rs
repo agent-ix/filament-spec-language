@@ -156,10 +156,15 @@ impl PackageDeclarations {
     /// differs from its operation's refuses `ill_typed`/`type-mismatch`
     /// located at the body, when linking first reads it, and a failure to
     /// build or merge what the bridge needs refuses as a broken invariant.
+    /// A kernel stop under `bounds` and `storage` refuses at once as the stop
+    /// it is.
     pub fn link_dispatch(
         &mut self,
         limits: ModelNormalizationLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PendingLinks, Vec<SemanticCheckRefusal>> {
+        let exact = super::exact_ops::Exact::new(bounds, storage);
         let called = self.called_members();
         let mut meter = NormalizationMeter::new(limits);
         let mut pending = PendingLinks::default();
@@ -179,7 +184,7 @@ impl PackageDeclarations {
                         key: family.root.clone(),
                         closure: GeneralizationClosure::Closed,
                     };
-                    checked_dispatch_core(
+                    match checked_dispatch_core(
                         view,
                         &root,
                         clauses,
@@ -187,9 +192,19 @@ impl PackageDeclarations {
                         self.package_name.clone(),
                         &mut meter,
                         self.identity,
-                    )
-                    .map(|declarations| (declarations, CallSite::of(&family.root, clauses)))
-                    .map_err(|refusal| link_causes(family.root.clone(), &refusal))
+                        exact,
+                    ) {
+                        Ok(declarations) => Ok((declarations, CallSite::of(&family.root, clauses))),
+                        // A stop ends the link at once: it is no family's
+                        // finding to defer until a call needs the family.
+                        Err(DispatchBridgeRefusal::Stopped(stop)) => {
+                            return Err(vec![super::stage_exec::stop_refusal(
+                                &Location::root(Origin::Expression),
+                                &stop,
+                            )]);
+                        }
+                        Err(refusal) => Err(link_causes(family.root.clone(), &refusal)),
+                    }
                 }
             };
             match cause {
@@ -333,7 +348,7 @@ impl PackageDeclarations {
             key: key.clone(),
             closure: GeneralizationClosure::Closed,
         };
-        let (linked, model_work) = state.observe_native(|cancel| {
+        let (linked, model_work) = state.observe_native(|cancel, exact| {
             let mut meter =
                 NormalizationMeter::new(limits.with_work_units(remaining.min(limits.work_units)))
                     .with_cancel(cancel.clone());
@@ -345,6 +360,7 @@ impl PackageDeclarations {
                 self.package_name.clone(),
                 &mut meter,
                 self.identity,
+                exact,
             );
             (linked, meter.consumed(NormalizationLimitKind::WorkUnits))
         });
@@ -366,6 +382,8 @@ impl PackageDeclarations {
                 }
                 return true;
             }
+            // The query stops observing; its own cancellation or limit reports.
+            Err(DispatchBridgeRefusal::Stopped(_)) => return false,
             Err(_) => return true,
         };
         let Some(call) = CallSite::of(key, clauses) else {
@@ -1094,6 +1112,9 @@ fn link_causes(
         DispatchBridgeRefusal::MissingClauseData { .. }
         | DispatchBridgeRefusal::MissingObjectKey { .. }
         | DispatchBridgeRefusal::DuplicateObjectKey { .. } => vec![invariant(operation)],
+        // Every caller propagates a stop itself before it asks for the
+        // family's link causes.
+        DispatchBridgeRefusal::Stopped(_) => vec![invariant(operation)],
     }
 }
 
@@ -1167,7 +1188,10 @@ mod tests {
             &filament_exact::Cancel::new(),
         )
         .unwrap();
-        declarations.link_dispatch(Default::default()).unwrap();
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        declarations
+            .link_dispatch(Default::default(), exec.bounds(), exec.storage())
+            .unwrap();
         let clause = declarations
             .model_clauses
             .values()

@@ -1716,8 +1716,16 @@ impl State {
             .saturating_sub(self.budget.work_units())
     }
 
-    pub(crate) fn observe_native<T>(&mut self, run: impl FnOnce(&Cancel) -> T) -> T {
-        run(&self.cancel)
+    /// Run a native step under the query's cancellation and the bounded
+    /// exact arithmetic its values are admitted under.
+    pub(crate) fn observe_native<T>(
+        &mut self,
+        run: impl FnOnce(&Cancel, super::exact_ops::Exact<'_>) -> T,
+    ) -> T {
+        run(
+            &self.cancel,
+            super::exact_ops::Exact::new(self.values.bounds(), self.values.storage()),
+        )
     }
 
     pub(crate) fn copy_type(&mut self, value_type: &ValueType) -> Option<ValueType> {

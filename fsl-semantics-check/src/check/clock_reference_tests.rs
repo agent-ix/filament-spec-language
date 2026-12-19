@@ -40,8 +40,13 @@ mod tests {
             Vec::new(),
         )
         .expect("source clock declarations");
+        let exec = crate::check::stage_exec::StageExec::roomy();
         let pending = declarations
-            .link_dispatch(crate::model::accounting::ModelNormalizationLimits::default())
+            .link_dispatch(
+                crate::model::accounting::ModelNormalizationLimits::default(),
+                exec.bounds(),
+                exec.storage(),
+            )
             .expect("source dispatch links");
         declarations
             .check(

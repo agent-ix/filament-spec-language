@@ -30,6 +30,8 @@ pub trait StateModelAssembly {
     fn dense_data_declaration_count(
         &self,
         sources: &[ModelTimeSource],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<usize, StateObjectTypesFailure>;
 
     /// Restore dense model data declarations from retained admitted views.
@@ -38,6 +40,8 @@ pub trait StateModelAssembly {
         sources: &[ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
         cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure>;
 
     /// Supply retained lifecycle types and missing ordinary object data.
@@ -50,8 +54,14 @@ pub trait StateModelAssembly {
     /// Refuse selected object types that lack checked attributes.
     fn require_object_attributes(&self) -> Result<(), StateObjectTypesFailure>;
 
-    /// Reconstruct the dense timed model selected by an admitted object node.
-    fn direct_dense_model(&self, node: &NodeKey) -> Option<TimedModelDraft>;
+    /// Reconstruct the dense timed model selected by an admitted object node,
+    /// or the kernel stop of matching it under `bounds` and `storage`.
+    fn direct_dense_model(
+        &self,
+        node: &NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<TimedModelDraft>, filament_exact::Stop>;
 
     /// Assemble the operation table for the retained model selections.
     fn operation_table(
@@ -67,9 +77,11 @@ impl StateModelAssembly for StateModel {
     fn dense_data_declaration_count(
         &self,
         sources: &[ModelTimeSource],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<usize, StateObjectTypesFailure> {
         sources.iter().try_fold(0usize, |total, source| {
-            let view = dense_source_view(self, source)?;
+            let view = dense_source_view(self, source, bounds, storage)?;
             total
                 .checked_add(dense_declaration_count(view))
                 .ok_or_else(|| {
@@ -91,11 +103,13 @@ impl StateModelAssembly for StateModel {
         sources: &[crate::check::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
         cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
         use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
         let mut types = (*self.types).clone();
         for source in sources {
-            let view = dense_source_view(self, source)?;
+            let view = dense_source_view(self, source, bounds, storage)?;
             let owner = self
                 .normalized_models
                 .as_ref()
@@ -244,29 +258,40 @@ impl StateModelAssembly for StateModel {
 
     /// Reconstruct a dense timed model from the selected domain package whose
     /// actual model node is `node`. Returns no model for an ambiguous selection.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`filament_exact::Stop`] of keying or admitting a selected
+    /// model under `bounds` and `storage`.
     #[implements("FR-940-AC-29", "FR-940-AC-6")]
     fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,
-    ) -> Option<crate::check::TimedModelDraft> {
-        let mut matches = self
-            .views
-            .iter()
-            .filter(|view| !view.is_source())
-            .filter(|view| {
-                let model = ModelDeclarationTable::from_view(&view.view);
-                model.object_type_model_node_keys(None, None).as_slice() == [node.clone()]
-            });
-        let view = matches.next()?;
-        if matches.next().is_some() {
-            return None;
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<crate::check::TimedModelDraft>, filament_exact::Stop> {
+        let mut found = None;
+        for view in self.views.iter().filter(|view| !view.is_source()) {
+            if !selects_node(&view.view, node, bounds, storage)? {
+                continue;
+            }
+            if found.is_some() {
+                return Ok(None);
+            }
+            found = Some(view);
         }
-        let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
-        crate::check::TimedModelDraft::direct_dense(
+        let Some(view) = found else {
+            return Ok(None);
+        };
+        let model = crate::check::lowering::AdmittedModel::from_view(
+            &view.view,
+            crate::check::exact_ops::Exact::new(bounds, storage),
+        )?;
+        Ok(crate::check::TimedModelDraft::direct_dense(
             &model,
             view.view.domain_package().model_selection.identity.clone(),
             node.clone(),
-        )
+        ))
     }
 
     /// FR-940: the operations the selected domain packages declare, typed as
@@ -294,33 +319,48 @@ impl StateModelAssembly for StateModel {
     }
 }
 
+/// Whether the selected domain package of `view` keys its one object type
+/// model node to `node`.
+fn selects_node(
+    view: &crate::model::normalize::EffectiveView,
+    node: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
+    let keys = ModelDeclarationTable::from_view(view)
+        .object_type_model_node_keys(None, None, bounds, storage)?;
+    Ok(keys.as_slice() == std::slice::from_ref(node))
+}
+
 fn dense_source_view<'a>(
     model: &'a StateModel,
     source: &ModelTimeSource,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<&'a crate::model::normalize::EffectiveView, StateObjectTypesFailure> {
-    model
-        .views
-        .iter()
-        .find(|view| {
-            !view.is_source()
-                && view.view.domain_package().model_selection.identity == source.model
-                && ModelDeclarationTable::from_view(&view.view)
-                    .object_type_model_node_keys(None, None)
-                    .as_slice()
-                    == [source.model_node.clone()]
-        })
-        .map(|view| &view.view)
-        .ok_or_else(|| {
-            StateObjectTypesFailure::Assembly(crate::check::AssemblyRefusal::single(
-                crate::check::AssemblyError {
-                    span: source.span,
-                    cause: crate::check::AssemblyCause::ModelType {
-                        alias: source.model.clone(),
-                        node: source.model_node.to_string(),
-                    },
-                },
-            ))
-        })
+    let refused = |cause| {
+        StateObjectTypesFailure::Assembly(crate::check::AssemblyRefusal::single(
+            crate::check::AssemblyError {
+                span: source.span,
+                cause,
+            },
+        ))
+    };
+    let stopped = |stop| refused(crate::check::AssemblyCause::Stopped(stop));
+    for view in &model.views {
+        if !view.is_source()
+            && view.view.domain_package().model_selection.identity == source.model
+            && selects_node(&view.view, &source.model_node, bounds, storage).map_err(stopped)?
+        {
+            return Ok(&view.view);
+        }
+    }
+    let node = fsl_foundation::node_wire::node_key_to_text(&source.model_node, bounds, storage)
+        .map_err(stopped)?;
+    Err(refused(crate::check::AssemblyCause::ModelType {
+        alias: source.model.clone(),
+        node: node.as_str().to_owned(),
+    }))
 }
 
 fn dense_declaration_count(view: &crate::model::normalize::EffectiveView) -> usize {
