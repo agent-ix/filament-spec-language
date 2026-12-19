@@ -99,6 +99,23 @@ impl<'c> Numbers<'c> {
         value.checked_copy(self.bounds, self.storage)
     }
 
+    /// The canonical decimal spelling of `value`.
+    pub(crate) fn decimal(&self, value: &Integer) -> Result<String, Stop> {
+        value
+            .to_decimal_text(self.bounds, self.storage)
+            .map(|text| text.as_str().to_owned())
+    }
+
+    /// The integer a canonical decimal spelling names.
+    pub(crate) fn parse_integer(&self, spelling: &str) -> Result<Integer, Stop> {
+        Integer::parse_canonical(spelling, self.bounds, self.storage)
+    }
+
+    /// `value` as an `i128`, or `None` when it does not fit.
+    pub(crate) fn to_i128(&self, value: &Integer) -> Result<Option<i128>, Stop> {
+        Ok(self.decimal(value)?.parse::<i128>().ok())
+    }
+
     fn rational_arithmetic(&self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
         completed(evaluate_rational_arithmetic(
             operation,

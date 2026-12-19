@@ -40,7 +40,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedAggregate;
-use filament_exact::{ComparisonOperator, Integer, OrderingOperator, Rational};
+use filament_exact::{ComparisonOperator, Integer, OrderingOperator, Rational, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 
 use super::finite_window::Valuation;
@@ -377,12 +377,12 @@ pub trait WindowSource {
 /// What the observation owner supplies for an aggregate atom at one
 /// position (FR-516 "Window aggregate atoms"): the filter, value and predicate
 /// are the owner's, so the evaluator is handed their result.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AggregateSample {
     /// The filter is false at the position, or the position is not admitted.
     Excluded,
     /// The value expression's exact value, in the aggregate's value unit.
-    Value(Rational),
+    Value(StorageBox<Rational>),
     /// The `fraction` predicate's value.
     Holds(bool),
     /// The filter holds, for `count`.

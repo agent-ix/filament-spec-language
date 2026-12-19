@@ -104,7 +104,7 @@ pub struct ComponentPosition {
 
 /// Reads the body's atoms at a joint position: each member `e @ t` reads
 /// component `t`'s observation at that component's position (FR-175
-/// "Indexed atoms"). Every method charges the caller's `meter` for its own
+/// "Indexed atoms"). Every method dispatches the caller's `ctx` for its own
 /// work, as [`TemporalLetters`] does.
 pub trait TupleLetters {
     /// The `holds` atom `atom` at joint position `joint`, whose components
@@ -155,7 +155,7 @@ fn gcd(mut left: u64, mut right: u64) -> u64 {
 /// The seam that turns the joint position into component positions. The
 /// joint word is periodic from its stem, so a joint position at or past the
 /// represented length reads the congruent represented position: a reading is
-/// made once per (atom, represented position), through the caller's meter in
+/// made once per (atom, represented position), through the caller's context in
 /// the first pass, and the position search below, which evaluates the body
 /// over longer and shorter prefixes of the unrolled word, takes every reading
 /// from the record and reaches no letter.
@@ -305,8 +305,8 @@ fn false_position<L: TupleLetters>(
 /// `Undefined` at the first joint position an atom is undefined, with its
 /// cause.
 ///
-/// The position search uses the cancellation handle installed on `meter`, if
-/// any, so it observes the same cancellation as the evaluation itself.
+/// The position search runs on the caller's context, so it observes the same
+/// step counter and cancellation as the evaluation itself.
 ///
 /// A tuple whose count differs from the clause's variables, an empty
 /// component, or a joint period that exceeds `u64` is refused.

@@ -231,8 +231,14 @@ pub struct InputIdentity(Box<[u8]>);
 
 /// Why a member cannot be encoded.
 #[derive(Debug, thiserror::Error)]
-#[error("an identity member does not encode: {0}")]
-pub struct MemberFault(#[from] serde_json::Error);
+pub enum MemberFault {
+    /// A member's JSON form does not encode.
+    #[error("an identity member does not encode: {0}")]
+    Encode(#[from] serde_json::Error),
+    /// A number of a member does not render within the bounds.
+    #[error("a number of an identity member does not render: {0:?}")]
+    Number(filament_exact::Stop),
+}
 
 /// The members of one request, from which both identities are computed.
 #[derive(Clone, Debug, Default)]

@@ -691,7 +691,7 @@ pub(super) struct PositionReader<'a> {
 impl PositionReader<'_> {
     /// Read the clause's letter at `index` from `source`, which holds it at
     /// `at`: the `when` condition when the activation has one, the captures
-    /// at an activation, then each atom in clause-node order, one work unit
+    /// at an activation, then each atom in clause-node order, one dispatch
     /// each. The reading stops at the first undefined guard or capture, at a
     /// refused condition, and after the position's atoms when one of them is
     /// undefined; an atom undefined earlier in clause-node order at the same

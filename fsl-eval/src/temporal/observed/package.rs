@@ -300,10 +300,10 @@ impl PackageLetters<'_> {
             AggregateWindow::Duration(_) => self
                 .timestamped_trace
                 .ok_or_else(|| fault("duration-aggregate-has-timestamped-trace"))?
-                .timed_window_trace()
+                .timed_window_trace(&*ctx)
                 .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
         };
-        let aggregate = AggregateAtom::of_checked(checked, threshold)
+        let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
             .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
         let reading = aggregate.evaluate_valuation_with_visits(
             &window_trace,

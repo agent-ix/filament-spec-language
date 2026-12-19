@@ -461,7 +461,7 @@ pub enum ClockScale {
     /// The unit names no declared time unit (or the clock has none): `s` = 1.
     Count,
     /// A declared linear time unit, exactly this many seconds per tick.
-    PerSecond(filament_exact::Rational),
+    PerSecond(filament_exact::StorageBox<filament_exact::Rational>),
     /// A declared unit that is no usable linear time unit on this route.
     Unreadable,
 }

@@ -10,8 +10,8 @@
 //! counters are stage-owned discrete counts: they are not the step counter and
 //! no count of the step counter feeds a verdict or an identity.
 
-use fsl_foundation::diagnostic::LimitKind;
 use filament_exact::Needed;
+use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_foundation::Setting;
 

@@ -6,7 +6,7 @@
 //! key and observation identity, and the valuations read there. The blocks
 //! are chained: link `i` is the digest of `[link i-1, block i]`, from an
 //! empty link. The identity is the digest of the clause, profile and clock,
-//! the last link and the block count, the progress and the meter ceilings.
+//! the last link and the block count, the progress and the value limits.
 //! A block is chained once no later evaluation can read another valuation
 //! at its position, so [`IdentityStream`] carries the chain and a report
 //! chains only the blocks still open: the batch run and the carried run

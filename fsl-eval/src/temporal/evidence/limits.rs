@@ -36,7 +36,7 @@ pub enum EvidenceCounter {
     Support,
     /// The clause's greatest interval reach, in ticks.
     HistorySpan,
-    /// One charge at the `temporal.visit` charge point.
+    /// One dispatch of the execution context.
     EvaluationSteps,
     /// The length of the result's chain of predecessors.
     Lineage,

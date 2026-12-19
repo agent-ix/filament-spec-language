@@ -35,8 +35,8 @@
 //! every node's value is the same at every later position (ADR-018 SM-8), so
 //! a future scan still open reads its operand's value there.
 //!
-//! Each read and each node visit is one `temporal.visit` work unit on the
-//! caller's meter, so the work of one position is bounded by the plan and
+//! Each read and each node visit is one dispatch of the
+//! caller's execution context, so the work of one position is bounded by the plan and
 //! the residuals the activations hold, not by the positions already read.
 
 use crate::context::EvalContext;
@@ -310,7 +310,7 @@ pub enum StreamStop {
     },
     /// The stream is unchanged after this original physical allocation failure.
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
-    /// The meter ran out or the caller cancelled.
+    /// The execution context stopped at a bound or the caller cancelled.
     Incomplete(Box<StopRecord>),
 }
 
@@ -502,7 +502,7 @@ impl ClauseStream {
     ///
     /// # Errors
     ///
-    /// [`StreamStop::Incomplete`] when `meter` runs out; the stream is then
+    /// [`StreamStop::Incomplete`] when the execution context stops; the stream is then
     /// unchanged.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn push<L: TemporalLetters>(

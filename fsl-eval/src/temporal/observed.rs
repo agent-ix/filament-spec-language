@@ -16,6 +16,7 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
+use super::numbers::Numbers;
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, TemporalProfile};
@@ -98,7 +99,7 @@ pub struct ObservedRun<O = TemporalOutcome> {
     /// The first undefined reading, with its locus, trace position and cause.
     pub undefined: Option<FirstUndefined>,
     /// The violation's decisive atom, found by [`evaluate_observed_decisive`]
-    /// on the run's own evaluator and meter; `None` for every other run.
+    /// on the run's own evaluator and context; `None` for every other run.
     pub decisive: Option<DecisiveSearch>,
     /// The captures the violating activation fixed (FR-860), which the
     /// decisive atom is read again with; empty for every other run and for a
@@ -155,7 +156,7 @@ pub fn evaluate_observed(
 }
 
 /// [`evaluate_observed`] that also finds the decisive atom of a violation
-/// (FR-330 "The decisive atom") on the same evaluator and meter.
+/// (FR-330 "The decisive atom") on the same evaluator and context.
 /// `silent_from` is the first silent sample of a progressed trace (FR-504):
 /// it carries no observation and every `holds` atom there reads false.
 pub fn evaluate_observed_decisive(
@@ -664,13 +665,27 @@ pub fn evaluate_sampled_finite_window(
 fn aggregate_window_trace(
     clause: &CheckedTemporalClauseNode,
     trace: &TimestampedTrace,
-) -> Result<WindowTrace, super::window::WindowRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<WindowTrace, LetterStop> {
     if clause.clause().profile() == TemporalProfile::EventPositionFalseExtension {
         Ok(WindowTrace::positions(
             u64::try_from(trace.len()).unwrap_or(u64::MAX),
         ))
     } else {
-        trace.timed_window_trace()
+        trace.timed_window_trace(ctx)
+    }
+}
+
+/// The refusal of a run whose window trace cannot be built.
+fn window_trace_refusal(stop: LetterStop) -> TemporalRefusal {
+    match stop {
+        LetterStop::Window(refusal) => TemporalRefusal::Window(refusal),
+        LetterStop::Incomplete(record) => TemporalRefusal::Stopped(record),
+        LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
+        _ => TemporalRefusal::Fault(InternalFault::new(
+            "temporal.observed",
+            "window-trace-stopped",
+        )),
     }
 }
 
@@ -712,11 +727,11 @@ fn evaluate_window_over(
         .iter()
         .any(|node| matches!(node, FormulaNode::Aggregate));
     if aggregated {
-        match aggregate_window_trace(clause, trace) {
+        match aggregate_window_trace(clause, trace, &*ctx) {
             Ok(windows) => letters.windows = Some(windows),
-            Err(refusal) => {
+            Err(stop) => {
                 return ObservedWindowRun {
-                    result: Err(TemporalRefusal::Window(refusal)),
+                    result: Err(window_trace_refusal(stop)),
                     stopped: None,
                     undefined: None,
                 };
@@ -848,11 +863,11 @@ impl CarriedWindow {
             .iter()
             .any(|node| matches!(node, FormulaNode::Aggregate))
         {
-            match aggregate_window_trace(clause, trace) {
+            match aggregate_window_trace(clause, trace, &*ctx) {
                 Ok(windows) => letters.windows = Some(windows),
-                Err(refusal) => {
+                Err(stop) => {
                     return ObservedWindowRun {
-                        result: Err(TemporalRefusal::Window(refusal)),
+                        result: Err(window_trace_refusal(stop)),
                         stopped: None,
                         undefined: None,
                     };
@@ -1657,7 +1672,7 @@ impl SampleStop {
 ///
 /// # Errors
 ///
-/// [`StreamStop`](super::StreamStop) when `meter` runs out; the stream is
+/// [`StreamStop`](super::StreamStop) when the execution context stops; the stream is
 /// unchanged.
 pub fn push_sample(
     package: &CheckedPackage,
@@ -1682,7 +1697,7 @@ pub fn push_sample(
 ///
 /// # Errors
 ///
-/// [`StreamStop`](super::StreamStop) when `meter` runs out; the stream is
+/// [`StreamStop`](super::StreamStop) when the execution context stops; the stream is
 /// unchanged.
 pub fn push_object(
     package: &CheckedPackage,
@@ -1981,7 +1996,7 @@ pub enum ValuationStop {
         /// The actual consuming slot whose projection stopped.
         slot: filament_contract_model::CheckedUseLocationSlot,
     },
-    /// A letter stopped: a condition refused or failed, a meter stopped, or
+    /// A letter stopped: a condition refused or failed, the execution context stopped, or
     /// an internal invariant broke.
     Letter(LetterStop),
     /// The evaluator refused the trace at an activation position.
@@ -2329,10 +2344,10 @@ impl PackageLetters<'_> {
             AggregateWindow::Duration(_) => self
                 .timestamped_trace
                 .ok_or_else(|| fault("duration-aggregate-has-timestamped-trace"))?
-                .timed_window_trace()
+                .timed_window_trace(&*ctx)
                 .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
         };
-        let aggregate = AggregateAtom::of_checked(checked, threshold)
+        let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
             .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
         let reading = aggregate.evaluate_valuation_with_visits(
             &window_trace,
@@ -3132,7 +3147,7 @@ fn evaluate_package_positions_with_context(
 }
 
 /// [`evaluate_package_positions`] that also finds the decisive atom of a
-/// violation (FR-330 "The decisive atom") on the same evaluator and meter.
+/// violation (FR-330 "The decisive atom") on the same evaluator and context.
 pub fn evaluate_package_positions_decisive(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -3374,13 +3389,13 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// window holding such a member, or an anchor missing an atom, reads no
 /// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
 /// applies when reducing an anchor to its letter.
-/// Native construction failure or meter denial is returned to the caller;
+/// Native construction failure or context stop is returned to the caller;
 /// other non-letter readings keep
 /// their sample for the clause's ordinary evaluation.
 ///
 /// # Errors
 ///
-/// The original native construction failure or caller's meter denial, including
+/// The original native construction failure or caller's context stop, including
 /// cancellation, before a letter is returned.
 #[implements(
     "FR-194-AC-2",
@@ -3406,7 +3421,7 @@ pub fn read_anchor_letter(
     }
     let (Ok(len), Ok(windows)) = (
         u64::try_from(trace.len()),
-        aggregate_window_trace(clause, trace),
+        aggregate_window_trace(clause, trace, &*ctx),
     ) else {
         return Ok(None);
     };

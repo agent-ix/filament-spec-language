@@ -23,8 +23,6 @@ use super::activation::{
 };
 use super::binding::{AuthenticatedBinding, ClauseSelection};
 use super::counters::{CallCounters, ClauseStop, Counts, EvidenceStop, LimitReached, Visit};
-use crate::context::EvalContext;
-use fsl_foundation::stop_record::StopRecord;
 use super::identity::{
     IdentityBuilder, IdentityMember, InputIdentity, MemberEncoder, ResultIdentity,
 };
@@ -39,6 +37,7 @@ use super::trigger::{
     CaptureFact, Evicted, SemanticTriggerIdentity, TriggerEvidence, TriggerRecord, TriggerScope,
 };
 use super::work::ReachFault;
+use crate::context::EvalContext;
 use crate::temporal::finite_window::{
     evaluate_finite_window_at, Basis, ClockCover, IndeterminateReason, LowerBoundary,
     ProgressedRefusal, SampleProgress, TimestampedObservation, TimestampedTrace, Valuation,
@@ -50,10 +49,12 @@ use crate::temporal::ledger::{
 use crate::temporal::letters::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause,
 };
+use crate::temporal::numbers::Numbers;
 use crate::temporal::outcome::TemporalRefusal;
 use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::{AggregateSample, InsufficientData, WindowRead, WindowSource};
 use filament_checked::model::temporal::{AggregateKind, FormulaNodeId};
+use fsl_foundation::stop_record::StopRecord;
 
 /// `Err(CallFailure::Admission)` for the member `member`, with `cause` and
 /// `fields` in the diagnostic.
@@ -267,7 +268,7 @@ pub fn evaluate_temporal_evidence(
     ctx: &mut EvalContext<'_>,
 ) -> Result<EvaluatedEvidence, CallFailure> {
     let resolved = resolve(subject, request)?;
-    let facts = admit(&resolved, request)?;
+    let facts = admit(&resolved, request, &Numbers::of(&*ctx))?;
     let shape = resolved.shape();
     let outcome = assess(producer, &facts, &shape, ctx)?;
     Ok(EvaluatedEvidence {
@@ -279,7 +280,7 @@ pub fn evaluate_temporal_evidence(
 ///
 /// The owned result binds the checked subject and admitted request to the actual
 /// truth, support, settlement and returned ledgers. Reading it performs no
-/// evaluation or metering. Cloning a read result produces ordinary data, not
+/// evaluation. Cloning a read result produces ordinary data, not
 /// another issued result. Result identities alone authenticate input members,
 /// not caller-supplied output data (FR-526).
 ///
@@ -329,8 +330,6 @@ impl EvaluatedEvidence {
 
 /// Check an encoded result identity against its checked subject and request,
 /// using the same member encoder as evaluation without evaluating any positions.
-/// The work ceiling is read from the identity because it belongs to the original
-/// evaluation's meter, rather than to the reader.
 /// This checks input identity only; it does not authenticate truth, support,
 /// settlement or ledgers in a caller-held `EvidenceResult`.
 ///
@@ -341,6 +340,7 @@ pub fn matches_result_identity(
     subject: &EvidenceSubject<'_>,
     request: &EvidenceRequest,
     bytes: &[u8],
+    ctx: &EvalContext<'_>,
 ) -> Result<bool, CallFailure> {
     if ResultIdentity::read_encoding(bytes).is_none() {
         return Ok(false);
@@ -355,14 +355,21 @@ pub fn matches_result_identity(
         resolved.occurrence_key.clone(),
         resolved.occurrence,
     );
-    let identity = identity_of(&resolved, request, &authenticated, &obligation)
-        .map_err(|_| fault("identity-members-encode"))?;
+    let identity = identity_of(
+        &resolved,
+        request,
+        &authenticated,
+        &obligation,
+        &Numbers::of(ctx),
+    )
+    .map_err(|_| fault("identity-members-encode"))?;
     Ok(identity.result_identity().as_bytes() == bytes)
 }
 
 fn admit<'a>(
     subject: &'a ResolvedSubject<'a>,
     request: &'a EvidenceRequest,
+    numbers: &Numbers<'_>,
 ) -> Result<Facts<'a>, CallFailure> {
     admit_aggregate_samples(subject.facts.formula(), request)?;
     let declaration = subject.selection.declaration;
@@ -402,7 +409,7 @@ fn admit<'a>(
         ProgressAdmission::Ledger(ledger) => (ledger, None),
         ProgressAdmission::Limit(limit) => (request.progress_ledger.clone(), Some(limit)),
     };
-    let identity = identity_of(subject, request, &authenticated, &obligation)
+    let identity = identity_of(subject, request, &authenticated, &obligation, numbers)
         .map_err(|_| fault("identity-members-encode"))?;
     let (result_identity, input_identity) = (identity.result_identity(), identity.input_identity());
     let (lineage, superseded) = admit_relation(request, &obligation, &input_identity)?;
@@ -658,7 +665,13 @@ fn encode_valuations(
 fn encode_aggregate_samples(
     mut encoder: MemberEncoder,
     samples: &BTreeMap<u64, AggregateSample>,
-) -> MemberEncoder {
+    numbers: &Numbers<'_>,
+) -> Result<MemberEncoder, super::identity::MemberFault> {
+    let number = |value: &filament_exact::Integer| {
+        numbers
+            .decimal(value)
+            .map_err(super::identity::MemberFault::Number)
+    };
     encoder = encoder.u64(samples.len() as u64);
     for (atom, sample) in samples {
         encoder = encoder.u64(*atom);
@@ -666,14 +679,14 @@ fn encode_aggregate_samples(
             AggregateSample::Excluded => encoder.u64(1),
             AggregateSample::Value(value) => encoder
                 .u64(2)
-                .text(&value.numerator().to_string())
-                .text(&value.denominator().to_string()),
+                .text(&number(value.numerator())?)
+                .text(&number(value.denominator())?),
             AggregateSample::Holds(value) => encoder.u64(3).flag(*value),
             AggregateSample::Counted => encoder.u64(4),
             AggregateSample::Undefined(cause) => encoder.u64(5).text(&format!("{cause:?}")),
         };
     }
-    encoder
+    Ok(encoder)
 }
 
 /// The positions in the canonical order of FR-501, so the listing decides
@@ -713,6 +726,7 @@ fn encode_captures(mut encoder: MemberEncoder, captures: &[CaptureFact]) -> Memb
 fn encode_trace(
     subject: &ResolvedSubject<'_>,
     request: &EvidenceRequest,
+    numbers: &Numbers<'_>,
 ) -> Result<Vec<u8>, super::identity::MemberFault> {
     let mut encoder = MemberEncoder::new().u64(request.positions.len() as u64);
     // The listing is the order of an event-position or fixed-sample trace;
@@ -742,14 +756,15 @@ fn encode_trace(
             encoder.text(&key.authority).u64(key.key as u64)
         });
         encoder = encode_valuations(encoder, &position.valuations);
-        encoder = encode_aggregate_samples(encoder, &position.aggregate_samples);
+        encoder = encode_aggregate_samples(encoder, &position.aggregate_samples, numbers)?;
         encoder = encoder.u64(position.instance_valuations.len() as u64);
         for (instance, valuations) in &position.instance_valuations {
             encoder = encode_valuations(encoder.bytes(instance.as_bytes()), valuations);
         }
         encoder = encoder.u64(position.instance_aggregate_samples.len() as u64);
         for (instance, samples) in &position.instance_aggregate_samples {
-            encoder = encode_aggregate_samples(encoder.bytes(instance.as_bytes()), samples);
+            encoder =
+                encode_aggregate_samples(encoder.bytes(instance.as_bytes()), samples, numbers)?;
         }
     }
     Ok(encoder.finish())
@@ -897,6 +912,7 @@ fn identity_of(
     request: &EvidenceRequest,
     authenticated: &AuthenticatedBinding,
     obligation: &ObligationKey,
+    numbers: &Numbers<'_>,
 ) -> Result<IdentityBuilder, super::identity::MemberFault> {
     let cover = match request.cover {
         ClockCover::Exact => MemberEncoder::new().u64(0).finish(),
@@ -923,7 +939,10 @@ fn identity_of(
         .authenticated(authenticated)?
         .ceilings(&request.limits)
         .member(IdentityMember::Cover, cover)
-        .member(IdentityMember::Trace, encode_trace(subject, request)?)
+        .member(
+            IdentityMember::Trace,
+            encode_trace(subject, request, numbers)?,
+        )
         .member(IdentityMember::Progress, encode_progress(request))
         .member(IdentityMember::Trigger, trigger)
         .member(
@@ -1254,8 +1273,7 @@ impl TemporalLetters for EvidenceLetters<'_> {
             };
             let trace = self
                 .trace
-                .aggregate_window_trace(aggregate.window())
-                .map_err(|_| Self::invariant("aggregate-window-matches-profile"))?;
+                .aggregate_window_trace(aggregate.window(), &*ctx)?;
             let value = aggregate.evaluate_valuation_with_visits(
                 &trace,
                 &mut source,
@@ -1413,12 +1431,12 @@ fn admit_trace(
         return match TimestampedTrace::admit_progressed(clause_facts, observations, progress, ctx) {
             Err(_) => Err(fault("trace-admits")),
             Ok(Ok(trace)) => Ok(Ok(trace)),
-            Ok(Err(ProgressedRefusal::Incomplete(record))) => {
-                Ok(Err(Box::new(Outcome::stopped(EvidenceIncomplete::Stopped {
+            Ok(Err(ProgressedRefusal::Incomplete(record))) => Ok(Err(Box::new(Outcome::stopped(
+                EvidenceIncomplete::Stopped {
                     record,
                     instance: None,
-                }))))
-            }
+                },
+            )))),
             Ok(Err(refused)) => Err(refusal(
                 "progress-inconsistent",
                 "positions",
@@ -1672,6 +1690,7 @@ fn assess(
         &facts.authenticated,
         facts.subject.occurrence,
         &trace,
+        &Numbers::of(&*ctx),
     )?;
     let canonical_anchor = (0..trace.len())
         .find(|index| {
@@ -2385,8 +2404,8 @@ mod tests {
         use super::super::activation::{ActivationDisposition, ExecutionDisposition};
         use super::super::trigger::{TriggerEvidence, TriggerRecord, TriggerScope};
         use super::{empty_scope_outcome, instance_is_active, state_disposition};
-        use fsl_foundation::progress::ProgressClosure;
         use filament_observation::authority::activation::{ActivationState, EvidenceState};
+        use fsl_foundation::progress::ProgressClosure;
         let scope = |evidence| TriggerScope {
             closure: ProgressClosure::Closed,
             evidence,

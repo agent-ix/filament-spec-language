@@ -23,20 +23,20 @@ use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile,
 };
-use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
-use filament_semantic_value::catalog::InternalFault;
-use fsl_package_read::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedIntervalEnd, CheckedLiteralValue, CheckedOperationInterval,
     CheckedOperationRational, CheckedTerm,
 };
+use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
+use filament_semantic_value::catalog::InternalFault;
+use fsl_package_read::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
 
-use super::numbers::Numbers;
 use super::evidence::ClauseWork;
-use crate::context::EvalContext;
 use super::evidence::{shape, NodeReach, NodeShape, ReachFault};
+use super::numbers::Numbers;
 use super::plan::{Base, Node, Plan, Scan, Window};
 use super::window::{AggregateAtom, AggregateTerm, PastWindow};
+use crate::context::EvalContext;
 
 /// The facts of one clause the evaluator reads (FR-532).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -322,9 +322,7 @@ fn aggregate_integer(term: &CheckedTerm, key: &str) -> Result<Integer, InternalF
         .map(|literal| literal.value)
         .ok_or_else(aggregate_fault)?;
     match value {
-        CheckedLiteralValue::Integer(value) => {
-            value.to_string().parse().map_err(|_| aggregate_fault())
-        }
+        CheckedLiteralValue::Integer(value) => Ok(value),
         _ => Err(aggregate_fault()),
     }
 }
@@ -340,25 +338,14 @@ fn aggregate_rational(
         .ok_or_else(aggregate_fault)?;
     match value {
         CheckedLiteralValue::Integer(value) => {
-            let integer: Integer = value.to_string().parse().map_err(|_| aggregate_fault())?;
-            numbers.rational(&integer).map_err(|_| aggregate_fault())
+            numbers.rational(&value).map_err(|_| aggregate_fault())
         }
         CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } => {
-            let numerator: Integer = numerator
-                .to_string()
-                .parse()
-                .map_err(|_| aggregate_fault())?;
-            let denominator: Integer = denominator
-                .to_string()
-                .parse()
-                .map_err(|_| aggregate_fault())?;
-            numbers
-                .ratio(&numerator, &denominator)
-                .map_err(|_| aggregate_fault())
-        }
+        } => numbers
+            .ratio(&numerator, &denominator)
+            .map_err(|_| aggregate_fault()),
         _ => Err(aggregate_fault()),
     }
 }
@@ -382,13 +369,11 @@ fn aggregate_atom(
     let window = match aggregate_text(term, "window_kind")? {
         "positions" => PastWindow::Positions {
             a: aggregate_integer(term, "lower")?
-                .to_string()
-                .parse()
-                .map_err(|_| aggregate_fault())?,
+                .to_u64()
+                .ok_or_else(aggregate_fault)?,
             b: aggregate_integer(term, "upper")?
-                .to_string()
-                .parse()
-                .map_err(|_| aggregate_fault())?,
+                .to_u64()
+                .ok_or_else(aggregate_fault)?,
         },
         // Duration terms are carried in the package as quantities of the
         // clause clock's unit; their magnitudes are exact rationals.
@@ -399,10 +384,10 @@ fn aggregate_atom(
         _ => return Err(aggregate_fault()),
     };
     let min_count = aggregate_integer(term, "min_count")?
-        .to_string()
-        .parse()
-        .map_err(|_| aggregate_fault())?;
-    let aggregate = AggregateTerm::new(kind, window, min_count, numbers).map_err(|_| aggregate_fault())?;
+        .to_u64()
+        .ok_or_else(aggregate_fault)?;
+    let aggregate =
+        AggregateTerm::new(kind, window, min_count, numbers).map_err(|_| aggregate_fault())?;
     let comparison = match aggregate_text(term, "comparison")? {
         "<" => ComparisonOperator::Less,
         "<=" => ComparisonOperator::LessOrEqual,
@@ -752,10 +737,11 @@ mod tests {
     use crate::temporal::plan::{Base, Node, Scan, Window};
 
     fn id(ordinal: u64) -> &'static filament_contract_model::CheckedNodeId {
-        let id: filament_contract_model::CheckedNodeId = serde_json::from_value(serde_json::json!({
-            "package": "p", "path": ["n"], "ordinal": ordinal
-        }))
-        .expect("a node id");
+        let id: filament_contract_model::CheckedNodeId =
+            serde_json::from_value(serde_json::json!({
+                "package": "p", "path": ["n"], "ordinal": ordinal
+            }))
+            .expect("a node id");
         Box::leak(Box::new(id))
     }
 
