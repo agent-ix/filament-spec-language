@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::exact_probabilistic::ProbKey;
-use fsl_replay_base::limits::spine_limits::default_accounting;
+use crate::exact_probabilistic::item::fixture::item;
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
@@ -83,7 +83,7 @@ fn general_proven_zero_time_lock_is_absorbing_only_in_the_numerical_view() {
             objective,
             &ExactProbLimits::default(),
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         )
         .expect("independently proven zero-time source lock is a terminal outcome");
         assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
@@ -116,6 +116,7 @@ fn proper_terminal_optimum_excludes_a_forever_stay_policy() {
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("the reset process has proper policies");
     let maximum = decide_proper_terminal_expectation(
@@ -124,6 +125,7 @@ fn proper_terminal_optimum_excludes_a_forever_stay_policy() {
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("the reset process has proper policies");
     assert_eq!(minimum.values[0], ExtRational::Finite(ratio(1, 2)));
@@ -149,7 +151,7 @@ fn general_elapsed_nonobserving_parent_is_exit_only() {
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
         &cancel,
-        &mut default_refinement_meter(&cancel),
+        &item(),
     )
     .expect("the unobserving positive wait must eventually leave");
     assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
@@ -182,7 +184,7 @@ fn general_elapsed_covered_component_can_have_a_nonobserving_optimal_core() {
             ..ExactProbLimits::default()
         },
         &cancel,
-        &mut default_refinement_meter(&cancel),
+        &item(),
     )
     .expect("the accepting cover, rather than its gain core, observes");
     assert_eq!(result.values, vec![ExtRational::Finite(one()); 2]);
@@ -218,7 +220,7 @@ fn general_elapsed_parent_routes_to_the_extreme_accepting_child() {
             objective,
             &ExactProbLimits::default(),
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         )
         .expect("disjoint source MEC routing retains both accepting children");
         assert_eq!(result.values, vec![ExtRational::Finite(expected); 2]);
@@ -242,7 +244,7 @@ fn general_elapsed_no_covered_continuation_has_no_invented_value() {
             UnboundedObjective::Max,
             &ExactProbLimits::default(),
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         ),
         Err(UnboundedError::InvalidState),
     );
@@ -293,7 +295,7 @@ fn elapsed_long_run_requires_a_positive_tight_policy_at_a_later_bias() {
             objective,
             &ExactProbLimits::default(),
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         )
         .expect("a zero-time policy does not remove the positive-progress optimum");
         assert_eq!(result.values, vec![ExtRational::Finite(expected); 2]);
@@ -318,7 +320,7 @@ fn elapsed_long_run_selects_progress_among_tight_zero_loops() {
             objective,
             &ExactProbLimits::default(),
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         )
         .expect("the later tight action advances time");
         assert_eq!(result.values, vec![ExtRational::Finite(one())]);
@@ -358,7 +360,7 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
             objective,
             &limits,
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         )
         .expect("the stochastic exit is the only elapsed-admissible choice");
         assert_eq!(result.values[0], ExtRational::Finite(ratio(1, 2)));
@@ -372,6 +374,7 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
         &cancel,
+        &item(),
     )
     .unwrap();
     assert_eq!(positional.values[0], ExtRational::Finite(zero()));
@@ -383,7 +386,7 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
             UnboundedObjective::Min,
             &ExactProbLimits::default(),
             &cancel,
-            &mut default_refinement_meter(&cancel),
+            &item(),
         ),
         Err(UnboundedError::ZeroWeightComponent)
     ));
@@ -415,17 +418,17 @@ fn elapsed_long_run_uses_total_waits_and_not_the_expansion_stage_count() {
     let labels = [true, true, true, false, false, false, true, true];
     let limits = ExactProbLimits::default();
     let cancel = Cancel::new();
-    let mut meter = default_refinement_meter(&cancel);
+    let meter = item();
     for (objective, expected) in [
         (UnboundedObjective::Min, ratio(1, 2)),
         (UnboundedObjective::Max, ratio(3, 4)),
     ] {
         let result =
-            decide_delay_long_run_mdp(&product, &labels, objective, &limits, &cancel, &mut meter)
+            decide_delay_long_run_mdp(&product, &labels, objective, &limits, &cancel, &meter)
                 .expect("each physical cycle has positive elapsed weight");
         assert_eq!(result.values[0], ExtRational::Finite(expected.clone()));
         assert_eq!(result.gain_bias[0].gain, expected);
-        let positions = decide_long_run_mdp(&product, &labels, None, objective, &limits, &cancel)
+        let positions = decide_long_run_mdp(&product, &labels, None, objective, &limits, &cancel, &item())
             .expect("the six recurrent observation/control stages balance equally");
         assert_eq!(positions.values[0], ExtRational::Finite(ratio(1, 2)));
     }
@@ -442,14 +445,14 @@ fn elapsed_long_run_averages_component_ratios_without_pooling_durations() {
     }
     let product = graph(ProductKind::Mdp, edges);
     let cancel = Cancel::new();
-    let mut meter = default_refinement_meter(&cancel);
+    let meter = item();
     let result = decide_delay_long_run_mdp(
         &product,
         &[false, true, false, true, false],
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
         &cancel,
-        &mut meter,
+        &meter,
     )
     .expect("the initial draw chooses two positive-duration components");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(1, 2)));
@@ -471,14 +474,14 @@ fn elapsed_long_run_keeps_decided_terminal_payoffs_out_of_components() {
         (ProbStateId(2), super::super::MonitorVerdict::Accept),
     ];
     let cancel = Cancel::new();
-    let mut meter = default_refinement_meter(&cancel);
+    let meter = item();
     let result = decide_delay_long_run_mdp(
         &product,
         &[true, true, true],
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
         &cancel,
-        &mut meter,
+        &meter,
     )
     .expect("a lock and a terminal idle tail are fixed payoffs");
     assert!(result.components.is_empty());
@@ -535,6 +538,7 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 UnboundedObjective::Max,
                 &limits,
                 &cancel,
+                &item(),
             ),
             1 | 3 => decide_long_run_mdp(
                 &product,
@@ -543,6 +547,7 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 UnboundedObjective::Max,
                 &limits,
                 &cancel,
+                &item(),
             ),
             _ => decide_delay_long_run_mdp(
                 &product,
@@ -550,7 +555,7 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 UnboundedObjective::Max,
                 &limits,
                 &cancel,
-                &mut default_refinement_meter(&cancel),
+                &item(),
             ),
         }
         .expect("a bounded exact bias search finds a sharp potential");
@@ -598,108 +603,104 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
     }
 }
 
-/// Trace: FR-1041-AC-6. End-component refinement charges its graph walk
-/// before processing a candidate, so a zero work allowance stops it.
+/// Trace: FR-1041-AC-6. End-component refinement visits before processing a
+/// candidate: a zero visit bound stops it with a search limit, and a bound
+/// that is not reached does not.
 #[trace("TC-3150", "FR-1041-AC-6")]
 #[test]
-fn fair_end_component_refinement_stops_at_its_work_limit() {
+fn fair_end_component_refinement_stops_at_its_visit_bound() {
+    use fsl_foundation::stop_record::StopCause;
+
     let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
     let graph = Graph::new(&product).expect("valid one-state graph");
     let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(default_accounting(0)).with_cancel(cancel.clone());
+    let none = crate::exact_probabilistic::item::fixture::item_with(cancel.clone(), 0);
 
     assert!(matches!(
         maximal_end_components_from_with_meter(
             &graph,
             [0].into_iter().collect(),
-            &mut meter,
+            &none,
             &cancel,
         ),
-        Err(UnboundedError::WorkLimit)
+        Err(UnboundedError::Stopped(stop)) if stop.0.cause == StopCause::SearchLimit
     ));
+    let ample = item();
+    assert!(maximal_end_components_from_with_meter(
+        &graph,
+        [0].into_iter().collect(),
+        &ample,
+        &cancel,
+    )
+    .is_ok());
 }
 
-/// Trace: FR-1041-AC-6. Cancellation is polled at the start of a MEC walk.
+/// Trace: FR-1041-AC-6. A cancelled handle stops the walk; the stop is
+/// never a verdict.
 #[trace("TC-3150", "FR-1041-AC-6")]
 #[test]
 fn fair_end_component_refinement_polls_cancellation_during_walk() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
+    use fsl_foundation::stop_record::StopCause;
 
     let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
     let graph = Graph::new(&product).expect("valid one-state graph");
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&slot);
-    let polls = AtomicU32::new(0);
-    let cancel = Cancel::observing(move || {
-        if polls.fetch_add(1, Ordering::Relaxed) == 0 {
-            weak.upgrade()
-                .expect("the test owns the cancel slot")
-                .get()
-                .expect("the cancel slot is initialized")
-                .cancel(CancelCause::Requested);
-        }
-    });
-    slot.set(cancel.clone()).expect("initialize once");
-    let mut meter =
-        filament_exact::Meter::new(default_accounting(u64::MAX)).with_cancel(cancel.clone());
+    for (cause, expected) in [
+        (CancelCause::Requested, StopCause::Cancelled),
+        (CancelCause::Deadline, StopCause::Deadline),
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let item = crate::exact_probabilistic::item::fixture::item_with(cancel.clone(), u64::MAX);
+        assert!(matches!(
+            maximal_end_components_from_with_meter(
+                &graph,
+                [0].into_iter().collect(),
+                &item,
+                &cancel,
+            ),
+            Err(UnboundedError::Stopped(stop)) if stop.0.cause == expected
+        ));
+    }
+}
 
+/// The dense solve yields the exact solution under the item's bounds.
+#[trace("FR-203-AC-29", "FR-204-AC-45")]
+#[test]
+fn accounted_dense_solve_returns_the_exact_solution() {
+    let cancel = Cancel::new();
+    let matrix = vec![
+        vec![ratio(2, 1), one(), ratio(5, 1)],
+        vec![one(), ratio(3, 1), ratio(7, 1)],
+    ];
     assert_eq!(
-        maximal_end_components_from_with_meter(
-            &graph,
-            [0].into_iter().collect(),
-            &mut meter,
-            &cancel,
-        ),
-        Err(UnboundedError::Cancelled(CancelCause::Requested))
+        solve_linear_accounted(matrix, Dense::unlimited(&cancel), 128, &item()).unwrap(),
+        vec![ratio(8, 5), ratio(9, 5)]
     );
 }
 
-/// The existing caller prefix and the solve share one Meter. Exhaust the
-/// measured solve grant at its last back-substitution operation, rather
-/// than at graph enumeration or matrix allocation.
-#[trace("FR-203-AC-29", "FR-204-AC-45")]
+/// A cancel or deadline stops the dense solve; it is never a verdict.
+#[trace("FR-203-AC-41", "FR-204-AC-45")]
 #[test]
-fn accounted_dense_solve_stops_at_its_unpaid_back_substitution() {
-    let cancel = Cancel::new();
-    let matrix = || {
-        vec![
+fn accounted_dense_solve_stops_on_cancel_or_deadline() {
+    use fsl_foundation::stop_record::StopCause;
+
+    for (cause, expected) in [
+        (CancelCause::Requested, StopCause::Cancelled),
+        (CancelCause::Deadline, StopCause::Deadline),
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let item = crate::exact_probabilistic::item::fixture::item_with(cancel.clone(), u64::MAX);
+        let matrix = vec![
             vec![ratio(2, 1), one(), ratio(5, 1)],
             vec![one(), ratio(3, 1), ratio(7, 1)],
-        ]
-    };
-    let run = |grant| {
-        let mut meter = Meter::new(default_accounting(grant));
-        for _ in 0..40 {
-            charge_refinement_work(&mut meter, &cancel).expect("original caller prefix");
-        }
-        meter.enable_charge_capture(1000, 1000);
-        let result = solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 128, &mut meter);
-        let work = meter.consumed(filament_exact::LimitKind::WorkUnits);
-        let capture = meter.take_charge_capture().unwrap().unwrap();
-        (result, work, capture)
-    };
-    let (result, required, _) = run(u64::MAX);
-    assert_eq!(result.unwrap(), vec![ratio(8, 5), ratio(9, 5)]);
-    assert!(required > 40);
-    let (result, consumed, capture) = run(required - 1);
-    let Err(UnboundedError::Accounting(error)) = result else {
-        panic!("the unpaid solve charge must retain its native accounting cause");
-    };
-    assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(error.limit, required - 1);
-    assert_eq!(
-        error.charge_point,
-        ChargePoint::RationalArithmeticArithmetic
-    );
-    assert_eq!(consumed, required - 1);
-    let denied = capture.events().last().unwrap();
-    assert_eq!(denied.point, ChargePoint::RationalArithmeticArithmetic);
-    assert_eq!(denied.admission, filament_exact::ChargeAdmission::Denied);
-    assert!(capture
-        .events()
-        .iter()
-        .any(|event| event.point == ChargePoint::IntegerDivisionArithmetic));
+        ];
+        let result = solve_linear_accounted(matrix, Dense::unlimited(&Cancel::new()), 128, &item);
+        assert!(
+            matches!(&result, Err(UnboundedError::Stopped(stop)) if stop.0.cause == expected),
+            "{result:?}"
+        );
+    }
 }
 
 /// Inputs and the final solution all fit in two bits. Elimination forms
@@ -714,52 +715,24 @@ fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
             vec![ratio(2, 1), ratio(3, 1), ratio(2, 1)],
         ]
     };
-    let mut meter = default_refinement_meter(&cancel);
-    meter.enable_charge_capture(1000, 1000);
+    let item = item();
     assert_eq!(
-        solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 3, &mut meter),
+        solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 3, &item),
         Err(UnboundedError::MaxRationalBits)
     );
-    let captured = meter.take_charge_capture().unwrap().unwrap();
-    // The last paid step selected an elimination pivot. Its next
-    // multiplication would form 3*3=9 (four bits); the refusal precedes it.
     assert_eq!(
-        captured.events().last().unwrap().point,
-        ChargePoint::GraphEdge
-    );
-    assert_eq!(
-        solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 128, &mut meter).unwrap(),
+        solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 128, &item).unwrap(),
         vec![one(), zero()]
     );
 }
 
-#[trace("FR-203-AC-29", "FR-204-AC-45")]
-#[test]
-fn accounted_dense_solve_retains_the_actual_scalar_accounting_denial() {
-    let cancel = Cancel::new();
-    let mut accounting = default_accounting(u64::MAX);
-    accounting.integer_bits = 3;
-    let mut meter = Meter::new(accounting);
-    let matrix = vec![
-        vec![ratio(3, 1), ratio(2, 1), ratio(3, 1)],
-        vec![ratio(2, 1), ratio(3, 1), ratio(2, 1)],
-    ];
-    let Err(UnboundedError::Accounting(error)) =
-        solve_linear_accounted(matrix, Dense::unlimited(&cancel), 128, &mut meter)
-    else {
-        panic!("the caller's integer ceiling must retain its native stop");
-    };
-    assert_eq!(error.limit_kind, filament_exact::LimitKind::IntegerBits);
-    assert_eq!(error.limit, 3);
-    assert_eq!(error.next_charge, Integer::from(4_u64));
-    assert_eq!(error.charge_point, ChargePoint::IntegerArithmeticArithmetic);
-}
-
-/// Exercise the production fraction-bias entry, so bypassing the metered
-/// solve cannot leave an unused, independently tested accounting helper.
+/// The production fraction-bias entry solves under the item and returns the
+/// bias; a zero visit bound stops it before any bias is issued.
 #[trace("FR-203-AC-29", "FR-204-AC-45", "FR-199-AC-2", "FR-199-AC-6")]
 #[test]
-fn fraction_bias_preserves_the_caller_prefix_at_an_unpaid_solve_charge() {
+fn fraction_bias_stops_at_the_item_visit_bound() {
+    use fsl_foundation::stop_record::StopCause;
+
     let cancel = Cancel::new();
     let mut there = edge(0, 1, one());
     there.elapsed = ratio(2, 1);
@@ -767,13 +740,8 @@ fn fraction_bias_preserves_the_caller_prefix_at_an_unpaid_solve_charge() {
     back.elapsed = one();
     let product = graph(ProductKind::Mdp, vec![there, back]);
     let graph = Graph::new(&product).unwrap();
-    let run = |grant| {
-        let mut meter = Meter::new(default_accounting(grant));
-        for _ in 0..40 {
-            charge_refinement_work(&mut meter, &cancel).unwrap();
-        }
-        meter.enable_charge_capture(1000, 1000);
-        let result = fraction_bias(
+    let run = |item: &crate::exact_probabilistic::item::ItemExec<'_>| {
+        fraction_bias(
             &graph,
             &[0, 1],
             &[true, false],
@@ -782,40 +750,19 @@ fn fraction_bias_preserves_the_caller_prefix_at_an_unpaid_solve_charge() {
             UnboundedObjective::Max,
             &ExactProbLimits::default(),
             &cancel,
-            &mut meter,
+            item,
             0,
             FractionWeight::Elapsed,
-        );
-        let consumed = meter.consumed(filament_exact::LimitKind::WorkUnits);
-        let capture = meter.take_charge_capture().unwrap().unwrap();
-        (result, consumed, capture)
+        )
     };
-    let (result, _, capture) = run(u64::MAX);
-    let (policy, bias, _) = result.unwrap();
+    let (policy, bias, _) = run(&item()).unwrap();
     assert_eq!(policy, vec![Some(0), Some(0)]);
     assert_eq!(bias, vec![zero(), ratio(-2, 3)]);
-    // Measure the actual numerical phase boundary, not a fixed price.
-    let numerical = capture
-        .events()
-        .iter()
-        .position(|event| event.point == ChargePoint::RationalArithmeticArithmetic)
-        .expect("the real fraction-bias entry must charge its numerical solve");
-    let grant = 40
-        + capture.events()[..numerical]
-            .iter()
-            .map(|event| event.work_units.to_u64().unwrap())
-            .sum::<u64>();
-    let (result, consumed, _) = run(grant);
-    let Err(UnboundedError::Accounting(error)) = result else {
-        panic!("no bias is issued after an unpaid numerical charge");
-    };
-    assert_eq!(consumed, grant);
-    assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(error.limit, grant);
-    assert_eq!(
-        error.charge_point,
-        ChargePoint::RationalArithmeticArithmetic
-    );
+    let none = crate::exact_probabilistic::item::fixture::item_with(Cancel::new(), 0);
+    assert!(matches!(
+        run(&none),
+        Err(UnboundedError::Stopped(stop)) if stop.0.cause == StopCause::SearchLimit
+    ));
 }
 
 /// Trace: FR-203-AC-28. The dense system is refused against the working-
@@ -1857,6 +1804,7 @@ fn mdp_long_run_optimizes_exact_fractions_per_mec() {
         UnboundedObjective::Min,
         &limits,
         &Cancel::new(),
+        &item(),
     )
     .expect("the MDP MEC has two exact policies");
     let maximum = decide_long_run_mdp(
@@ -1866,6 +1814,7 @@ fn mdp_long_run_optimizes_exact_fractions_per_mec() {
         UnboundedObjective::Max,
         &limits,
         &Cancel::new(),
+        &item(),
     )
     .expect("the MDP MEC has two exact policies");
     assert_eq!(minimum.components[0].rho, ratio(1000, 1001));
@@ -1907,6 +1856,7 @@ fn mdp_long_run_uses_a_proper_sub_mec_reachable_from_the_maximal_mec() {
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("the scheduler can reach and remain in the proper end component");
     assert_eq!(result.components.len(), 1);
@@ -1945,6 +1895,7 @@ fn mdp_long_run_routes_the_whole_mec_to_the_optimal_of_multiple_bsccs() {
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("the scheduler can route both states to B");
     let maximum = decide_long_run_mdp(
@@ -1954,6 +1905,7 @@ fn mdp_long_run_routes_the_whole_mec_to_the_optimal_of_multiple_bsccs() {
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("the scheduler can route both states to A");
     assert_eq!(minimum.components[0].rho, zero());
@@ -2010,6 +1962,7 @@ fn mdp_long_run_routes_probabilistic_transient_successors_to_a_sub_mec() {
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("both probabilistic route branches reach the optimal sub-MEC");
     assert_eq!(maximum.components.len(), 1);
@@ -2036,6 +1989,7 @@ fn mdp_long_run_routes_probabilistic_transient_successors_to_a_sub_mec() {
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
         &Cancel::new(),
+        &item(),
     )
     .expect("the minimum can use a recurrent policy that includes the route");
     assert_eq!(minimum.components.len(), 1);
@@ -2181,6 +2135,7 @@ fn weighted_actual_scheduler_routes_past_a_slack_zero_class_to_its_positive_atta
             UnboundedObjective::Min,
             &ExactProbLimits::default(),
             &Cancel::new(),
+            &item(),
         )
         .unwrap();
         assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);

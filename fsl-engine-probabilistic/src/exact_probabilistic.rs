@@ -252,7 +252,7 @@ pub use build::{
 };
 #[cfg(feature = "test-support")]
 pub use build::{
-    build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
+    build_product_with_key_budget, build_product_with_region_route,
     BudgetedProductError,
 };
 #[doc(hidden)]

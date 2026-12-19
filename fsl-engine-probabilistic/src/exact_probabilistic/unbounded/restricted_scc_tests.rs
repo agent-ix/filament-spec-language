@@ -1,65 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The restricted, metered component analysis: its charges, its groups and its
-//! stops.
+//! The restricted component analysis: its groups and its stops.
 
 use filament_exact::{Cancel, CancelCause};
-use fsl_replay_base::limits::spine_limits::default_accounting;
 use ix_trace_rs::trace;
 
 use super::{charge_refinement_work, restricted_scc_with_work, UnboundedError};
+use crate::exact_probabilistic::item::fixture::item_with;
 
-/// A cancel after any phase of the decomposition, or inside the reverse
-/// build, stops at that unit with the installed cause and no further
-/// charge. `0 -> 1 -> 2 -> 0`, `2 -> 3`: `V = 4`, `E = 4`.
+/// A cancel or deadline after any unit of the decomposition stops at that
+/// unit with the installed cause; a cancel that never arrives completes.
+/// `0 -> 1 -> 2 -> 0`, `2 -> 3`.
 #[trace("FR-203-AC-41")]
 #[test]
 fn the_restricted_decomposition_stops_at_each_cancelled_unit() {
     let adjacency = vec![vec![1], vec![2], vec![0, 3], Vec::new()];
     let members = (0..adjacency.len()).collect::<std::collections::BTreeSet<_>>();
-    let (nodes, edges) = (4, 4);
-    let total = 6 * nodes + 3 * edges;
-    // The ends of the first pass, a unit inside the reverse build, the
-    // ends of the reverse build and the second pass, and the last unit.
-    let boundaries = [
-        0,
-        2 * nodes + edges,
-        2 * nodes + edges + 3,
-        3 * nodes + 2 * edges,
-        5 * nodes + 3 * edges,
-        total - 1,
-        total,
-    ];
+    let mut total = 0_usize;
+    let complete = restricted_scc_with_work(&members, &adjacency, &mut || {
+        total += 1;
+        Ok(())
+    });
+    assert_eq!(complete, Ok(vec![vec![0, 1, 2], vec![3]]));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        for paid_before in boundaries {
+        for paid_before in [0, 1, total / 3, total / 2, total - 1, total] {
             let cancel = Cancel::new();
-            let mut meter = filament_exact::Meter::new(default_accounting(u64::MAX))
-                .with_cancel(cancel.clone());
+            let item = item_with(cancel.clone(), u64::MAX);
             let mut paid = 0;
             let result = restricted_scc_with_work(&members, &adjacency, &mut || {
                 if paid == paid_before {
                     cancel.cancel(cause);
                 }
-                charge_refinement_work(&mut meter, &cancel)?;
+                charge_refinement_work(&item)?;
                 paid += 1;
                 Ok(())
             });
             if paid_before == total {
                 assert_eq!(result, Ok(vec![vec![0, 1, 2], vec![3]]));
             } else {
-                assert_eq!(result, Err(UnboundedError::Cancelled(cause)));
+                assert!(
+                    matches!(&result, Err(UnboundedError::Stopped(stop))
+                        if stop.0.cause == expected_cause(cause)),
+                    "{result:?}"
+                );
             }
-            assert_eq!(paid, paid_before);
-            assert_eq!(
-                meter.consumed(filament_exact::LimitKind::WorkUnits),
-                u64::try_from(paid_before).expect("a small count")
-            );
+            assert_eq!(paid, paid_before.min(total));
         }
     }
 }
 
-/// The restricted, metered form agrees with mutual reachability over the
+fn expected_cause(cause: CancelCause) -> fsl_foundation::stop_record::StopCause {
+    match cause {
+        CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline,
+        _ => fsl_foundation::stop_record::StopCause::Cancelled,
+    }
+}
+
+/// A visit bound that the decomposition exactly fits passes; one fewer stops
+/// with a search limit.
+#[trace("FR-203-AC-13")]
+#[test]
+fn the_restricted_decomposition_stops_one_over_the_visit_bound() {
+    let adjacency = vec![vec![1], vec![2], vec![0, 3], Vec::new()];
+    let members = (0..adjacency.len()).collect::<std::collections::BTreeSet<_>>();
+    let mut total = 0_u64;
+    restricted_scc_with_work(&members, &adjacency, &mut || {
+        total += 1;
+        Ok(())
+    })
+    .expect("an uncounted walk cannot stop");
+    let fit = item_with(Cancel::new(), total);
+    assert!(restricted_scc_with_work(&members, &adjacency, &mut || charge_refinement_work(&fit))
+        .is_ok());
+    let over = item_with(Cancel::new(), total - 1);
+    let result = restricted_scc_with_work(&members, &adjacency, &mut || charge_refinement_work(&over));
+    assert!(matches!(&result, Err(UnboundedError::Stopped(stop))
+        if stop.0.cause == fsl_foundation::stop_record::StopCause::SearchLimit));
+}
+
+/// The restricted form agrees with mutual reachability over the
 /// member subgraph, lists members ascending, and returns the first work
-/// refusal; edges leaving the members are not followed but each costs one unit.
+/// refusal; edges leaving the members are not followed.
 #[trace("FR-203-AC-41")]
 #[test]
 fn restricted_scc_matches_reachability_over_the_members() {
@@ -99,26 +119,7 @@ fn restricted_scc_matches_reachability_over_the_members() {
             charged += 1;
             Ok(())
         })
-        .expect("an unmetered walk cannot stop");
-        let edges: usize = members
-            .iter()
-            .map(|state| {
-                adjacency[*state]
-                    .iter()
-                    .filter(|to| members.contains(to))
-                    .count()
-            })
-            .sum();
-        let leaving: usize = members
-            .iter()
-            .map(|state| {
-                adjacency[*state]
-                    .iter()
-                    .filter(|to| !members.contains(to))
-                    .count()
-            })
-            .sum();
-        assert_eq!(charged, 6 * members.len() + 3 * edges + leaving);
+        .expect("an uncounted walk cannot stop");
         let mut seen = std::collections::BTreeSet::new();
         for group in &groups {
             assert!(group.windows(2).all(|pair| pair[0] < pair[1]));
@@ -138,13 +139,13 @@ fn restricted_scc_matches_reachability_over_the_members() {
             let mut left = charged - 1;
             let refused = restricted_scc_with_work(&members, &adjacency, &mut || {
                 if left == 0 {
-                    Err(UnboundedError::WorkLimit)
+                    Err(UnboundedError::MaxPolicyIterations)
                 } else {
                     left -= 1;
                     Ok(())
                 }
             });
-            assert!(matches!(refused, Err(UnboundedError::WorkLimit)));
+            assert!(matches!(refused, Err(UnboundedError::MaxPolicyIterations)));
         }
     }
 }

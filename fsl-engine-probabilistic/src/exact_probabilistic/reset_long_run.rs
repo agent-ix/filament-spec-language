@@ -10,7 +10,7 @@ use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Rational, Value};
+use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -128,24 +128,23 @@ pub struct Source {
 struct Admission<'a> {
     limits: &'a ExactProbLimits,
     cancel: &'a Cancel,
-    meter: &'a mut Meter,
+    item: &'a super::item::ItemExec<'a>,
     retained: u64,
 }
 
+fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
+    ProductRefusal::Stopped(ProductStop::Record(record)).into()
+}
+
 impl Admission<'_> {
+    /// One state or edge visit of the item-wide count.
     fn step(&mut self) -> BuildResult<()> {
-        if self.cancel.poll() {
-            if let Some(cause) = self.cancel.tripped() {
-                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
-            }
-        }
-        self.meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
-            .map_err(|error| {
-                BuildError::Refused(ProductRefusal::predicate_refused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                ))
-            })
+        self.item.visit().map_err(stopped)
+    }
+
+    /// Cancellation and deadline only; no visit is taken.
+    fn poll(&mut self) -> BuildResult<()> {
+        self.item.poll().map_err(stopped)
     }
 
     fn reserve(&mut self, bytes: usize) -> BuildResult<()> {
@@ -160,7 +159,7 @@ impl Admission<'_> {
             ));
         }
         self.retained = next;
-        self.step()
+        self.poll()
     }
 
     fn scalar(&mut self, value: &Rational) -> BuildResult<()> {
@@ -191,10 +190,9 @@ fn key<N: ProbabilityOperations>(
 ) -> BuildResult<Vec<u8>> {
     let cancel = budget.cancel;
     let mut admission = operations.admission(
-        budget.meter,
+        budget.item,
         &mut budget.retained,
         budget.limits.document.storage_bytes,
-        cancel,
     );
     system
         .state_key_bytes_with_budget(state, IdentityLimits::default(), &mut admission, cancel)
@@ -225,7 +223,7 @@ pub fn source<N: ProbabilityOperations>(
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &super::item::ItemExec<'_>,
+    item: &super::item::ItemExec<'_>,
     operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
@@ -252,7 +250,7 @@ pub fn source<N: ProbabilityOperations>(
     let mut budget = Admission {
         limits,
         cancel,
-        meter,
+        item,
         retained: 0,
     };
     let (scale, caps) = scale_and_caps(timed, &mut budget)?;
@@ -301,10 +299,9 @@ pub fn source<N: ProbabilityOperations>(
         }
         let actions = {
             let mut admission = operations.admission(
-                budget.meter,
+                budget.item,
                 &mut budget.retained,
                 limits.document.storage_bytes,
-                cancel,
             );
             timed
                 .actions_with_budget(&model, IdentityLimits::default(), &mut admission, cancel)

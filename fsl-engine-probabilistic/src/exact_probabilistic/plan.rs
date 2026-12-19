@@ -11,7 +11,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Identifier, Meter, Rational, Value};
+use filament_exact::{Bounds, Identifier, Rational, Value};
 use fsl_eval::automaton::{translate_body, Monitor, PropertyAutomaton, StateId};
 use fsl_foundation::Span;
 
@@ -57,7 +57,7 @@ impl<'c> Plan<'c> {
     pub fn of(
         claim: fsl_semantics::source::ClaimRef<'c>,
         max_automaton_states: u64,
-        meter: Meter,
+        bounds: &Bounds,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let claim_ref = claim;
         let claim = claim.claim();
@@ -78,7 +78,7 @@ impl<'c> Plan<'c> {
                     evaluator_formula,
                     evaluator_profile,
                     max_automaton_states,
-                    meter,
+                    bounds,
                 )?;
                 let reads = automaton
                     .atoms()
@@ -215,7 +215,7 @@ impl<'c> Plan<'c> {
     pub fn start(
         &mut self,
         truths: &[bool],
-        meter: &mut filament_exact::Meter,
+        bounds: &Bounds,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), PlanFault> {
         match self {
             Self::Formula(monitor) => {
@@ -223,7 +223,7 @@ impl<'c> Plan<'c> {
                 let state = read_letter(monitor, initial, truths)?;
                 Ok((Some(MonitorState::Formula(state)), None))
             }
-            Self::Bounded(plan) => plan.start(truths, meter).map_err(PlanFault::Measure),
+            Self::Bounded(plan) => plan.start(truths, bounds).map_err(PlanFault::Measure),
             Self::Labels => Ok((None, None)),
         }
     }
@@ -233,7 +233,7 @@ impl<'c> Plan<'c> {
     /// a letter or activating a measure.
     pub(super) fn initial_control(
         &mut self,
-        meter: &mut filament_exact::Meter,
+        bounds: &Bounds,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), PlanFault> {
         match self {
             Self::Formula(monitor) => Ok((
@@ -242,7 +242,7 @@ impl<'c> Plan<'c> {
                 ))),
                 None,
             )),
-            Self::Bounded(plan) => plan.initial_control(meter).map_err(PlanFault::Measure),
+            Self::Bounded(plan) => plan.initial_control(bounds).map_err(PlanFault::Measure),
             Self::Labels => Ok((None, None)),
         }
     }
@@ -264,7 +264,7 @@ impl<'c> Plan<'c> {
         source: &[bool],
         post: &[bool],
         rewards: &[(Identifier, Value)],
-        meter: &mut filament_exact::Meter,
+        bounds: &Bounds,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), PlanFault> {
         match (self, monitor, accumulator) {
             (Self::Formula(monitor), Some(MonitorState::Formula(state)), None) => {
@@ -275,7 +275,7 @@ impl<'c> Plan<'c> {
                 Ok((Some(MonitorState::Formula(state)), None))
             }
             (Self::Bounded(plan), monitor, accumulator) => plan
-                .step(monitor, accumulator, source, post, rewards, meter)
+                .step(monitor, accumulator, source, post, rewards, bounds)
                 .map_err(PlanFault::Measure),
             (Self::Labels, None, None) => Ok((None, None)),
             _ => Err(PlanFault::Broken("control-matches-plan")),

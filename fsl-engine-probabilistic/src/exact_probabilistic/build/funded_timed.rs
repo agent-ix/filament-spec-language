@@ -6,7 +6,7 @@ use super::*;
 #[implements("FR-125-AC-9", "FR-230-AC-78")]
 pub(super) fn build_configured<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
-    work: WorkScope,
+    item: &ItemExec<'_>,
     cancel: &Cancel,
     key_policy: Option<&KeyPolicy<'_>>,
     region: Option<bool>,
@@ -20,8 +20,8 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
     let limits_all = limits;
     let limits = limits_all.model;
     let probabilistic = subject.simulation.input.probabilistic;
-    let automaton_meter = work.meter().with_cancel(cancel.clone());
-    let system = admit_in_scope(subject.simulation, work, cancel)?;
+
+    let system = admit_in_scope(subject.simulation, item, cancel)?;
     match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => {
             if key_policy.is_some() {
@@ -34,7 +34,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
                 timed,
                 claim,
                 &limits_all,
-                cancel,
+                item,
                 region,
                 operations,
             )
@@ -71,7 +71,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
         filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
     let (plan, reads) =
-        Plan::of(claim, limits.max_automaton_states, automaton_meter).map_err(|fault| {
+        Plan::of(claim, limits.max_automaton_states, item.bounds()).map_err(|fault| {
             plan_refusal(
                 fault,
                 claim.claim().occurrence(),
@@ -139,7 +139,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
             } => Some(*horizon),
             _ => None,
         },
-        measure_meter: system.fresh_meter().with_cancel(cancel.clone()),
+        item,
         reads,
         bindings,
         max_states: limits.limits.max_states,

@@ -107,7 +107,7 @@ impl From<Box<StopRecord>> for Stopped {
 
 /// Test fixtures: an item over generous value bounds. The bounds and route
 /// root are leaked so a fixture is `'static`; a test process is short-lived.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) mod fixture {
     use super::ItemExec;
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
@@ -142,5 +142,54 @@ pub(super) mod fixture {
     /// An item no test model exhausts.
     pub(in crate::exact_probabilistic) fn item() -> ItemExec<'static> {
         item_with(Cancel::new(), u64::MAX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::item_with;
+    use super::MAX_STATE_EDGE_VISITS;
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_foundation::stop_record::StopCause;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-203-AC-13")]
+    #[test]
+    fn visits_up_to_the_bound_pass_and_one_over_stops_with_a_search_limit() {
+        let item = item_with(Cancel::new(), 3);
+        for _ in 0..3 {
+            item.visit().expect("a visit within the bound");
+        }
+        let record = item.visit().expect_err("the fourth visit exceeds the bound");
+        assert_eq!(record.cause, StopCause::SearchLimit);
+        assert_eq!(record.setting, Some(MAX_STATE_EDGE_VISITS));
+        assert_eq!(record.bound, Some(3));
+    }
+
+    #[trace("FR-203-AC-41")]
+    #[test]
+    fn a_cancel_or_deadline_is_a_stop_never_a_search_limit() {
+        for (cause, expected) in [
+            (CancelCause::Requested, StopCause::Cancelled),
+            (CancelCause::Deadline, StopCause::Deadline),
+        ] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let item = item_with(cancel, u64::MAX);
+            assert_eq!(item.visit().expect_err("stopped").cause, expected);
+            assert_eq!(item.poll().expect_err("stopped").cause, expected);
+        }
+    }
+
+    #[trace("FR-203-AC-13")]
+    #[test]
+    fn one_count_is_shared_by_every_borrower_of_the_item() {
+        let item = item_with(Cancel::new(), 2);
+        item.visit().expect("first phase");
+        item.visit().expect("second phase");
+        assert_eq!(
+            item.visit().expect_err("a later phase finds the count spent").cause,
+            StopCause::SearchLimit
+        );
     }
 }

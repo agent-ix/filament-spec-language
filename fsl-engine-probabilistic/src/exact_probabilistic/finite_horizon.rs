@@ -511,7 +511,7 @@ fn policy_failure(error: UnboundedError) -> FhError {
         UnboundedError::Cancelled(cause) => FhError::Cancelled(cause),
         // Accounting belongs to the fraction-bias entry, not this legacy
         // unbounded reachability policy evaluator; neither stop can arise here.
-        UnboundedError::WorkLimit | UnboundedError::Accounting(_) => FhError::InvalidState,
+        UnboundedError::Stopped(_) => FhError::InvalidState,
         UnboundedError::Singular
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent => FhError::Cycle,
@@ -1412,19 +1412,20 @@ fn expand_zero_time_component_policy(
 #[derive(Debug)]
 pub enum QualifiedFhError {
     Graph(FhError),
-    Accounting(Box<filament_exact::Incomplete>),
+    /// The item stopped at a bound, its deadline or a cancellation.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     Storage { bound: u64, actual: u64 },
     RationalBits { bound: u64, actual: u64 },
 }
 struct Arithmetic<'a> {
-    meter: Option<&'a mut filament_exact::Meter>,
+    item: Option<&'a super::item::ItemExec<'a>>,
     storage: Option<(&'a mut u64, u64)>,
     failure: Option<QualifiedFhError>,
 }
 impl Arithmetic<'_> {
     fn plain() -> Self {
         Self {
-            meter: None,
+            item: None,
             storage: None,
             failure: None,
         }
@@ -1434,15 +1435,19 @@ impl Arithmetic<'_> {
         FhError::InvalidState
     }
     fn visit(&mut self) -> Result<(), FhError> {
-        if let Some(meter) = self.meter.as_mut() {
-            if let Err(error) = meter.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::one()),
-            ) {
-                return Err(self.failed(QualifiedFhError::Accounting(Box::new(error))));
+        if let Some(item) = self.item {
+            if let Err(record) = item.visit() {
+                return Err(self.failed(QualifiedFhError::Stopped(record)));
             }
         }
         Ok(())
+    }
+    fn stopped(&mut self, stop: filament_exact::Stop) -> FhError {
+        let record = self.item.map(|item| item.exec().stop_record(stop));
+        match record {
+            Some(Ok(record)) => self.failed(QualifiedFhError::Stopped(record)),
+            _ => FhError::InvalidProbability,
+        }
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), FhError> {
         if let Some((used, bound)) = self.storage.as_mut() {
@@ -1494,15 +1499,15 @@ impl Arithmetic<'_> {
             }
             filament_exact::RationalArithmetic::Negate(a) => self.retain(a)?,
         }
-        let value = if let Some(meter) = self.meter.as_mut() {
-            match filament_exact::evaluate_rational_arithmetic(operation, None, meter) {
+        let value = if let Some(item) = self.item {
+            match filament_exact::evaluate_rational_arithmetic(
+                operation,
+                None,
+                item.bounds(),
+                item.storage(),
+            ) {
                 filament_exact::Outcome::Completed(value) => value,
-                filament_exact::Outcome::Incomplete(error) => {
-                    return Err(self.failed(QualifiedFhError::Accounting(Box::new(error))));
-                }
-                filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                    return Err(FhError::InvalidProbability);
-                }
+                filament_exact::Outcome::Stopped(stop) => return Err(self.stopped(stop)),
             }
         } else {
             match operation {
@@ -1525,7 +1530,7 @@ impl Arithmetic<'_> {
         value: &Rational,
         current: &Rational,
     ) -> Result<bool, FhError> {
-        if let Some(meter) = self.meter.as_mut() {
+        if let Some(item) = self.item {
             let operator = match objective {
                 FhObjective::Min => filament_exact::OrderingOperator::Less,
                 FhObjective::Max => filament_exact::OrderingOperator::Greater,
@@ -1533,15 +1538,11 @@ impl Arithmetic<'_> {
             match filament_exact::order_numbers(
                 operator,
                 filament_exact::OrderedOperands::Rationals(value, current),
-                meter,
+                item.bounds(),
+                item.storage(),
             ) {
                 filament_exact::Outcome::Completed(value) => Ok(value),
-                filament_exact::Outcome::Incomplete(error) => {
-                    Err(self.failed(QualifiedFhError::Accounting(Box::new(error))))
-                }
-                filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                    Err(FhError::InvalidProbability)
-                }
+                filament_exact::Outcome::Stopped(stop) => Err(self.stopped(stop)),
             }
         } else {
             Ok(match objective {
@@ -1560,7 +1561,7 @@ pub fn decide_measure_exact(
     terminal: &[Option<Rational>],
     objective: FhObjective,
     max_rational_bits: u64,
-    meter: &mut filament_exact::Meter,
+    item: &super::item::ItemExec<'_>,
     storage: &mut u64,
     storage_bound: u64,
 ) -> Result<FhResult, QualifiedFhError> {
@@ -1568,7 +1569,7 @@ pub fn decide_measure_exact(
         return Err(QualifiedFhError::Graph(FhError::InvalidState));
     }
     let mut operations = Arithmetic {
-        meter: Some(meter),
+        item: Some(item),
         storage: Some((storage, storage_bound)),
         failure: None,
     };
