@@ -2063,16 +2063,30 @@ impl<'a> Definedness<'a> {
                 {
                     return Err(Self::refuse(node, Obligation::Nonzero));
                 }
-                if domain.contains_domain(&left.result_of(*operator, right)) {
+                let (bounds, storage) = (self.exact.bounds(), self.exact.storage());
+                let result =
+                    Self::completed(node, left.result_of(*operator, right, bounds, storage))?;
+                if Self::completed(node, domain.contains_domain(&result, bounds, storage))? {
                     Ok(())
                 } else {
                     Err(Self::refuse(node, Obligation::RationalRange))
                 }
             }
-            NodeKind::RationalNegate(operand, domain) => match node.at(*operand).value_type() {
-                ValueType::Rational(source) if domain.contains_domain(&source.negated()) => Ok(()),
-                _ => Err(Self::refuse(node, Obligation::RationalRange)),
-            },
+            NodeKind::RationalNegate(operand, domain) => {
+                let (bounds, storage) = (self.exact.bounds(), self.exact.storage());
+                let contained = match node.at(*operand).value_type() {
+                    ValueType::Rational(source) => {
+                        let negated = Self::completed(node, source.negated(bounds, storage))?;
+                        Self::completed(node, domain.contains_domain(&negated, bounds, storage))?
+                    }
+                    _ => false,
+                };
+                if contained {
+                    Ok(())
+                } else {
+                    Err(Self::refuse(node, Obligation::RationalRange))
+                }
+            }
             NodeKind::Decimal {
                 operator: ArithmeticOperator::Divide,
                 right,

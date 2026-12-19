@@ -268,18 +268,32 @@ pub(crate) struct RelationDraft {
 impl RelationDraft {
     /// The draft of an already published relation, so a graph can finish its
     /// step relations again once an abstraction relation is bound.
-    pub(crate) fn of_published(relation: &CheckedModelRelation, facts: &RelationFacts) -> Self {
-        Self {
+    /// Its body and parameter types are copied under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn of_published(
+        relation: &CheckedModelRelation,
+        facts: &RelationFacts,
+        exact: crate::check::exact_ops::Exact<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        Ok(Self {
             name: relation.name().to_owned(),
             executions: relation.executions().to_vec(),
             aliases: relation.aliases().to_vec(),
-            typed_body: relation.body().clone(),
-            parameters: relation.parameters().to_vec(),
+            typed_body: relation.body().checked_copy(bounds, storage)?,
+            parameters: crate::check::declaration_copy::parameters(
+                relation.parameters(),
+                bounds,
+                storage,
+            )?,
             component_reads: relation.component_reads().clone(),
             claim: relation.claim().clone(),
             execution_aliases: relation.execution_aliases().to_vec(),
             facts: facts.clone(),
-        }
+        })
     }
 
     /// The provider record of this draft, assembled at the step-relation

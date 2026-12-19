@@ -5702,7 +5702,13 @@ impl<'a> Typer<'a> {
                     _ => left_literal
                         .as_ref()
                         .unwrap_or(l)
-                        .result_of(operator, right_literal.as_ref().unwrap_or(r)),
+                        .result_of(
+                            operator,
+                            right_literal.as_ref().unwrap_or(r),
+                            self.bounds(),
+                            self.storage(),
+                        )
+                        .map_err(|stop| self.stopped(location, &stop))?,
                 };
                 (
                     NodeKind::Rational {
@@ -5923,7 +5929,9 @@ impl<'a> Typer<'a> {
                     Some(ValueType::Rational(expected)) => expected
                         .checked_copy(self.bounds(), self.storage())
                         .map_err(|stop| self.stopped(location, &stop))?,
-                    _ => domain.negated(),
+                    _ => domain
+                        .negated(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
                 };
                 let negated = domain
                     .checked_copy(self.bounds(), self.storage())

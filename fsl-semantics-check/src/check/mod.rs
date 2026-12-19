@@ -2653,7 +2653,11 @@ impl SourceCheckedGraph {
             protocol_classes: self.protocol_classes.clone(),
             temporal_clause_facts: self.temporal_clause_facts.clone(),
             hyper_clause_facts: self.hyper_clause_facts.clone(),
-            finite_hyper_nodes: self.finite_hyper_nodes.clone(),
+            finite_hyper_nodes: self
+                .finite_hyper_nodes
+                .iter()
+                .map(|clause| clause.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
             step_relation_facts: self.step_relation_facts.clone(),
             step_relation_lowerings: self.step_relation_lowerings.clone(),
             state_graph_claim_facts: self.state_graph_claim_facts.clone(),
@@ -2809,11 +2813,11 @@ impl SourceCheckedGraph {
             claims.extend(relation.occurrence().cloned());
         }
         self.requirements = std::mem::take(&mut self.requirements).without(&claims, exact)?;
-        Ok(relations
+        relations
             .iter()
             .zip(facts.iter())
-            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts))
-            .collect())
+            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts, exact))
+            .collect()
     }
 }
 
