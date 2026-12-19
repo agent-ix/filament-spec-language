@@ -390,6 +390,18 @@ fn fault(invariant: &'static str) -> SlotSelectionFailure {
     SlotSelectionFailure::Fault(InternalFault::new("FR-390", invariant))
 }
 
+/// A source-model fault is the fault `invariant`; the caller's stop stays a stop.
+fn source_model(
+    invariant: &'static str,
+) -> impl FnOnce(crate::source_model_read::SourceModelFault) -> BareSelectionFailure {
+    move |failure| match failure {
+        crate::source_model_read::SourceModelFault::Stopped(stop) => {
+            BareSelectionFailure::stopped(invariant)(stop)
+        }
+        _ => fault(invariant).into(),
+    }
+}
+
 /// How the slot is named in the site-name registry (FR-383).
 enum Site {
     /// The whole name is known from the node.
@@ -857,10 +869,10 @@ impl<'p> BarePackage<'p> {
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
         let identities = self
             .source_object_effective_ids(bounds, storage)
-            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?;
+            .map_err(source_model("source-object-rows-have-declaring-unit-identities"))?;
         let declarations = self
             .source_object_declarations(bounds, storage)
-            .map_err(|_| fault("source-object-rows-have-direct-field-declarations"))?;
+            .map_err(source_model("source-object-rows-have-direct-field-declarations"))?;
         self.project_selected_function_with_source_objects(
             FunctionSelector::Node(node),
             Some(&identities),
@@ -1373,7 +1385,9 @@ impl<'p> BarePackage<'p> {
                             Site::Spanned(held) => admission.same_text(held, control)?,
                             _ => false,
                         };
-                        if same_site && visits(&key, &sibling.sources)?.same(&own, admission.provision())? {
+                        if same_site
+                            && visits(&key, &sibling.sources)?.same(&own, admission.provision())?
+                        {
                             rank = rank.checked_add(1).ok_or_else(|| match admission.provision() {
                                 Some(caller) => {
                                     preparation::SlotFailure::Admission(caller.overflow())

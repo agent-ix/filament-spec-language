@@ -165,6 +165,18 @@ pub(crate) fn fault(invariant: &'static str) -> BareSelectionFailure {
     SlotSelectionFailure::Fault(InternalFault::new("FR-940", invariant)).into()
 }
 
+/// A source-model fault is the fault `invariant`; the caller's stop stays a stop.
+pub(crate) fn source_model_fault(
+    invariant: &'static str,
+) -> impl FnOnce(crate::source_model_read::SourceModelFault) -> BareSelectionFailure {
+    move |failure| match failure {
+        crate::source_model_read::SourceModelFault::Stopped(stop) => {
+            BareSelectionFailure::stopped(invariant)(stop)
+        }
+        _ => fault(invariant),
+    }
+}
+
 pub(crate) fn walk_failure(failure: WalkFailure) -> BareSelectionFailure {
     match failure {
         WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
@@ -1540,7 +1552,9 @@ impl<'p> BarePackage<'p> {
             return Ok(identity);
         }
         self.source_object_effective_ids(bounds, storage)
-            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?
+            .map_err(source_model_fault(
+                "source-object-rows-have-declaring-unit-identities",
+            ))?
             .get(model)
             .cloned()
             .ok_or_else(|| fault("protocol-role-model-is-selected"))
@@ -1677,7 +1691,9 @@ impl BarePackage<'_> {
             Some(prepared) => std::borrow::Cow::Borrowed(prepared.source_objects),
             None => std::borrow::Cow::Owned(
                 self.source_object_effective_ids(bounds, storage)
-                    .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?,
+                    .map_err(source_model_fault(
+                        "source-object-rows-have-declaring-unit-identities",
+                    ))?,
             ),
         };
         let graph = match &prepared {

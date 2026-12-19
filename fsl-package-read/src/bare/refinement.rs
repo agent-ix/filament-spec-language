@@ -166,9 +166,13 @@ impl BarePackage<'_> {
         }
         // The existing field reader compares each direct field's Exact type
         // with its admitted type node. Alignment must be established first.
-        Ok(self
-            .source_object_declarations(budget.bounds(), budget.owner())
-            .is_ok())
+        match self.source_object_declarations(budget.bounds(), budget.owner()) {
+            Ok(_) => Ok(true),
+            Err(crate::source_model_read::SourceModelFault::Stopped(stop)) => {
+                Err(crate::row_ledger::stopped("refinement-object-facts")(stop))
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     // A matching pair of producer rows cannot override an admitted frame.

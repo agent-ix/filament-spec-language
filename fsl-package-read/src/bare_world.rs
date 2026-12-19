@@ -283,6 +283,18 @@ fn fault(invariant: &'static str) -> BareSelectionFailure {
     ))
 }
 
+/// A source-model fault is the fault `invariant`; the caller's stop stays a stop.
+fn source_model(
+    invariant: &'static str,
+) -> impl FnOnce(crate::source_model_read::SourceModelFault) -> BareSelectionFailure {
+    move |failure| match failure {
+        crate::source_model_read::SourceModelFault::Stopped(stop) => {
+            BareSelectionFailure::stopped(invariant)(stop)
+        }
+        _ => fault(invariant),
+    }
+}
+
 #[implements("FR-533-AC-5", "FR-1012-AC-20", "FR-1044-AC-16")]
 fn admit_world_types(
     composites: Vec<CompositeDeclaration>,
@@ -741,7 +753,7 @@ impl BarePackage<'_> {
         if source_objects {
             objects.extend(
                 self.source_object_declarations(bounds, storage)
-                    .map_err(|_| fault("source-object-rows-are-a-closed-environment"))?,
+                    .map_err(source_model("source-object-rows-are-a-closed-environment"))?,
             );
         }
         let mut composites: BTreeMap<_, _> = closed_composites(self, composites, object_nodes)
