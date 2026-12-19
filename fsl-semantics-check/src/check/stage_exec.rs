@@ -84,6 +84,11 @@ impl StageExec {
         Ok(())
     }
 
+    /// The configured discrete work budget.
+    pub(crate) const fn work_limit(&self) -> u64 {
+        self.work_limit
+    }
+
     /// The discrete work taken so far (test assertions).
     #[cfg(test)]
     pub(crate) const fn work_used(&self) -> u64 {

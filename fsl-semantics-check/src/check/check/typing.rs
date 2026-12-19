@@ -3572,6 +3572,7 @@ impl<'a> Typer<'a> {
             divisor,
             dividend_range,
             divisor_range,
+            super::exact_ops::ExactOps::new(self.exec.bounds(), self.exec.storage()),
             || {
                 super::poll_cancel(self.cancel, location)?;
                 if let Some(context) = self.context.as_mut() {
@@ -3597,6 +3598,9 @@ impl<'a> Typer<'a> {
         match result {
             Ok(value_type) => Ok(value_type),
             Err(super::modulo_interval::ModuloRangeError::Refused(refusal)) => Err(refusal),
+            Err(super::modulo_interval::ModuloRangeError::Stopped(stop)) => {
+                Err(self.stopped(location, &stop))
+            }
             Err(super::modulo_interval::ModuloRangeError::Invariant(_)) => {
                 Err(SemanticCheckRefusal {
                     location: location.clone(),
@@ -4865,9 +4869,9 @@ impl<'a> Typer<'a> {
                                     } else {
                                         self.integer_division_work =
                                             self.integer_division_work.saturating_add(1);
-                                        (self.integer_division_work > self.limits.work_budget())
+                                        (self.integer_division_work > self.exec.work_limit())
                                             .then_some((
-                                                self.limits.work_budget(),
+                                                self.exec.work_limit(),
                                                 u128::from(self.integer_division_work),
                                             ))
                                     };
@@ -4892,6 +4896,10 @@ impl<'a> Typer<'a> {
                                     selection.profile(),
                                     dividend,
                                     divisor,
+                                    super::exact_ops::ExactOps::new(
+                                        self.exec.bounds(),
+                                        self.exec.storage(),
+                                    ),
                                     &mut charge,
                                     &location,
                                 )?

@@ -59,6 +59,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 mod authoring;
+mod exact_ops;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
 mod identity_read;
