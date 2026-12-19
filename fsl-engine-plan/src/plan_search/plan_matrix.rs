@@ -42,7 +42,7 @@ impl PlanClockBound {
     }
 
     fn order(&self, owner: &PlanZones<'_, '_>, right: &Self) -> Result<Ordering, Stop> {
-        owner.visit_units(1)?;
+        owner.poll()?;
         Ok(match (self, right) {
             (Self::Infinite, Self::Infinite) => Ordering::Equal,
             (Self::Infinite, _) => Ordering::Greater,
@@ -61,7 +61,7 @@ impl PlanClockBound {
     }
 
     fn plus(&self, owner: &PlanZones<'_, '_>, other: &Self) -> Result<Self, Stop> {
-        owner.visit_units(1)?;
+        owner.poll()?;
         Ok(match (self, other) {
             (
                 Self::Finite {
@@ -106,10 +106,10 @@ impl Matrix {
         let mut bounds = Vec::new();
         let entries = size.checked_mul(size).ok_or_else(invalid)?;
         owner.reserve(&mut bounds, entries)?;
-        owner.visit_units(entries)?;
+        owner.poll()?;
         bounds.resize_with(entries, || PlanClockBound::Infinite);
         for index in 0..size {
-            owner.visit_units(2)?;
+            owner.poll()?;
             bounds[index] = PlanClockBound::closed(Integer::zero());
             bounds[index * size + index] = PlanClockBound::closed(Integer::zero());
         }
@@ -139,7 +139,7 @@ impl Matrix {
         let mut bounds = Vec::new();
         owner.reserve(&mut bounds, self.bounds.len())?;
         for bound in &self.bounds {
-            owner.visit_units(1)?;
+            owner.poll()?;
             bounds.push(bound.owned(owner)?);
         }
         Ok(Self {
@@ -182,7 +182,7 @@ impl Matrix {
 
     pub(super) fn elapse(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
         for index in 1..self.size {
-            owner.visit_units(1)?;
+            owner.poll()?;
             self.bounds[index * self.size] = PlanClockBound::Infinite;
         }
         Ok(())
@@ -269,7 +269,7 @@ impl Matrix {
 
     pub(super) fn double(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
         for bound in &mut self.bounds {
-            owner.visit_units(1)?;
+            owner.poll()?;
             if let PlanClockBound::Finite { value, .. } = bound {
                 *value = owner.sum(value, value)?;
             }

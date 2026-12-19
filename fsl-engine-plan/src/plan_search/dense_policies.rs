@@ -48,11 +48,12 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
                 let (machine, words) =
                     ops.dense_policy_words(rules, policy, instance, history, state_limit, prefix_policy.is_some())?;
                 for letters in &words {
-                    let started = {
-                        let mut meter = owner.system.evaluation_meter();
-                        TimedClaim::begin_plan_word(machine, state_limit, &mut meter)
-                    };
-                    started
+                    TimedClaim::begin_plan_word(
+                        machine,
+                        state_limit,
+                        owner.system.exec().bounds(),
+                        owner.system.exec().storage().budget(),
+                    )
                         .map_err(PolicyStateError::from)
                         .map_err(PlanRegionFailure::from)
                         .map_err(convert)?;
@@ -98,7 +99,7 @@ pub(super) fn history<'s>(
     states: impl ExactSizeIterator<Item = &'s ModelSimState>,
 ) -> Result<Vec<&'s ModelSimState>, PlanRegionFailure> {
     let mut result = Vec::new();
-    grow_policy_storage(&mut result, states.len(), &mut system.evaluation_meter())?;
+    grow_policy_storage(&mut result, states.len(), system.exec().bounds(), system.exec().storage().budget())?;
     result.extend(states);
     Ok(result)
 }
@@ -114,9 +115,9 @@ pub(super) fn weighted_histories<'s>(
         if identities.contains(&identity) {
             continue;
         }
-        grow_policy_storage(&mut identities, 1, &mut system.evaluation_meter())?;
+        grow_policy_storage(&mut identities, 1, system.exec().bounds(), system.exec().storage().budget())?;
         identities.push(identity);
-        grow_policy_storage(&mut histories, 1, &mut system.evaluation_meter())?;
+        grow_policy_storage(&mut histories, 1, system.exec().bounds(), system.exec().storage().budget())?;
         histories.push(history(
             system,
             native.states.iter().map(std::sync::Arc::as_ref),

@@ -337,7 +337,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         .admit_size(Setting::PlanSearchMaxCertificateEntries, entries)
         .map_err(|stop| match stop {
             BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-            BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
+            BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::NotHeld(_) => {
                 limit_reached(PlanLimit::MaxCertificateEntries, bound)
             }
         })?;

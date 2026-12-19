@@ -228,7 +228,7 @@ pub trait PlanOperations<R> {
         total: &StepTotal,
         cost: &StepTotal,
     ) -> Result<Option<StepTotal>, Self::Stop>;
-    /// Add exact objective projections through the caller's meter.
+    /// Add exact objective projections under the request bounds.
     fn add_objective_values(
         &self,
         rules: &mut R,

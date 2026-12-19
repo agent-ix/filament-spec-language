@@ -2,8 +2,8 @@
 //! The producer's original DBM algebra for one dense native plan word.
 
 use filament_exact::{
-    Cancel, Charge, ChargePoint, IdentityCopyError, Integer, IntegerReserveError, LimitKind, Meter,
-    NonZeroInteger, ObjectReference, Rational, Value,
+    Bounds, Cancel, IdentityCopyError, Integer, IntegerReserveError, LimitKind, Needed, NonZeroInteger,
+    ObjectReference, Rational, Stop, StorageBudget, Value,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::zone_check::dbm::{Bound, ConstraintEffect, Dbm, DbmError};
@@ -39,21 +39,23 @@ impl PlanZones<'_, '_> {
         Dbm::admitted_universe(dim, storage).ok_or_else(capacity)
     }
 
-    pub(super) fn visit_units(&self, units: usize) -> Result<(), PlanRegionFailure> {
-        fund_plan_matrix(self.system, |admission, _| admission.work(units as u64))?
-            .map_err(|_| PolicyStateError::Invalid)?;
-        Ok(())
+    /// Observe cancellation before a bounded stride of region work.
+    pub(super) fn poll(&self) -> Result<(), PlanRegionFailure> {
+        self.system
+            .exec()
+            .bounds()
+            .poll()
+            .map_err(|stop| PolicyStateError::Stopped(stop).into())
     }
 
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
     fn copy_bound(&self, bound: &Bound) -> Result<Bound, PlanRegionFailure> {
-        self.visit_units(1)?;
-        let Bound::Finite { value, .. } = bound else {
+        self.poll()?;
+        let Bound::Finite { .. } = bound else {
             return Ok(Bound::Infinite);
         };
         self.admit_scalar(
             None,
-            limb_work(value.bits()),
             bound.copy_storage_bytes(),
         )?;
         Ok(bound.clone())
@@ -62,15 +64,13 @@ impl PlanZones<'_, '_> {
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn admit_scalar(
         &self,
-        scalar: Option<(ChargePoint, u64)>,
-        work: u64,
+        bits: Option<u64>,
         bytes: Option<usize>,
     ) -> Result<(), PlanRegionFailure> {
-        if let Some(cause) = self.cancel.cause() {
-            return Err(PolicyStateError::Cancelled(cause).into());
-        }
         let bytes = u64::try_from(bytes.ok_or_else(capacity)?).map_err(|_| capacity())?;
-        admit_witness_charge(&mut self.system.evaluation_meter(), scalar, work, bytes)?;
+        let exec = self.system.exec();
+        admit_witness(exec.bounds(), exec.storage().budget(), bits, bytes)
+            .map_err(PolicyStateError::Stopped)?;
         Ok(())
     }
 
@@ -91,8 +91,8 @@ impl PlanZones<'_, '_> {
                 } else {
                     Some(0)
                 };
-                let scalar = reverse.then_some((ChargePoint::IntegerArithmeticArithmetic, bits));
-                self.admit_scalar(scalar, limb_work(bits), bytes)?;
+                let scalar = reverse.then_some(bits);
+                self.admit_scalar(scalar, bytes)?;
                 Ok(Some((
                     Integer::from_big(if reverse { -value } else { value }),
                     strict,
@@ -152,7 +152,6 @@ impl PlanZones<'_, '_> {
         let bits = self.scale.magnitude_bits();
         self.admit_scalar(
             None,
-            limb_work(bits),
             Some(self.scale.copy_footprint().bytes),
         )?;
         let mut scale = self.scale.try_clone().map_err(|original| match original {
@@ -192,8 +191,7 @@ impl PlanZones<'_, '_> {
             // a high endpoint no more than one unit beyond this lower bound.
             let bits = low.magnitude_bits().saturating_add(1);
             self.admit_scalar(
-                Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
-                limb_work(bits),
+                Some(bits),
                 Some(0),
             )?;
             let grid = fund_plan_matrix(self.system, |admission, _| {
@@ -206,8 +204,7 @@ impl PlanZones<'_, '_> {
             };
             let bits = low.magnitude_bits().max(high.magnitude_bits()).saturating_add(1);
             self.admit_scalar(
-                Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
-                limb_work(bits),
+                Some(bits),
                 Some(0),
             )?;
             let sum = fund_plan_matrix(self.system, |admission, _| {
@@ -219,8 +216,7 @@ impl PlanZones<'_, '_> {
                 let divisor = NonZeroInteger::try_from(&two).map_err(|_| broken())?;
                 let bits = sum.magnitude_bits().max(two.magnitude_bits());
                 self.admit_scalar(
-                    Some((ChargePoint::IntegerDivisionArithmetic, bits)),
-                    limb_work(bits),
+                    Some(bits),
                     Some(0),
                 )?;
                 fund_plan_matrix(self.system, |admission, _| {
@@ -229,18 +225,16 @@ impl PlanZones<'_, '_> {
                 .map_err(integer_failure)?
             } else {
                 let dim = zone.dim();
-                self.visit_units(dim.checked_mul(dim).ok_or_else(capacity)?)?;
-                zone.double_admitted(|bits, work, bytes| {
+                self.poll()?;
+                zone.double_admitted(|bits, _work, bytes| {
                     self.admit_scalar(
-                        Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
-                        work,
+                        Some(bits),
                         bytes,
                     )
                 })?;
                 let bits = scale.magnitude_bits().saturating_add(two.magnitude_bits());
                 self.admit_scalar(
-                    Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
-                    limb_work(bits),
+                    Some(bits),
                     Some(0),
                 )?;
                 *scale = fund_plan_matrix(self.system, |admission, _| {
@@ -253,11 +247,7 @@ impl PlanZones<'_, '_> {
             low
         };
         let dim = zone.dim();
-        self.visit_units(
-            dim.checked_mul(dim)
-                .and_then(|n| n.checked_mul(4))
-                .ok_or_else(capacity)?,
-        )?;
+        self.poll()?;
         let bits = value.magnitude_bits();
         // The first BigInt borrow builds its owned image. Admit the image,
         // its limb conversion, and the two separately stored bounds.
@@ -271,19 +261,18 @@ impl PlanZones<'_, '_> {
         let image = digits
             .and_then(|bytes| bytes.checked_add(core::mem::size_of::<Bound>()))
             .and_then(|bytes| bytes.checked_add(value.copy_footprint().bytes));
-        self.admit_scalar(None, limb_work(bits), image)?;
+        self.admit_scalar(None, image)?;
         for (left, right, reverse) in [(later, earlier, false), (earlier, later, true)] {
-            self.admit_scalar(None, limb_work(bits), digits)?;
+            self.admit_scalar(None, digits)?;
             let coordinate = value.as_big().clone();
             let bound = Bound::le(if reverse { -coordinate } else { coordinate });
             zone.constrain_admitted(
                 left,
                 right,
                 bound,
-                |bits, work, bytes| {
+                |bits, _work, bytes| {
                     self.admit_scalar(
-                        Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
-                        work,
+                        Some(bits),
                         bytes,
                     )
                 },
@@ -297,95 +286,43 @@ impl PlanZones<'_, '_> {
     }
 }
 
+/// Admit one witness step: observe cancellation, hold an integer operand to
+/// the value limit, and check the step's temporary bytes against the storage
+/// owner. The reservation is released once the step is admitted.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn admit_witness_charge(
-    meter: &mut Meter,
-    scalar: Option<(ChargePoint, u64)>,
-    work: u64,
+fn admit_witness(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    bits: Option<u64>,
     bytes: u64,
-) -> Result<(), PolicyStateError> {
-    let mut charge = |charge| {
-        meter.charge(charge).map_err(|original| {
-            meter.cancel().and_then(Cancel::tripped).map_or(
-                PolicyStateError::Accounting(original),
-                PolicyStateError::Cancelled,
-            )
-        })
-    };
-    if let Some((point, bits)) = scalar {
-        charge(Charge::new(point).size(LimitKind::IntegerBits, bits.max(1)))?;
+) -> Result<(), Stop> {
+    bounds.poll()?;
+    if let Some(bits) = bits {
+        let bound = bounds.limits().integer_bits;
+        if bits > bound {
+            return Err(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound,
+                needed: Needed::Exact(bits),
+            });
+        }
     }
-    charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(work)))?;
     if bytes != 0 {
-        charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::zero()).results(bytes))?;
+        drop(storage.reserve(bytes)?);
     }
     Ok(())
 }
 
-#[implements("FR-1011-AC-2")]
-fn limb_work(bits: u64) -> u64 {
-    bits.div_ceil(32).max(1)
-}
-
 #[cfg(test)]
-mod witness_charge_tests {
-    use filament_exact::ScalarLimits;
+mod witness_admission_tests {
+    use filament_exact::{PhysicalStop, StorageClass, ValueLimits};
     use ix_trace_rs::trace;
 
     use super::*;
 
-    #[test]
-    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn witness_storage_denial_preserves_the_admitted_limb_work() {
-        let cancel = Cancel::new();
-        let arithmetic = ChargePoint::IntegerArithmeticArithmetic;
-        let candidate = ChargePoint::ModelCandidate;
-        for result_units in [28, 27] {
-            let mut meter = Meter::new(ScalarLimits {
-                integer_bits: 129,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 8,
-                result_units,
-                projection_bytes: 0,
-            })
-            .with_cancel(cancel.clone());
-            meter.charge(Charge::new(candidate).work(Integer::from(2_u64))).unwrap();
-            meter.charge(Charge::new(candidate).work(Integer::zero()).results(4)).unwrap();
-
-            let result = admit_witness_charge(&mut meter, Some((arithmetic, 129)), 5, 24);
-
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), 8);
-            assert_eq!(meter.consumed(LimitKind::IntegerBits), 129);
-            if result_units == 28 {
-                result.unwrap();
-                assert_eq!(meter.consumed(LimitKind::ResultUnits), 28);
-            } else {
-                let Err(PolicyStateError::Accounting(original)) = result else {
-                    panic!("expected the original storage refusal, got {result:?}");
-                };
-                assert_eq!(original.limit_kind, LimitKind::ResultUnits);
-                assert_eq!(original.limit, 27);
-                assert_eq!(original.consumed, 4);
-                assert_eq!(original.next_charge, Integer::from(24_u64));
-                assert_eq!(original.charge_point, candidate);
-                assert_eq!(meter.consumed(LimitKind::ResultUnits), 4);
-            }
-        }
-    }
-
-    #[test]
-    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn dbm_opposite_sign_sum_admits_the_named_integer_addition_width() {
-        let lower = Integer::one().shifted_left(127).add(&Integer::one());
-        let point = ChargePoint::IntegerArithmeticArithmetic;
-        for integer_bits in [128, 129] {
-            let mut meter = Meter::new(ScalarLimits {
+    fn bounds(integer_bits: u64) -> Bounds {
+        Bounds::new(
+            ValueLimits {
                 integer_bits,
                 decimal_digits: 0,
                 scale_expansion: 0,
@@ -394,11 +331,41 @@ mod witness_charge_tests {
                 normalized_scalars: 0,
                 unit_edges: 0,
                 value_occurrences: 0,
-                work_units: 100,
-                result_units: 256,
-                projection_bytes: 0,
-            })
-            .with_cancel(Cancel::new());
+            },
+            Cancel::new(),
+        )
+    }
+
+    #[test]
+    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
+    fn witness_storage_denial_names_the_workspace_and_releases_the_step() {
+        for bound in [28, 27] {
+            let storage = StorageBudget::new(StorageClass::Workspace, bound);
+            let held = storage.reserve(4).unwrap();
+            let result = admit_witness(&bounds(129), &storage, Some(129), 24);
+            if bound == 28 {
+                result.unwrap();
+            } else {
+                let Err(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    bound, requested, ..
+                })) = result
+                else {
+                    panic!("expected the workspace refusal, got {result:?}");
+                };
+                assert_eq!(bound, 27);
+                assert_eq!(requested, Needed::Exact(28));
+            }
+            assert_eq!(storage.live(), held.bytes());
+        }
+    }
+
+    #[test]
+    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
+    fn dbm_opposite_sign_sum_admits_the_named_integer_addition_width() {
+        let lower = Integer::one().shifted_left(127).add(&Integer::one());
+        for integer_bits in [128, 129] {
+            let bounds = bounds(integer_bits);
+            let storage = StorageBudget::new(StorageClass::Workspace, 256);
             let mut zone = Dbm::universe(2);
             let negative_lower = Bound::le(-lower.as_big());
             zone.constrain(0, 1, negative_lower.clone()).unwrap();
@@ -412,28 +379,30 @@ mod witness_charge_tests {
                 |bits, work, bytes| {
                     first_charge.get_or_insert((bits, work, bytes));
                     let bytes = u64::try_from(bytes.unwrap()).unwrap();
-                    admit_witness_charge(&mut meter, Some((point, bits)), work, bytes)
+                    admit_witness(&bounds, &storage, Some(bits), bytes)
+                        .map_err(PolicyStateError::Stopped)
                 },
                 |bad| panic!("unexpected DBM shape refusal: {bad}"),
             );
 
             assert_eq!(first_charge, Some((129, 4, Some(16))));
             if integer_bits == 128 {
-                let Err(PolicyStateError::Accounting(original)) = result else {
-                    panic!("expected the original integer width refusal, got {result:?}");
+                let Err(PolicyStateError::Stopped(Stop::ValueLimit {
+                    limit,
+                    bound,
+                    needed,
+                })) = result
+                else {
+                    panic!("expected the integer width refusal, got {result:?}");
                 };
-                assert_eq!(original.limit_kind, LimitKind::IntegerBits);
-                assert_eq!(original.limit, 128);
-                assert_eq!(original.consumed, 0);
-                assert_eq!(original.next_charge, Integer::from(129_u64));
-                assert_eq!(original.charge_point, point);
-                assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
-                assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
+                assert_eq!(limit, LimitKind::IntegerBits);
+                assert_eq!(bound, 128);
+                assert_eq!(needed, Needed::Exact(129));
+                assert_eq!(storage.live(), 0);
                 assert_eq!(zone.bound(1, 0).unwrap(), &Bound::Infinite);
             } else {
                 result.unwrap();
                 assert!(!zone.is_empty());
-                assert_eq!(meter.consumed(LimitKind::IntegerBits), 129);
                 assert_eq!(zone.bound(0, 1).unwrap(), &negative_lower);
                 assert_eq!(zone.bound(1, 0).unwrap(), &upper);
             }
@@ -461,12 +430,12 @@ impl JointClockZone for PlanZones<'_, '_> {
     type Stop = PlanRegionFailure;
 
     fn reserve<T>(&mut self, entries: &mut Vec<T>, additional: usize) -> Result<(), Self::Stop> {
-        grow_policy_storage(entries, additional, &mut self.system.evaluation_meter())?;
+        grow_policy_storage(entries, additional, self.system.exec().bounds(), self.system.exec().storage().budget())?;
         Ok(())
     }
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
-        self.visit_units(1)
+        self.poll()
     }
 
     fn cancel(&self) -> &Cancel {
@@ -507,11 +476,7 @@ impl JointClockZone for PlanZones<'_, '_> {
         let mut refined = self.copy_zone(zone)?;
         if matches!(effect, ConstraintEffect::Tightens) {
             let dim = refined.dim();
-            self.visit_units(
-                dim.checked_mul(dim)
-                    .and_then(|n| n.checked_mul(2))
-                    .ok_or_else(capacity)?,
-            )?;
+            self.poll()?;
             refined.constrain(left, right, constraint).map_err(shape)?;
         }
         Ok(Some(refined))
@@ -615,7 +580,7 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
             system,
             state.discrete(),
             first,
-            &mut system.evaluation_meter(),
+            system.exec().bounds(), system.exec().storage().budget(),
         )? {
             matched = Some(state);
             break;

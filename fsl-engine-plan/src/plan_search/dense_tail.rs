@@ -20,9 +20,13 @@ fn native_edges(
     state: StateId,
     letter: Letter,
 ) -> Result<Vec<ClockedEdge>, Stop> {
-    let mut meter = owner.system.evaluation_meter();
     native
-        .plan_successors(state, letter, &mut meter)
+        .plan_successors(
+            state,
+            letter,
+            owner.system.exec().bounds(),
+            owner.system.exec().storage().budget(),
+        )
         .map_err(PolicyStateError::from)
         .map_err(Into::into)
 }

@@ -188,8 +188,8 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
                 let _ = transition;
                 Control::Stop
             }
-            ClauseOutcome::Incomplete(incomplete) => {
-                native_accounting = Some(incomplete.clone());
+            ClauseOutcome::Limit(stop) => {
+                native_accounting = Some(stop.clone());
                 Control::Stop
             }
             ClauseOutcome::FamilyIncomplete(_) => {
@@ -219,7 +219,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
         return Err(AdvanceError::RetainedNativeEvaluation(original));
     }
     if let Some(original) = native_accounting {
-        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original)));
+        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Stopped(original)));
     }
     if let Some(error) = family_incomplete {
         return Err(error);
@@ -234,11 +234,8 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             AdvanceError::Invocation(original)
         }
-        fsl_eval::simulation::model::NativeCandidateError::ContractAccounting(original) => {
-            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original))
-        }
-        fsl_eval::simulation::model::NativeCandidateError::Cancelled(original) => {
-            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Cancelled(original))
+        fsl_eval::simulation::model::NativeCandidateError::Stopped(original) => {
+            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Stopped(original))
         }
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             AdvanceError::Preparation(original)

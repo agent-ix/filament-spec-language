@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-650 and FR-800 to FR-804: bounded, metered, certified plan
+//! FSpec FR-650 and FR-800 to FR-804: bounded, certified plan
 //! search over a native state model (FR-755, FR-1011, FR-1012).
 //!
 //! The search is separate from `fsl-replay`'s proof-composition planner and
@@ -21,7 +21,7 @@ mod weighted_timed;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause, LimitKind, Rational};
+use filament_exact::{Cancel, CancelCause, Rational, Stop as KernelStop};
 use fsl_eval::simulation::model::{
     Action, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
@@ -118,7 +118,7 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     NativeFailure(Box<PlanSearchError<E>>),
     /// The requested policy set contains a policy with no admitted instance.
     Inconclusive(Box<fsl_replay_base::proof_result::InconclusiveCause>),
-    /// A planner limit or an evaluation-meter counter denied a charge.
+    /// A planner limit, a kernel value limit or a storage bound refused a step.
     LimitReached {
         /// The member or counter name, e.g. `max_states`.
         limit: &'static str,
@@ -167,8 +167,18 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     ),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(T),
-    /// The evaluation meter denied a funded semantic-incomplete projection.
-    MeterIncomplete(filament_exact::Incomplete),
+}
+
+/// Where a search stood when it stopped: the node being expanded, its plan
+/// depth, and the candidate visit within that expansion. Diagnostic only.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PlanPosition {
+    /// The index of the search node being expanded.
+    pub state: usize,
+    /// The node's plan depth: the number of steps taken to reach it.
+    pub step: u64,
+    /// The zero-based candidate visit within the node's expansion.
+    pub candidate: u64,
 }
 
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
@@ -228,6 +238,8 @@ pub struct PlanResult<S, E: std::fmt::Debug, T> {
     /// The stop cause of an `incomplete` result or the cause of an
     /// `inconclusive` result.
     pub cause: Option<PlanStopCause<E, T>>,
+    /// The search position of an `incomplete` result's stop.
+    pub stopped_at: Option<PlanPosition>,
     /// The index of the first negative step cost, which reclassified a
     /// per-step sum as general for this run (FSpec FR-802).
     pub negative_step: Option<usize>,
@@ -338,7 +350,11 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     /// A replayed plan breaks a policy or misses the goal.
     #[error("plan replay failed: {0}")]
     ReplayRejected(&'static str),
-    /// An evaluation the replay asked for was stopped by the meter or a
+    /// A kernel operation failed outside any limit: a semantic refusal or a
+    /// physical allocation failure.
+    #[error("a kernel operation failed: {0:?}")]
+    Kernel(Box<KernelStop>),
+    /// An evaluation the replay asked for was stopped by a limit or a
     /// cancellation. Never a method failure: the run settles `incomplete`.
     #[error("plan replay was stopped: {0:?}")]
     RuleStopped(Box<E>),
@@ -476,6 +492,7 @@ pub(crate) struct Search<
     pub(crate) index: BTreeMap<ModelNodeKey, Vec<usize>>,
     pub(crate) explored: PlanExplored,
     pub(crate) budget: Budget,
+    pub(crate) position: PlanPosition,
     pub(crate) negative_step: Option<usize>,
     /// The first state pruned for an undetermined invariant: its canonical
     /// key and the invariant's name.
@@ -508,19 +525,17 @@ pub(crate) fn admission(
             ModelFinding::InvariantUndetermined {
                 clause, evaluation, ..
             } => {
-                if system.shares_evaluation_meter() {
-                    if let fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) =
-                        evaluation.as_ref()
-                    {
-                        return Err(ExpansionStop {
-                            allocation_requested: None,
-                            cause: filament_semantic_value::catalog::CatalogCode::new(
-                                "resource_exhausted",
-                                "insufficient-next-charge",
-                            ),
-                            limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                        });
-                    }
+                if let fsl_eval::simulation::model::ClauseOutcome::Limit(stop) =
+                    evaluation.as_ref()
+                {
+                    return Err(ExpansionStop {
+                        allocation_requested: None,
+                        cause: filament_semantic_value::catalog::CatalogCode::new(
+                            "resource_exhausted",
+                            "insufficient-next-charge",
+                        ),
+                        limit: Some(ExpansionLimit::Kernel(stop.clone())),
+                    });
                 }
                 undetermined.get_or_insert(clause);
             }
@@ -609,6 +624,7 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
                 cause: Some(PlanStopCause::Inconclusive(Box::new(
                     fsl_replay_base::proof_result::InconclusiveCause::NoInstance,
                 ))),
+                stopped_at: None,
                 negative_step: None,
             });
         }
@@ -623,6 +639,7 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
                 certified: false,
                 explored: PlanExplored::default(),
                 cause: Some(ops.stop_cause(stop)),
+                stopped_at: None,
                 negative_step: None,
             });
         }
@@ -637,7 +654,8 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
             ops,
             checker: &mut *checker,
             request,
-            budget: Budget::from_settings(&request.limits, system.meter_limits(), request.cancel),
+            budget: Budget::from_settings(&request.limits, request.cancel),
+            position: PlanPosition::default(),
             kind,
             dominance,
             nodes: Vec::new(),
@@ -682,12 +700,15 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if let Err(stop) = self.budget.charge(setting_for(limit), 1) {
             return Err(Stop::Cause(match stop {
                 BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::NotHeld(_) => {
                     limit_reached(limit, bound)
                 }
             }));
         }
         *count += 1;
+        if limit == PlanLimit::MaxWork {
+            self.position.candidate += 1;
+        }
         Ok(())
     }
 
@@ -971,6 +992,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         parent: usize,
         next: &mut Vec<usize>,
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
+        self.position = PlanPosition {
+            state: parent,
+            step: self.nodes[parent].depth,
+            candidate: 0,
+        };
         if self.ops.probabilistic(self.rules) {
             return self.expand_probabilistic(parent, next);
         }
@@ -1041,12 +1067,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 Ok(())
                             }
                         }
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) => {
-                            Err(Stop::Cause(PlanStopCause::LimitReached {
-                                limit: incomplete.limit_kind.as_str(),
-                                value: incomplete.limit,
-                                setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
-                            }))
+                        fsl_eval::simulation::model::ClauseOutcome::Limit(stop) => {
+                            Err(kernel_stop(self.system, stop.clone()))
                         }
                         fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
                             Err(Stop::Cause(
@@ -1260,9 +1282,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 Ok(())
                             }
                         }
-                        ClauseOutcome::Incomplete(incomplete) => {
-                            Err(Stop::Cause(PlanStopCause::MeterIncomplete(incomplete.clone())))
-                        }
+                        ClauseOutcome::Limit(stop) => Err(kernel_stop(self.system, stop.clone())),
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
                             self.ops
                                 .retain_semantic_incomplete(outcome)
@@ -1312,12 +1332,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             NativeCandidateError::Identity(original) => {
                 Stop::Cause(self.ops.stop_cause(original.into()))
             }
-            NativeCandidateError::ContractAccounting(original) => {
-                Stop::Cause(PlanStopCause::MeterIncomplete(original))
-            }
-            NativeCandidateError::Cancelled(original) => {
-                Stop::Cause(PlanStopCause::Cancelled(original))
-            }
+            NativeCandidateError::Stopped(stop) => kernel_stop(self.system, stop),
             NativeCandidateError::Expansion(stop) => match self.request.cancel.cause() {
                 Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
                 None => expansion_stop(stop, self.system),
@@ -1873,7 +1888,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             grow_policy_storage(
                 &mut retained,
                 steps.len(),
-                &mut self.system.evaluation_meter(),
+                self.system.exec().bounds(), self.system.exec().storage().budget(),
             )
             .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original.into())))?;
             retained.extend(
@@ -1908,7 +1923,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             grow_policy_storage(
                 &mut keys,
                 retained.len(),
-                &mut self.system.evaluation_meter(),
+                self.system.exec().bounds(), self.system.exec().storage().budget(),
             )
             .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original.into())))?;
             for step in &retained {
@@ -1982,7 +1997,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }.into());
         let timed = self.ops.dense_timed_system(self.rules).ok_or_else(bad)?;
         let mut calls = Vec::new();
-        grow_policy_storage(&mut calls, steps.len(), &mut self.system.evaluation_meter())
+        grow_policy_storage(&mut calls, steps.len(), self.system.exec().bounds(), self.system.exec().storage().budget())
             .map_err(|original| translate(original.into()))?;
         for step in steps {
             let (receiver, arguments) = self.ops.native_values(step).ok_or_else(bad)?;
@@ -2110,6 +2125,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             certified: false,
             explored: self.explored,
             cause: Some(cause),
+            stopped_at: Some(self.position),
             negative_step: self.negative_step,
         })
     }
@@ -2272,6 +2288,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     certified: true,
                     explored: self.explored,
                     cause: None,
+                    stopped_at: None,
                     negative_step: self.negative_step,
                 });
             }
@@ -2287,6 +2304,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 certified: false,
                 explored: self.explored,
                 cause: Some(PlanStopCause::CertificateRejected { rule, entry }),
+                stopped_at: None,
                 negative_step: self.negative_step,
             });
         };
@@ -2303,6 +2321,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     certified: false,
                     explored: self.explored,
                     cause: Some(self.ops.stop_cause(*stop)),
+                    stopped_at: Some(self.position),
                     negative_step: self.negative_step,
                 });
             }
@@ -2349,6 +2368,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             certified: accepted && !unattained,
             explored: self.explored,
             cause: None,
+            stopped_at: None,
             negative_step: self.negative_step,
         })
     }
@@ -2395,22 +2415,14 @@ fn setting_for(limit: PlanLimit) -> Setting {
     }
 }
 
-/// An expansion stop: an evaluation-meter denial names its counter; any
+/// An expansion stop: a kernel limit refusal names its setting and bound; any
 /// other stop is a failure of the model system.
 fn expansion_stop<E: std::fmt::Debug, T>(
     stop: ExpansionStop,
     system: &ModelSystem<'_>,
 ) -> Stop<E, T> {
     match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(kind)) => {
-            let counter = kind.as_str();
-            let value = accounting_limit(system, kind);
-            Stop::Cause(PlanStopCause::LimitReached {
-                limit: counter,
-                value,
-                setting: format!("accounting.{counter}"),
-            })
-        }
+        Some(ExpansionLimit::Kernel(kernel)) => kernel_stop(system, kernel),
         // A legacy native-model candidate ceiling is not a plan work unit.
         // Source search/replay/checking use the gated cursor instead.
         Some(ExpansionLimit::MaxCandidates) => Stop::Error(PlanSearchError::expansion(stop)),
@@ -2418,24 +2430,40 @@ fn expansion_stop<E: std::fmt::Debug, T>(
     }
 }
 
-/// The actual request-session bound, including overrides installed after
-/// the native system was admitted.
-#[doc(hidden)]
-pub fn accounting_limit(system: &ModelSystem<'_>, kind: LimitKind) -> u64 {
-    let limits = system.meter_limits();
-    match kind {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::DecimalDigits => limits.decimal_digits,
-        LimitKind::ScaleExpansion => limits.scale_expansion,
-        LimitKind::TextInputBytes => limits.text_input_bytes,
-        LimitKind::TextScalars => limits.text_scalars,
-        LimitKind::NormalizedScalars => limits.normalized_scalars,
-        LimitKind::UnitEdges => limits.unit_edges,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        LimitKind::ResultUnits => limits.result_units,
-        LimitKind::ProjectionBytes => limits.projection_bytes,
-        // A session high-water limit with no request setting.
-        LimitKind::LiveOccurrences => u64::MAX,
+/// The search stop for a refused kernel operation: cancellation and each
+/// value or storage bound keep their own cause; a semantic or allocation
+/// failure is a method failure.
+pub(crate) fn kernel_stop<E: std::fmt::Debug, T>(
+    system: &ModelSystem<'_>,
+    stop: KernelStop,
+) -> Stop<E, T> {
+    match kernel_stop_cause(system, stop) {
+        Ok(cause) => Stop::Cause(cause),
+        Err(error) => Stop::Error(error),
+    }
+}
+
+/// [`kernel_stop`] as a stop cause, for callers that report a cause directly.
+pub(crate) fn kernel_stop_cause<E: std::fmt::Debug, T>(
+    system: &ModelSystem<'_>,
+    stop: KernelStop,
+) -> Result<PlanStopCause<E, T>, PlanSearchError<E>> {
+    match stop {
+        KernelStop::Cancelled { cause } => Ok(PlanStopCause::Cancelled(cause)),
+        KernelStop::ValueLimit { limit, bound, .. } => Ok(PlanStopCause::LimitReached {
+            limit: limit.as_str(),
+            value: bound,
+            setting: fsl_foundation::stop_record::limit_setting(limit).to_owned(),
+        }),
+        other => match system.exec().stop_record(other) {
+            Ok(record) => Ok(PlanStopCause::LimitReached {
+                limit: record.cause.as_str(),
+                value: record.bound.unwrap_or_default(),
+                setting: record.setting.unwrap_or_default().to_owned(),
+            }),
+            Err(fsl_foundation::stop_record::NotAStop(refused)) => {
+                Err(PlanSearchError::Kernel(Box::new(refused)))
+            }
+        },
     }
 }
