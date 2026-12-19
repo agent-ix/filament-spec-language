@@ -55,7 +55,6 @@ impl NativeAnalysis for Host {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
-            execution_cancel: Some(cancel),
             ..fsl_command::command::RunRequest::new(path, &RefuseItems)
         })
     }

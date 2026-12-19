@@ -42,5 +42,6 @@ FR-644-AC-8 to FR-644-AC-11, FR-635-AC-5.
   `inconclusive` `solver-inconclusive` and, beside the violation, exit 22
   (FR-285 ranking); `invalid-request` naming
   `providers` before any record, with no event.
-- Step 4: the item `incomplete` `cancelled{requested}` with no provider
-  request; the driver writes step 1's events and a summary with `items`.
+- Step 4: the open outcome is cancelled with cause `requested`, exit 22,
+  with no provider request, session, event or verdict; the driver writes
+  step 1's events and a summary with `items` on the uncancelled call.

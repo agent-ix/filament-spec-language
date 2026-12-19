@@ -53,7 +53,7 @@ use crate::automaton::numbering::Numbering;
 use crate::automaton::past::{Memory, Outcome, Past};
 use crate::automaton::state::StateId;
 use crate::Enc;
-use filament_exact::{Cancel, Charge, ChargePoint, Meter};
+use filament_exact::Cancel;
 use ix_trace_rs::implements;
 
 /// How the steps of a behaviour count for interval distance.
@@ -111,10 +111,9 @@ pub struct PropertyAutomaton {
     /// For each generator of the body's atom symmetry, where it takes each
     /// node the translation uses.
     exchanges: Vec<BTreeMap<NodeId, NodeId>>,
-    /// The caller's meter, charged one `GraphExpand` work unit at the build and
-    /// one for each state expanded (see [`charge_configuration`]) and polling the
-    /// caller's cancellation handle at each.
-    meter: Meter,
+    /// The caller's cancellation handle, polled at the build and at each
+    /// state expanded (see [`poll_configuration`]).
+    cancel: Cancel,
 }
 
 /// A symmetry of the body's atoms (ADR-023 CS-2), by which the automaton is
@@ -562,7 +561,7 @@ impl PropertyAutomaton {
             .key(state)
             .cloned()
             .ok_or(AutomatonError::UnknownState { state })?;
-        charge_configuration(&mut self.meter)?;
+        poll_configuration(&self.cancel)?;
         let row = self.translator.expand(&config)?;
         self.expanded.resize_with(self.reached.len(), || None);
         if let Some(slot) = self.expanded.get_mut(state.index()) {
@@ -625,11 +624,9 @@ mod state_key_encoding_tests {
 ///
 /// # Errors
 ///
-/// [`AutomatonError::Cancelled`] when `meter`'s handle has fired and
-/// [`AutomatonError::Work`] when it cannot cover the initial configuration's
-/// `GraphExpand` unit (every configuration the automaton later expands is
-/// charged the same way, so its `successors`, `transitions` and `explore`
-/// return them too);
+/// [`AutomatonError::Cancelled`] when `cancel` has fired at the initial configuration or at any configuration the
+/// automaton later expands (its `successors`, `transitions` and `explore`
+/// return it too);
 /// [`AutomatonError::PastOverFuture`] for a past operator whose operand holds
 /// a future operator; [`AutomatonError::ProfileNotTranslated`] for the
 /// timestamped profile; [`AutomatonError::AtomOutOfRange`] when the letter
@@ -637,7 +634,7 @@ mod state_key_encoding_tests {
 pub fn translate(
     clause: &CheckedTemporalClause,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         TranslationRequest {
@@ -649,7 +646,7 @@ pub fn translate(
             max_states,
             symmetry: None,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -666,7 +663,7 @@ pub fn translate(
 pub fn translate_counted(
     clause: &CheckedTemporalClause,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         TranslationRequest {
@@ -678,7 +675,7 @@ pub fn translate_counted(
             max_states,
             symmetry: None,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -695,7 +692,7 @@ pub fn translate_per_activation(
     clause: &CheckedTemporalClause,
     by_kind: bool,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         TranslationRequest {
@@ -711,7 +708,7 @@ pub fn translate_per_activation(
             max_states,
             symmetry: None,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -730,7 +727,7 @@ pub fn translate_negation(
     profile: TemporalProfile,
     max_states: u64,
     symmetry: Option<&AtomSymmetry<'_>>,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         TranslationRequest {
@@ -742,7 +739,7 @@ pub fn translate_negation(
             max_states,
             symmetry,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -761,7 +758,7 @@ pub fn translate_itself(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         TranslationRequest {
@@ -773,7 +770,7 @@ pub fn translate_itself(
             max_states,
             symmetry: None,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -791,7 +788,7 @@ pub fn translate_body(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         TranslationRequest {
@@ -803,7 +800,7 @@ pub fn translate_body(
             max_states,
             symmetry: None,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -822,9 +819,9 @@ pub fn translate_body(
 pub fn translate_position_negation(
     clause: &CheckedTemporalClause,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_position(clause, Selection::Negation, max_states, meter)
+    translate_position(clause, Selection::Negation, max_states, cancel)
 }
 
 /// Translate a timed-profile clause without timed intervals as the property
@@ -838,16 +835,16 @@ pub fn translate_position_negation(
 pub fn translate_position_clause(
     clause: &CheckedTemporalClause,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_position(clause, Selection::Clause, max_states, meter)
+    translate_position(clause, Selection::Clause, max_states, cancel)
 }
 
 fn translate_position(
     clause: &CheckedTemporalClause,
     selection: Selection,
     max_states: u64,
-    meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     let profile = position_profile(clause);
     translate_formula(
@@ -860,7 +857,7 @@ fn translate_position(
             max_states,
             symmetry: None,
         },
-        meter,
+        cancel,
     )
 }
 
@@ -909,7 +906,7 @@ struct TranslationRequest<'formula, 'symmetry, 'data> {
 
 fn translate_formula(
     request: TranslationRequest<'_, '_, '_>,
-    mut meter: Meter,
+    cancel: Cancel,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     let TranslationRequest {
         formula,
@@ -1050,7 +1047,7 @@ fn translate_formula(
             Activation::Each { guarded } => Some(guarded),
         },
     };
-    charge_configuration(&mut meter)?;
+    poll_configuration(&cancel)?;
     let eventualities: Vec<NodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
     // The exchanges are offered only when each is an automorphism: it fixes
@@ -1076,52 +1073,21 @@ fn translate_formula(
         live,
         uncounted,
         exchanges,
-        meter,
+        cancel,
     })
 }
 
-/// Scalar limits that bound nothing, for a translation whose route carries no
-/// meter (the qualified bounded monitor, which the independent checker tool
-/// also builds). A meter over these limits charges and polls no handle.
-#[doc(hidden)]
-pub const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
-/// The Work charge point of the translation: one `ChargePoint::GraphExpand`
-/// work unit at the build of the initial configuration (`translate_formula`,
-/// before the automaton is returned) and one each time
-/// `PropertyAutomaton::expand` computes a state's successors, once per state
-/// however many guarded targets it has. The initial state's successors are
-/// such an expansion too, so the initial configuration pays twice: a run that
-/// expands `n` states charges `1 + n` units. A charge
-/// polls the meter's cancellation handle, so a fired handle stops the
-/// translation at its next configuration.
+/// Poll the caller's cancellation handle at a configuration: the build of the
+/// initial one and each state `PropertyAutomaton::expand` computes, so a fired
+/// handle stops the translation at its next configuration.
 ///
 /// # Errors
 ///
-/// [`AutomatonError::Cancelled`] when the meter's handle has fired;
-/// [`AutomatonError::Work`] when a counter cannot cover the charge.
-fn charge_configuration(meter: &mut Meter) -> Result<(), AutomatonError> {
-    meter
-        .charge(Charge::new(ChargePoint::GraphExpand))
-        .map_err(|incomplete| match meter.cancel().and_then(Cancel::cause) {
-            Some(cause) => AutomatonError::Cancelled(cause),
-            None => AutomatonError::Work {
-                limit_kind: incomplete.limit_kind,
-                limit: incomplete.limit,
-            },
-        })
+/// [`AutomatonError::Cancelled`] when the handle has fired.
+fn poll_configuration(cancel: &Cancel) -> Result<(), AutomatonError> {
+    cancel
+        .cause()
+        .map_or(Ok(()), |cause| Err(AutomatonError::Cancelled(cause)))
 }
 
 /// Whether the negation normal form of `root` has no unbounded `eventually`

@@ -56,6 +56,25 @@ fn package_synthesis() {
     );
 }
 
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_actual_source_and_package_synthesis() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = program(dir.path(), PICK);
+    let package = compile_package(dir.path(), program.clone());
+    for request in [
+        json!({"models":[],"program":program,"synthesis":{"declaration":"Pick"}}),
+        json!({"models":[],"package":package,"synthesis":{"declaration":"Pick"}}),
+    ] {
+        let path = write(
+            dir.path(),
+            "run.json",
+            json!({"format":"native-run/1","request":request}),
+        );
+        super::assert_injected_deadline_route_stop(&path);
+    }
+}
+
 fn config(dir: &Path) -> Value {
     spine::write(dir, Case::Healthy).unwrap();
     let mut start: Value =

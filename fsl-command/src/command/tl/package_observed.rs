@@ -18,9 +18,9 @@ use fsl_replay::spine::{
     ClauseDisposition, ObservedValuation, PackageBehaviours, PackageSampledRequest,
     SuppliedObservation,
 };
-use fsl_replay_spine::spine::{read_clause_selection, ClauseRunSelection, TraceInput};
 use fsl_replay::BehaviourValuations;
 use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_spine::spine::{read_clause_selection, ClauseRunSelection, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentProvision;
@@ -32,6 +32,7 @@ use crate::command::{wire, Result, RunCause};
 /// What a package run reads beyond the package: the domain packages its
 /// model selections bind to and the snapshot of an `initial` request.
 pub(in crate::command) struct PackageRun<'a> {
+    pub(in crate::command) cancel: &'a filament_exact::Cancel,
     /// Explicit caller sources for any refused condition's source rendering.
     pub(in crate::command) sources: &'a [fsl_foundation::Source],
     /// The domain package documents the request supplied.
@@ -247,7 +248,7 @@ fn trace(
         trace,
         authenticated: None,
         native_join_budget: None,
-        cancel: &filament_exact::Cancel::new(),
+        cancel: run.cancel,
         accounting: run.accounting,
     };
     match fsl_replay::spine::run_package_valuation(&request) {

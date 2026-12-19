@@ -13,10 +13,8 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 
 use crate::value::node_path;
-use filament_exact::{Integer, InvalidNodeKey, NodeKey};
+use filament_exact::{Bounds, Integer, InvalidNodeKey, NodeKey, SemanticStop, Stop, StorageBudget};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
-use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_foundation::Setting;
 
 /// The stable subject projection of the exact admitted owner of a nominal
 /// declaration.
@@ -79,9 +77,14 @@ impl NodeOwner {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built.
-    pub fn declaration_key(&self, path: &[String]) -> Result<NodeKey, InvalidNodeKey> {
-        self.declaration_key_at(path, 0)
+    /// The kernel [`Stop`] when the key cannot be built.
+    pub fn declaration_key(
+        &self,
+        path: &[String],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKey, Stop> {
+        self.declaration_key_at(path, 0, bounds, storage)
     }
 
     /// [`Self::declaration_key`] with an explicit producer `ordinal`, which
@@ -91,20 +94,24 @@ impl NodeOwner {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built.
+    /// The kernel [`Stop`] when the key cannot be built.
     pub fn declaration_key_at(
         &self,
         path: &[String],
         ordinal: u64,
-    ) -> Result<NodeKey, InvalidNodeKey> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKey, Stop> {
         let (package, prefix): (&String, Option<&str>) = match self {
             Self::Source(subject) | Self::Definition(subject) => (&subject.package_name, None),
             Self::Model(subject) => (&subject.identity, Some(subject.node.as_str())),
         };
         node_path::node_key(
             package,
-            node_path::prefixed_declared_path(prefix, path)?,
+            node_path::prefixed_declared_path(prefix, path, bounds)?,
             ordinal,
+            bounds,
+            storage,
         )
     }
 
@@ -117,20 +124,24 @@ impl NodeOwner {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built.
+    /// The kernel [`Stop`] when the key cannot be built.
     pub fn nominal_key(
         &self,
         form: &str,
         path: &[String],
         ordinal: u64,
-    ) -> Result<NodeKey, InvalidNodeKey> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKey, Stop> {
         let Self::Model(subject) = self else {
-            return self.declaration_key_at(path, ordinal);
+            return self.declaration_key_at(path, ordinal, bounds, storage);
         };
         node_path::node_key(
             &subject.identity,
-            node_path::model_declaration_path("scalar_type", form, &subject.node)?,
+            node_path::model_declaration_path("scalar_type", form, &subject.node, bounds)?,
             0,
+            bounds,
+            storage,
         )
     }
 
@@ -141,20 +152,24 @@ impl NodeOwner {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built, or when this is not a
-    /// model owner (the error is then `EmptyPackage`: no model package).
+    /// The kernel [`Stop`] when the key cannot be built, or when this is not a
+    /// model owner (the stop is then `EmptyPackage`: no model package).
     pub fn model_declaration_key(
         &self,
         form: &str,
         path: &[String],
-    ) -> Result<NodeKey, InvalidNodeKey> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKey, Stop> {
         let Self::Model(subject) = self else {
-            return Err(InvalidNodeKey::EmptyPackage);
+            return Err(node_path::node_stop(InvalidNodeKey::EmptyPackage));
         };
         node_path::node_key(
             &subject.identity,
-            node_path::model_member_path(form, &subject.node, path)?,
+            node_path::model_member_path(form, &subject.node, path, bounds)?,
             0,
+            bounds,
+            storage,
         )
     }
 
@@ -163,9 +178,14 @@ impl NodeOwner {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built.
-    pub fn declared_type_handle(&self, name: &str) -> Result<NodeKey, InvalidNodeKey> {
-        self.declaration_key(&[name.to_owned()])
+    /// The kernel [`Stop`] when the key cannot be built.
+    pub fn declared_type_handle(
+        &self,
+        name: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKey, Stop> {
+        self.declaration_key(&[name.to_owned()], bounds, storage)
     }
 
     pub(crate) fn is_well_formed(&self) -> bool {
@@ -213,8 +233,21 @@ impl NodeIdDocument {
     /// The structural key this document spells, or `None` for a shape or
     /// nesting that is not a valid node identity, through the shared
     /// `fsl_foundation::node_wire` codec.
-    pub(crate) fn key(&self) -> Option<NodeKey> {
-        fsl_foundation::node_wire::node_key_from_json(&self.0).ok()
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage: a stop is
+    /// never read as a malformed document.
+    pub(crate) fn key(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<NodeKey>, Stop> {
+        match fsl_foundation::node_wire::node_key_from_json(&self.0, bounds, storage) {
+            Ok(key) => Ok(Some(key)),
+            Err(Stop::Semantic(SemanticStop::NodeWire(_) | SemanticStop::NodeKey(_))) => Ok(None),
+            Err(stop) => Err(stop),
+        }
     }
 }
 
@@ -229,44 +262,84 @@ pub(crate) struct RationalDocument {
 
 impl RationalDocument {
     /// The exact spelled parts, or `None` for a non-canonical spelling.
-    pub(crate) fn parts(&self) -> Option<(Integer, Integer)> {
-        let numerator: Integer = self.numerator.parse().ok()?;
-        let denominator: Integer = self.denominator.parse().ok()?;
-        (!denominator.is_zero() && !denominator.is_negative()).then_some((numerator, denominator))
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub(crate) fn parts(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(Integer, Integer)>, Stop> {
+        let Some(numerator) = canonical_integer(&self.numerator, bounds, storage)? else {
+            return Ok(None);
+        };
+        let Some(denominator) = canonical_integer(&self.denominator, bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok((!denominator.is_zero() && !denominator.is_negative())
+            .then_some((numerator, denominator)))
+    }
+}
+
+/// The integer a canonical spelling names, or `None` for any other spelling.
+pub(crate) fn canonical_integer(
+    spelling: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Integer>, Stop> {
+    match Integer::parse_canonical(spelling, bounds, storage) {
+        Ok(integer) => Ok(Some(integer)),
+        Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
+        Err(stop) => Err(stop),
     }
 }
 
 /// A schema `QualifiedName`: one or more identifiers.
-pub fn is_qualified_name(segments: &[String]) -> bool {
-    !segments.is_empty()
-        && segments
-            .iter()
-            .all(|segment| filament_exact::is_identifier(segment))
+///
+/// # Errors
+///
+/// The kernel [`Stop`] for cancellation, a limit or storage.
+pub fn is_qualified_name(
+    segments: &[String],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if segments.is_empty() {
+        return Ok(false);
+    }
+    for segment in segments {
+        if !filament_exact::is_identifier(segment, bounds, storage)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Why a nominal declaration was refused: an `invalid_semantic_graph` refusal,
-/// or a reservation or byte limit it reached.
+/// or the kernel stop (cancellation, a limit or storage) it reached. A stop is
+/// never a malformed preimage.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum NominalRefusal {
     /// The preimage or its graph is invalid.
     #[error(transparent)]
     Graph(#[from] InvalidSemanticGraph),
-    /// The preimage's canonical bytes would exceed `identity.input_bytes`
-    /// (FR-259 Behavior 4): a stage limit, never a malformed value.
-    #[error("stage_limit_exceeded: {0:?}")]
-    Limit(LimitExceeded),
-    /// A heap reservation for the preimage's canonical bytes failed
-    /// (FR-259 Behavior 6): `resource_exhausted`/`allocation-failed`, no
-    /// limit and no setting.
-    #[error("resource_exhausted/allocation-failed: {requested} bytes")]
-    Allocation {
-        /// The size in bytes of the reservation that failed.
-        requested: usize,
-    },
+    /// The bounded kernel stopped the admission.
+    #[error("stopped: {0:?}")]
+    Stopped(Stop),
 }
 
-/// The `identity.input_bytes` stage limit an identity encoding reached:
-/// input bytes, its bound and the bytes it needed (FR-259 Behavior 4).
-pub fn identity_limit(bound: u64, required: u64) -> LimitExceeded {
-    LimitExceeded::new(Setting::IdentityInputBytes, bound, u128::from(required))
+impl From<Stop> for NominalRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<filament_semantic_value::unit::UnitGraphError> for NominalRefusal {
+    fn from(error: filament_semantic_value::unit::UnitGraphError) -> Self {
+        match error {
+            filament_semantic_value::unit::UnitGraphError::Invalid(invalid) => Self::Graph(invalid),
+            filament_semantic_value::unit::UnitGraphError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
 }

@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The execution context of one evaluation route.
+//!
+//! An [`EvalContext`] is created once, where a route starts, by
+//! [`EvalContext::route_root`]. Everything below the root borrows it: a helper
+//! that only needs the shared limits and a storage owner takes `&EvalContext`,
+//! and the evaluator's task loop, which advances the step counter and the frame
+//! stack, takes `&mut EvalContext`. No function below a route root builds an
+//! execution context of its own, and none takes the bounds, a storage budget or
+//! a counter as separate parameters when it already has the context.
+//!
+//! # What the context holds
+//!
+//! * The evaluator's own `filament_eval::Exec`: the immutable bounds, the
+//!   builder and pending storage budgets, the one step counter, the frame
+//!   stack and the optional stop-at-step request. There is exactly one counter
+//!   and one frame stack per execution; every evaluator loop (expression
+//!   tasks, the bare machine, the simulation and temporal walks) and every
+//!   nested call advances the same ones through [`EvalContext::begin_dispatch`],
+//!   [`EvalContext::push_frame`] and [`EvalContext::pop_frame`].
+//! * The route-level remainder, `fsl_foundation::Exec`: keyed search counters,
+//!   the route position a stop reports, and the storage owner whose setting a
+//!   storage stop names.
+//!
+//! # Passing it on
+//!
+//! * A kernel operation takes `ctx.bounds()` and `ctx.builder()` (or
+//!   `ctx.pending()` for suspended work and pending operands).
+//! * A refusal that stops the route is turned into the portable stop record by
+//!   [`EvalContext::portable_stop`], filling the location, call stack and step
+//!   count from the evaluator's own stop record.
+//! * The step count is diagnostic only: it is never compared, stored in an
+//!   identity or defaulted. A cancel or deadline stop is never a verdict.
+//!
+//! # Reproducing a stop
+//!
+//! [`EvalContext::stopping_at`] makes dispatch `N` report a stop of a given
+//! cancellation cause before any effect of that dispatch, so a recorded stop
+//! replays on the same build.
+
+use std::boxed::Box;
+use std::string::String;
+use std::vec::Vec;
+
+use filament_checked::node::CheckedNode;
+use filament_eval::origins::{CheckedOrigins, OriginScope};
+use filament_eval::{
+    Evaluation, Exec, FamilyOutcome, FrameRecord, StopAtStep, StopRecord as EvalStopRecord,
+    StorageLimits,
+};
+use filament_exact::{
+    Bounds, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget, StorageClass,
+};
+use filament_semantic_value::location::ExpressionLocation;
+use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
+use fsl_foundation::stop_record::{CallFrame, NotAStop, RoutePosition, StopRecord};
+
+/// The `storage.*` settings a storage stop of each owner names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageSettings {
+    /// The setting that raises the builder byte bound.
+    pub builder: &'static str,
+    /// The setting that raises the pending byte bound.
+    pub pending: &'static str,
+}
+
+/// Located nodes carry their own checked location, so the evaluator's stops
+/// never resolve one through the origin tables.
+struct NoOrigins;
+
+impl CheckedOrigins for NoOrigins {
+    fn at(&self, _: OriginScope, _: &ExpressionLocation) -> &[(NodeKey, Origin)] {
+        &[]
+    }
+
+    fn node_key(&self, _: OriginScope, _: CheckedNode<'_>) -> Option<&NodeKey> {
+        None
+    }
+}
+
+static NO_ORIGINS: NoOrigins = NoOrigins;
+
+/// The label of a call frame that has no callee, an expression root's frame.
+pub const EXPRESSION_FRAME: &str = "<expression>";
+
+/// The label of a call frame whose callee spelling did not fit the bounds or
+/// was interrupted while rendering. The stop being reported is kept as it is.
+pub const UNRENDERED_FRAME: &str = "<unrendered>";
+
+/// The execution context of one route. There is no `Default` and no `Clone`: a
+/// context exists only where a route starts, and its counter and frame stack
+/// are owned exactly once.
+pub struct EvalContext<'b> {
+    eval: Exec<'b>,
+    route: RouteExec<'b>,
+    settings: StorageSettings,
+}
+
+impl<'b> EvalContext<'b> {
+    /// Create the context of a route root over `bounds`. The two storage
+    /// owners are bounded by `storage`, and a stop at either names the
+    /// matching setting of `settings`.
+    #[must_use]
+    pub fn route_root(
+        bounds: &'b Bounds,
+        storage: StorageLimits,
+        settings: StorageSettings,
+    ) -> Self {
+        let eval = Exec::new(bounds, &NO_ORIGINS, storage);
+        let owner = StorageOwner::new(eval.builder().clone(), settings.builder);
+        Self {
+            route: RouteExec::route_root(bounds, owner),
+            eval,
+            settings,
+        }
+    }
+
+    /// Stop before the dispatch `stop_at` names, as a cancellation observed
+    /// there would.
+    #[must_use]
+    pub fn stopping_at(mut self, stop_at: StopAtStep) -> Self {
+        self.eval = self.eval.stopping_at(stop_at);
+        self
+    }
+
+    /// The immutable value limits and cancellation handle.
+    #[must_use]
+    pub const fn bounds(&self) -> &'b Bounds {
+        self.eval.bounds()
+    }
+
+    /// The budget kernel operations reserve construction storage from.
+    #[must_use]
+    pub const fn builder(&self) -> &StorageBudget {
+        self.eval.builder()
+    }
+
+    /// The budget of suspended frames, pending operands and loss lists.
+    #[must_use]
+    pub const fn pending(&self) -> &StorageBudget {
+        self.eval.pending()
+    }
+
+    /// The route-level remainder: search counters, position and storage owner.
+    #[must_use]
+    pub const fn route(&self) -> &RouteExec<'b> {
+        &self.route
+    }
+
+    /// Record the route's own search position for any later stop.
+    pub fn set_position(&self, position: RoutePosition) {
+        self.route.set_position(position);
+    }
+
+    /// Begin the next evaluator dispatch and return its number, counted from 1.
+    /// The stop-at-step request and the cancellation poll are observed here,
+    /// before any effect of the dispatch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the cancellation stop observed at this dispatch.
+    pub fn begin_dispatch(&mut self) -> Result<u64, Stop> {
+        self.eval.begin_dispatch()
+    }
+
+    /// Open a call frame, as the evaluator enters a function body.
+    pub fn push_frame(&mut self, record: FrameRecord) {
+        self.eval.push_frame(record);
+    }
+
+    /// Close the innermost call frame.
+    pub fn pop_frame(&mut self) {
+        self.eval.pop_frame();
+    }
+
+    /// The number of open call frames.
+    #[must_use]
+    pub fn frame_height(&self) -> usize {
+        self.eval.frame_height()
+    }
+
+    /// The evaluator's record of a stop arising now, located at `location`.
+    #[must_use]
+    pub fn stop_record(&self, location: Option<Location>) -> EvalStopRecord {
+        self.eval.stop_record(location)
+    }
+
+    /// Poll cancellation where no dispatch is taken: tail calls and cache hits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the portable `cancelled` or `deadline` record.
+    pub fn poll(&self) -> Result<(), Box<StopRecord>> {
+        self.route.poll()
+    }
+
+    /// The portable record of a kernel `stop` that arose at the evaluator
+    /// record `at`: the cause, setting, bound and needed from the stop, the
+    /// location, call stack (outermost first) and diagnostic step count from
+    /// `at`, and the route position.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotAStop`] for a semantic refusal or a physical allocation or
+    /// capacity failure, which have their own outcomes.
+    pub fn portable_stop(
+        &self,
+        stop: Stop,
+        at: Option<&EvalStopRecord>,
+    ) -> Result<Box<StopRecord>, NotAStop> {
+        let pending = matches!(
+            &stop,
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Pending,
+                ..
+            })
+        );
+        let mut record = self.route.stop_record(stop)?;
+        if pending {
+            record.setting = Some(self.settings.pending);
+        }
+        if let Some(at) = at {
+            record.location.clone_from(&at.location);
+            record.call_stack = call_stack(&at.frames, self.bounds(), self.builder());
+            record.steps = Some(at.steps);
+        }
+        Ok(record)
+    }
+
+    /// The portable record of a non-completed `evaluation` that stopped on a
+    /// value, storage or live-frame bound or on an interruption, with the
+    /// evaluator's own record of where it stopped. `None` for a completed
+    /// evaluation, a family-owned result, or a semantic or physical refusal,
+    /// which have their own outcomes.
+    #[must_use]
+    pub fn portable_stop_of(&self, evaluation: &Evaluation) -> Option<Box<StopRecord>> {
+        let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &evaluation.outcome else {
+            return None;
+        };
+        self.portable_stop(stop.clone(), evaluation.stop.as_deref())
+            .ok()
+    }
+}
+
+/// The call stack of a stop, outermost first, from the evaluator's frames,
+/// which list the innermost first.
+fn call_stack(frames: &[FrameRecord], bounds: &Bounds, storage: &StorageBudget) -> Vec<CallFrame> {
+    frames
+        .iter()
+        .rev()
+        .map(|frame| CallFrame {
+            callee: frame.callee.as_ref().map_or_else(
+                || String::from(EXPRESSION_FRAME),
+                |callee| {
+                    callee.to_identity_text(bounds, storage).map_or_else(
+                        |_| String::from(UNRENDERED_FRAME),
+                        |text| text.as_str().to_owned(),
+                    )
+                },
+            ),
+            location: frame.site.clone(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::num::NonZeroU64;
+
+    use filament_exact::{Cancel, CancelCause, ValueLimits};
+    use fsl_foundation::stop_record::StopCause;
+    use ix_trace_rs::trace;
+
+    const SETTINGS: StorageSettings = StorageSettings {
+        builder: "storage.builder_bytes",
+        pending: "storage.pending_bytes",
+    };
+
+    fn bounds(cancel: Cancel) -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 8,
+                value_occurrences: 64,
+            },
+            cancel,
+        )
+    }
+
+    fn limits() -> StorageLimits {
+        StorageLimits {
+            pending_bytes: 1024,
+            builder_bytes: 1024,
+        }
+    }
+
+    /// Run `dispatches` dispatches under `frames` open frames and return the
+    /// portable record of the stop the last one reports.
+    fn stop_after(
+        ctx: &mut EvalContext<'_>,
+        frames: usize,
+        dispatches: u64,
+    ) -> Option<Box<StopRecord>> {
+        for _ in 0..frames {
+            ctx.push_frame(FrameRecord {
+                callee: None,
+                site: None,
+            });
+        }
+        for _ in 0..dispatches {
+            if let Err(stop) = ctx.begin_dispatch() {
+                let at = ctx.stop_record(None);
+                return Some(ctx.portable_stop(stop, Some(&at)).expect("a stop"));
+            }
+        }
+        None
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5", "FR-620-AC-6")]
+    fn a_deadline_stop_reports_its_call_stack_and_steps_and_replays_at_its_step() {
+        let cancel = Cancel::new();
+        let bounds = bounds(cancel.clone());
+        let mut live = EvalContext::route_root(&bounds, limits(), SETTINGS);
+        assert!(stop_after(&mut live, 2, 4).is_none());
+        cancel.cancel(CancelCause::Deadline);
+        let recorded = stop_after(&mut live, 0, 1).expect("deadline stop");
+        assert_eq!(recorded.cause, StopCause::Deadline);
+        assert_eq!(recorded.call_stack.len(), 2);
+        assert_eq!(recorded.call_stack[0].callee, EXPRESSION_FRAME);
+        assert_eq!(recorded.steps, Some(5));
+
+        let fresh = Bounds::new(*bounds.limits(), Cancel::new());
+        let step = NonZeroU64::new(recorded.steps.expect("steps")).expect("numbered from 1");
+        let mut replay =
+            EvalContext::route_root(&fresh, limits(), SETTINGS).stopping_at(StopAtStep {
+                step,
+                cause: CancelCause::Deadline,
+            });
+        let reproduced = stop_after(&mut replay, 2, 5).expect("reproduced");
+        assert_eq!(reproduced, recorded);
+        assert_eq!(reproduced.steps, recorded.steps);
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn a_pending_storage_stop_names_the_pending_setting() {
+        let bounds = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&bounds, limits(), SETTINGS);
+        let stop = ctx.pending().reserve(2048).expect_err("over the bound");
+        let record = ctx.portable_stop(stop, None).expect("a stop");
+        assert_eq!(record.cause, StopCause::StorageLimit);
+        assert_eq!(record.setting, Some(SETTINGS.pending));
+        let stop = ctx.builder().reserve(2048).expect_err("over the bound");
+        let record = ctx.portable_stop(stop, None).expect("a stop");
+        assert_eq!(record.setting, Some(SETTINGS.builder));
+        assert_eq!(ctx.pending().bound(), 1024);
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn an_evaluation_that_stopped_converts_and_a_completed_one_does_not() {
+        let bounds = bounds(Cancel::new());
+        let mut ctx =
+            EvalContext::route_root(&bounds, limits(), SETTINGS).stopping_at(StopAtStep {
+                step: NonZeroU64::new(2).expect("nonzero"),
+                cause: CancelCause::Requested,
+            });
+        ctx.push_frame(FrameRecord {
+            callee: None,
+            site: None,
+        });
+        ctx.begin_dispatch().expect("first dispatch");
+        let stop = ctx
+            .begin_dispatch()
+            .expect_err("stop at the second dispatch");
+        let evaluation = |outcome| Evaluation {
+            outcome,
+            location: None,
+            losses: Vec::new(),
+            stop: None,
+            peak_live_occurrences: 0,
+        };
+        let mut stopped = evaluation(FamilyOutcome::Evaluated(Outcome::Stopped(stop)));
+        stopped.stop = Some(Box::new(ctx.stop_record(None)));
+        let record = ctx
+            .portable_stop_of(&stopped)
+            .expect("a stopped evaluation");
+        assert_eq!(record.cause, StopCause::Cancelled);
+        assert_eq!(record.steps, Some(2));
+        assert_eq!(record.call_stack.len(), 1);
+        let completed = evaluation(FamilyOutcome::Evaluated(Outcome::Completed(
+            filament_exact::Value::Boolean(true),
+        )));
+        assert!(ctx.portable_stop_of(&completed).is_none());
+    }
+}
