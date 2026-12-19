@@ -198,7 +198,10 @@ impl SourceEnumCatalog {
                 row.declaration.node_key.clone(),
                 row.declaration.shape.is_ordered(),
                 cases,
+                budget.bounds(),
+                budget.owner(),
             )
+            .map_err(|stop| crate::NativeRowError::stopped(stop, at))?
             .map_err(|_| {
                 fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
                     row_kind: fsl_package_base::SourceEnumRowKind::Source,
@@ -233,14 +236,22 @@ impl SourceEnumCatalog {
                     }
                 }
                 let value = declaration
-                    .member(&member.case, member.member_key.clone())
+                    .member(
+                        &member.case,
+                        member.member_key.clone(),
+                        budget.bounds(),
+                        budget.owner(),
+                    )
+                    .map_err(|stop| crate::NativeRowError::stopped(stop, at))?
                     .map_err(|_| {
                         fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
                             row_kind: fsl_package_base::SourceEnumRowKind::Source,
                             index,
                         }
                     })?;
-                members.record(value);
+                members
+                    .record(value, budget.bounds(), budget.owner())
+                    .map_err(|stop| crate::NativeRowError::stopped(stop, at))?;
             }
         }
         Ok(Self(Arc::new(

@@ -333,8 +333,10 @@ pub mod internal {
 
         pub fn project_clock_place(
             node: &filament_contract_model::CheckedSemanticNodeV2,
-        ) -> Result<crate::CheckedClockPlace, crate::TimedModelError> {
-            crate::read::project_clock_place(node)
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<crate::CheckedClockPlace, crate::TimedModelReadFailure> {
+            crate::read::project_clock_place(node, bounds, storage)
         }
 
         pub fn direct_union_presence_path(
@@ -384,20 +386,29 @@ pub mod internal {
             graph: &fsl_package_base::wire_id::WireGraph,
             holder: usize,
             node: &filament_contract_model::CheckedSemanticNodeV2,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) -> Result<
-            Option<fsl_package_base::EmissionIdentity>,
-            filament_semantic_value::catalog::InternalFault,
+            Result<
+                Option<fsl_package_base::EmissionIdentity>,
+                filament_semantic_value::catalog::InternalFault,
+            >,
+            filament_exact::Stop,
         > {
-            crate::read::emitted_state_graph_identity(graph, holder, node)
+            crate::read::emitted_state_graph_identity(graph, holder, node, bounds, storage)
         }
 
         pub fn emitted_hyper_wrapper(
             graph: &fsl_package_base::wire_id::WireGraph,
             holder: usize,
             node: &filament_contract_model::CheckedSemanticNodeV2,
-        ) -> Result<Option<filament_exact::NodeKey>, filament_semantic_value::catalog::InternalFault>
-        {
-            crate::read::emitted_hyper_wrapper(graph, holder, node)
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<
+            Result<Option<filament_exact::NodeKey>, filament_semantic_value::catalog::InternalFault>,
+            filament_exact::Stop,
+        > {
+            crate::read::emitted_hyper_wrapper(graph, holder, node, bounds, storage)
         }
 
         pub fn emitted_hyper_identity(

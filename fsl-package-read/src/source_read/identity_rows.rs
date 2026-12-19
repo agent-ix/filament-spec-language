@@ -432,7 +432,7 @@ fn copy_source_record(
                 admitted_name,
                 presence,
                 type_node,
-                value_type,
+                _,
                 member_type,
                 collections,
             ) = fsl_package_base::internal::source_record_member_fields(member);
@@ -441,7 +441,8 @@ fn copy_source_record(
                 admitted_name: admitted_name.into(),
                 presence,
                 type_node: type_node.cloned(),
-                value_type: value_type.cloned(),
+                // The IR row shares its value type; no value is copied.
+                value_type: member.value_type.clone(),
                 member_type: member_type.map(Into::into),
                 collections: collections.to_vec(),
             }
@@ -560,7 +561,7 @@ fn union(
             charge::node(budget, locus, node)?;
         }
         charge::items(budget, locus, member.payload.len())?;
-        for value in &member.payload {
+        for value in member.payload.iter() {
             charge::value_type(budget, locus, value)?;
         }
         charge::items(budget, locus, member.clock_payload.len())?;
