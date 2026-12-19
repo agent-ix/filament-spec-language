@@ -879,13 +879,14 @@ mod key_tests {
     use filament_exact::{NodeKey, PathSegment};
 
     use super::key;
+    use crate::check::test_exact::{exact, node_key_of};
 
     /// A `probabilistic` node is `["probabilistic", form, operand...]` at
     /// ordinal 0: the one constructor every producer in this module calls,
     /// compared with a hand-written key for each form it keys.
     #[test]
     fn a_probabilistic_key_is_the_tag_form_and_operands() {
-        let operand = NodeKey::new("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
+        let operand = node_key_of("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
         for form in [
             "random_parameter",
             "workload",
@@ -893,7 +894,7 @@ mod key_tests {
             "reward",
             "weight",
         ] {
-            let expected = NodeKey::new(
+            let expected = node_key_of(
                 "p",
                 vec![
                     PathSegment::Text("probabilistic".to_owned()),
@@ -906,14 +907,16 @@ mod key_tests {
             .unwrap();
             assert_eq!(
                 key(
-                    "p",
                     form,
                     vec![
                         PathSegment::Node(operand.clone()),
                         PathSegment::Text("x".to_owned())
-                    ]
-                ),
-                Some(expected),
+                    ],
+                    "p",
+                    exact(),
+                )
+                .expect("within the fixture limits"),
+                expected,
                 "{form}"
             );
         }
@@ -929,7 +932,7 @@ mod stack_safe_tests {
     use crate::small_stack::on_small_stack;
 
     fn key(index: usize) -> NodeKey {
-        NodeKey::new(
+        crate::check::test_exact::node_key_of(
             "fixture".to_owned(),
             vec![PathSegment::Text(format!("n{index}"))],
             0,
@@ -1010,7 +1013,7 @@ mod stack_safe_tests {
         assert!(corpus.len() > 50, "{}", corpus.len());
         for statement in &corpus {
             let (mut walked, mut recursed) = (vec![PathSegment::Text("p".to_owned())], Vec::new());
-            recursed.extend(walked.iter().cloned());
+            recursed.extend(walked.iter().map(super::copy_segment));
             statement.spell(&mut walked);
             spell_recursive(statement, &mut recursed);
             assert_eq!(walked, recursed);

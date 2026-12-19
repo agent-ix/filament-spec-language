@@ -1735,7 +1735,7 @@ mod declaring_key_tests {
     use filament_exact::OriginalDeclarationKey;
 
     fn id(node: &str) -> EffectiveId {
-        EffectiveId::new(None, OriginalDeclarationKey::new("fixture", node))
+        crate::check::test_exact::effective_id(None, "fixture", node)
     }
 
     fn key(node: &str) -> DeclarationKey {
@@ -1753,7 +1753,7 @@ mod declaring_key_tests {
     fn a_declaring_type_outside_the_models_objects_has_no_key() {
         let own = key("own");
         let foreign = key("foreign");
-        let objects = BTreeMap::from([(Identifier::new("Own").unwrap(), own.clone())]);
+        let objects = BTreeMap::from([(crate::check::test_exact::identifier("Own"), own.clone())]);
         let object_types = BTreeMap::from([(own.clone(), id("own")), (foreign, id("foreign"))]);
         assert_eq!(
             declaring_key_of(&objects, &object_types, &id("own")),
