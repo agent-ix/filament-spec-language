@@ -2349,7 +2349,11 @@ mod tests {
         let types = TYPES.get_or_init(|| {
             TypeEnvironment::new(Vec::new(), Vec::new()).expect("the empty environment is valid")
         });
-        Forms::new(types, &[])
+        // A test-only context that lives as long as the forms built over it.
+        let bounds: &'static filament_exact::Bounds =
+            Box::leak(Box::new(crate::route::test_bounds()));
+        let exec: &'static Exec<'static> = Box::leak(Box::new(crate::route::route_exec(bounds)));
+        Forms::new(types, &[], exec)
     }
 
     /// FR-650-AC-6: population has a top-level form, but not a nested one.

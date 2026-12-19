@@ -2539,10 +2539,13 @@ mod tests {
             anchor: None,
             parameters: Some(BTreeMap::new()),
         };
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
         let Ok(ClauseRunSelection::Clause(clause)) = selection(
             ClauseSelectionPartsKind::Clause(parts),
             &pre_snapshot(),
             None,
+            &exec,
         ) else {
             panic!("a pre snapshot selection reads");
         };

@@ -272,12 +272,7 @@ mod tests {
     fn ledger_covering(covered: &[(&str, u64)]) -> serde_json::Value {
         let binding = LedgerBinding {
             package: "pkg".to_owned(),
-            clause: filament_exact::NodeKey::new(
-                "pkg",
-                vec![filament_exact::PathSegment::Text("Clause".to_owned())],
-                0,
-            )
-            .expect("a clause identity"),
+            clause: crate::spine::fixture_ids::node_of("pkg", "Clause"),
             occurrence: 0,
             clock: "ms".to_owned(),
             profile: "finite-window".to_owned(),

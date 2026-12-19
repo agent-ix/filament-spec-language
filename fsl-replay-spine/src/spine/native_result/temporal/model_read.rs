@@ -81,13 +81,10 @@ mod tests {
         };
         let node = fsl_semantics::model::key::object_type_node_key(&declaration)
             .expect("the shared model declaration constructor admits this fixture");
-        let reference = ObjectReference::new(
-            UniverseId::new(node),
-            filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new(declaration.package, declaration.node),
-            ),
-            ObjectId::new("a").expect("a nonempty authored object identity"),
+        let reference = crate::spine::fixture_ids::object_reference(
+            crate::spine::fixture_ids::universe_of(node),
+            crate::spine::fixture_ids::effective_of(&declaration.package, &declaration.node),
+            "a",
         );
         let mut written =
             fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))

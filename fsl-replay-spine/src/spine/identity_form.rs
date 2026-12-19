@@ -247,11 +247,25 @@ mod deep_node_tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let mut key = NodeKey::new("p", vec![PathSegment::Text("t".into())], 0)
-                    .expect("the leaf id is valid");
+                let bounds = crate::route::test_bounds();
+                let exec = crate::route::route_exec(&bounds);
+                let mut key = NodeKey::construct(
+                    "p".to_owned(),
+                    vec![PathSegment::Text("t".into())],
+                    0,
+                    exec.bounds(),
+                    exec.storage().budget(),
+                )
+                .expect("the leaf id is valid");
                 for _ in 0..100_000 {
-                    key = NodeKey::new("p", vec![PathSegment::Node(key)], 0)
-                        .expect("the nested id is valid");
+                    key = NodeKey::construct(
+                        "p".to_owned(),
+                        vec![PathSegment::Node(key)],
+                        0,
+                        exec.bounds(),
+                        exec.storage().budget(),
+                    )
+                    .expect("the nested id is valid");
                 }
                 let form = node_key_form(&key);
                 let read = read_node(&form, &mut Path::new()).expect("the form reads back");

@@ -549,7 +549,7 @@ mod tests {
         let call = crate::spine::Call::new(
             "sameIdentity".to_owned(),
             Vec::new(),
-            crate::spine::default_accounting(10_000),
+            crate::route::test_limits(),
             SuppliedLimits::default(),
         );
         let source_result = crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(

@@ -2029,10 +2029,10 @@ mod shared_family_projection_tests {
                     authority: "test".into(),
                     identity: "original".into(),
                 },
-                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                subject: ValuePathSubject::Object(crate::spine::fixture_ids::object_reference(
                     crate::fixture_universe(1),
                     crate::fixture_effective(2),
-                    filament_exact::ObjectId::new("vehicle").unwrap(),
+                    "vehicle",
                 )),
                 steps: vec![
                     ValuePathStep::Member("values".into()),

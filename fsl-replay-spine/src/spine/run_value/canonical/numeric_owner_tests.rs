@@ -9,7 +9,9 @@ use ix_trace_rs::trace;
 #[test]
 fn canonical_json_numeric_admission_matches_the_bounded_oracle_and_single_exact_owner() {
     let types = TypeEnvironment::new(Vec::new(), Vec::new()).unwrap();
-    let forms = Forms::new(&types, &[]);
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let forms = Forms::new(&types, &[], &exec);
     for (text, canonical, admitted) in [
         ("[]", Some("[]"), true),
         (r#"{"a":1.0}"#, Some(r#"{"a":1}"#), false),

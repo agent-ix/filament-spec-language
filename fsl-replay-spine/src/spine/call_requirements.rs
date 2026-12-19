@@ -387,11 +387,21 @@ mod tests {
     #[test]
     fn a_population_argument_is_equal_to_itself_and_not_to_another() {
         use filament_exact::{Integer, PopulationId};
-        let population = |fill| Value::Population(PopulationId::new(crate::fixture_node(fill)));
-        assert!(same_value(&population(1), &population(1)));
-        assert!(!same_value(&population(1), &population(2)));
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let population = |fill| {
+            let id = PopulationId::construct(
+                crate::fixture_node(fill),
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("a fixture population id is well formed");
+            Value::Population(id)
+        };
+        assert!(same_value(&population(1), &population(1), &exec).unwrap());
+        assert!(!same_value(&population(1), &population(2), &exec).unwrap());
         let integer = |value: i64| Value::Integer(Integer::from(value));
-        assert!(same_value(&integer(3), &integer(3)));
-        assert!(!same_value(&integer(3), &integer(4)));
+        assert!(same_value(&integer(3), &integer(3), &exec).unwrap());
+        assert!(!same_value(&integer(3), &integer(4), &exec).unwrap());
     }
 }
