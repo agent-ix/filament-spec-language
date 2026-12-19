@@ -59,22 +59,6 @@ pub(in crate::command) fn with_deadline<T>(
     }
 }
 
-/// A standalone monitor record gets a window measured from its arrival.
-/// A record-file batch uses its existing intake-to-publication deadline.
-pub(in crate::command) fn with_monitor_window<T>(
-    root: &RouteDeadline<'_>,
-    record_window: Option<Duration>,
-    work: impl FnOnce(&RouteDeadline<'_>) -> T,
-) -> T {
-    match record_window {
-        Some(window) => with_route_deadline(root.cancel(), window, work),
-        None => {
-            root.poll();
-            work(root)
-        }
-    }
-}
-
 /// Provisional finite command deadline until the measured default is published.
 /// It uses the existing ten-minute provider default as a finite ceiling.
 pub(in crate::command) const DEFAULT_DEADLINE_MS: u64 =
@@ -95,13 +79,19 @@ const FINISHED: u8 = 2;
 #[cfg(test)]
 thread_local! {
     static FAKE_ELAPSED: Cell<Option<Duration>> = const { Cell::new(None) };
+    static FAKE_NOW: std::cell::RefCell<Option<FakeNow>> = const { std::cell::RefCell::new(None) };
 }
 
-#[derive(Clone, Copy)]
+#[cfg(test)]
+type FakeNow = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+#[derive(Clone)]
 struct MonotonicClock {
     started: Instant,
     #[cfg(test)]
     fake_elapsed: Option<Duration>,
+    #[cfg(test)]
+    fake_now: Option<(FakeNow, Duration)>,
 }
 
 impl MonotonicClock {
@@ -110,16 +100,34 @@ impl MonotonicClock {
             started: Instant::now(),
             #[cfg(test)]
             fake_elapsed: FAKE_ELAPSED.get(),
+            #[cfg(test)]
+            fake_now: FAKE_NOW.with(|slot| slot.borrow().as_ref().map(|now| (now.clone(), now()))),
         }
     }
 
-    fn elapsed(self) -> Duration {
+    fn elapsed(&self) -> Duration {
+        #[cfg(test)]
+        if let Some((now, started)) = &self.fake_now {
+            return now().saturating_sub(*started);
+        }
         #[cfg(test)]
         if let Some(elapsed) = self.fake_elapsed {
             return elapsed;
         }
         self.started.elapsed()
     }
+}
+
+#[cfg(test)]
+pub(in crate::command) fn with_fake_now<T>(now: FakeNow, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<FakeNow>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FAKE_NOW.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(FAKE_NOW.with(|slot| slot.replace(Some(now))));
+    work()
 }
 
 #[cfg(test)]
@@ -163,10 +171,11 @@ impl<'a> RouteDeadline<'a> {
         let state = Arc::new(AtomicU8::new(ACTIVE));
         let worker_state = state.clone();
         let handle = cancel.clone();
+        let worker_clock = clock.clone();
         let worker = std::thread::spawn(move || {
             let mut limit = limit;
             loop {
-                let wait = limit.saturating_sub(clock.elapsed());
+                let wait = limit.saturating_sub(worker_clock.elapsed());
                 if wait.is_zero() {
                     expire(&worker_state, &handle);
                     break;
@@ -198,7 +207,7 @@ impl<'a> RouteDeadline<'a> {
     /// another invocation, the new timer still has the original intake epoch.
     pub(in crate::command) fn run<T>(&self, work: impl FnOnce(&RouteDeadline<'_>) -> T) -> T {
         if self.state.load(Ordering::Acquire) == FINISHED {
-            let deadline = Self::start_at(self.cancel, self.clock, self.limit.get());
+            let deadline = Self::start_at(self.cancel, self.clock.clone(), self.limit.get());
             let value = work(&deadline);
             deadline.finish();
             return value;
@@ -325,6 +334,7 @@ mod tests {
             clock: super::MonotonicClock {
                 started: Instant::now(),
                 fake_elapsed: Some(Duration::from_secs(5)),
+                fake_now: None,
             },
             limit: std::cell::Cell::new(Duration::from_secs(10)),
             cancel: &cancel,
@@ -464,6 +474,106 @@ mod tests {
         let error = command::run(&run).unwrap_err();
         assert_intake_stop(error, &path, "execute");
         assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    }
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-296-AC-9")]
+    fn an_authored_deadline_stops_both_engines_before_provider_startup() {
+        use crate::command::{self, RunLimits};
+        use filament_eval::ExecutionBackendChoice;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("run.json");
+        std::fs::write(&path, serde_json::json!({"format":"native-run/1","request":{
+            "models":[], "program":{"source":{"file":"missing.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "call":{"function":"add","arguments":[]}, "deadline_ms":1
+        }}).to_string()).unwrap();
+        for backend in [
+            ExecutionBackendChoice::Interpreter,
+            ExecutionBackendChoice::Jit,
+        ] {
+            let cancel = Cancel::new();
+            let result = super::with_fake_elapsed(Duration::from_millis(2), || {
+                command::preflight_execution(backend, &path, RunLimits::default(), &cancel)
+            });
+            let error = result
+                .err()
+                .expect("preflight consumed the authored deadline");
+            assert_intake_stop(error, &path, "execute");
+            assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+        }
+    }
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-665-AC-1", "FR-810-AC-2")]
+    fn a_compile_deadline_at_joint_publication_leaves_neither_output() {
+        use crate::command::{self, CompileRequest};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("unit.native");
+        std::fs::write(
+            &source,
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function add using v(a: Integer, b: Integer): Integer pure { a + b }\n",
+        )
+        .unwrap();
+        let request_path = directory.path().join("compile.json");
+        let package = directory.path().join("package.json");
+        let handoff = directory.path().join("handoff");
+        let mut request = serde_json::json!({"format":"native-compile/1", "request":{
+            "models":[],
+            "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "handoff":{"directory":"handoff","package_name":"test:unit","native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}},
+            "output":{"package":"package.json"}
+        }});
+        std::fs::write(&request_path, request.to_string()).unwrap();
+        command::compile(&CompileRequest::new(&request_path)).unwrap();
+        assert!(package.is_file() && handoff.is_dir());
+        std::fs::remove_file(&package).unwrap();
+        std::fs::remove_dir_all(&handoff).unwrap();
+
+        request["request"]["deadline_ms"] = serde_json::json!(100);
+        std::fs::write(&request_path, request.to_string()).unwrap();
+        let expires = Arc::new(AtomicBool::new(false));
+        let at_publication = expires.clone();
+        let parent = directory.path().to_owned();
+        let cancel = Cancel::new();
+        let result = super::with_fake_now(
+            Arc::new(move || {
+                let mut staged_tree = false;
+                let mut staged_package = false;
+                for entry in std::fs::read_dir(&parent).unwrap().flatten() {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    staged_tree |= name.starts_with(".handoff-writing-");
+                    staged_package |= name.starts_with(".tmp");
+                }
+                if staged_tree && staged_package {
+                    at_publication.store(true, Ordering::Relaxed);
+                }
+                Duration::from_millis(if at_publication.load(Ordering::Relaxed) {
+                    100
+                } else {
+                    0
+                })
+            }),
+            || command::compile_with_cancel(&CompileRequest::new(&request_path), &cancel),
+        );
+        let error = result
+            .err()
+            .expect("the deadline expires with both outputs staged");
+        assert!(
+            expires.load(Ordering::Relaxed),
+            "both outputs reached staging"
+        );
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+        assert_eq!(error.category().exit_code(), 22, "{error:?}");
+        assert!(!package.exists() && !handoff.exists());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]

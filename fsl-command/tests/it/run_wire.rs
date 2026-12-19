@@ -2750,13 +2750,16 @@ fn a_cancelled_monitor_stops_before_provider_items() {
     let (summary, events) = monitor_with_items(
         json!([{"name": "Reaches"}, {"name": "Never"}]),
         Some(json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}])),
-        vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
+        vec![
+            recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved),
+            recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved),
+        ],
         &recorded,
         &cancel,
     );
     assert_eq!(recorded.calls(), 0);
     assert_eq!(recorded.items(), 0, "no item reaches a provider");
-    let error = summary.expect_err("a cancelled open cannot produce a session");
+    let error = summary.expect_err("cancellation precedes even a repeated provider registration");
     assert_eq!(error.category().exit_code(), 22);
     let value = error.value().unwrap();
     assert_eq!(value["code"], "cancelled", "{value}");

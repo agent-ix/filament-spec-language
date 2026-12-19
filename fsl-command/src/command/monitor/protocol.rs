@@ -257,7 +257,6 @@ pub(super) fn run(
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     root: &RouteDeadline<'_>,
-    standalone: bool,
 ) -> Result<MonitorSummary> {
     let Open {
         protocol,
@@ -318,7 +317,6 @@ pub(super) fn run(
                         sink,
                         cancel,
                         root,
-                        standalone,
                     )
                 },
             );
@@ -350,7 +348,6 @@ fn stream_admitted(
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     root: &RouteDeadline<'_>,
-    standalone: bool,
 ) -> Result<MonitorSummary> {
     let name = protocol.name.as_str();
     let input = admitted.input().ok_or_else(|| {
@@ -385,7 +382,7 @@ fn stream_admitted(
     }
     .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
     root.poll();
-    let record_window = standalone.then(|| root.finish_window());
+    let record_window = root.finish_window();
     crate::command::poll_cancel(cancel)?;
     let mut counts = stream(
         &mut monitor,
@@ -394,13 +391,12 @@ fn stream_admitted(
         sink,
         cancel,
         limits.observation_input_bytes,
-        root,
         record_window,
     )?;
     let summary = if monitor.summary().limit.is_some() || counts.stopped.is_some() {
         monitor.summary()
     } else {
-        let settled = deadline::with_monitor_window(root, record_window, |window| {
+        let settled = deadline::with_route_deadline(cancel, record_window, |window| {
             window.poll();
             admitted.settle(monitor.recording())
         });
@@ -434,8 +430,7 @@ fn stream(
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     bound: u64,
-    root: &RouteDeadline<'_>,
-    record_window: Option<std::time::Duration>,
+    record_window: std::time::Duration,
 ) -> Result<Counts> {
     let mut emit = |value: Value| sink(&MonitorEvent { value });
     let mut read = 0_u64;
@@ -454,7 +449,7 @@ fn stream(
         // An unreadable record is an I/O failure of the stream, not a refusal.
         let line = line?;
         let keep_reading =
-            deadline::with_monitor_window(root, record_window, |window| -> Result<bool> {
+            deadline::with_route_deadline(cancel, record_window, |window| -> Result<bool> {
                 // FR-853: a record fetched after the handle fired is neither stepped
                 // nor refused.
                 if let Some(cause) = cancel.cause() {

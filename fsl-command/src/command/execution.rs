@@ -18,8 +18,8 @@ struct AdmittedInput {
     bytes: Vec<u8>,
 }
 
-/// The linked implementation and, for a compiled call, the exact input
-/// admitted before starting providers.
+/// The linked implementation and the request bytes admitted before starting
+/// providers.
 pub struct LinkedExecution<'a> {
     backend: ExecutionBackendChoice,
     implementations: SuppliedBackends<'static>,
@@ -94,8 +94,9 @@ fn read_run_input(
 }
 
 /// Resolve the linked backend before reading other inputs or configuring
-/// providers. The interpreter accepts every existing run route. JIT retains
-/// the bounded source-call document so a later file change cannot redirect it.
+/// providers. The interpreter accepts every existing run route. JIT admits
+/// only a source call. Both retain the bounded request document so later
+/// provider setup cannot change the request or extend its deadline.
 ///
 /// # Errors
 ///
@@ -139,7 +140,13 @@ pub fn preflight_execution_with_overrides<'a>(
         .execution()
         .check_supply()
         .map_err(before_admission)?;
-    if backend != ExecutionBackendChoice::Interpreter {
+    let (bytes, operation) = if backend == ExecutionBackendChoice::Interpreter {
+        let operation = fsl_replay::Operation::Execute;
+        (
+            super::read_request(operation, path, limits.request_bytes, cancel)?,
+            operation,
+        )
+    } else {
         let (bytes, operation) = read_run_input(
             path,
             limits.request_bytes,
@@ -148,17 +155,18 @@ pub fn preflight_execution_with_overrides<'a>(
         )?;
         request_shape::require_source_call(backend, &bytes)
             .map_err(|cause| RunError::unlocated(operation, cause))?;
-        linked.deadline.shorten(
-            deadline::request_milliseconds(&bytes)
-                .map_err(|cause| RunError::unlocated(operation, cause))?,
-        );
-        super::poll_input_cancel(cancel, path)
-            .map_err(|cause| RunError::unlocated(operation, cause))?;
-        linked.input = Some(AdmittedInput {
-            path: path.to_owned(),
-            bytes,
-        });
-    }
+        (bytes, operation)
+    };
+    linked.deadline.shorten(
+        deadline::request_milliseconds(&bytes)
+            .map_err(|cause| RunError::unlocated(operation, cause))?,
+    );
+    super::poll_input_cancel(cancel, path)
+        .map_err(|cause| RunError::unlocated(operation, cause))?;
+    linked.input = Some(AdmittedInput {
+        path: path.to_owned(),
+        bytes,
+    });
     linked.deadline.poll();
     super::poll_input_cancel(cancel, path).map_err(before_admission)?;
     Ok(linked)
@@ -192,7 +200,8 @@ pub(super) fn with_input<T>(
     cancel: &filament_exact::Cancel,
     action: impl FnOnce(&Path, &[u8], &mut fsl_replay::Operation) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    let Some(input) = execution.and_then(|selection| selection.input) else {
+    let Some(bytes) = retained_input(execution, path, maximum, fsl_replay::Operation::Execute)?
+    else {
         return with_run_input(
             path,
             maximum,
@@ -208,23 +217,40 @@ pub(super) fn with_input<T>(
             },
         );
     };
-    if input.path != path {
-        return Err(before_admission(RunCause::ClauseRequest {
-            member: "path".to_owned(),
-            reason: "run path differs from the preflight request".to_owned(),
-        }));
-    }
-    if input.bytes.len() > maximum {
-        return Err(before_admission(RunCause::Limit(
-            IntakeLimitKind::RequestBytes { maximum },
-        )));
-    }
-    // A retained input can only be the admitted source call required above.
-    let mut operation = fsl_replay::Operation::Execute;
+    super::runtime_sources::validate_bytes(bytes).map_err(before_admission)?;
+    let mut operation =
+        request_shape::admit(request_shape::Family::Run, bytes).map_err(before_admission)?;
     action(
         path.parent().unwrap_or(Path::new(".")),
-        &input.bytes,
+        bytes,
         &mut operation,
     )
     .map_err(|cause| RunError::unlocated(operation, cause))
+}
+
+pub(super) fn retained_input<'a>(
+    execution: Option<RunExecution<'a>>,
+    path: &Path,
+    maximum: usize,
+    operation: fsl_replay::Operation,
+) -> std::result::Result<Option<&'a [u8]>, Box<RunError>> {
+    let Some(input) = execution.and_then(|selection| selection.input) else {
+        return Ok(None);
+    };
+    if input.path != path {
+        return Err(RunError::unlocated(
+            operation,
+            RunCause::ClauseRequest {
+                member: "path".to_owned(),
+                reason: "run path differs from the preflight request".to_owned(),
+            },
+        ));
+    }
+    if input.bytes.len() > maximum {
+        return Err(RunError::unlocated(
+            operation,
+            RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }),
+        ));
+    }
+    Ok(Some(&input.bytes))
 }

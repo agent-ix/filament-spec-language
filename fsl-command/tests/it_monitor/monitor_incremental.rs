@@ -374,6 +374,66 @@ fn a_deadline_at_the_monitor_commit_retains_the_previous_checkpoint() {
     assert_eq!(summary.records[0].verdict, settled);
 }
 
+#[test]
+#[trace("FR-643-AC-15")]
+fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
+    use filament_exact::CancelCause::Deadline;
+    use std::sync::{Arc, Weak};
+
+    let injected = || -> Arc<Cancel> {
+        Arc::new_cyclic(|weak: &Weak<Cancel>| {
+            let handle = weak.clone();
+            Cancel::observing(move || handle.upgrade().unwrap().cancel(Deadline))
+        })
+    };
+    let world = world();
+    let open = || MonitorOpen {
+        clauses: clauses(&["T"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let bound = limits(DEFAULT_RETAINED_POSITIONS);
+    let cancel = injected();
+    assert!(matches!(
+        MonitorSession::open(world.unit.package(), open(), &bound, &cancel),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
+    let mut session =
+        MonitorSession::open(world.unit.package(), open(), &bound, &Cancel::new()).unwrap();
+    session.step(stamped(&text(1), 5), &Cancel::new()).unwrap();
+    let saved = session.checkpoint().unwrap();
+    let cancel = injected();
+    assert!(matches!(
+        MonitorSession::resume(world.unit.package(), &saved, open(), &bound, &cancel),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
+    let cancel = Cancel::new();
+    assert!(matches!(
+        session.assert_progress_with_checkpoint(progress(5), &cancel, &|| cancel.cancel(Deadline)),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    let completed = session
+        .assert_progress(progress(5), &Cancel::new())
+        .unwrap();
+    let mut restored =
+        MonitorSession::resume(world.unit.package(), &saved, open(), &bound, &Cancel::new())
+            .unwrap();
+    let restored_progress = restored
+        .assert_progress(progress(5), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        completed.statuses[0].1.record().verdict,
+        restored_progress.statuses[0].1.record().verdict
+    );
+}
+
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {
     match failure {
         StageFailure::Refused(refusal) => refusal,

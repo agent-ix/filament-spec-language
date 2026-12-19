@@ -870,24 +870,29 @@ fn an_unreadable_record_ends_the_stream_with_an_error_and_consumes_nothing_more(
 /// SR-002 FND-007: only completed steps are counted, and a cancel that fires
 /// after a record stops the stream before the next one.
 #[test]
-#[trace("FR-644-AC-34")]
+#[trace("FR-644-AC-34", "FR-644-AC-37")]
 fn a_cancel_after_the_first_record_counts_one_completed_step() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
-    let cancel = Cancel::new();
-    let trip = cancel.clone();
-    let records = lines(&complete())
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| Ok(line.to_vec()))
-        .collect::<Vec<_>>()
-        .into_iter();
-    let summary = run_with(&path, records, &cancel, &mut |_| {
-        trip.cancel(CancelCause::Requested);
-    })
-    .expect("a cancelled stream still summarises");
-    assert_eq!(summary["records"], 1, "{summary}");
-    assert_eq!(summary["cancelled"], "requested", "{summary}");
+    for (cause, label) in [
+        (CancelCause::Requested, "requested"),
+        (CancelCause::Deadline, "deadline"),
+    ] {
+        let cancel = Cancel::new();
+        let records = lines(&complete())
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| Ok(line.to_vec()))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let summary = run_with(&path, records, &cancel, &mut |_| {
+            cancel.cancel(cause);
+        })
+        .expect("a cancelled stream still summarises");
+        assert_eq!(summary["records"], 1, "{summary}");
+        assert_eq!(summary["cancelled"], label, "{summary}");
+        assert!(summary["protocol"].get("item").is_none(), "{summary}");
+    }
 }
 
 /// FR-644-AC-36: a protocol request without `recording` is refused before

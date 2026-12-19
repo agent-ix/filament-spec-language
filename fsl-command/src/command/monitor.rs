@@ -888,7 +888,6 @@ fn drive(
         overrides,
         deadline,
     } = request_input;
-    let standalone = matches!(&source, Records::Stream(_));
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
     let integer_division = request_integer_division(request.integer_division.take())?;
     let records_file = request.records.clone();
@@ -985,7 +984,6 @@ fn drive(
                     sink,
                     cancel,
                     deadline,
-                    standalone,
                 );
             }
             // A missing integer-division selection refuses during compilation;
@@ -1051,7 +1049,7 @@ fn drive(
             // Open or resume uses the route's original cancellation handle.
             let session = start(cancel).map_err(cause_of)?;
             deadline.poll();
-            let record_window = standalone.then(|| deadline.finish_window());
+            let record_window = deadline.finish_window();
             super::poll_cancel(cancel)?;
             stream(
                 directory,
@@ -1065,7 +1063,6 @@ fn drive(
                     .collect(),
                 sink,
                 cancel,
-                deadline,
                 record_window,
             )
             .map(|summary| match &items {
@@ -1088,8 +1085,7 @@ fn stream(
     names: Vec<String>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
-    root: &RouteDeadline<'_>,
-    record_window: Option<std::time::Duration>,
+    record_window: std::time::Duration,
 ) -> Result<MonitorSummary> {
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
@@ -1111,7 +1107,7 @@ fn stream(
         };
         let line = line?;
         let keep_reading =
-            deadline::with_monitor_window(root, record_window, |window| -> Result<bool> {
+            deadline::with_route_deadline(cancel, record_window, |window| -> Result<bool> {
                 if let Some(cause) = cancel.cause() {
                     stopped = Some(cause);
                     return Ok(false);
@@ -1217,7 +1213,7 @@ fn stream(
     // This is the terminal cancellation decision. finish consumes the
     // session, so a second read of the live handle there could discard all
     // admitted records and settlements instead of reporting the prefix.
-    let (outcome, terminal_stop) = deadline::with_monitor_window(root, record_window, |window| {
+    let (outcome, terminal_stop) = deadline::with_route_deadline(cancel, record_window, |window| {
         if let Some(cause) = stopped {
             session.cancelled(cause).map(|result| (result, Some(cause)))
         } else {
@@ -1614,6 +1610,105 @@ pub(super) fn is_monitor_request(bytes: &[u8]) -> bool {
 mod tests {
     use super::severity_exit;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-644-AC-37")]
+    fn batch_records_each_inherit_the_full_finite_window() {
+        use super::*;
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc,
+        };
+        use std::time::Duration;
+
+        struct NoNegotiation;
+        impl Negotiate for NoNegotiation {
+            fn negotiate(
+                &self,
+                _: &fsl_analyze::analyze::ClaimItem,
+                _: &fsl_route::CandidateOutcome,
+            ) -> (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ) {
+                panic!("monitor has no routed items")
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             profile i = \"filament.temporal.infinite-trace/v1\";\n\
+             record Reading { level: Int[0, 9]; }\n\
+             temporal Reaches using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 2) }\n",
+        ).unwrap();
+        std::fs::write(
+            directory.path().join("records.jsonl"),
+            concat!(
+                "{\"unknown\":true}\n",
+                "{\"unknown\":true}\n",
+                "{\"observation\":{\"sample\":{\"level\":{\"integer\":\"2\"}}}}\n",
+                "{\"end\":true}\n",
+            ),
+        )
+        .unwrap();
+        let bytes = serde_json::to_vec(&json!({"format":"native-monitor/1","request": {
+            "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "clauses":[{"name":"Reaches"}], "trace":{"kind":"finite"},
+            "records":"records.jsonl", "deadline_ms":100
+        }})).unwrap();
+        let caller = CommandLimits::monitor(MonitorPreparationLimits {
+            work: 16_777_216,
+            storage: 268_435_456,
+        });
+        let cancel = Cancel::new();
+        let engines =
+            super::super::analyze::engines_with(Vec::new(), &ProviderOptions::default()).unwrap();
+        let settle = Settle {
+            negotiate: &NoNegotiation,
+            engines: &engines,
+            cancel: &cancel,
+        };
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let now = elapsed.clone();
+        let mut events = Vec::new();
+        let summary = deadline::with_fake_now(
+            Arc::new(move || Duration::from_millis(now.load(Ordering::Relaxed))),
+            || {
+                deadline::with_route_deadline(&cancel, Duration::from_millis(100), |opening| {
+                    drive(
+                        DriveRequest {
+                            directory: directory.path(),
+                            bytes: &bytes,
+                            dependent_bytes: RunLimits::default().dependent_bytes,
+                            caller: &caller,
+                            overrides: &RequestOverrides::default(),
+                            deadline: opening,
+                        },
+                        Records::Batch,
+                        &mut |event| {
+                            events.push(event.as_value().clone());
+                            elapsed.fetch_add(60, Ordering::Relaxed);
+                        },
+                        &settle,
+                        &cancel,
+                        None,
+                    )
+                })
+            },
+        )
+        .unwrap();
+        assert!(elapsed.load(Ordering::Relaxed) > 100);
+        assert_eq!(cancel.cause(), None);
+        assert_eq!(summary.as_value()["records"], 4, "{summary:?}");
+        assert_eq!(summary.as_value()["refused"], 2);
+        assert!(
+            events.iter().any(|event| event["settled"] == true),
+            "{events:?}"
+        );
+    }
 
     // The handle can trip between the stream's last cause() and finish's
     // own cancellation check. Feed that exact stop to the command adapter.

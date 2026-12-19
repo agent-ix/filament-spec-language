@@ -3235,25 +3235,34 @@ fn run_with_deadline(
     }
     if let Some(selection) = export {
         require_interpreter(execution.map(|selected| selected.backend)).map_err(unlocated)?;
+        let action = |directory: &Path, bytes: &[u8]| {
+            deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
+            poll_input_cancel(cancel, path)?;
+            export::run_selected_bytes(
+                directory,
+                bytes,
+                selection,
+                limits,
+                overrides,
+                cancel,
+                &|| deadline.poll(),
+            )
+        };
+        if let Some(bytes) =
+            execution::retained_input(execution, path, limits.request_bytes, entry)?
+        {
+            return export::check_selected(bytes, selection)
+                .and_then(|()| runtime_sources::validate_bytes(bytes))
+                .and_then(|()| action(path.parent().unwrap_or(Path::new(".")), bytes))
+                .map_err(unlocated);
+        }
         return with_checked_request(
             entry,
             path,
             limits.request_bytes,
             cancel,
             |bytes| export::check_selected(bytes, selection),
-            |directory, bytes| {
-                deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
-                poll_input_cancel(cancel, path)?;
-                export::run_selected_bytes(
-                    directory,
-                    bytes,
-                    selection,
-                    limits,
-                    overrides,
-                    cancel,
-                    &|| deadline.poll(),
-                )
-            },
+            action,
         );
     }
     run_configured(
@@ -4770,6 +4779,7 @@ fn compile_outcome_inner(
                 }
             }
             let compiled = compile_formal_model_unit(intake.parser_context(), &sources[0])?;
+            deadline.poll();
             poll_cancel(cancel)?;
             let document = fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Package,
@@ -4788,7 +4798,12 @@ fn compile_outcome_inner(
                 .as_deref()
                 .map(|output| output.to_string_lossy().into_owned());
             if let Some(output) = &output {
-                output_file::write_new_file_cancellable(output, outcome.artifact.bytes(), cancel)?;
+                output_file::write_new_file_cancellable(
+                    output,
+                    outcome.artifact.bytes(),
+                    cancel,
+                    &|| deadline.poll(),
+                )?;
             }
             outcome.document =
                 outcome
