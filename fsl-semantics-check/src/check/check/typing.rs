@@ -1209,7 +1209,8 @@ impl Typer<'_> {
         let ExprNode::Rational(numerator, denominator) = expression.node() else {
             return Ok(None);
         };
-        let (bounds, storage) = (self.bounds(), self.storage());
+        let rational = self.exec.rational_bounds();
+        let (bounds, storage) = (&rational, self.storage());
         let value = numerator.to_integer(bounds, storage).and_then(|numerator| {
             Rational::from_parts(
                 &numerator,
@@ -1279,7 +1280,8 @@ impl Typer<'_> {
         ) else {
             return Ok(None);
         };
-        let value = Rational::from_parts(&dividend, &divisor, self.bounds(), self.storage());
+        let rational = self.exec.rational_bounds();
+        let value = Rational::from_parts(&dividend, &divisor, &rational, self.storage());
         match self.literal_value(value, location)? {
             Some(value) => self.rational_singleton(&value, location),
             None => Ok(None),

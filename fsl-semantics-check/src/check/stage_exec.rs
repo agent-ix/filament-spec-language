@@ -27,12 +27,16 @@ pub(crate) const CHECK_STORAGE_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) struct StageExec {
     bounds: Bounds,
     storage: StorageBudget,
+    /// The integer-size cap of a rational conversion site.
+    rational_bits: u64,
 }
 
 impl StageExec {
-    /// A context over `limits`, observing `cancel`.
+    /// A context over `limits`, observing `cancel`; its rational conversion
+    /// sites keep `limits`' integer size.
     pub(crate) fn new(limits: ValueLimits, cancel: Cancel) -> Self {
         Self {
+            rational_bits: limits.integer_bits,
             bounds: Bounds::new(limits, cancel),
             storage: StorageBudget::new(StorageClass::Builder, CHECK_STORAGE_BYTES),
         }
@@ -54,13 +58,21 @@ impl StageExec {
         filament_canonical::Limits::new(self.storage.bound())
     }
 
-    /// The context of a check under `limits`: integers admit `s3.rational_bits`
-    /// bits. No other value limit is a checker setting; the sizes of source
-    /// literals bound them.
+    /// The context of a check under `limits`, observing `cancel`. No value
+    /// limit is a checker setting: the sizes of source literals bound them.
+    /// `s3.rational_bits` caps only the rational conversion sites, each under
+    /// its own [`super::exact_ops::rational_bounds`].
     pub(crate) fn checking(limits: &CheckingLimits, cancel: Cancel) -> Self {
-        let mut value_limits = Self::uniform(UNREACHED);
-        value_limits.integer_bits = limits.rational_bits();
-        Self::new(value_limits, cancel)
+        Self {
+            rational_bits: limits.rational_bits(),
+            ..Self::observing(cancel)
+        }
+    }
+
+    /// The bounds of a rational conversion site of this check: integers
+    /// capped at its `s3.rational_bits`.
+    pub(crate) fn rational_bounds(&self) -> Bounds {
+        super::exact_ops::rational_bounds(&self.bounds, self.rational_bits)
     }
     /// A context whose value limits no source literal reaches, observing
     /// `cancel`.

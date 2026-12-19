@@ -22,6 +22,22 @@ pub(crate) fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     }
 }
 
+/// The bounds of a rational conversion site: `bounds` with integers capped
+/// at the checker's `s3.rational_bits`, observing the same cancellation.
+/// Plain Integer checking keeps `bounds` itself; only a conversion to or
+/// between rationals (a rational literal, a unit conversion) runs under the
+/// cap, and its integer-size stop is that setting's refusal.
+pub(crate) fn rational_bounds(bounds: &Bounds, rational_bits: u64) -> Bounds {
+    let limits = *bounds.limits();
+    Bounds::new(
+        filament_exact::ValueLimits {
+            integer_bits: limits.integer_bits.min(rational_bits),
+            ..limits
+        },
+        bounds.cancel().clone(),
+    )
+}
+
 /// The bounds and storage one stage's exact arithmetic runs under.
 #[derive(Clone, Copy)]
 pub(crate) struct Exact<'a> {

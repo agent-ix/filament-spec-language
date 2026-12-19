@@ -3419,18 +3419,19 @@ fn normalized_quantity_threshold(
     exec: &StageExec,
     location: &Location,
 ) -> Result<Rational, Unchecked> {
+    let bounds = exec.rational_bounds();
     let outcome = convert_quantity(
         from,
         target,
         &QuantityTarget::Exact,
-        exec.bounds(),
+        &bounds,
         exec.storage(),
     )
     .map_err(|_| broken("threshold-converts-within-its-dimension"))?;
     match outcome {
         filament_exact::Outcome::Completed(conversion) => match conversion.value() {
             ConvertedValue::Exact(value) => value
-                .checked_copy(exec.bounds(), exec.storage())
+                .checked_copy(&bounds, exec.storage())
                 .map_err(|stop| located_stop(location, stop)),
             _ => Err(broken("exact-conversion-is-exact").into()),
         },
