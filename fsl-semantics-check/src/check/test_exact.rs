@@ -168,3 +168,11 @@ pub(crate) fn type_environment(
     )
     .expect("an admissible fixture type environment")
 }
+
+/// An execution context whose cancellation was already requested: its first
+/// poll stops.
+pub(crate) fn cancelled_exec() -> StageExec {
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    StageExec::observing(cancel)
+}
