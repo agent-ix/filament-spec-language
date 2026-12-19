@@ -629,7 +629,15 @@ mod tests {
     use super::{by_subject, ProtocolReading, SubjectReading};
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
+        let (bounds, storage) = crate::request::tests_limits();
+        NodeKey::construct(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            bounds,
+            storage,
+        )
+        .expect("fixture key")
     }
 
     #[trace("TC-650", "FR-205-AC-1")]

@@ -1264,9 +1264,35 @@ fn value_from_json(
 
 #[cfg(test)]
 mod conversion_tests {
-    use super::{fcd_refusal, value_from_json};
+    use super::{fcd_refusal, value_from_json, ReadFailure};
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
+
+    fn test_limits() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        (
+            filament_exact::Bounds::new(values, filament_exact::Cancel::new()),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+        )
+    }
+
+    /// The refusal of a failure; a stop under the generous test limits is a
+    /// test failure.
+    fn refusal_of<R>(failure: ReadFailure<R>) -> R {
+        match failure {
+            ReadFailure::Refused(refusal) => refusal,
+            ReadFailure::Stopped(stop) => panic!("the generous limits stopped intake: {stop:?}"),
+        }
+    }
 
     #[trace("FR-517-AC-2")]
     #[test]
@@ -1274,8 +1300,9 @@ mod conversion_tests {
         let fixture = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
         let mut bytes = b" \n".to_vec();
         bytes.extend_from_slice(fixture);
+        let (bounds, storage) = test_limits();
         let (documents, original_bytes) =
-            super::package_input_with_original_bytes([bytes.as_slice()])
+            super::package_input_with_original_bytes([bytes.as_slice()], &bounds, &storage)
                 .expect("the package document admits");
 
         assert!(documents.get("acme/orders").is_some());
@@ -1291,7 +1318,8 @@ mod conversion_tests {
     fn reader_cause_lists_preserve_valid_documents_and_single_failures() {
         let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
         let limits = super::IntakeLimits::default();
-        let document = super::parse_document_with_causes(bytes, limits)
+        let (bounds, storage) = test_limits();
+        let document = super::parse_document_with_causes(bytes, limits, &bounds, &storage)
             .expect("the complete model document admits");
         assert_eq!(
             document.tree(),
@@ -1303,9 +1331,14 @@ mod conversion_tests {
             (bytes.as_slice(), limits.with_input_bytes(1)),
             (bytes.as_slice(), limits.with_sequence_maximum(0)),
         ] {
-            let summary = super::parse_document(input, limits).expect_err("the input refuses");
-            let causes = super::parse_document_with_causes(input, limits)
-                .expect_err("the same input refuses through the ordered API");
+            let summary = refusal_of(
+                super::parse_document(input, limits, &bounds, &storage)
+                    .expect_err("the input refuses"),
+            );
+            let causes = refusal_of(
+                super::parse_document_with_causes(input, limits, &bounds, &storage)
+                    .expect_err("the same input refuses through the ordered API"),
+            );
             assert_eq!(causes.iter().collect::<Vec<_>>(), vec![&summary]);
         }
     }
