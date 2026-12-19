@@ -1423,7 +1423,7 @@ impl<'a> UnitNames<'a> {
                 let admitted_type = if matches!(&target,
                     super::authoring::Target::SourceAlias(index) if !state.alias_types.contains_key(index)
                 ) {
-                    let Some(value_type) = state.copy_type(value_type) else { return; };
+                    let Some(value_type) = state.retained_copy(value_type) else { return; };
                     Some(super::ResolvedDeclarationType::AdmittedValue(value_type))
                 } else {
                     None

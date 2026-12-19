@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Origin, ValueType};
+use filament_exact::{EffectiveId, NodeKey, Origin, Stop, StorageBox, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::node_table::{
@@ -52,6 +52,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
+use super::exact_ops::Exact;
 use super::family::{DeclarationOccurrences, OccurrenceRole};
 use super::ir::{coerce_builds_narrow, scalar_conversion_target};
 use super::lowering::SemanticGraph;
@@ -432,15 +433,16 @@ impl<'a> IntoIterator for SitePathConditionView<'a> {
 /// Where a claim site's result bound comes from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SiteBound {
-    /// The target range of the narrow that directly wraps the application.
-    Narrowed(IntegerInterval),
+    /// The target range of the narrow that directly wraps the application,
+    /// as its `Int[..]` type.
+    Narrowed(StorageBox<ValueType>),
     /// An authored conversion has its own location, outside the scalar's span.
     ExplicitNarrowed {
-        value_type: ValueType,
+        value_type: StorageBox<ValueType>,
         location: Location,
     },
     /// The application's own result type.
-    Own(ValueType),
+    Own(StorageBox<ValueType>),
 }
 
 /// The checked site a claim covers (ADR-012 §2's `ClaimSite`): the
@@ -460,11 +462,16 @@ impl ClaimSite {
 
     /// The application's result bound: the target range of the narrow that
     /// wraps it, otherwise its own result type.
-    pub fn result_bound(&self) -> ValueType {
+    pub fn result_bound(&self) -> &ValueType {
+        self.retained_bound()
+    }
+
+    /// The retained result bound, shared by the record keyed from this site.
+    fn retained_bound(&self) -> &StorageBox<ValueType> {
         match &self.bound {
-            SiteBound::Narrowed(interval) => ValueType::Int(interval.clone()),
-            SiteBound::ExplicitNarrowed { value_type, .. } => value_type.clone(),
-            SiteBound::Own(value_type) => value_type.clone(),
+            SiteBound::Narrowed(value_type)
+            | SiteBound::ExplicitNarrowed { value_type, .. }
+            | SiteBound::Own(value_type) => value_type,
         }
     }
 
@@ -522,7 +529,7 @@ impl ValueClaim {
 /// type node.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ResultBound {
-    value_type: ValueType,
+    value_type: StorageBox<ValueType>,
     node: NodeKey,
 }
 
@@ -661,21 +668,30 @@ impl RequirementRecord {
     /// An unguarded record of an item whose result is a `value_type` typed
     /// at the type node `node`: a state clause's or an operation frame's
     /// `operation-contract` record (FR-104), which has no path condition.
+    /// The bound is retained under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of retaining the bound.
     pub(crate) fn unguarded(
         requirements: Requirements,
         value_type: ValueType,
         node: NodeKey,
         references: ModelReferences,
-    ) -> Self {
-        Self {
+        exact: Exact<'_>,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             requirements,
-            result_bound: ResultBound { value_type, node },
+            result_bound: ResultBound {
+                value_type: exact.retain(value_type)?,
+                node,
+            },
             conversion_context: None,
             path_condition: SharedPath::default(),
             references,
             owner: None,
             extent_roots: BTreeSet::new(),
-        }
+        })
     }
 
     /// The record of a model-level claim keyed by its own claim node
@@ -683,13 +699,24 @@ impl RequirementRecord {
     /// `requirements` (for a probabilistic claim,
     /// [`probabilistic_claim_requirements`](super::probabilistic::probabilistic_claim_requirements)),
     /// the `Boolean` result bound at the type node `boolean`, no direct
-    /// conversion context, an empty path condition and no owner.
-    pub fn model_claim(requirements: Requirements, boolean: NodeKey) -> Self {
+    /// conversion context, an empty path condition and no owner. The bound
+    /// is retained under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of retaining the bound.
+    pub fn model_claim(
+        requirements: Requirements,
+        boolean: NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
         Self::unguarded(
             requirements,
             ValueType::Boolean,
             boolean,
             ModelReferences::default(),
+            Exact::new(bounds, storage),
         )
     }
 
@@ -731,10 +758,11 @@ impl RequirementRecord {
     }
 }
 
-/// Whether checked `node` lowers to a scalar operation application.
+/// Whether checked `node` lowers to a scalar operation application, a
+/// conversion classified under `exact`.
 #[deny(clippy::wildcard_enum_match_arm)]
-fn is_scalar_application(node: CheckedNode<'_>) -> bool {
-    match node.kind() {
+fn is_scalar_application(node: CheckedNode<'_>, exact: Exact<'_>) -> Result<bool, Stop> {
+    Ok(match node.kind() {
         NodeKind::Arithmetic(..)
         | NodeKind::IntegerDivision { .. }
         | NodeKind::Negate(_)
@@ -757,12 +785,13 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::IeeeToRational(..) => true,
         NodeKind::ConvertScalar(target, operand) => {
             let source = node.at(*operand).value_type();
-            scalar_conversion_target(target, source).is_some_and(|target| {
-                !matches!(
-                    super::numeric_conversion::classify(source, target),
+            match scalar_conversion_target(target, source) {
+                Some(target) => !matches!(
+                    super::numeric_conversion::classify(source, target, exact)?,
                     Some(super::numeric_conversion::Class::RangeNarrowing)
-                )
-            })
+                ),
+                None => false,
+            }
         }
         NodeKind::Equality(_, _, left, _) => scalar_equality(node.at(*left).value_type()),
         // A Text size lowers to `filament.op.text.size`, a scalar application;
@@ -823,7 +852,7 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::BytesConcat(..) => false,
         #[cfg(seam_probe)]
         NodeKind::__SeamProbe => unreachable!("never constructed outside the probe build"),
-    }
+    })
 }
 
 /// Whether an equality over `compared` operands is in a scalar family
@@ -898,9 +927,9 @@ struct Frame<'n> {
 
 /// The extent roots of a body's binders.
 #[derive(Default)]
-struct Roots {
+struct Roots<'n> {
     /// Each root binder's checked type.
-    types: BTreeMap<BinderSite, ValueType>,
+    types: BTreeMap<BinderSite, &'n ValueType>,
     /// The roots a read of each slot contributes: a root binder's slot
     /// itself, a `let` slot the roots its bound value reads.
     slots: BTreeMap<Slot, BTreeSet<BinderSite>>,
@@ -909,14 +938,14 @@ struct Roots {
     slot_objects: BTreeMap<Slot, BTreeSet<EffectiveId>>,
 }
 
-impl Roots {
+impl<'n> Roots<'n> {
     /// Bind `slot` as a root binder at `binder`, typed `value_type`.
-    fn bind(&mut self, slot: Slot, binder: &Location, value_type: &ValueType) {
+    fn bind(&mut self, slot: Slot, binder: &Location, value_type: &'n ValueType) {
         let site = BinderSite {
             binder: binder.clone(),
             slot,
         };
-        self.types.insert(site.clone(), value_type.clone());
+        self.types.insert(site.clone(), value_type);
         self.slots.insert(slot, BTreeSet::from([site]));
     }
 }
@@ -948,9 +977,10 @@ fn bound_by(node: CheckedNode<'_>, binding: &Location) -> Vec<BinderSite> {
 /// type environment and the position ceiling of one classification.
 struct Classify<'w> {
     guards: &'w [Guard],
-    root_types: &'w BTreeMap<BinderSite, ValueType>,
+    root_types: &'w BTreeMap<BinderSite, &'w ValueType>,
     types: &'w TypeEnvironment,
     position_limit: u64,
+    exact: Exact<'w>,
 }
 
 /// The element type of a query or fold source.
@@ -972,13 +1002,14 @@ fn element_type(source: CheckedNode<'_>) -> Result<&ValueType, ClassifyFailure> 
 ///
 /// The walk runs on the walker toolkit.
 #[implements("FR-062-AC-13")]
-pub(crate) fn claims_of(
-    body: CheckedNode<'_>,
-    parameters: &[(String, ValueType)],
+pub(crate) fn claims_of<'n>(
+    body: CheckedNode<'n>,
+    parameters: &'n [(String, ValueType)],
     location: &Location,
-    types: &TypeEnvironment,
-    facts: &SourceFactsCell,
+    types: &'n TypeEnvironment,
+    facts: &'n SourceFactsCell,
     position_limit: u64,
+    exact: Exact<'n>,
 ) -> Result<Vec<ValueClaim>, ClassifyFailure> {
     let mut roots = Roots::default();
     for (slot, (_, value_type)) in parameters.iter().enumerate() {
@@ -992,6 +1023,7 @@ pub(crate) fn claims_of(
         types,
         facts,
         position_limit,
+        exact,
     };
     match filament_walk::walk(&mut walk, ClaimNode::Visit(body)) {
         ControlFlow::Continue(()) => Ok(walk.claims),
@@ -1001,14 +1033,15 @@ pub(crate) fn claims_of(
 
 /// [`claims_of`]'s walk. It keeps the entered nodes' [`Frame`]s on a stack of
 /// its own, pushed when a node is entered and popped when it is exited.
-struct ClaimsWalk<'n, 't> {
-    roots: Roots,
+struct ClaimsWalk<'n> {
+    roots: Roots<'n>,
     guards: Vec<Guard>,
     claims: Vec<ValueClaim>,
     frames: Vec<Frame<'n>>,
-    types: &'t TypeEnvironment,
-    facts: &'t SourceFactsCell,
+    types: &'n TypeEnvironment,
+    facts: &'n SourceFactsCell,
     position_limit: u64,
+    exact: Exact<'n>,
 }
 
 /// A node of the claims walk.
@@ -1020,7 +1053,7 @@ enum ClaimNode<'n> {
     Before(usize),
 }
 
-impl<'n> ClaimsWalk<'n, '_> {
+impl<'n> ClaimsWalk<'n> {
     /// What walking child `index` of the innermost frame decides: the guard
     /// the child runs under, and the roots it binds (the outer body's
     /// bookkeeping the recursive walk did between two children).
@@ -1087,9 +1120,10 @@ impl<'n> ClaimsWalk<'n, '_> {
                 },
                 1..,
             ) => {
-                let payload = self
-                    .types
-                    .composite(declaration.clone())
+                let types = self.types;
+                let payload = types
+                    .composite(declaration, self.exact.bounds(), self.exact.storage())
+                    .map_err(ClassifyFailure::Stopped)?
                     .and_then(|union| match union.shape() {
                         CompositeShape::Union(members) => members.get(arms.get(index - 1)?.member),
                         CompositeShape::Record(_) | CompositeShape::Tuple(_) => None,
@@ -1146,40 +1180,55 @@ impl<'n> ClaimsWalk<'n, '_> {
                 objects.extend(read_objects.iter().cloned());
             }
         }
-        if is_scalar_application(frame.node) {
-            let narrow = self
-                .frames
-                .last()
-                .and_then(|parent| match parent.node.kind() {
-                    NodeKind::Coerce(operand, interval)
-                        if coerce_builds_narrow(
-                            &self.facts.lowered_value_type(parent.node.at(*operand)),
-                            interval,
-                        ) =>
-                    {
-                        Some(SiteBound::Narrowed(interval.clone()))
-                    }
-                    NodeKind::ConvertScalar(_, operand)
-                        if matches!(
-                            super::numeric_conversion::classify(
-                                parent.node.at(*operand).value_type(),
-                                parent.node.value_type()
-                            ),
-                            Some(super::numeric_conversion::Class::RangeNarrowing)
-                        ) =>
-                    {
-                        Some(SiteBound::ExplicitNarrowed {
-                            value_type: parent.node.value_type().clone(),
-                            location: parent.node.location().clone(),
-                        })
-                    }
-                    _ => None,
-                });
+        let exact = self.exact;
+        let stopped = ClassifyFailure::Stopped;
+        if is_scalar_application(frame.node, exact).map_err(stopped)? {
+            let retained = |value_type: &ValueType| {
+                value_type
+                    .checked_copy(exact.bounds(), exact.storage())
+                    .and_then(|copy| exact.retain(copy))
+                    .map_err(stopped)
+            };
+            let narrow = match self.frames.last().map(|parent| (parent, parent.node.kind())) {
+                Some((parent, NodeKind::Coerce(operand, interval)))
+                    if coerce_builds_narrow(
+                        &self.facts.lowered_value_type(parent.node.at(*operand)),
+                        interval,
+                        exact,
+                    )
+                    .map_err(stopped)? =>
+                {
+                    let interval = interval
+                        .checked_copy(exact.bounds(), exact.storage())
+                        .map_err(stopped)?;
+                    Some(SiteBound::Narrowed(
+                        exact.retain(ValueType::Int(interval)).map_err(stopped)?,
+                    ))
+                }
+                Some((parent, NodeKind::ConvertScalar(_, operand)))
+                    if matches!(
+                        super::numeric_conversion::classify(
+                            parent.node.at(*operand).value_type(),
+                            parent.node.value_type(),
+                            exact,
+                        )
+                        .map_err(stopped)?,
+                        Some(super::numeric_conversion::Class::RangeNarrowing)
+                    ) =>
+                {
+                    Some(SiteBound::ExplicitNarrowed {
+                        value_type: retained(parent.node.value_type())?,
+                        location: parent.node.location().clone(),
+                    })
+                }
+                _ => None,
+            };
             let walk = Classify {
                 guards: &self.guards,
                 root_types: &self.roots.types,
                 types: self.types,
                 position_limit: self.position_limit,
+                exact: self.exact,
             };
             self.claims
                 .push(walk.claim(frame.node, narrow, frame.guard, &reads, &objects)?);
@@ -1208,7 +1257,7 @@ enum ClaimFrame {
     Hook,
 }
 
-impl<'n> filament_walk::Walk for ClaimsWalk<'n, '_> {
+impl<'n> filament_walk::Walk for ClaimsWalk<'n> {
     type Node = ClaimNode<'n>;
     type Frame = ClaimFrame;
     type Stop = ClassifyFailure;
@@ -1306,19 +1355,34 @@ impl Classify<'_> {
         let mut typed = Vec::with_capacity(roots.len());
         for root in &roots {
             typed.push(
-                self.root_types
+                *self
+                    .root_types
                     .get(root)
                     .ok_or_else(|| fault("extent-root-typed"))?,
             );
         }
         let mut domains = BTreeMap::new();
-        for ((root, path), kind) in classify_domains(&typed, self.types, self.position_limit)? {
+        for ((root, path), kind) in classify_domains(
+            &typed,
+            self.types,
+            self.position_limit,
+            self.exact.bounds(),
+            self.exact.storage(),
+        )? {
             let root = roots
                 .get(root)
                 .ok_or_else(|| fault("domain-root-classified"))?;
             domains.insert((root.clone(), path), kind);
         }
-        let bound = narrow.unwrap_or_else(|| SiteBound::Own(node.value_type().clone()));
+        let bound = match narrow {
+            Some(bound) => bound,
+            None => SiteBound::Own(
+                node.value_type()
+                    .checked_copy(self.exact.bounds(), self.exact.storage())
+                    .and_then(|copy| self.exact.retain(copy))
+                    .map_err(ClassifyFailure::Stopped)?,
+            ),
+        };
         Ok(ValueClaim {
             site: ClaimSite {
                 location: node.location().clone(),
@@ -1379,8 +1443,8 @@ pub(crate) fn key_claims(
     occurrences: &DeclarationOccurrences<Location>,
     graph: &SemanticGraph,
     binders: &BTreeMap<BinderSite, NodeKey>,
-) -> Result<HashMap<OccurrenceKey, RequirementRecord>, KeyFault> {
-    let unkeyable = || KeyFault::UnkeyableRequirements;
+    exact: Exact<'_>,
+) -> Result<Result<HashMap<OccurrenceKey, RequirementRecord>, KeyFault>, Stop> {
     // FR-341-AC-10: a `value`/`parameter` node's own occurrence carries role
     // `expression` too, recorded at the same [`Location`] as the binder
     // form that introduces it (a binder name has no [`Expression::children`]
@@ -1394,12 +1458,23 @@ pub(crate) fn key_claims(
         .map(|(site, key)| (key.clone(), &site.binder))
         .collect();
     let mut at: BTreeMap<&Location, Vec<(NodeKey, Origin)>> = BTreeMap::new();
-    for (node, origin, location) in occurrences.iter_role(OccurrenceRole::Expression) {
+    for (node, origin, location) in occurrences.iter_role(OccurrenceRole::Expression, exact)? {
         if own_declarations.contains(&(node.clone(), location)) {
             continue;
         }
         at.entry(location).or_default().push((node, origin));
     }
+    Ok(key_sites(claims, &at, graph, binders))
+}
+
+/// [`key_claims`] over the `expression` occurrences `at` each location.
+fn key_sites(
+    claims: Vec<ValueClaim>,
+    at: &BTreeMap<&Location, Vec<(NodeKey, Origin)>>,
+    graph: &SemanticGraph,
+    binders: &BTreeMap<BinderSite, NodeKey>,
+) -> Result<HashMap<OccurrenceKey, RequirementRecord>, KeyFault> {
+    let unkeyable = || KeyFault::UnkeyableRequirements;
     let application = |key: NodeKey| match graph.node(key).map(|node| node.body()) {
         Some(BodyTerm::Application(ApplicationTerm {
             operation,
@@ -1442,10 +1517,8 @@ pub(crate) fn key_claims(
             )
         } else {
             (
-                match &site.bound {
-                    SiteBound::Own(ValueType::Int(interval)) => {
-                        graph.integer_interval_node(interval)
-                    }
+                match site.result_bound() {
+                    ValueType::Int(interval) => graph.integer_interval_node(interval),
                     _ => graph
                         .node(key.clone())
                         .and_then(|node| node.semantic_type()),
@@ -1487,7 +1560,7 @@ pub(crate) fn key_claims(
                 ClaimExtent::from_domains(domains),
             ),
             result_bound: ResultBound {
-                value_type: site.result_bound(),
+                value_type: site.retained_bound().clone(),
                 node: wire(bound_type),
             },
             conversion_context,
@@ -1506,7 +1579,7 @@ pub(crate) fn key_claims(
             return Err(unkeyable());
         }
     }
-    for (location, here) in &at {
+    for (location, here) in at {
         if !matches!(location.origin, CheckOrigin::Body { .. }) {
             continue;
         }

@@ -751,14 +751,7 @@ impl SourceCheckedGraph {
         node: filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<Span> {
-        let first = (
-            node.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new(String::new()), 0),
-        );
-        self.parameter_spans
-            .range(first..)
-            .take_while(|((key, _), _)| key == &node)
-            .find_map(|((_, candidate), span)| (candidate == origin).then_some(*span))
+        self.parameter_spans.get(&(node, origin.clone())).copied()
     }
 
     /// FR-569: the region of `node`'s `declaration` occurrence when `node` is

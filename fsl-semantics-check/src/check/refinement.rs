@@ -4124,10 +4124,14 @@ fn population_uses(
     };
     let summand_range = |summand: CheckedNode<'_>| {
         static_interval(
-            static_integer_range((summand.kind(), summand.value_type()), &|id| {
-                let found = body.node(id);
-                Some((found.kind(), found.value_type()))
-            }),
+            static_integer_range(
+                (summand.kind(), summand.value_type()),
+                &|id| {
+                    let found = body.node(id);
+                    Some((found.kind(), found.value_type()))
+                },
+                exact,
+            )?,
             exact,
         )
     };
@@ -4181,17 +4185,22 @@ fn population_uses(
         _ => {
             let query = match root.kind() {
                 NodeKind::Arithmetic(Arithmetic::Add, left, right) => {
-                    let zero = |node: CheckedNode<'_>| {
-                        static_integer_range((node.kind(), node.value_type()), &|id| {
-                            let found = body.node(id);
-                            Some((found.kind(), found.value_type()))
-                        }) == Some((Integer::zero(), Integer::zero()))
+                    let zero = |node: CheckedNode<'_>| -> Result<bool, Stop> {
+                        let range = static_integer_range(
+                            (node.kind(), node.value_type()),
+                            &|id| {
+                                let found = body.node(id);
+                                Some((found.kind(), found.value_type()))
+                            },
+                            exact,
+                        )?;
+                        Ok(range.is_some_and(|(lower, upper)| lower.is_zero() && upper.is_zero()))
                     };
                     let mut query = None;
-                    if zero(root.at(*right)) {
+                    if zero(root.at(*right))? {
                         query = population_query(root.at(*left))?;
                     }
-                    if query.is_none() && zero(root.at(*left)) {
+                    if query.is_none() && zero(root.at(*left))? {
                         query = population_query(root.at(*right))?;
                     }
                     query

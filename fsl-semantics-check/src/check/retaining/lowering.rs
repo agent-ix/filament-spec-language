@@ -197,21 +197,21 @@ struct FairnessPlan {
 
 /// A `align skip` operation: its clause, source order, declaring type,
 /// declaration and site.
-type SkippedOperation = (usize, usize, EffectiveId, OperationDeclaration, Location);
+type SkippedOperation<'a> = (usize, usize, EffectiveId, &'a OperationDeclaration, Location);
 
 /// A relation execution's declaring type, operation and site.
-type RelationOperation = (EffectiveId, OperationDeclaration, Location);
+type RelationOperation<'a> = (EffectiveId, &'a OperationDeclaration, Location);
 
 /// The locations and resolved operations the clause steps lower against.
-struct Sites {
+struct Sites<'a> {
     clause_locations: Vec<Location>,
     clause_name_locations: Vec<Location>,
     reference_locations: Vec<Location>,
     attempt_locations: Vec<Vec<Location>>,
     attempt_reference_locations: Vec<Vec<Location>>,
     template_locations: Vec<Vec<Location>>,
-    hyper_skipped: Vec<SkippedOperation>,
-    relation_operations: Vec<Vec<RelationOperation>>,
+    hyper_skipped: Vec<SkippedOperation<'a>>,
+    relation_operations: Vec<Vec<RelationOperation<'a>>>,
 }
 
 /// The nodes of the state clauses, attempts and compensation templates.
@@ -233,8 +233,8 @@ struct ClaimNodes {
 }
 
 /// Everything the steps lowered before the graph is finished.
-struct Nodes {
-    sites: Sites,
+struct Nodes<'a> {
+    sites: Sites<'a>,
     clauses: ClauseNodes,
     claims: ClaimNodes,
     abstraction_operation_frames: Vec<(
@@ -292,7 +292,11 @@ pub(in crate::check) fn check(
         time_sources,
         refusals: Vec::new(),
     };
-    let prepared = prepare(&mut work)?;
+    let exec = run.stage_exec();
+    let prepared = prepare(
+        &mut work,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+    )?;
     let mut occurrences = family::DeclarationOccurrences::default();
     let mut lowering = lowering::Lowering::new_with_source_owners(
         environment.scope.scope(),
@@ -343,13 +347,13 @@ pub(in crate::check) fn check(
 
 /// Lower every declaration into `lowering`, step by step.
 #[implements("FR-105-AC-20", "FR-105-AC-21")]
-fn lower_all<'l>(
+fn lower_all<'l, 'w>(
     lowering: &mut lowering::Lowering<'l>,
-    work: &mut Work<'_>,
+    work: &mut Work<'w>,
     function_edges: &[(Vec<usize>, Vec<usize>)],
     locations: &[Location],
     checked_syntheses: &'l [CheckedSynthesis],
-) -> Result<Nodes, Halt> {
+) -> Result<Nodes<'w>, Halt> {
     lower_model_roots(lowering, work);
     let mut ordered = lower_in_order(lowering, work, function_edges, locations);
     lower_imported_operation_clauses(lowering, work)?;
@@ -430,7 +434,21 @@ fn lower_imported_operation_clauses(
 /// Refuse a function group that does not terminate, then form the package's
 /// units and each function's own.
 #[implements("FR-105-AC-20")]
-fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
+fn prepare(
+    work: &mut Work<'_>,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
+    let stopped = |stop: filament_exact::Stop| {
+        vec![crate::check::stage_exec::stop_refusal(
+            &root(Origin::Expression),
+            &stop,
+        )]
+    };
+    let copy = |table: &filament_semantic_value::quantity::UnitTable| {
+        table
+            .checked_copy(exact.bounds(), exact.storage())
+            .map_err(stopped)
+    };
     let Work {
         environment,
         drafts,
@@ -462,7 +480,7 @@ fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
             calls: &body.calls,
         })
         .collect();
-    let mut refusals = termination::check(&members);
+    let mut refusals = termination::check(&members, exact);
     if !refusals.is_empty() {
         return Err(refusals);
     }
@@ -496,10 +514,10 @@ fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
         .collect();
     // FR-094: the package's units and every compound unit typing formed,
     // kept until lowering has keyed each one's type node.
-    let mut units = scope.types().units().clone();
+    let mut units = copy(scope.types().units())?;
     units.append(probabilistic_formed_units);
     for (_, body, _) in drafts.iter() {
-        units.append(body.formed_units.clone());
+        units.append(copy(&body.formed_units)?);
     }
     for clause in typed_clauses.iter_mut() {
         units.append(std::mem::take(&mut clause.formed_units));
@@ -529,7 +547,7 @@ fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
         units.append(std::mem::take(&mut protocol.obligation_units));
         units.append(std::mem::take(&mut protocol.slots.formed_units));
     }
-    let evaluation_units = match super::identify_formed_units(&units) {
+    let evaluation_units = match super::identify_formed_units(&units, exact).map_err(stopped)? {
         Ok(formed) => formed,
         Err(identity) => {
             refusals.push(SemanticCheckRefusal {
@@ -542,19 +560,23 @@ fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
     let function_formed: Vec<FormedUnits> = drafts
         .iter()
         .zip(&locations)
-        .map(
-            |((_, body, _), location)| match super::identify_formed_units(&body.formed_units) {
-                Ok(formed) => formed,
-                Err(identity) => {
-                    refusals.push(SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::Identity(identity)),
-                    });
-                    FormedUnits::default()
-                }
-            },
-        )
-        .collect();
+        .map(|((_, body, _), location)| {
+            Ok(
+                match super::identify_formed_units(&body.formed_units, exact)
+                    .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(location, &stop)])?
+                {
+                    Ok(formed) => formed,
+                    Err(identity) => {
+                        refusals.push(SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::Identity(identity)),
+                        });
+                        FormedUnits::default()
+                    }
+                },
+            )
+        })
+        .collect::<Result<_, Vec<SemanticCheckRefusal>>>()?;
     *carried = refusals;
     Ok(Prepared {
         units,
@@ -990,7 +1012,7 @@ fn lower_temporal(
 
 /// The locations and resolved operations of the clauses, attempts, templates,
 /// skipped operations and relation executions.
-fn operation_sites(work: &Work<'_>) -> Sites {
+fn operation_sites<'a>(work: &Work<'a>) -> Sites<'a> {
     let scope = work.environment.scope.scope();
     let models = work.environment.models.as_slice();
     let state_clause_forms = &work.clauses.state_clause_forms;
@@ -1079,13 +1101,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
     // the qualified operation name in that declaration.
     // FR-488: each `align skip` operation of a hyper clause, resolved to
     // its declaring type and operation, anchored like a clause's.
-    let hyper_skipped: Vec<(
-        usize,
-        usize,
-        filament_exact::EffectiveId,
-        filament_checked::model::operation::OperationDeclaration,
-        Location,
-    )> = checked_hyper
+    let hyper_skipped: Vec<SkippedOperation<'a>> = checked_hyper
         .iter()
         .enumerate()
         .flat_map(|(clause_index, clause)| {
@@ -1101,8 +1117,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
                             .iter()
                             .find_map(|model| model.effective_id(&key.declaring))?;
                         let operation = scope
-                            .operation_declaration(declaring.clone(), key.operation.as_str())?
-                            .clone();
+                            .operation_declaration(declaring.clone(), key.operation.as_str())?;
                         Some((
                             clause_index,
                             clause.span().start,
@@ -1118,13 +1133,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
                 .collect::<Vec<_>>()
         })
         .collect();
-    let relation_operations: Vec<
-        Vec<(
-            filament_exact::EffectiveId,
-            filament_checked::model::operation::OperationDeclaration,
-            Location,
-        )>,
-    > = checked_relations
+    let relation_operations: Vec<Vec<RelationOperation<'a>>> = checked_relations
         .iter()
         .enumerate()
         .map(|(relation_index, relation)| {
@@ -1138,9 +1147,8 @@ fn operation_sites(work: &Work<'_>) -> Sites {
                     let operation = execution.operation();
                     let model = scope.declared_model(models, &relation.name, alias.as_str())?;
                     let declaring = model.effective_id(&operation.declaring)?;
-                    let declaration = scope
-                        .operation_declaration(declaring.clone(), operation.operation.as_str())?
-                        .clone();
+                    let declaration =
+                        scope.operation_declaration(declaring.clone(), operation.operation.as_str())?;
                     let site = Site::RelationExecution(relation_index, execution_index);
                     Some((declaring, declaration, hyper_location(relation_index, site)))
                 })
@@ -1166,7 +1174,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
 fn lower_anchors(
     lowering: &mut lowering::Lowering<'_>,
     work: &mut Work<'_>,
-    sites: &Sites,
+    sites: &Sites<'_>,
 ) -> Result<
     (
         Vec<Vec<NodeKey>>,
@@ -1289,12 +1297,12 @@ fn lower_anchors(
     }
     // FR-230-AC-35: resolve each admitted tick operation to the same
     // declaration and operation-anchor machinery used by clauses and
-    // protocol attempts. Keep the input owned here so the anchor joins
-    // the canonical frame-registration order above.
+    // protocol attempts, so the anchor joins the canonical
+    // frame-registration order above.
     let mut timed_operations: Vec<(
         usize,
         filament_exact::EffectiveId,
-        filament_checked::model::operation::OperationDeclaration,
+        &OperationDeclaration,
         Location,
         Location,
     )> = Vec::new();
@@ -1329,7 +1337,7 @@ fn lower_anchors(
         timed_operations.push((
             index,
             declaring,
-            operation.clone(),
+            operation,
             location,
             root(Origin::TypeDeclaration {
                 name: time_operation_origin(index),
@@ -1485,7 +1493,7 @@ fn lower_anchors(
 fn lower_clauses_and_attempts(
     lowering: &mut lowering::Lowering<'_>,
     work: &mut Work<'_>,
-    sites: &Sites,
+    sites: &Sites<'_>,
 ) -> ClauseNodes {
     let Work {
         unit,
@@ -1688,7 +1696,7 @@ fn lower_clauses_and_attempts(
 fn lower_relations(
     lowering: &mut lowering::Lowering<'_>,
     work: &mut Work<'_>,
-    sites: &Sites,
+    sites: &Sites<'_>,
     nodes: &ClauseNodes,
 ) -> Result<Vec<lowering::LoweredStepRelation>, Halt> {
     let Work {
@@ -2631,12 +2639,12 @@ fn lower_refinements(
 
 /// Order and key the lowered nodes, then assemble the contract frames, the
 /// semantic graph and the identities the records are built from.
-fn settle(
-    work: &mut Work<'_>,
+fn settle<'w>(
+    work: &mut Work<'w>,
     regions: &DeclarationRegions,
     lowered: lowering::Lowered,
     mut occurrences: family::DeclarationOccurrences<Location>,
-    nodes: Nodes,
+    nodes: Nodes<'w>,
     (evaluation_units, function_formed): (FormedUnits, Vec<FormedUnits>),
     exec: &super::super::stage_exec::StageExec,
 ) -> Result<(Lowered, RecordInputs), Vec<SemanticCheckRefusal>> {

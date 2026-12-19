@@ -242,6 +242,10 @@ fn type_state_clauses(
                         Some(&clause.selection),
                         environment.scope.types(),
                         Some(&clause.spans.body),
+                        crate::check::exact_ops::Exact::new(
+                            contract_cx.exec.bounds(),
+                            contract_cx.exec.storage(),
+                        ),
                     ) {
                         refusals.push(refusal);
                         break 'clause;
@@ -350,6 +354,7 @@ fn type_operation_clauses(
 ) -> Result<(Vec<CheckedOperationClause>, OperationFacts), Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -428,6 +433,7 @@ fn type_type_invariants(
 ) -> Result<TypeInvariants, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -508,6 +514,7 @@ fn type_terminals(
 ) -> Result<Vec<terminal::TerminalDraft>, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -661,6 +668,7 @@ fn type_timed_models(
 ) -> Result<Vec<TimedModelDraft>, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,

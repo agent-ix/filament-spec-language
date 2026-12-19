@@ -511,6 +511,40 @@ pub struct CheckedFiniteHyperClause {
 }
 
 impl CheckedFiniteHyperClause {
+    /// This clause with its body, formed units and parameter types copied
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            name: self.name.clone(),
+            span: self.span,
+            profile: self.profile.clone(),
+            domain_clock: self.domain_clock.clone(),
+            record: self.record.clone(),
+            bound: self.bound,
+            quantifiers: self.quantifiers.clone(),
+            body: self.body.clone(),
+            body_spans: self.body_spans.clone(),
+            typed_body: self.typed_body.checked_copy(bounds, storage)?,
+            body_slots: self.body_slots,
+            body_formed_units: self.body_formed_units.checked_copy(bounds, storage)?,
+            body_parameters: super::declaration_copy::parameters(
+                &self.body_parameters,
+                bounds,
+                storage,
+            )?,
+            identity: self.identity.clone(),
+            occurrence: self.occurrence.clone(),
+        })
+    }
+
     /// The declared clause name.
     pub fn name(&self) -> &str {
         &self.name
@@ -810,8 +844,17 @@ pub fn package_hyper_clause(
         .iter()
         .map(|parameter| ValueType::Reference(parameter.object().clone()))
         .collect();
-    let domains = classify_domains(&roots.iter().collect::<Vec<_>>(), types, position_limit)
-        .map_err(Domains)?;
+    let domains = classify_domains(
+        &roots.iter().collect::<Vec<_>>(),
+        types,
+        position_limit,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|failure| match failure {
+        ClassifyFailure::Stopped(stop) => Stopped(stop),
+        failure => Domains(failure),
+    })?;
     let identity = construct::hyper_identity_with_package_steps(
         aliases,
         parameters.clone(),
@@ -1955,13 +1998,18 @@ fn check_behaviours<'a>(
         .map(|parameter| ValueType::Reference(parameter.object().clone()))
         .collect();
     let root_refs: Vec<&ValueType> = roots.iter().collect();
-    let parameter_domains = classify_domains(&root_refs, scope.types(), temporal.position_limit)
-        .map_err(|failure| match failure {
-            ClassifyFailure::Limit(limit) => {
-                super::temporal_clause::located(limit, temporal, form.span)
-            }
-            ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
-        })?;
+    let parameter_domains = classify_domains(
+        &root_refs,
+        scope.types(),
+        temporal.position_limit,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|failure| match failure {
+        ClassifyFailure::Limit(limit) => super::temporal_clause::located(limit, temporal, form.span),
+        ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
+        ClassifyFailure::Stopped(stop) => stopped(stop),
+    })?;
     let identity = identity(
         &aliases,
         &parameters,
@@ -4213,13 +4261,18 @@ fn check_relation(
     })?;
     declarations.nodes_used.set(nodes_used);
     let root_refs: Vec<&ValueType> = roots.iter().collect();
-    let code_domains = classify_domains(&root_refs, scope.types(), temporal.position_limit)
-        .map_err(|failure| match failure {
-            ClassifyFailure::Limit(limit) => {
-                super::temporal_clause::located(limit, temporal, form.span)
-            }
-            ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
-        })?;
+    let code_domains = classify_domains(
+        &root_refs,
+        scope.types(),
+        temporal.position_limit,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|failure| match failure {
+        ClassifyFailure::Limit(limit) => super::temporal_clause::located(limit, temporal, form.span),
+        ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
+        ClassifyFailure::Stopped(stop) => stopped(stop),
+    })?;
     let component_reads = relation_component_reads(
         &form.body.expression,
         &body_location,

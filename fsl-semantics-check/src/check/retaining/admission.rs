@@ -42,12 +42,12 @@ pub(in crate::check) fn admit(
     run: &CheckRun<'_>,
 ) -> Result<Admitted, Vec<SemanticCheckRefusal>> {
     verification_plans(&declarations)?;
-    synthesis_domains(&declarations)?;
-    // The checking stage's context, created before the time sources and the
-    // timed reader so their keys, unfoldings and every later charge draw on
-    // the one budget.
+    // The checking stage's context, created before the synthesis domains,
+    // the time sources and the timed reader so their lookups, keys,
+    // unfoldings and every later charge draw on the one budget.
     let mut exec = run.stage_exec();
     let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+    synthesis_domains(&declarations, exact)?;
     let time_sources = admit_timed_declarations(&declarations, &run.limits, exact)?;
     declarations.time_sources.extend(time_sources);
     let timed_drafts = timed_drafts(&mut declarations, &run.limits, &mut exec)?;
@@ -98,16 +98,21 @@ fn verification_plans(declarations: &PackageDeclarations) -> Result<(), Vec<Sema
 /// The first synthesis whose domain has an unbounded component, refused at
 /// its domain name under the synthesis's own site (FR-754-AC-2).
 #[implements("FR-754-AC-2")]
-fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<SemanticCheckRefusal>> {
+fn synthesis_domains(
+    declarations: &PackageDeclarations,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<(), Vec<SemanticCheckRefusal>> {
     for (index, synthesis) in declarations.synthesis_forms.iter().enumerate() {
         let Some(domain_type) = declarations.synthesis_domain_type(&synthesis.domain.name) else {
             continue;
         };
+        let location = lowering::synthesis_location(index, &synthesis.name.name);
         if let Some(component) =
-            synthesis::first_unbounded_component(&declarations.types, domain_type.value_type())
+            synthesis::first_unbounded_component(&declarations.types, domain_type.value_type(), exact)
+                .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?
         {
             return Err(vec![SemanticCheckRefusal {
-                location: lowering::synthesis_location(index, &synthesis.name.name),
+                location,
                 cause: Box::new(CheckCause::SynthesisUnboundedDomain {
                     component,
                     span: synthesis.domain.span,

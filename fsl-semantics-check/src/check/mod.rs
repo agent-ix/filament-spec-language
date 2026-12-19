@@ -2571,8 +2571,23 @@ impl SourceCheckedGraph {
             semantic_graph: self.semantic_graph.checked_copy(bounds, storage)?,
             function_check_modes: self.function_check_modes.clone(),
             dependency_references: self.dependency_references.clone(),
-            equality_producer_data: self.equality_producer_data.clone(),
-            equality_producer_identities: self.equality_producer_identities.clone(),
+            equality_producer_data: self
+                .equality_producer_data
+                .iter()
+                .map(|(key, data)| {
+                    Ok((key.clone(), data.checked_copy(exact_ops::Exact::new(bounds, storage))?))
+                })
+                .collect::<Result<_, filament_exact::Stop>>()?,
+            equality_producer_identities: self
+                .equality_producer_identities
+                .iter()
+                .map(|(key, identity)| {
+                    Ok((
+                        key.clone(),
+                        identity.checked_copy(exact_ops::Exact::new(bounds, storage))?,
+                    ))
+                })
+                .collect::<Result<_, filament_exact::Stop>>()?,
             dispatch_producer_decisions: self
                 .dispatch_producer_decisions
                 .iter()
@@ -2638,7 +2653,11 @@ impl SourceCheckedGraph {
             protocol_classes: self.protocol_classes.clone(),
             temporal_clause_facts: self.temporal_clause_facts.clone(),
             hyper_clause_facts: self.hyper_clause_facts.clone(),
-            finite_hyper_nodes: self.finite_hyper_nodes.clone(),
+            finite_hyper_nodes: self
+                .finite_hyper_nodes
+                .iter()
+                .map(|clause| clause.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
             step_relation_facts: self.step_relation_facts.clone(),
             step_relation_lowerings: self.step_relation_lowerings.clone(),
             state_graph_claim_facts: self.state_graph_claim_facts.clone(),
@@ -2756,7 +2775,9 @@ impl SourceCheckedGraph {
                     .map(|(_, refusal)| AbstractionRefusal::Guarantee(Box::new(refusal)))
                     .collect::<Vec<_>>()
             })?;
-        let relations = graph.retract_step_relations();
+        let relations = graph
+            .retract_step_relations(exact)
+            .map_err(|stop| vec![AbstractionRefusal::Stopped(stop)])?;
         let lowered_relations = graph.step_relation_lowerings.clone();
         finish_step_relations(&mut graph, relations, lowered_relations, None, exact).map_err(|found| {
             found
@@ -2781,7 +2802,10 @@ impl SourceCheckedGraph {
 
     /// Take out what [`finish_step_relations`] added for each step relation,
     /// and give the relations back to be finished again.
-    fn retract_step_relations(&mut self) -> Vec<hyper_clause::RelationDraft> {
+    fn retract_step_relations(
+        &mut self,
+        exact: exact_ops::Exact<'_>,
+    ) -> Result<Vec<hyper_clause::RelationDraft>, filament_exact::Stop> {
         let checked = std::sync::Arc::clone(&self.checked);
         let relations = checked.step_relations();
         let facts = std::mem::take(&mut self.step_relation_facts);
@@ -2796,11 +2820,11 @@ impl SourceCheckedGraph {
             }
             claims.extend(relation.occurrence().cloned());
         }
-        self.requirements = std::mem::take(&mut self.requirements).without(&claims);
+        self.requirements = std::mem::take(&mut self.requirements).without(&claims, exact)?;
         relations
             .iter()
             .zip(facts.iter())
-            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts))
+            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts, exact))
             .collect()
     }
 }
@@ -2936,8 +2960,13 @@ fn finish_step_relations(
                 ))),
             }]
         })?;
-        let record =
-            claims::RequirementRecord::model_claim(requirements, claims::wire(boolean.clone()));
+        let record = claims::RequirementRecord::model_claim(
+            requirements,
+            claims::wire(boolean.clone()),
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(stopped)?;
         added.push((occurrence.clone(), record));
         if let Some(code_claim) = abstraction.and_then(|abstraction| {
             hyper_clause::relation_code_claim(&relation.executions, &relation.facts, abstraction)
@@ -2956,7 +2985,9 @@ fn finish_step_relations(
                 ValueType::Boolean,
                 claims::wire(boolean),
                 references::ModelReferences::default(),
-            );
+                exact,
+            )
+            .map_err(stopped)?;
             added.push((occurrence.clone(), code_record));
         }
         relations.push(relation.publish(Some(key), Some(occurrence)));
@@ -2964,7 +2995,8 @@ fn finish_step_relations(
     let (relations, relation_facts): (Vec<_>, Vec<_>) = relations.into_iter().unzip();
     graph.step_relation_facts = std::sync::Arc::new(relation_facts);
     graph.requirements = std::mem::take(&mut graph.requirements)
-        .extended(added)
+        .extended(added, exact)
+        .map_err(|stop| vec![stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?
         .map_err(|_| {
             vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
@@ -2973,7 +3005,9 @@ fn finish_step_relations(
                 ))),
             }]
         })?;
-    graph.bind_step_relations(relations);
+    graph
+        .bind_step_relations(relations, exact)
+        .map_err(|stop| vec![stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     Ok(())
 }
 
@@ -3467,7 +3501,9 @@ impl SourceCheckedGraph {
                 )))),
             }]
         };
-        let declarations = source_declarations_from_graph(self).map_err(internal)?;
+        let declarations = source_declarations_from_graph(self, exact.bounds(), exact.storage())
+            .map_err(|stop| vec![stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?
+            .map_err(internal)?;
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
@@ -4062,12 +4098,12 @@ impl SourceCheckedGraph {
         .with_source_facts(&self.scope.facts)
         .with_check_mode(mode)
         .check(root.root())?;
-        let formed_units =
-            identify_formed_units(&typer.into_formed_units()).map_err(|identity| {
-                SemanticCheckRefusal {
-                    location: location.clone(),
-                    cause: Box::new(CheckCause::Identity(identity)),
-                }
+        let formed_units = typer
+            .identify_formed_units()
+            .map_err(|stop| stage_exec::stop_refusal(&location, &stop))?
+            .map_err(|identity| SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::Identity(identity)),
             })?;
         Ok(filament_checked::construct::expression_record(
             self.checked.identity().clone(),

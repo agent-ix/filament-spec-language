@@ -1583,16 +1583,14 @@ impl Scope {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<Self>, filament_exact::Stop> {
         use filament_checked::node::StepIdentityField;
-        let Some(declarations) = [
+        let declarations = [
             StepIdentityField::Message,
             StepIdentityField::Delivery,
             StepIdentityField::Effect,
         ]
         .into_iter()
-        .map(|kind| crate::check::step_read::identity_declaration(kind, package))
-        .collect::<Option<Vec<_>>>() else {
-            return Ok(None);
-        };
+        .map(|kind| crate::check::step_read::identity_declaration(kind, package, bounds, storage))
+        .collect::<Result<Vec<_>, _>>()?;
         // Reserved intrinsic types have no authored name lookup entries.
         let units = filament_semantic_value::quantity::UnitTable::default();
         let Some(types) = self.extended_types(declarations, units, bounds, storage)? else {
@@ -1670,7 +1668,7 @@ impl Scope {
             clock_reading: self.clock_reading.clone(),
             history_names: self.history_names.clone(),
             complete_model: self.complete_model,
-            model_spellings: self.model_spellings.clone(),
+            model_spellings: self.model_spellings.checked_copy(bounds, storage)?,
             untyped_members: self.untyped_members.clone(),
             source_owners: self.source_owners.clone(),
             primary_source: self.primary_source.clone(),
@@ -3888,13 +3886,23 @@ impl<'a> Typer<'a> {
         scope.imported_for_source(self.source_owner.as_ref(), qualifier)
     }
 
-    /// The static range of the integer `node` computes (FR-139).
-    pub(crate) fn static_range(&self, node: &NodeDraft) -> Option<super::ir::IntegerRange> {
-        super::ir::static_integer_range((&node.kind, &node.value_type), &|id| {
-            self.body
-                .get(id)
-                .map(|found| (&found.kind, &found.value_type))
-        })
+    /// The static range of the integer `node` computes (FR-139), its
+    /// arithmetic's stop refused at `location`.
+    pub(crate) fn static_range(
+        &self,
+        node: &NodeDraft,
+        location: &Location,
+    ) -> Result<Option<super::ir::IntegerRange>, SemanticCheckRefusal> {
+        super::ir::static_integer_range(
+            (&node.kind, &node.value_type),
+            &|id| {
+                self.body
+                    .get(id)
+                    .map(|found| (&found.kind, &found.value_type))
+            },
+            super::exact_ops::Exact::new(self.bounds(), self.storage()),
+        )
+        .map_err(|stop| self.stopped(location, &stop))
     }
 
     /// Whether an integer argument already has the catalog's Integer type
@@ -4242,6 +4250,27 @@ impl<'a> Typer<'a> {
     /// keys each one's type node).
     pub(crate) fn into_formed_units(self) -> filament_semantic_value::quantity::UnitTable {
         self.units.into_formed()
+    }
+
+    /// The units this pass formed, identified under its own bounds.
+    ///
+    /// # Errors
+    ///
+    /// As [`super::formed_units::identify_formed_units`].
+    pub(crate) fn identify_formed_units(
+        self,
+    ) -> Result<
+        Result<
+            filament_checked::model::function::FormedUnits,
+            filament_semantic_value::semantic_node::IdentityRefusal,
+        >,
+        filament_exact::Stop,
+    > {
+        let Self { units, exec, .. } = self;
+        super::formed_units::identify_formed_units(
+            &units.into_formed(),
+            super::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+        )
     }
 
     /// The package-level declarations this typing pass resolves names
@@ -5165,7 +5194,10 @@ impl<'a> Typer<'a> {
                 ValueType::Boolean,
                 location,
             );
-            equal.equality_producer = Some(Box::new(producer));
+            equal.equality_producer = Some(
+                filament_exact::StorageBox::admitted(producer, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&equal.location, &stop))?,
+            );
             return Ok(if operator == EqualityOperator::Equal {
                 equal
             } else {
@@ -5347,7 +5379,10 @@ impl<'a> Typer<'a> {
             ValueType::Boolean,
             location,
         );
-        equality.equality_producer = Some(Box::new(producer));
+        equality.equality_producer = Some(
+            filament_exact::StorageBox::admitted(producer, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(&equality.location, &stop))?,
+        );
         Ok(equality)
     }
 
@@ -5667,7 +5702,13 @@ impl<'a> Typer<'a> {
                     _ => left_literal
                         .as_ref()
                         .unwrap_or(l)
-                        .result_of(operator, right_literal.as_ref().unwrap_or(r)),
+                        .result_of(
+                            operator,
+                            right_literal.as_ref().unwrap_or(r),
+                            self.bounds(),
+                            self.storage(),
+                        )
+                        .map_err(|stop| self.stopped(location, &stop))?,
                 };
                 (
                     NodeKind::Rational {
@@ -5888,7 +5929,9 @@ impl<'a> Typer<'a> {
                     Some(ValueType::Rational(expected)) => expected
                         .checked_copy(self.bounds(), self.storage())
                         .map_err(|stop| self.stopped(location, &stop))?,
-                    _ => domain.negated(),
+                    _ => domain
+                        .negated(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
                 };
                 let negated = domain
                     .checked_copy(self.bounds(), self.storage())
@@ -6216,7 +6259,7 @@ impl<'a> Typer<'a> {
             // A field of the same name that is no guarded place: `present`
             // of the field read, as the typer reads it elsewhere.
             let field_location = location.child(0);
-            let read = if self.is_model_receiver(&owner.value_type, field) {
+            let read = if self.is_model_receiver(&owner.value_type, field, &field_location)? {
                 self.attribute(
                     owner,
                     field,
@@ -6621,17 +6664,29 @@ impl<'a> Typer<'a> {
         )))
     }
 
-    pub(crate) fn is_model_receiver(&self, value_type: &ValueType, name: &str) -> bool {
-        match value_type {
+    /// Whether a `value_type` receiver can be a model receiver of `name`, its
+    /// relationship lookup's stop refused at `location`.
+    pub(crate) fn is_model_receiver(
+        &self,
+        value_type: &ValueType,
+        name: &str,
+        location: &Location,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        Ok(match value_type {
             ValueType::Reference(object) => {
                 self.in_state_clause()
                     || self.model_family
-                    || self
+                    || !self
                         .scope
                         .relationships()
-                        .navigable(&self.scope.types, object.clone(), name)
-                        .next()
-                        .is_some()
+                        .navigable(
+                            &self.scope.types,
+                            object.clone(),
+                            name,
+                            super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                        )
+                        .map_err(|stop| self.stopped(location, &stop))?
+                        .is_empty()
             }
             ValueType::Option(element) => Self::holds_references(element),
             ValueType::Collection(collection) => Self::holds_references(collection.element()),
@@ -6656,7 +6711,7 @@ impl<'a> Typer<'a> {
             // never a model receiver (FR-230-AC-71).
             ValueType::ClockReference => false,
             ValueType::Bytes | ValueType::JsonObject => false,
-        }
+        })
     }
 
     /// Whether `value_type` is, or holds through an option, a collection or a
@@ -6952,8 +7007,10 @@ impl<'a> Typer<'a> {
                     super::step_read::identity_value_type(
                         filament_checked::node::StepIdentityField::Message,
                         key.package(),
+                        self.bounds(),
+                        self.storage(),
                     )
-                    .ok_or_else(|| mismatch(location))?,
+                    .map_err(|stop| self.stopped(location, &stop))?,
                 ),
                 _ => return Err(ineligible(location)),
             };
@@ -7415,7 +7472,13 @@ impl<'a> Typer<'a> {
                 | ValueType::Decimal(_),
             ) => {
                 use super::numeric_conversion::{classify, Class};
-                let class = classify(&operand.value_type, target).ok_or_else(|| {
+                let class = classify(
+                    &operand.value_type,
+                    target,
+                    super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                )
+                .map_err(|stop| self.stopped(location, &stop))?
+                .ok_or_else(|| {
                     SemanticCheckRefusal::ill_typed(location, IllTypedCause::OperatorIneligible)
                 })?;
                 let kind =

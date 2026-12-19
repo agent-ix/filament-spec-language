@@ -1483,9 +1483,10 @@ fn variant_type_identity(owner: &NodeKey) -> Option<&str> {
 fn data_at_lowered_types(
     scope: &Scope,
     node: CheckedNode<'_>,
-    mut data: EqualityProducerData,
+    data: &EqualityProducerData,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<EqualityProducerData, filament_exact::Stop> {
+    let mut data = data.checked_copy(exact)?;
     for fact in &mut data.operand_type_facts {
         if fact.role != super::ir::EqualityUnitOperandRole::Source {
             continue;
@@ -5711,7 +5712,9 @@ impl<'a> Lowering<'a> {
                 )));
             }
             NodeKind::Coerce(operand, interval) => {
-                if !super::ir::coerce_narrows(self.scope, node.at(*operand), interval) {
+                if !super::ir::coerce_narrows(self.scope, node.at(*operand), interval, self.exact())
+                    .map_err(stopped(node.location()))?
+                {
                     return Ok(LowerStep::Descend(node.at(*operand)));
                 }
                 let interval = interval
@@ -7087,7 +7090,9 @@ impl<'a> Lowering<'a> {
                 }
             } else {
                 use super::numeric_conversion::{classify, Class};
-                let identity = match classify(node.at(*operand).value_type(), &target) {
+                let identity = match classify(node.at(*operand).value_type(), &target, self.exact())
+                    .map_err(stopped(node.location()))?
+                {
                     Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
                     Some(Class::RationalNarrowing) => "filament.op.rational.narrow",
                     Some(Class::Exact) | Some(Class::ScaleReduction) | None => {
@@ -7546,7 +7551,7 @@ impl<'a> Lowering<'a> {
                     };
                     let identity =
                         self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                    let data = data_at_lowered_types(self.scope, node, data, self.exact())
+                    let data = data_at_lowered_types(self.scope, node, &data, self.exact())
                         .map_err(stopped(location))?;
                     self.equality_producer_data
                         .insert((key.clone(), location.clone()), data);
@@ -10533,7 +10538,7 @@ mod stack_safe {
                         };
                         let identity =
                             self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                        let data = data_at_lowered_types(self.scope, node, data, self.exact())
+                        let data = data_at_lowered_types(self.scope, node, &data, self.exact())
                             .map_err(stopped(location))?;
                         self.equality_producer_data
                             .insert((key.clone(), location.clone()), data);

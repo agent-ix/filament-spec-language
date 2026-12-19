@@ -424,8 +424,11 @@ pub(crate) fn check_type_invariant<'a>(
     functions: &[&CheckedBody],
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
 ) -> Result<(super::type_invariant::TypeInvariantDraft, u64), SemanticCheckRefusal> {
+    let view = invariant
+        .view(cx.exec.bounds(), cx.exec.storage())
+        .map_err(|stop| super::stage_exec::stop_refusal(&declarations.location, &stop))?;
     let typed = check_clause(
-        &invariant.view(),
+        &view,
         declarations,
         &mut cx.reborrow(declarations.scope),
     )
@@ -1215,6 +1218,7 @@ pub(crate) fn record(
     types: &TypeEnvironment,
     position_limit: u64,
     references: ModelReferences,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<RequirementRecord, ClassifyFailure> {
     let mut domains = BTreeMap::new();
     match root_prefix {
@@ -1227,7 +1231,7 @@ pub(crate) fn record(
                 .map(|(node, value_type)| (wire(node.clone()), *value_type))
                 .collect();
             if let ClaimExtent::Unbounded(unbounded) =
-                classify_extent(&wired, types, position_limit)?
+                classify_extent(&wired, types, position_limit, exact.bounds(), exact.storage())?
             {
                 domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
             }
@@ -1238,7 +1242,7 @@ pub(crate) fn record(
         Some(frame) => {
             let root_types: Vec<&ValueType> =
                 roots.iter().map(|(_, value_type)| *value_type).collect();
-            for ((root, path), kind) in classify_domains(&root_types, types, position_limit)? {
+            for ((root, path), kind) in classify_domains(&root_types, types, position_limit, exact.bounds(), exact.storage())? {
                 let position = u32::try_from(root).map_err(|_| {
                     ClassifyFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                         "check.requirements",
@@ -1268,7 +1272,7 @@ pub(crate) fn record(
             DomainKind::Population,
         );
     }
-    Ok(RequirementRecord::unguarded(
+    RequirementRecord::unguarded(
         Requirements::new(
             Capability::OperationContract,
             ClaimExtent::from_domains(domains),
@@ -1276,7 +1280,9 @@ pub(crate) fn record(
         ValueType::Boolean,
         wire(boolean),
         references,
-    ))
+        exact,
+    )
+    .map_err(ClassifyFailure::Stopped)
 }
 
 /// The declaring object type and name of `operation`, as a record
@@ -1328,6 +1334,8 @@ pub(crate) fn classify_refusal(
                 KeyFault::UnclassifiedExtent(fault),
             ))),
         },
+        // A stop is the observed cause, never an unclassified extent.
+        ClassifyFailure::Stopped(stop) => super::stage_exec::stop_refusal(location, &stop),
     }
 }
 
@@ -1346,6 +1354,7 @@ pub(crate) fn frame_record(
     types: &TypeEnvironment,
     position_limit: u64,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<RequirementRecord, SemanticCheckRefusal> {
     let receiver = ValueType::Reference(operation.declaring().clone());
     let mut roots: Vec<(NodeKey, &ValueType)> = vec![(frame.clone(), &receiver)];
@@ -1375,6 +1384,7 @@ pub(crate) fn frame_record(
         types,
         position_limit,
         references,
+        exact,
     )
     .map_err(|failure| classify_refusal(failure, location))
 }
@@ -1405,6 +1415,7 @@ pub(crate) fn clause_records(
     types: &TypeEnvironment,
     position_limit: u64,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<Vec<KeyedClaim>, SemanticCheckRefusal> {
     let object_of = |object: EffectiveId| {
         clause
@@ -1449,6 +1460,7 @@ pub(crate) fn clause_records(
                     types,
                     position_limit,
                     references,
+                    exact,
                 )
                 .map_err(classify)?;
                 // FSL FR-962: an `invariant` clause's record is the one
@@ -1478,6 +1490,7 @@ pub(crate) fn clause_records(
                     types,
                     position_limit,
                     location,
+                    exact,
                 )?;
                 keyed.push(KeyedClaim {
                     node: binding.frame.clone(),

@@ -100,11 +100,13 @@ fn carried(value_type: &ValueType) -> bool {
 fn unbounded_parameter(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     value_type: &ValueType,
-) -> Option<String> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
     super::finite_domain::first_unbounded_component(
         types,
         value_type,
         super::finite_domain::DomainContext::PlanParameter,
+        exact,
     )
 }
 
@@ -375,7 +377,9 @@ pub(crate) fn declare(
             .find(|operation| operation.name() == name)
             .ok_or_else(|| unsupported(location))?;
         for (position, (parameter, value_type)) in operation.parameters().iter().enumerate() {
-            if let Some(component) = unbounded_parameter(scope.types(), value_type) {
+            if let Some(component) =
+                unbounded_parameter(scope.types(), value_type, exact).map_err(stop)?
+            {
                 let origin = named
                     .plan_parameter_origins
                     .get(&(declaring.clone(), name.clone(), parameter.clone()))

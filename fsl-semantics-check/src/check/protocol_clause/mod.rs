@@ -110,6 +110,7 @@ pub(super) fn check(
     attempts: &[AttemptDeclaration],
     state_clauses: &[StateClauseDeclaration],
     selections: Selections<'_>,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(ProtocolDraft, Vec<BoundAttempt>), Vec<SemanticCheckRefusal>> {
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
 
@@ -154,8 +155,20 @@ pub(super) fn check(
         native_names,
         scope,
         signatures,
+        exact,
     ));
-    refusals.extend(check_predicate_joins(protocol, signatures, declarations));
+    refusals.extend(
+        check_predicate_joins(protocol, signatures, declarations, exact).map_err(|stop| {
+            vec![crate::check::stage_exec::stop_refusal(
+                &filament_semantic_value::location::ExpressionLocation::root(
+                    Origin::TypeDeclaration {
+                        name: protocol.name.name.clone(),
+                    },
+                ),
+                &stop,
+            )]
+        })?,
+    );
 
     let mut resolved = Vec::with_capacity(protocol.scoped_anchors.len());
     for anchor in &protocol.scoped_anchors {
@@ -208,7 +221,7 @@ pub(super) fn check(
         return Err(refusals.into_iter().map(|(_, refusal)| refusal).collect());
     };
 
-    let unit = scope.for_declaration(&protocol.name.name);
+    let unit = scope.for_declaration(&protocol.name.name, exact);
     let roles = protocol
         .roles
         .iter()
@@ -476,7 +489,8 @@ fn check_predicate_joins(
     protocol: &ProtocolDeclarationForm,
     signatures: &Signatures,
     declarations: &UnitDeclarations<'_>,
-) -> Vec<(Span, SemanticCheckRefusal)> {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Vec<(Span, SemanticCheckRefusal)>, filament_exact::Stop> {
     let mut refusals = Vec::new();
     for parallel in &protocol.parallels {
         let JoinPolicy::Predicate(function) = &parallel.join.value else {
@@ -525,15 +539,21 @@ fn check_predicate_joins(
             .iter()
             .map(|label| label.name.as_str())
             .collect();
-        let expected_parameters = vec![filament_exact::ValueType::Boolean; distinct_labels.len()];
-        let actual_parameters: Vec<filament_exact::ValueType> = signature
-            .parameters
-            .iter()
-            .map(|(_, value_type)| value_type.clone())
-            .collect();
-        if actual_parameters != expected_parameters
-            || signature.result != filament_exact::ValueType::Boolean
-        {
+        let joins = signature.parameters.len() == distinct_labels.len()
+            && signature
+                .parameters
+                .iter()
+                .all(|(_, value_type)| *value_type == filament_exact::ValueType::Boolean)
+            && signature.result == filament_exact::ValueType::Boolean;
+        if !joins {
+            let actual_parameters = signature
+                .parameters
+                .iter()
+                .map(|(_, value_type)| value_type.checked_copy(exact.bounds(), exact.storage()))
+                .collect::<Result<Vec<_>, _>>()?;
+            let expected_parameters = (0..distinct_labels.len())
+                .map(|_| filament_exact::ValueType::Boolean)
+                .collect::<Vec<_>>();
             refusals.push((
                 span,
                 refusal(ProtocolAnchorCause::JoinFunctionType {
@@ -542,13 +562,15 @@ fn check_predicate_joins(
                     expected_parameters: expected_parameters.into_boxed_slice(),
                     actual_parameters: actual_parameters.into_boxed_slice(),
                     expected_result: Box::new(filament_exact::ValueType::Boolean),
-                    actual_result: Box::new(signature.result.clone()),
+                    actual_result: Box::new(
+                        signature.result.checked_copy(exact.bounds(), exact.storage())?,
+                    ),
                     span,
                 }),
             ));
         }
     }
-    refusals
+    Ok(refusals)
 }
 
 /// The name of the role that owns the node `declaration` as written

@@ -126,9 +126,13 @@ fn append(
     member: &DeclarationKey,
     parent: &DeclarationKey,
     failures: &mut Vec<ModelConformanceFailure>,
-) -> Result<(), NormalizationIncomplete> {
+) -> Result<(), StageDenial> {
     let axes = match outcome {
-        ConformanceCheckOutcome::Incomplete(incomplete) => return Err(incomplete),
+        ConformanceCheckOutcome::Incomplete(incomplete) => {
+            return Err(StageDenial::Incomplete(incomplete))
+        }
+        // A stop is the observed cause, never a conformance failure.
+        ConformanceCheckOutcome::Stopped(stop) => return Err(StageDenial::Stopped(stop)),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => return Ok(()),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(axes)) => axes,
         ConformanceCheckOutcome::Refused(refusal) => vec![conformance::AxisFailure {
@@ -172,6 +176,7 @@ pub(crate) fn check(
     forms: &[StateClauseDeclaration],
     checked: &[TypedStateClause],
     mut pending: Option<&mut PendingTypeEnvironment>,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<(), StageDenial> {
     let mut failures = Vec::new();
     let mut canonical: Vec<&SelectedModel> = selected.iter().collect();
@@ -205,13 +210,12 @@ pub(crate) fn check(
                             append(
                                 selection,
                                 conformance::check_field_redefinition(
-                                    index, &field.key, parent, meter,
+                                    index, &field.key, parent, meter, exact.bounds(), exact.storage()
                                 ),
                                 &field.key,
                                 parent,
                                 &mut failures,
-                            )
-                            .map_err(StageDenial::Incomplete)?;
+                            )?;
                             conformance::charge_refinement_axis(meter)
                                 .map_err(StageDenial::Incomplete)?;
                             failures.extend(checked_refinement_failures(model, &field.key, parent, forms, checked)
@@ -229,12 +233,11 @@ pub(crate) fn check(
                     for parent in &field.subsets {
                         append(
                             selection,
-                            conformance::check_subsetting(index, &field.key, parent, meter),
+                            conformance::check_subsetting(index, &field.key, parent, meter, exact.bounds(), exact.storage()),
                             &field.key,
                             parent,
                             &mut failures,
-                        )
-                        .map_err(StageDenial::Incomplete)?;
+                        )?;
                     }
                 }
                 DomainPackageRecord::OperationMember(operation) => {
@@ -245,13 +248,12 @@ pub(crate) fn check(
                                 index,
                                 &operation.key,
                                 parent,
-                                meter,
+                                meter, exact.bounds(), exact.storage()
                             ),
                             &operation.key,
                             parent,
                             &mut failures,
-                        )
-                        .map_err(StageDenial::Incomplete)?;
+                        )?;
                     }
                 }
                 _ => {}

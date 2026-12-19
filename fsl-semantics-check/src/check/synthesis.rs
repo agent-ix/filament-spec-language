@@ -364,7 +364,13 @@ pub(crate) fn check_forms(
         } else {
             match &grammar {
                 ValueType::Reference(object) => {
-                    if let Some(component) = first_unbounded_component(scope.types(), &domain) {
+                    if let Some(component) = first_unbounded_component(
+                        scope.types(),
+                        &domain,
+                        super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
+                    )
+                    .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
+                    {
                         return Err(vec![SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::SynthesisUnboundedDomain {
@@ -691,15 +697,21 @@ fn check_expression(
 
 /// Return the first component of `value_type` whose value set is unbounded.
 /// Composite traversal follows declared field/member order, and recursive
-/// composites are refused at the first back edge.
+/// composites are refused at the first back edge. Lookups run under `exact`.
+///
+/// # Errors
+///
+/// The [`filament_exact::Stop`] of a lookup.
 pub(crate) fn first_unbounded_component(
     types: &TypeEnvironment,
     value_type: &ValueType,
-) -> Option<String> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
     super::finite_domain::first_unbounded_component(
         types,
         value_type,
         super::finite_domain::DomainContext::ValueSynthesis,
+        exact,
     )
 }
 

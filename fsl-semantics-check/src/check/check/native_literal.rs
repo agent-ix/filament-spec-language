@@ -156,7 +156,9 @@ impl Typer<'_> {
                             .map_err(|_| mismatch(location))?;
                         let retained = admit_text(&payload, &unbounded, bounds, storage);
                         let retained = self.completed(retained, location)?;
-                        let retained_length = profile.length(retained.retained());
+                        let retained_length = profile
+                            .length(retained.retained(), bounds, storage)
+                            .map_err(|stop| self.stopped(location, &stop))?;
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::TextLiteralOutsideBounds {

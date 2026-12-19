@@ -54,10 +54,18 @@ impl SourceCheckedGraph {
     /// occurrences, semantic-graph projection and claim populations this
     /// record now holds. The identity token and everything else are shared.
     #[implements("FR-400-AC-75", "FR-306-AC-6")]
-    pub(super) fn bind_step_relations(&mut self, step_relations: Vec<CheckedModelRelation>) {
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of reading the occurrences under `exact`.
+    pub(super) fn bind_step_relations(
+        &mut self,
+        step_relations: Vec<CheckedModelRelation>,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<(), filament_exact::Stop> {
         let occurrences = construct::occurrence_map(
             self.occurrences
-                .iter()
+                .iter(exact)?
                 .map(|(node, origin, location)| {
                     (OccurrenceKey::new(node, origin), location.clone())
                 })
@@ -90,5 +98,6 @@ impl SourceCheckedGraph {
                 claim_populations,
             },
         ));
+        Ok(())
     }
 }

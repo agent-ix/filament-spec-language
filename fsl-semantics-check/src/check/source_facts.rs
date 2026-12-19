@@ -62,7 +62,7 @@ use crate::value::member::TypeArgumentAlias;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NodeFacts {
     /// Pre-wire equality facts retained from typing through lowering.
-    pub(crate) equality_producer: Option<Box<EqualityProducerData>>,
+    pub(crate) equality_producer: Option<StorageBox<EqualityProducerData>>,
     /// The authored bound of the population a field-edge `Reaches` walks.
     pub(crate) field_population: Option<Box<AuthoredBound>>,
     /// The peer that supplied a bounded integer type to an equality operand.
@@ -218,7 +218,7 @@ pub(in crate::check) struct NodeDraft {
     pub(in crate::check) kind: NodeKind<NodeId>,
     pub(in crate::check) value_type: ValueType,
     pub(in crate::check) location: Location,
-    pub(in crate::check) equality_producer: Option<Box<EqualityProducerData>>,
+    pub(in crate::check) equality_producer: Option<StorageBox<EqualityProducerData>>,
     pub(in crate::check) field_population: Option<Box<AuthoredBound>>,
     pub(in crate::check) equality_range_context: Option<EqualityRangeContext>,
     pub(in crate::check) type_argument: Option<TypeArgumentAlias>,
@@ -349,8 +349,8 @@ impl SourceFactsCell {
     pub(crate) fn equality_producer(
         &self,
         node: filament_checked::CheckedNode<'_>,
-    ) -> Option<EqualityProducerData> {
-        self.node_facts(node)?.equality_producer.map(|data| *data)
+    ) -> Option<StorageBox<EqualityProducerData>> {
+        self.node_facts(node)?.equality_producer
     }
 
     /// The authored bound a field-edge `Reaches` is linked to (FR-380).

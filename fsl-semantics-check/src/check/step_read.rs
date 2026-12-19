@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::StepIdentityField;
-use filament_exact::{NodeKey, PathSegment, ValueType};
+use filament_exact::{Bounds, NodeKey, PathSegment, Stop, StorageBudget, ValueType};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::implements;
 
@@ -64,21 +64,42 @@ pub(crate) const fn identity_spelling(kind: StepIdentityField) -> &'static str {
     }
 }
 
-/// The canonical identity type of `kind` in `package`, or `None` when the
-/// package cannot form an admitted node key.
+/// The canonical identity type of `kind` in `package`, its key built under
+/// `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The [`Stop`] of building the key, a semantic one when `package` cannot
+/// form an admitted node key.
 #[implements("FSpec-FR-828-AC-1")]
-pub fn identity_value_type(kind: StepIdentityField, package: &str) -> Option<ValueType> {
-    let key = NodeKey::new(
-        package,
+pub fn identity_value_type(
+    kind: StepIdentityField,
+    package: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueType, Stop> {
+    identity_key(kind, package, bounds, storage).map(ValueType::Composite)
+}
+
+/// The identity type node of `kind` in `package`, built under `bounds` and
+/// `storage`.
+fn identity_key(
+    kind: StepIdentityField,
+    package: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    NodeKey::construct(
+        package.to_owned(),
         vec![
             PathSegment::Text("protocol".to_owned()),
             PathSegment::Text("step_identity_type".to_owned()),
             PathSegment::Text(identity_spelling(kind).to_owned()),
         ],
         0,
+        bounds,
+        storage,
     )
-    .ok()?;
-    Some(ValueType::Composite(key))
 }
 
 /// The kind `value_type` is the checker-local type of, if it is one.
@@ -115,14 +136,13 @@ pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityField> {
 pub fn identity_declaration(
     kind: StepIdentityField,
     package: &str,
-) -> Option<filament_semantic_value::declaration::CompositeDeclaration> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<filament_semantic_value::declaration::CompositeDeclaration, Stop> {
     use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape};
-    let value_type = identity_value_type(kind, package)?;
-    let ValueType::Composite(key) = &value_type else {
-        return None;
-    };
-    Some(CompositeDeclaration::new(
-        key.clone(),
+    let key = identity_key(kind, package, bounds, storage)?;
+    Ok(CompositeDeclaration::new(
+        key,
         identity_spelling(kind),
         CompositeShape::Tuple(vec![ValueType::Bytes]),
     ))

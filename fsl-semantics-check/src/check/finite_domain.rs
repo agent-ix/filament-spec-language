@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared structural traversal with each synthesis context's finite-domain policy.
 
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{NodeKey, Stop, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use std::collections::BTreeSet;
+
+use super::exact_ops::Exact;
 
 /// The value set a checking rule is asking to enumerate.
 #[derive(Clone, Copy)]
@@ -58,11 +60,17 @@ impl DomainContext {
 /// Find the first offending component in declaration order. The structural
 /// walk, first-back-edge rule and ordering are shared; leaf classification
 /// and historical diagnostic path spelling are explicitly context-specific.
+/// Each composite is looked up under `exact`.
+///
+/// # Errors
+///
+/// The [`Stop`] of a lookup.
 pub(crate) fn first_unbounded_component(
     types: &TypeEnvironment,
     value_type: &ValueType,
     context: DomainContext,
-) -> Option<String> {
+    exact: Exact<'_>,
+) -> Result<Option<String>, Stop> {
     enum Work<'a> {
         Visit(&'a ValueType, String),
         Leave(NodeKey),
@@ -89,29 +97,29 @@ pub(crate) fn first_unbounded_component(
             }
         };
         if let Some(leaf) = context.unbounded_leaf(ty) {
-            return Some(member(leaf));
+            return Ok(Some(member(leaf)));
         }
         match ty {
             ValueType::Option(inner) => pending.push(Work::Visit(inner, member("some"))),
             ValueType::Collection(collection) => {
                 if collection.bound().is_none() {
-                    return Some(member("unbounded collection"));
+                    return Ok(Some(member("unbounded collection")));
                 }
                 pending.push(Work::Visit(collection.element(), member("element")));
             }
             ValueType::Map(map) => {
                 if map.bound().is_none() {
-                    return Some(member("unbounded map"));
+                    return Ok(Some(member("unbounded map")));
                 }
                 pending.push(Work::Visit(map.values(), member("value")));
                 pending.push(Work::Visit(map.key(), member("key")));
             }
             ValueType::Composite(key) => {
                 if !visiting.insert(key.clone()) {
-                    return Some(member("recursive composite"));
+                    return Ok(Some(member("recursive composite")));
                 }
-                let Some(declaration) = types.composite(key.clone()) else {
-                    return Some(member("unknown composite"));
+                let Some(declaration) = types.composite(key, exact.bounds(), exact.storage())? else {
+                    return Ok(Some(member("unknown composite")));
                 };
                 pending.push(Work::Leave(key.clone()));
                 let children: Vec<_> = match declaration.shape() {
@@ -146,7 +154,7 @@ pub(crate) fn first_unbounded_component(
             _ => {}
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

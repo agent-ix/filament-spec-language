@@ -29,7 +29,8 @@ pub(super) fn rational_sum_prefixes(
     }
     if *maximum == Integer::one() {
         let empty_prefix_is_admitted = *minimum > Integer::zero() || zero_admitted()?;
-        return if empty_prefix_is_admitted && result.contains_domain(summand) {
+        return if empty_prefix_is_admitted
+            && result.contains_domain(summand, exact.bounds(), exact.storage())? {
             Interval::of_domain(summand.numerator(), exact).map(Some)
         } else {
             Ok(None)

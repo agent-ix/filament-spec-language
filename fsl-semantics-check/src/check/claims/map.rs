@@ -20,7 +20,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::{PathConditionBuilder, RequirementRecord};
+use crate::check::exact_ops::Exact;
 use crate::check::key_order;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_checked::model::capability::Capability;
 
 /// Requirement records keyed by occurrence and capability, iterated in
@@ -39,10 +41,20 @@ impl RequirementMap {
         Self::default()
     }
 
-    /// `records` ranked by occurrence, then capability label. Later duplicate
-    /// occurrence and capability pairs replace earlier records.
+    /// `records` ranked by occurrence, then capability label, the occurrence
+    /// nodes ordered under `bounds` and `storage`. A later record for one
+    /// occurrence and capability replaces its earlier record; different
+    /// capabilities may share the occurrence.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of ordering the occurrence nodes.
     #[implements("FR-062-AC-13")]
-    fn ranked(records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>) -> Self {
+    pub fn from_records(
+        records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut entries: Vec<(OccurrenceKey, RequirementRecord)> = Vec::new();
         let mut positions: HashMap<(OccurrenceKey, Capability), usize> = HashMap::new();
         let mut path_conditions = PathConditionBuilder::default();
@@ -62,20 +74,31 @@ impl RequirementMap {
                     .cmp(capability_wire(right.requirements().kind()))
             })
         });
-        let entries = key_order::sorted_by_key(entries, |(occurrence, _)| occurrence.node());
+        let entries = key_order::sorted_by_key(
+            entries,
+            |(occurrence, _)| occurrence.node(),
+            bounds,
+            storage,
+        )?;
         let mut index: HashMap<OccurrenceKey, Vec<usize>> = HashMap::new();
         for (at, (occurrence, _)) in entries.iter().enumerate() {
             index.entry(occurrence.clone()).or_default().push(at);
         }
-        Self { entries, index }
+        Ok(Self { entries, index })
     }
 
-    /// The map with `records` added, ranked once, or the map unchanged as
-    /// the error when an occurrence and capability pair already exists.
+    /// The map with `records` added, ranked once under `exact`, or the map
+    /// unchanged as the inner error when an occurrence and capability pair
+    /// already exists.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of ranking.
     pub(crate) fn extended(
         self,
         records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>,
-    ) -> Result<Self, Self> {
+        exact: Exact<'_>,
+    ) -> Result<Result<Self, Self>, Stop> {
         let records: Vec<_> = records.into_iter().collect();
         let mut pairs = std::collections::HashSet::new();
         for (occurrence, record) in &records {
@@ -83,23 +106,33 @@ impl RequirementMap {
             if !pairs.insert((occurrence.clone(), kind))
                 || self.get_kind(occurrence, kind).is_some()
             {
-                return Err(self);
+                return Ok(Err(self));
             }
         }
         let mut all = self.entries;
         all.extend(records);
-        Ok(Self::ranked(all))
+        Self::from_records(all, exact.bounds(), exact.storage()).map(Ok)
     }
 
-    /// The map without the records of `occurrences`.
-    pub(crate) fn without(self, occurrences: &std::collections::HashSet<OccurrenceKey>) -> Self {
+    /// The map without the records of `occurrences`, ranked under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of ranking.
+    pub(crate) fn without(
+        self,
+        occurrences: &std::collections::HashSet<OccurrenceKey>,
+        exact: Exact<'_>,
+    ) -> Result<Self, Stop> {
         if occurrences.is_empty() {
-            return self;
+            return Ok(self);
         }
-        Self::ranked(
+        Self::from_records(
             self.entries
                 .into_iter()
                 .filter(|(occurrence, _)| !occurrences.contains(occurrence)),
+            exact.bounds(),
+            exact.storage(),
         )
     }
 
@@ -159,20 +192,6 @@ impl RequirementMap {
         &self,
     ) -> impl DoubleEndedIterator<Item = &RequirementRecord> + ExactSizeIterator {
         self.entries.iter().map(|(_, record)| record)
-    }
-}
-
-/// A later record for one occurrence and capability replaces its earlier
-/// record. Different capabilities may share the occurrence.
-impl FromIterator<(OccurrenceKey, RequirementRecord)> for RequirementMap {
-    fn from_iter<I: IntoIterator<Item = (OccurrenceKey, RequirementRecord)>>(records: I) -> Self {
-        Self::ranked(records)
-    }
-}
-
-impl From<HashMap<OccurrenceKey, RequirementRecord>> for RequirementMap {
-    fn from(records: HashMap<OccurrenceKey, RequirementRecord>) -> Self {
-        Self::ranked(records)
     }
 }
 

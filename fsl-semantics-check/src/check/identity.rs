@@ -359,32 +359,50 @@ pub(crate) fn admit_sum_variants(
 /// each variant's canonical rank (ADR-013 O-14/OQ-D): `variants` is already
 /// in FR-141 canonical order (`admit_sum_variants` refused any other order
 /// for an unordered sum), so the rank is exactly each variant's index here.
+/// Every payload is copied and every identity minted under `bounds` and
+/// `storage`.
+///
+/// # Errors
+///
+/// The [`filament_exact::Stop`] of a copy or a mint.
 // PR #300 review finding 11: a checked-in `deny`, not only ADR-011 §5's
 // documented convention -- adding a `CheckedTypeNode` form without a
 // matching arm below now fails `cargo clippy` (and `-D warnings` promotes
 // that to a build failure), not only a human reviewer's attention.
 #[deny(clippy::wildcard_enum_match_arm)]
-pub fn to_kernel_value_type(type_node: &CheckedTypeNode) -> ValueType {
-    match type_node {
+pub fn to_kernel_value_type(
+    type_node: &CheckedTypeNode,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ValueType, filament_exact::Stop> {
+    Ok(match type_node {
         CheckedTypeNode::Scalar { shape, .. } => match shape {
             ScalarShape::Boolean => ValueType::Boolean,
             ScalarShape::Integer => ValueType::Integer,
-            ScalarShape::Rational(domain) => ValueType::Rational(domain.clone()),
-            ScalarShape::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
+            ScalarShape::Rational(domain) => {
+                ValueType::Rational(domain.checked_copy(bounds, storage)?)
+            }
+            ScalarShape::Decimal(decimal) => {
+                ValueType::Decimal(decimal.checked_copy(bounds, storage)?)
+            }
             ScalarShape::Float(float) => ValueType::Float(*float),
             ScalarShape::Quantity(unit) => ValueType::Quantity(unit.clone()),
             ScalarShape::Text(text) => ValueType::Text(*text),
         },
         CheckedTypeNode::Composite { declaration, .. } => ValueType::Composite(declaration.clone()),
-        CheckedTypeNode::BoundedDomain { bound, .. } => ValueType::Int(bound.clone()),
-        CheckedTypeNode::Sum { node, variants, .. } => ValueType::Enum(EnumShape::new(
+        CheckedTypeNode::BoundedDomain { bound, .. } => {
+            ValueType::Int(bound.checked_copy(bounds, storage)?)
+        }
+        CheckedTypeNode::Sum { node, variants, .. } => ValueType::Enum(EnumShape::construct(
             variants.is_ordered(),
-            variants.iter().map(|variant| {
-                mint_variant_id(node.clone(), variant.name())
-                    .expect("an admitted sum variant has a nonempty name")
-            }),
-        )),
-    }
+            variants
+                .iter()
+                .map(|variant| mint_variant_id(node.clone(), variant.name(), bounds, storage))
+                .collect::<Result<Vec<_>, _>>()?,
+            bounds,
+            storage,
+        )?),
+    })
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

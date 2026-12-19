@@ -4507,23 +4507,23 @@ impl<'a> Typer<'a> {
             // `Navigate` node. Only a receiver that can be a model receiver
             // reaches the `StateModel` hook; every other `x.f` is the record
             // field read it was.
-            Frame::Field(field, member_span, location)
-                if self.is_model_receiver(&typed.value_type, field) =>
-            {
-                let operand_location = location.child(0);
-                self.attribute(
-                    typed,
-                    field,
-                    member_span,
-                    &operand_location,
-                    &location,
-                    false,
-                )
-                .map(Step::Typed)
+            Frame::Field(field, member_span, location) => {
+                if self.is_model_receiver(&typed.value_type, field, &location)? {
+                    let operand_location = location.child(0);
+                    self.attribute(
+                        typed,
+                        field,
+                        member_span,
+                        &operand_location,
+                        &location,
+                        false,
+                    )
+                    .map(Step::Typed)
+                } else {
+                    self.field(typed, field, member_span, &location)
+                        .map(Step::Typed)
+                }
             }
-            Frame::Field(field, member_span, location) => self
-                .field(typed, field, member_span, &location)
-                .map(Step::Typed),
             Frame::Index(frame) => self.accept_index(*frame, typed, frames),
             Frame::IndexKey(frame) => {
                 let (collection, location) = *frame;
@@ -4773,7 +4773,7 @@ impl<'a> Typer<'a> {
                             self.copy_type(&then.value_type, &location)?
                         } else if is_integer(&then.value_type) && is_integer(&otherwise.value_type)
                         {
-                            match (self.static_range(&then), self.static_range(&otherwise)) {
+                            match (self.static_range(&then, &then.location)?, self.static_range(&otherwise, &otherwise.location)?) {
                                 (
                                     Some((then_lower, then_upper)),
                                     Some((else_lower, else_upper)),
@@ -4934,7 +4934,9 @@ impl<'a> Typer<'a> {
                 // A scrutinee refusal, including a type that is no declared
                 // union, ends the case before any arm is resolved.
                 let scope: &'a super::Scope = self.scope;
-                let union = UnionRef::of(scope.types(), &typed.value_type)
+                let exact = super::super::exact_ops::Exact::new(self.bounds(), self.storage());
+                let union = UnionRef::of(scope.types(), &typed.value_type, exact)
+                    .map_err(|stop| self.stopped(&typed.location, &stop))?
                     .ok_or_else(|| mismatch(&typed.location))?;
                 let scrutinee = self.push(typed);
                 Box::new(CaseArms {
@@ -5103,7 +5105,7 @@ impl<'a> Typer<'a> {
                     if !is_integer(&left.value_type) || !is_integer(&right.value_type) {
                         return Err(mismatch(&location));
                     }
-                    let excludes_zero = self.static_range(&right).is_some_and(|(lower, upper)| {
+                    let excludes_zero = self.static_range(&right, &right.location)?.is_some_and(|(lower, upper)| {
                         lower > Integer::zero() || upper < Integer::zero()
                     });
                     if self.protocol_capture_definedness && !excludes_zero {
@@ -5135,8 +5137,8 @@ impl<'a> Typer<'a> {
                     };
                     let value_type = match operator {
                         IntegerDivisionOperator::Mod => {
-                            let left_range = self.static_range(&left);
-                            let right_range = self.static_range(&right);
+                            let left_range = self.static_range(&left, &left.location)?;
+                            let right_range = self.static_range(&right, &right.location)?;
                             self.modulo_result_type(
                                 &left.value_type,
                                 &right.value_type,
@@ -5147,8 +5149,8 @@ impl<'a> Typer<'a> {
                         }
                         IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem => {
                             let range = if let Some(selection) = selection {
-                                let dividend = self.static_range(&left);
-                                let divisor = self.static_range(&right);
+                                let dividend = self.static_range(&left, &left.location)?;
+                                let divisor = self.static_range(&right, &right.location)?;
                                 let mut charge = || super::poll_cancel(self.cancel, &location);
                                 super::integer_division_range::infer(
                                     operator,
@@ -6133,7 +6135,7 @@ impl<'a> Typer<'a> {
                         ));
                     }
                     let value_type = if is_integer(&body.value_type) {
-                        match (named, maximum, self.static_range(&body)) {
+                        match (named, maximum, self.static_range(&body, &body.location)?) {
                             (true, Some(maximum), Some((low, high))) => {
                                 let ops = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
                                 let stopped = |stop| self.stopped(location, &stop);
@@ -6187,7 +6189,7 @@ impl<'a> Typer<'a> {
                 }
                 let (binder_type, maximum) = seq_binder(
                     self,
-                    (self.static_range(&low), self.static_range(&typed)),
+                    (self.static_range(&low, &low.location)?, self.static_range(&typed, &typed.location)?),
                     &frame.location,
                 )?;
                 let slot = self.bind_declared(
