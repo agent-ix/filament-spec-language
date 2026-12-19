@@ -479,10 +479,11 @@ The same supplied `Cancel` SHALL be polled during byte admission, document and
 source rows, native stages and association walks.
 
 Preparation SHALL validate requested setting names and shapes without replacing
-raw accounting limits from a stage accounting entry or denying a requested
-proving budget merely because it exceeds caller grants. The consumer compares
-the original request with its expected value before requested-budget admission;
-preparation SHALL preserve every raw accounting and stage value for that step.
+raw owner-specific discrete bounds from a stage entry or denying a requested
+proving bound merely because it exceeds caller grants. The consumer compares
+the original request with its expected value before bound admission;
+preparation SHALL preserve every raw discrete-bound and stage value for that
+step.
 
 For a frame target, preparation SHALL require the native target sentinels
 `arguments = false`, `occurrence_key = None` and `over = None`. The request
@@ -573,7 +574,7 @@ promise during frame execution.
 | FR-121-AC-42 | Source/dependency closure, both clock namespaces, unit/library refinement internals and recorded check/function modes reach the original native preparation. Native proved-package/read, source, check and emission exact/one-short controls retain their original typed refusals and genuine check/emission evidence. | Test |
 | FR-121-AC-43 | Cancellation before measurement, during row traversal, during native preparation and during association returns the supplied token's original cause with no partial selection. | Test |
 | FR-121-AC-44 | Independently setting frame-target `arguments = true`, a populated `occurrence_key` or a populated `over` refuses through the original native target rules. With valid sentinels, a wrong-family mandatory obligation, a differing model or ordinal, a mismatching operation/obligation pair, absence of a matching proved anchor/frame item and an ambiguous operation refuse through the appropriate typed native, selection or association arm. The positive full occurrence is checked-derived; no E-derived identity can make a mismatch succeed. Omission of a raw obligation member belongs to transport, not this typed entry. | Test |
-| FR-121-AC-45 | Preparation leaves raw accounting and stage entries unchanged, including an accounting-counter stage replacement and requested proving values above caller grants; an above-grant proving value alone is not an early requested-budget denial. Native work still uses caller preparation ceilings. | Test |
+| FR-121-AC-45 | Preparation leaves raw owner-specific discrete bounds and stage entries unchanged, including a stage-count replacement and requested proving values above caller grants; an above-grant proving value alone is not an early bound denial. Native work still uses caller preparation ceilings. | Test |
 | FR-121-AC-46 | An outside-crate caller uses the documented facade and getters, consumes `into_model_inputs`, then moves the original wire into existing frame execution without a clone or repeated intake. Public construction and cloning of the opaque preparation owner fail to compile. | Test |
 
 ## Dependencies

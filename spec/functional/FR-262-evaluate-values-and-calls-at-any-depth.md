@@ -36,9 +36,11 @@ progress and the argument values they hold. It is an occurrence count, not a
 depth counter: it falls as calls return.
 
 The FSL-owned shared evaluation-core interface SHALL own resumable application
-state, the scheduler step and execution fuel for interpreted checked expressions
-and registered generated host bodies. This specifies a required interface;
-leaf extraction and host registration are not claimed to be implemented.
+state and scheduling for interpreted checked expressions and registered
+generated host bodies. It has no execution fuel or shared evaluator-work
+budget; the FR-277 step counter is diagnostic only. This specifies a required
+interface; leaf extraction and host registration are not claimed to be
+implemented.
 
 ## Behavior
 
@@ -59,6 +61,10 @@ leaf extraction and host registration are not claimed to be implemented.
    `FixedShape` serde path (FR-259).
 5. **Exploration limits.** Simulation SHALL keep its exploration limits
    (FR-101), which bound states, transitions and path length.
+6. **Cancellation at reuse points.** The scheduler SHALL poll the caller's
+   direct `Cancel` handle before replacing a caller frame for a tail call and
+   before returning a cached evaluation result. An observed cancellation
+   returns the cancellation outcome and no completed value.
 
 ### Ownership and admission
 
@@ -289,7 +295,7 @@ work accounting or delay direct cancellation checks.
 The policy carries no state between calls or across session steps. Existing
 value, storage, live-frame and search limits, together with direct
 cancellation, continue to enforce
-[NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md),
+[NFR-130](../non-functional/NFR-130-bound-evaluator-memory-with-live-occurrences-and-storage.md),
 whose memory ratios are representation obligations, not byte grants. Ordinary
 Clock construction's three-root behavior is
 [FR-1040-AC-13](FR-1040-check-and-lower-clock-place-references-and-presence-in-population-forms.md).
@@ -314,6 +320,7 @@ verdict exploration keep their existing separate owners and limits.
 | FR-262-AC-12 | Begin of the admitted `g(x: Int[0, 9], y: Int[0, 9]): Boolean` with arguments `3` and `4`, and Begin of a checked expression with those two parameter values, each return `CallFailure::Cancelled` with no session when the explicit cancellation handle is observed at a supplied-value admission poll point. With no handle cancelled, both Begins return a session. This criterion binds `filament-eval`'s Begin with contract admission only; the pre-admitted Begin, which `fsl-eval`'s `call`, `evaluate` and `call_supplied` use, is FR-401-AC-9's. | Test (TC-1191) |
 | FR-262-AC-13 | Begin of an own callable and of an imported dependency callable obtains each callable's checked body root `Location` from its declaring checked graph. An admitted callable whose closure cannot return that location makes Begin return `CallFailure::Fault` with stage `filament-eval`, invariant `root-call-site-absent`, no session and an open registry. Begin has no caller-supplied location parameter; nested child requests continue to use their own `site`. | Test |
 | FR-262-AC-14 | An ordinary checked expression whose original native Integer operation needs heap storage evaluates to the same original numeric value under the native allocation policy. Arming the original thread-local failing allocator at that native allocation returns its original typed physical failure and requested size, with no fabricated limit or semantic refusal; disarming permits identical retry. The policy adds no byte counter, caller-bound change, cancellation poll or allocator request. The corresponding Clock expression and three-root failures are checked under FR-1040-AC-13. | Test |
+| FR-262-AC-15 | With a `Cancel` handle cancelled immediately before a tail-call frame-reuse poll, the session returns cancellation before reusing the frame; with a handle cancelled before a cache-hit return poll, the session returns cancellation without exposing the cached value. With neither cancellation, both paths preserve their reference semantic outcomes. | Test |
 
 ## Dependencies
 

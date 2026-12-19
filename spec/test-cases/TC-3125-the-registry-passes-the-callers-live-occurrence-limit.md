@@ -22,7 +22,7 @@ Tag the tests `#[trace("TC-3125", "FR-485-AC-19")]`.
 
 ## Expected Results
 
-- Limit 10, three-argument `c`: both stop at `c`'s call of `n` with the same common stop record: setting `live_occurrences`, bound 10, needed 11, and equal `location` and `frame_depth`.
+- Limit 10, three-argument `c`: both stop at `c`'s call of `n` with the same common stop record: cause `live-frames`, setting `live_occurrences`, bound 10, needed 11, and equal `location` and `frame_depth`.
 - Limit 10, two-argument `c`: both complete with `peak_live_occurrences` 10.
-- Limit 6: the generated `p` stops at its call of `c` with the common stop record naming setting `live_occurrences`, bound 6 and needed 7.
+- Limit 6: the generated `p` stops at its call of `c` with the common stop record naming cause `live-frames`, setting `live_occurrences`, bound 6 and needed 7.
 - The pre-cancelled control returns cancellation without entering the generated or interpreted body.

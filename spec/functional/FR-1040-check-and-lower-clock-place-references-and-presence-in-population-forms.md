@@ -222,7 +222,7 @@ refusal, a physical allocation failure and an existing caller-limit stop SHALL
 remain distinct. No physical failure may become an absent candidate, invalid
 seed, partial domain or cached semantic refusal.
 
-This policy preserves [NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md)'s
+This policy preserves [NFR-130](../non-functional/NFR-130-bound-evaluator-memory-with-live-occurrences-and-storage.md)'s
 owner-specific storage bounds and the existing value/live-frame limits,
 identities and semantic failure order. Observation admission and model
 enumeration retain their existing limits; neither those limits nor diagnostic

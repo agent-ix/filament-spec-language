@@ -40,7 +40,7 @@ checked-term evaluation limits.
 | --- | --- | --- | --- |
 | Individual checked value | Owning value-size limit | The value's setting, bound and needed amount | boundary tests |
 | Retained evaluation data | Owner-specific byte limits | The storage owner's setting, bound and needed amount | reservation and release tests |
-| Active evaluator frames | `evaluation.live_frames` | Frame count and configured bound | recursive boundary tests |
+| Active evaluator frames | `evaluation.live_occurrences` | Frame count and configured bound | recursive boundary tests |
 | Source/model/observation intake | Stage-specific limits owned by FR-056 and FR-106 | Stage refusal or stop record | negative-abuse-testing |
 
 ## Counter definitions

@@ -200,44 +200,15 @@ applies only under `ra`.
 
 ## Diagnostic Rational literal preparation
 
-When checked-package preparation constructs a native Rational literal, FSL
-SHALL use the actual diagnostic invocation meter, original cancellation handle
-and request-wide diagnostic allowance. It SHALL retain the original native
-`Rational::new_reserved` result and its typed failures; it SHALL NOT replace the
-native normalization algorithm, reconstruct the value through an encoding,
-create an allowance or substitute an ordinary unmetered path.
-
-The consumer SHALL inspect the actual native parts under that same allowance,
-admit their maximum magnitude bit length at `rational-arithmetic.operands`,
-and prepay the following finite conservative normalization work before calling
-the constructor. Let `bn` and `bd` be the original parts' magnitude bit lengths,
-where zero has length one. For nonzero numerator and denominator, define:
-
-- `D = ceil(max(bn, bd) / 64) + 1`, including one padding digit;
-- `G = (bn + bd + 2) * (24 * D + 16)`;
-- `Q = (D + 1) * (2 * D + 16) + 12 * D + 16`;
-- `N = G + 2 * Q + 8 * D + 8`.
-
-For a zero numerator or denominator, the constructor's constant branch has
-`N = 1`. The consumer SHALL charge `N` once at
-`rational-arithmetic.normalize` on the original diagnostic work scope, before
-normalization. Arithmetic that cannot represent this prepayment in the
-consumer's work-charge word SHALL return the original size-overflow stop
-before invoking the constructor; this is no replacement work limit.
-
-This is a conservative native digit/control-step allowance, not measured
-allocator bytes. `G` covers binary-gcd limb scans, comparisons, subtraction,
-shifts, initialization and finalization. Each nonterminal subtraction/shift
-reduces the sum of the positive operand bit lengths, so there are at most
-`bn + bd` such steps; the two extra terms cover initialization and finalization.
-A padded digit bounds every scan. The per-step bound covers the original
-trim/compare and subtract/trailing-zero/shift passes. `Q` bounds one original
-short or Knuth-D exact division: at most `D + 1` quotient digits, each with
-bounded estimate correction and at most one multiply/subtract and add-back
-pass over `D` divisor digits, plus normalization/copy/finalization passes.
-The two quotients and the optional one-digit sign multiplication give the
-remaining terms. The implementation's source proof SHALL maintain those
-bounds against the consumed native algorithm.
+When checked-package preparation constructs a native Rational literal, it
+SHALL enforce the caller's finite value-size bound on numerator and denominator
+before normalization and retain the native `Rational::new_reserved` result
+and typed failures. The bound measures coefficient magnitude in bits; it is
+not a work tariff. The native constructor SHALL preserve its own canonical
+normalization. The original cancellation handle and deadline SHALL be checked
+directly, and measured allocation bytes SHALL be reserved against the owning
+storage limit before retention. Expression evaluation has no separate shared
+fuel or per-operation count.
 
 The consumer SHALL check the same original cancellation handle before and
 after the synchronous native construction. A denied prepayment SHALL stop
@@ -271,11 +242,11 @@ current implementation has passed them.
 | FR-226-AC-10 | A named send admitting only true supplies true to its unconstrained receive: downstream `sent and not received` admits no writer and `sent and received` admits the expected writer. Another send of false on the same channel cannot supply the named receive. Sender and receiver constraints over a shared prior binder retain the same correlated ancestor on both routes. | Test |
 | FR-226-AC-11 | A repeated sender may leave an older payload opposite to its visible current binding, and the receiver may consume that older native occurrence. Maximum-zero and one-occurrence controls cannot invent a second occurrence. Equal-valued occurrences, re-forked paths and reused instance ordinals do not join different origin histories. Duplicate deliveries retain their sender evidence; loss, receipt and finish release it after its last consumer. Native runtime keys and replay identities remain equal to their uninstrumented controls. | Test |
 | FR-226-AC-12 | Initial Refuted and early Inconclusive results retain the exact later structural warning pairs of their completed diagnostic control. For `Lx; F; Sy`, rejecting every no-write acquire application of `F` preserves `(Lx, Sy)`; admitting that acquire removes it. The diagnostic does not require runtime to pass the disabled `F`. Completed diagnostics change no verdict evidence or obligation identity. | Test |
-| FR-226-AC-13 | On both native routes, finite fixtures have independently established exact costs `N > 0` for candidate/context-extension charges within one expansion and for cumulative diagnostic retained bytes. Vary each bound alone with all other grants sufficient: `N - 1` denies a required charge and returns `Incomplete` with the exact diagnostic owner, native cause and setting/bound; `N` and `N + 1` return `Complete` with the exact expected warning pairs. A zero candidate bound returns `Incomplete` when a candidate charge is owed; a genuinely empty control owing no candidate charge completes empty with sufficient other grants. Diagnostic work exhaustion and cancellation controls return `Incomplete` with their exact diagnostic owner, native cause, setting/bound or cancellation source. In every control, the verdict, verdict-search usage, value, label, basis, counterexample, proof evidence and identities equal those from the same verdict computation without diagnostic work. Validated warning pairs retain their identities; no stopped or partial stream is labelled complete and no diagnostic stop becomes a verdict stop/failure. | Test |
+| FR-226-AC-13 | On both native routes, exact candidate counts and cumulative diagnostic retained bytes are independently established. Vary the finite candidate count and retained-byte bound separately: reaching a count yields the common `search-limit` stop with setting, bound, needed count and position; exceeding retained bytes yields `storage-limit` with setting, bound and needed size. Exact and one-above limits complete with the expected warning pairs. Cancellation and deadline retain their direct causes. In every control, verdict, verdict-search usage, value, label, basis, counterexample, proof evidence and identities equal those from the same verdict computation without diagnostic work. Validated warning pairs retain their identities; no stopped or partial stream is labelled complete and no diagnostic stop becomes a verdict stop/failure. | Test |
 | FR-226-AC-14 | One inherited Boolean `a` enables `Lx; Sy` in branch t only when true and the X/Y writers in branch s only when false: neither compatible context has cross-branch sharing, so no warning appears. With independent shared backing, `Lx {a}; Sy {not a}` forms no pair. An acquire enabled in only one compatible alternative clears only that alternative's pending loads. Both routes reject incompatible per-node/global unions. | Test |
 | FR-226-AC-15 | `Complete` and `Incomplete` streams traverse model-record conversion, terminal conversion and outcome JSON with the exact completion discriminator, structured cause and native warning identities. The shared reader refuses a missing discriminator, an incomplete stream without its required cause, an unknown member or a malformed status/cause; existing warning endpoint refusals and cross-check warnings remain preserved. Stream transport changes no verdict evidence, usage or identity. | Test |
 | FR-226-AC-16 | Exhaustive native false constraints complete with an empty application relation; an unvisited dependency or unavailable required producer frame is explicitly incomplete with its diagnostic availability cause. Native refusal/undefined controls retain their typed reasons in the diagnostic stream, without Boolean coercion, a new unsupported-protocol policy or an item-level internal-fault substitution. Under sufficient diagnostic allowance, all supported positive context controls complete; always-incomplete output does not pass them. | Test |
-| FR-226-AC-17 | Real checked-package Rational literal preparation preserves the native reduced parts for inline-minimum, sign, coprime and multi-digit cases. Under one original diagnostic owner, a work bound one below the independently established prepayment denies before normalization; exact and one-above bounds admit the same native result. Original pre-call and post-call cancellation sources and native reservation/allocation failures remain distinct, with no verdict or identity change. | Test |
+| FR-226-AC-17 | Real checked-package Rational literal preparation preserves the native reduced parts for inline-minimum, sign, coprime and multi-digit cases. A coefficient exactly at the caller's finite value-size limit is admitted; one bit above stops with `cause: value-limit`, its setting, bound and needed size before normalization. Retained bytes use the explicit storage bound. Original pre-call and post-call cancellation sources and native reservation/allocation failures remain distinct, with no verdict or identity change. | Test |
 | FR-226-AC-18 | The consumer's finite normalization bound covers the consumed native binary-gcd, both exact-division paths and optional sign multiplication, including allocation-free paths and the quotient estimate-correction/add-back bounds. Its source proof distinguishes digit/control work, actual reservation requests and logical retained lengths; no input-size or physical-byte count is treated as normalization work without that proof. | Analysis |
 
 ## Dependencies
@@ -405,34 +376,29 @@ budget/stop types rather than inventing a numeric context or history cap.
 This is a required new interface, not an assertion that today's warning API
 already receives such an owner.
 
-- EN-1 SHALL charge diagnostic work only to the diagnostic owner. Cloning the
-  verdict's `Budget` is not a separate owner because clones share counters
-  and work. Diagnostic work does not consume, reset, refund or relabel the
-  verdict's allowances or usage.
-- Within one diagnostic expansion, EN-1 SHALL charge candidate enumeration,
+- EN-1 SHALL use diagnostic owner-specific discrete search counts and
+  retained-byte limits. Diagnostic work does not consume or relabel the
+  verdict's limits or usage.
+- Within one diagnostic expansion, EN-1 SHALL count candidate enumeration,
   context extension and deduplication trials before retention against one
-  `CandidateCount` under `expansion.max_candidates`. That counter is not
+  `CandidateCount` under `expansion.max_candidates`. That count is not
   reset per branch, tuple or dependency of the same expansion.
-- Across diagnostic expansions, EN-1 SHALL charge every worklist advance,
-  structural revisit and comparison through the diagnostic owner's finite
-  work allowance and cancellation context. A per-expansion candidate bound
-  alone does not bound a repeated diagnostic computation.
-- EN-1 SHALL charge retained contexts, queued evidence, indexes and references
-  before allocation to the diagnostic owner's explicit retained-byte grant.
-  A grant using the `analysis.retained_bytes` setting retains that setting
-  and bound under diagnostic ownership, separate from verdict usage.
-  Shared evidence is accounted once and each retained reference separately.
-  Dropping storage does not refund a cumulative allowance.
+- Across diagnostic expansions, EN-1 SHALL count each worklist advance,
+  structural revisit and comparison against its owning finite discrete count,
+  with direct deadline and cancellation checks. A per-expansion candidate
+  bound alone does not bound repeated diagnostic computations.
+- EN-1 SHALL reserve measured bytes for retained contexts, queued evidence,
+  indexes and references against the diagnostic owner's explicit storage
+  limit before allocation. Shared evidence is retained once and each retained
+  reference separately; bytes are released when values are dropped.
 - A diagnostic stop SHALL terminate diagnostic generation only. It neither
   cancels verdict exploration nor changes a settled verdict, its usage,
   value, label, basis, counterexample, proof evidence or identities.
 
-The current native `CandidateCount` belongs to one expansion. The existing
-analysis-item `Budget` owns cumulative retained/work accounting and cancellation;
-it cannot be passed or cloned as an independent diagnostic grant without an
-explicit separate owner. The typed bridge must preserve both distinctions.
-The diagnostic allowance must be granted explicitly by the request's owning
-budget interface; no private default or guessed ceiling substitutes for it.
+The native `CandidateCount` belongs to one expansion. The analysis item's
+caller-supplied owner limits govern cumulative diagnostic visits and retained
+bytes. No cloned shared evaluator counter or private default substitutes for
+those explicit bounds.
 
 ### Typed complete or incomplete stream
 

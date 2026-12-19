@@ -130,7 +130,7 @@ depends on evaluator internals.
 The evaluator uses an explicit heap task/frame stack and does not recurse on
 the native stack in proportion to expression or call depth. It has no fixed
 depth constant. Recursive calls are bounded by the caller's finite
-`evaluation.live_frames` limit; value size, search and each retained-storage
+`evaluation.live_occurrences` limit; value size, search and each retained-storage
 class have their own finite caller limits. Each limit is checked before the
 corresponding frame, value, search state or retained data is admitted. A
 denial returns the common typed stop naming its kind, setting, configured

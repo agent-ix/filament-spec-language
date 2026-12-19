@@ -45,8 +45,8 @@ FSpec specifies the source forms and their meaning: `union-decl`, union
 construction, `case` and its exhaustiveness obligations (FSpec AD-015,
 FR-143, FR-146). FSL compiles and evaluates them through the `SumCase`
 family of the shared family contract (ADR-012 §16). FSpec owns the wire
-spelling, the member identity preimage, the accounting charge points, the
-canonical key, the `case` result-type rule and the value-profile admission
+spelling, the member identity preimage, the finite value-size and storage
+bounds, the canonical key, the `case` result-type rule and the value-profile admission
 (the FSpec halves in References).
 
 ## Acceptance Examples (Illustrative)
@@ -101,8 +101,8 @@ checker cannot prove exhaustive.
 ## References
 
 - FSpec half: wire spelling FSpec FR-440 (SC-G1, SC-G2); member key
-  FR-441 (SC-G3); accounting charge points FR-143, FR-146 and
-  `value-accounting.md` (SC-G4); canonical key FR-144 (SC-G5); `case`
+  FR-441 (SC-G3); value-size and storage bounds FR-143 and FR-146 (SC-G4);
+  canonical key FR-144 (SC-G5); `case`
   result type FR-146 "Case result type" (SC-G6); value profile FR-143
   "Value profile" (SC-G7). Specification tickets STD-142, STD-115.
 - Owning ticket: QSL-383.

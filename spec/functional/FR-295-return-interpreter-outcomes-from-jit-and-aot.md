@@ -39,7 +39,7 @@ search limits (ADR-029 EB-4):
    or count, and route position. Deadline and cancellation outcomes may differ
    between backends and machines and are never verdicts.
 4. **Limits.** Caller value and search limits bound a run, checked explicitly
-   (FR-277). Runtime frames are bounded by `evaluation.live_frames` and
+   (FR-277). Runtime frames are bounded by `evaluation.live_occurrences` and
    retained storage by the owning byte limits (NFR-130); depth itself is not
    a limit. Recursive groups use bounded frame admission. Preparing generated
    code is bounded by `prepare.code_bytes`; prepare work is bounded by its

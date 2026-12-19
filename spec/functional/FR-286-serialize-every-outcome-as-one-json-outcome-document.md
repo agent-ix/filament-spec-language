@@ -151,14 +151,32 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   - `{"kind": "stopped", "stop": StopRecord}`, where every value, search,
     storage, count, deadline and cancellation stop uses the same closed shape:
     `cause`, `setting`, `bound`, `needed`, `location`, `call_stack` and
-    `position`, with optional build-specific `steps`. `needed` is exact,
-    at-least or unrepresentable and names its unit. A field with no applicable
-    value is `null`; it is not omitted or replaced by a limit-specific shape.
-    Stops are never verdicts.
+    `position`, with optional build-specific `steps`. `cause` is exactly one of
+    `value-limit`, `storage-limit`, `search-limit`, `live-frames`,
+    `input-limit`, `deadline` or `cancelled`; the cause vocabulary is closed.
+    `needed` is exact, at-least or unrepresentable and names its unit. A field
+    with no applicable value is `null`; it is not omitted or replaced by a
+    limit-specific shape. `steps` is build-specific diagnostic detail: it is
+    excluded from portable fields and cross-build stop comparisons. Stops are
+    never verdicts.
   - `{"kind": "incomplete", "reasons": [R, ...]}`, for FR-100's typed
     call-admission incompleteness, where each `R` is the exact typed reason
     record and text-valued fields FR-100 defines. It carries no `limit` member;
     FR-285 maps it to incomplete, exit 22.
+
+The closed `StopRecord.cause` values have these meanings. Stage record, edge
+and candidate visit limits use `search-limit` with their existing setting
+names. The portable record shape is the same for each cause.
+
+| Cause | Meaning |
+| --- | --- |
+| `value-limit` | An owner-specific value-size bound was reached. |
+| `storage-limit` | An owner-specific retained or working-byte bound was reached. |
+| `search-limit` | An owner-specific discrete visit, state, edge, record, candidate or coefficient bound was reached. |
+| `live-frames` | The live-frame bound for the current application was reached. |
+| `input-limit` | A supplied input-byte bound was reached. |
+| `deadline` | The finite caller deadline expired. |
+| `cancelled` | The caller requested cancellation. |
 
 ## Monitor documents from clause runs
 
@@ -827,7 +845,7 @@ refusals a new user most often meets, one or more per class of mistake:
 | A valid form this build does not implement | `unsupported_construct` | `not-yet-implemented` |
 | An unknown profile, law or other selection value | `unknown_profile` | `unsupported-selection` |
 | A source over the input size limit | `stage_limit_exceeded` | `input-bytes-exceeded` |
-| A run exceeds a stage-local discrete search bound | `stage_limit_exceeded` | `search-limit-exceeded` |
+| A run exceeds a stage-local discrete search bound | `stage_limit_exceeded` | `search-limit` |
 | A request document member left out | `invalid_runtime_input` | `missing-member` |
 | A request document member the format does not have | `invalid_runtime_input` | `unknown-member` |
 | A file that cannot be opened, read or written, such as a missing input, a missing output directory or a denied checkpoint write | `io-error` | none |
@@ -1103,7 +1121,7 @@ five members and retains closure against unlisted item members.
 | FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes the common `StopRecord` with cause, setting, bound, needed amount and source location. A package pointer is retained as the stop location when supplied. No duplicate `details.kind`, `details.bound`, `details.actual` or `details.setting` fields are emitted; each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
 | FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or an allocation location without `requested` is rejected by that schema. | Test |
 | FR-286-AC-44 | A `native-generate/1` request with two items writes one canonical `filament-outcome/1` document with `operation` `generate`, both `aggregate` and `registry`, and one item per request index in request order. A generated item retains its requested target and required flag, typed result/category/record/diagnostics and each returned artifact's request index, kind, identity, exact bytes as unpadded base64url and source-map entries; the root `artifacts` member is `[]` and `result` is `null`. A stopped item has no artifacts. The document validates against `OUTCOME_SCHEMA_1` and reads through the strict outcome reader; removing either root member, any required item or artifact member, or adding an unknown member is refused. | Test (`fsl-command::command::generate`) |
-| FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and original expression location. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, cause `search-limit-exceeded` for `prepare.translation_nodes` or `value-limit-exceeded` for `prepare.code_bytes`, and includes the setting, decimal bound and needed amount. Cancellation exits 22 with a stopped outcome preserving `requested` or `deadline` cause. These documents validate against the outcome schema and have null locus and result. | Test |
+| FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and original expression location. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, common stop cause `search-limit` for `prepare.compile_work_units` or `value-limit` for `prepare.code_bytes`, and includes the setting, decimal bound and needed amount. Cancellation exits 22 with a stopped outcome preserving `cancelled` or `deadline` cause. These documents validate against the outcome schema and have null locus and result. | Test |
 | FR-286-AC-46 | Clause-run items retain all five native correction members unchanged when present and omit them when absent. Two clause items retain their own identities and ledgers, without document-root correction members. Both forms validate against the one published schema; an unlisted sixth item member is refused. | Test |
 
 ## Status

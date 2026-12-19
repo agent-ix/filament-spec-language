@@ -1,6 +1,6 @@
 ---
 id: NFR-130
-title: "Bound evaluator memory with live-frame and storage limits"
+title: "Bound evaluator memory with live-occurrence and storage limits"
 type: NFR
 quality_attribute: performance_efficiency
 relationships:
@@ -10,7 +10,7 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/NFR-009, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/FR-1040, type: constrains }
 ---
-# NFR-130: Bound evaluator memory with live-frame and storage limits
+# NFR-130: Bound evaluator memory with live-occurrence and storage limits
 
 ## Statement
 
@@ -22,7 +22,7 @@ limit stop when the reservation cannot be made. A physical allocation failure
 remains a distinct failure and is never reported as a configured limit.
 
 The execution context SHALL count live frames and bound values held by those
-frames. A call that would exceed `evaluation.live_frames` SHALL stop with cause
+frames. A call that would exceed `evaluation.live_occurrences` SHALL stop with cause
 `live-frames` before the frame is pushed. The count is released when the frame
 returns. Every recursive transition is subject to this admission rule.
 
@@ -51,11 +51,11 @@ class defines its setting, reservation lifetime and release behavior.
 
 ## Measurement and Evaluation
 
-| Metric | Target | Method |
-| --- | --- | --- |
-| Live evaluator frames | Never exceeds the configured `evaluation.live_frames` bound | Boundary tests at the bound and one above it |
-| Retained bytes per owner | Never exceeds that owner's configured storage limit | Reservation and release tests for each owner |
-| Optional cache growth | Never exceeds the cache byte cap | Cache insertion and eviction tests |
+| Metric | Target | Threshold | Method |
+| --- | --- | --- | --- |
+| Live evaluator occurrences | Bound active frames and their argument values | Configured `evaluation.live_occurrences` value | Boundary tests at the bound and one above it |
+| Retained bytes per owner | Bound retained data independently for each owner | That owner's configured storage limit | Reservation and release tests for each owner |
+| Optional cache growth | Bound cache retention or skip/evict entries | Configured cache byte limit | Cache insertion and eviction tests |
 
 ## Verification
 
@@ -71,7 +71,7 @@ a semantic verdict or an invalid-input result.
 | --- | --- | --- |
 | NFR-130-AC-1 | Each storage owner reserves before growth, stays within its byte limit, releases on drop, and returns a storage-limit stop with the bound and needed amount when a reservation would exceed the limit. | Test |
 | NFR-130-AC-2 | Optional caches skip insertion or evict entries at their byte cap, including logical retained bytes for spilled keys. | Test |
-| NFR-130-AC-3 | A recursive call that would exceed `evaluation.live_frames` stops before pushing its frame, and a call at the bound is admitted. | Test |
+| NFR-130-AC-3 | A recursive call that would exceed `evaluation.live_occurrences` stops before pushing its frame, and a call at the bound is admitted. | Test |
 | NFR-130-AC-4 | Physical allocation failure remains distinguishable from a configured storage-limit stop. | Test |
 
 ## Dependencies

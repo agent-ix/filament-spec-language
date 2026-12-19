@@ -64,8 +64,9 @@ no matching partner run survives past the named position.
 
 - FR-098's request, with each alias's subject: initial snapshots in the
   byte provision and the alias's universes.
-- Effective caller `IdentityLimits`, a borrowed live key/reconstruction `Meter`
-  and the invocation's original `Cancel`, with FR-163's resource scope.
+- Effective caller `IdentityLimits`, owner-specific finite state/edge visit
+  bounds and retained-byte limits, and the invocation's original `Cancel`,
+  with FR-163's resource scope.
 - A `WitnessEnvelope<HyperCounterexample>` (FR-070):
 
 ```rust
@@ -286,16 +287,16 @@ pub fn check_match_witness(
 
 ### Key and reconstruction resource scope
 
-Replay SHALL retain FR-163's one borrowed key/reconstruction meter across all
-components, witness sets, positions and canonical restoration, including the
-caller's already-consumed prefix. The automatic readmission stage SHALL create
-that one independent stage meter from the original scalar configuration;
-standalone replay SHALL borrow its caller's existing meter. Original identity
-limits, reference-budget handles and cancellation causes SHALL be retained.
-No cold-key, restoration or witness path SHALL create a replacement meter,
-cancel token or identity default. A native resource denial SHALL produce no
-reproduced counterexample or accepted match witness. Existing per-atom and
-match evaluation scopes and semantic refusal precedence remain unchanged.
+Replay SHALL apply FR-163's caller-owned finite state/edge visit and retained
+byte bounds across all components, witness sets, positions and canonical
+restoration, without resetting a count or byte reservation between phases.
+Original identity limits, reference-budget handles, deadline and cancellation
+causes SHALL be retained. No cold-key, restoration or witness path SHALL
+create a replacement bound, cancel token or identity default. A reached
+search, storage, deadline or cancellation stop SHALL produce no reproduced
+counterexample or accepted match witness. Existing per-atom semantics and
+semantic refusal precedence remain unchanged; no evaluator charge total
+applies.
 
 ## Acceptance Criteria
 
@@ -314,7 +315,7 @@ match evaluation scopes and semantic refusal precedence remain unchanged.
 | FR-183-AC-11 | Contract conjunctions in quantifier order. Over the secure vault with AC-10's `G` and `NonInterference`'s body, a hand-built `Undefined` envelope with `a` and `b` from `(0, 0)`, one joint step `(step(1), step(1))` and `trace_position` 1, at which the letter holds and `G` has no value on both components, replays to `reproduced-with-evaluated-witness` when its locus is `G` with `a`'s transition and only `a` named; with `b`'s transition and only `b` named it settles `inconclusive`, `Verdicts`. | Test (TC-608) |
 | FR-183-AC-12 | `μ_U` before `μ_E`. Over the secure vault, `Opaque` with FR-176-AC-4's conjunct added to its `match`, which reads `a` alone and so is a `μ_U` conjunct, and FR-177-AC-5's conjunct, which reads `b` and so is a `μ_E` conjunct: a hand-built `Undefined` envelope with `a` and `b` from `(0, 0)`, each taking `step(0)`, and `trace_position` 1, at which both conjuncts have no value, settles `inconclusive`, `Verdicts` when its locus is the `μ_E` conjunct, since `μ_U` over the same joint step is read first. The envelope whose `b` path ends at `(0, 0)` before the step, as FR-177 shapes an undefined `μ_U`, with its locus the `μ_U` conjunct and cause `division-by-zero`, replays to `reproduced-with-evaluated-witness`. | Test (TC-602) |
 | FR-183-AC-13 | A match witness or a counterexample whose instance binds an object parameter to a key of its universe that no initial state of the alias's subject admits is `Refused`, `invalid_runtime_input`/`invalid-value`, before any trace is re-executed; the same traces under an admitted key are not refused for the instance. | Test (TC-3219) |
-| FR-183-AC-14 | An honest counterexample reproduces with sufficient caller key/restore resources. The same native trace under an already-consumed meter retains that prefix across positions, components, witness keys and restoration; later denial preserves the exact accounting cause and mints no replay evidence. Nondefault identity bounds are unchanged on cold-key and canonical-restore paths. Cancellation before or during those paths retains the original cause and produces neither replay evidence nor an accepted match witness. | Test |
+| FR-183-AC-14 | An honest counterexample reproduces within caller state/edge visit and identity-byte bounds. A trace exceeding either bound stops with the common typed search/storage cause, setting, bound, needed amount and current replay position, with no replay evidence; counts and byte reservations are not reset across positions, components, witness keys or restoration. Nondefault identity bounds are unchanged on cold-key and canonical-restore paths. Cancellation before or during those paths retains the original cause and produces neither replay evidence nor an accepted match witness. | Test |
 
 ## Dependencies
 

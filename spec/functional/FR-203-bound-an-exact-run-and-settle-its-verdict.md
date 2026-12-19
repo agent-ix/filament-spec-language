@@ -40,11 +40,9 @@ relationships:
 
 ## Description
 
-EN-5's cost SHALL be bounded only by `ExactProbLimits`,
-[FR-120](FR-120-simulate-a-checked-package-s-state-family.md)'s cumulative
-candidate and clause work allowance, its local expansion ceiling and the
-existing cancellation and clause-meter limits, ADR-014 B-5 budgets
-that the request sets, each with a published default (ADR-028 LM-1 to
+EN-5's work SHALL be bounded by finite value-size, owner-storage,
+discrete-search, live-frame, input-size and time limits that the request
+sets, and by direct cancellation (ADR-014 B-5, ADR-028 LM-1 to
 LM-3). Reaching one SHALL stop the run and name the budget, its value and
 the request setting that raises it. FSL SHALL settle every item routed to
 EN-5 as exactly one FR-331 terminal record with ADR-018's verdict kinds and
@@ -74,8 +72,9 @@ pub struct ExactProbLimits {
     pub max_rational_bits: u64,       // default 65_536
     pub max_policy_iterations: u64,   // default 10_000
     pub max_witness_paths: u64,       // default 1_024
+    pub max_state_edge_visits: u64,   // cumulative item-wide state+edge visits across all EN-5 phases
 }
-pub enum ExactProbLimit { MaxStates, MaxTransitions, MaxAutomatonStates, MaxIterations, MaxPrecisionBits, MaxRationalBits, MaxPolicyIterations, Time, MaxClauseInvocations, MaxCandidates, Cancelled }
+pub enum ExactProbLimit { MaxStates, MaxTransitions, MaxAutomatonStates, MaxStateEdgeVisits, MaxIterations, MaxPrecisionBits, MaxRationalBits, MaxPolicyIterations, Time, MaxClauseInvocations, MaxCandidates, Cancelled }
 ```
 
 - An EN-5 outcome (FR-197 to FR-200) with its certificate check (FR-201) or
@@ -120,14 +119,17 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
   `Incomplete(LimitReached{limit, value, setting})` naming the budget, its
   value and its setting otherwise, unless partial evidence already settles the
   item (FR-202).
-- Each production, checking, witness, replay and undefined-reexploration
-  phase SHALL use its own discrete visit limits; FR-203 SHALL NOT debit kernel
-  charges or share a work total between these phases. Product production
-  counts attempted vectors, trials and clause invocations. Certificate and
-  witness passes count the states, edges, rows, obligations and boxes they
-  actually visit. A reached count limit stops the item without a verdict or
-  partial proof/refutation evidence. Cancellation and deadline retain their
-  direct stopped causes.
+- One `exact_prob.max_state_edge_visits` counter SHALL count every state and
+  edge visit cumulatively across product production, certificate production
+  and checking, witness production and replay, and undefined-path
+  re-exploration. It is initialized once per item, SHALL NOT reset between
+  phases, and SHALL be checked before each visit. The separate
+  `exact_prob.max_states`, `exact_prob.max_transitions` and round limits remain
+  in force. Other work is bounded by its owning discrete count, including
+  candidate trials and clause invocations; no phase debits kernel charges or
+  a shared work total. A reached count limit stops the item without a verdict
+  or partial proof/refutation evidence. Cancellation and deadline retain
+  their direct stopped causes.
 
 ### Certificate-production counts and storage
 
@@ -136,17 +138,17 @@ and ranking assembly of a certificate document, the state-event and
 eventually-chain passes, the fair-minimum zero states, the admission of a
 weighted run's step weights and the subsystem witness base.
 
-- **Visits.** Each pass SHALL enforce a stage-local count for state visits,
-  queue entries, document rows, graph edges, candidate components and
-  (obligation, state) checks. Each pass counts its own visits; these counts do
-  not share or translate kernel work charges. A pass checks its count before
-  the next visit and stops with a search-limit outcome when the bound would be
+- **Visits.** Each pass SHALL enforce its owner-specific discrete count for
+  queue entries, document rows, candidate components and (obligation, state)
+  checks. State and edge visits use the single item-wide
+  `exact_prob.max_state_edge_visits` count. Every count is checked before the
+  next visit and stops with a `search-limit` outcome when its bound would be
   exceeded.
 - **Component analysis.** Strongly connected component analysis SHALL count
-  each state and edge visit against the owning engine's discrete search bound.
+  each state and edge visit against the item-wide state+edge visit bound.
   Cancellation SHALL be polled during the traversal. EN-5's decision-side
   refinement and policy bottom-component passes count their outgoing-edge
-  visits in the same stage-local count. No pass debits `work_units` or a
+  visits against the same item-wide count. No pass debits kernel work or a
   shared accounting total.
 - **Storage.** Before retaining a document row or canonical key, the owner
   SHALL reserve its measured bytes against a finite storage limit and release
@@ -191,7 +193,8 @@ weighted run's step weights and the subsystem witness base.
   already exists consumes no new state slot. The builder SHALL NOT
   construct the complete planned-edge or target vector before applying
   these ceilings. Candidate work needed to discover a key SHALL remain
-  bounded by the cumulative work allowance and cancellation, even when
+  bounded by `expansion.max_candidates`, its owner-specific clause-invocation
+  count and cancellation, even when
   an outer state or transition slot remains.
 - A denied state or edge admission SHALL retain the existing typed limit,
   configured bound and `exact_prob.` setting in incomplete settlement;
@@ -217,8 +220,9 @@ weighted run's step weights and the subsystem witness base.
   returns its reproduced-witness token for that path set. A path set whose
   aggregate mass is at most `1 - theta`, whose paths do not all reject, or
   which FR-202 does not accept SHALL NOT settle `refuted`.
-- Early search, path production and independent replay SHALL use their own
-  discrete state, edge, clause and witness visit bounds. If a search limit is
+- Early search, path production and independent replay SHALL use the same
+  item-wide state+edge visit count, with no phase reset, plus their owner-specific
+  clause and witness visit bounds. If a search limit is
   reached before sufficient
   rejecting mass and accepted replay evidence have both been established, the
   item SHALL settle `incomplete` with its existing typed limit cause, no truth
@@ -369,8 +373,8 @@ weighted run's step weights and the subsystem witness base.
 | FR-203-AC-10 | The untimed claim `quantile 0.5 of (steps from holds(false) until holds(true) within 4) <= 2`, checked separately under a resolved workload and under every scheduler (with and without an admitted fairness set) has no activating state in the complete reachable product. Native checking independently accepts its `Conditional` `Vacuous` certificate and settlement returns `proved`, `closed-scope`, `Certified`, `Exhaustive`, category success, carrying that certificate with empty `values` and `conditional` exactly `{"mode": "vacuous"}`. The emitted result passes FR-331's contract with basis `{"type": "exhaustive"}` and no numeric value, numeric entries, bounds, counterpart or generic `evidence`; it contains neither `ExactValue` nor a fabricated 0 or `0/0`. | Test |
 | FR-203-AC-11 | Changing AC-10's activation predicate to `holds(true)` makes the offered vacuous certificate reject `InequalityFails` and settle `inconclusive`, `CertificateRejected`, without vacuity acceptance. Offering an otherwise well-shaped `exact`, `ratio` or `optimum` certificate on `exhaustive`, or generic `evidence` with or without its permitted vacuous certificate, refuses the FR-331 result contract. An `exact-value` basis missing its value, using scalar zero or denominator zero refuses; AC-1's ordinary exact result with a valid `Rational` value remains admitted. An engine-only assertion, partial exploration, cancellation before or during checking, or a caller limit reached before checking completes produces no accepted vacuity evidence or proved record; cancellation and limits retain their typed incomplete causes. | Test |
 | FR-203-AC-12 | `Retry` has `Msg.delivered`, terminal when delivered, and the resolved `Steady` workload whose `fast` step delivers with probability `1/2` and whose `slow` weight is 0. With request initial states ordered as index 0 `{delivered: true}` and index 1 `{delivered: false}`, the same admitted binding `m`, and `quantile 0.5 of (steps from holds(not m.delivered) until holds(m.delivered) within 4) <= 2`, the independent conditional certificate check accounts for both pairs: index 0 has unreachable activation with numerator and denominator 0, while index 1 activates immediately with numerator `3/4`, denominator 1 and ratio `3/4`. Settlement is certified `proved`, `ExactValue{3/4}`, with exactly one numeric entry for index 1 and the least favourable activating pair correctly naming index 1; index 0 is omitted without evaluating or emitting `0/0` or a scalar placeholder. Adding an entry for index 0, omitting index 1, duplicating its entry, or substituting index 0 for it settles `failed`, diagnostic `runtime_invariant`/`established-invariant-broken`, instead of proof. Both pairs remain accounted for by checked acceptance and the existing certificate values and binding derivation, without a new external coverage field. | Test |
-| FR-203-AC-13 | Product construction, claim evaluation, certificate checking and witness replay each enforce their own finite discrete search bounds. Exceeding one stage's bound stops the item with its setting and search position; no stage inherits a kernel charge total, and no stopped item has a truth value. Cancellation retains its observed cause. | Test |
-| FR-203-AC-14 | On a nonterminal product node with zero remaining transition capacity, an instrumented successor provider observes no successor-construction call before `MaxTransitions` incomplete settlement. With one edge slot remaining and multiple possible edges, only that slot is admitted before the next planned edge is denied; the full planned-edge vector is never materialized. At a full state ceiling an existing target key reuses its slot, while the first new key stops `MaxStates` before its planned target representation is constructed or retained, after only the work needed to establish the key. Stops name the configured bounds and `exact_prob.max_transitions` or `exact_prob.max_states`; work needed to discover candidates remains subject to FR-120's shared allowance. | Test |
+| FR-203-AC-13 | Product construction, claim evaluation, certificate checking, witness production and replay, and undefined-path re-exploration share one `exact_prob.max_state_edge_visits` count for state and edge visits; it is initialized once per item and never reset between phases. Candidate trials, clause invocations, rows, boxes, obligations and other work use their owner-specific finite discrete counts. Exceeding a count stops the item with `cause: search-limit`, its setting and search position; no stopped item has a truth value. Cancellation retains its observed cause. | Test |
+| FR-203-AC-14 | On a nonterminal product node with zero remaining transition capacity, an instrumented successor provider observes no successor-construction call before `MaxTransitions` incomplete settlement. With one edge slot remaining and multiple possible edges, only that slot is admitted before the next planned edge is denied; the full planned-edge vector is never materialized. At a full state ceiling an existing target key reuses its slot, while the first new key stops `MaxStates` before its planned target representation is constructed or retained, after only the work needed to establish the key. Stops name the configured bounds and `exact_prob.max_transitions` or `exact_prob.max_states`; candidate and clause work is bounded by its owner-specific discrete count. | Test |
 | FR-203-AC-15 | When an expected-reward claim `expected total <= 1` has exact engine value `+infinity`, the item settles `refuted`, `decisive-counterexample`, `Refuted`, category violation only after FR-202 replay reproduces a lower certificate whose initial bound is `> 1`. The item's result carries the replayed witness and does not add an infinite numeric result entry or encode infinity as a finite `ExactValue`; a bare engine infinity remains unsettled. | Test (TC-3160) |
 | FR-203-AC-16 | When FR-204's digital timed-product builder detects a reachable zero-delay cycle as `ProductRefusal::ZeroDelayCycle`, the item settles `unsupported` with the existing `zero-delay-cycle` cause and the cycle's ordered product-state identities. A cycle for which the existing time-divergence or subsystem rules decide the initial outcome remains `proved` or `refuted` under those rules; in particular FR-202-AC-42 and AC-46's initial-decided cyclic claims still settle `refuted` after replay. This criterion applies only to the timed-product refusal, not the exact graph check in AC-18. | Test |
 | FR-203-AC-17 | When exact EN-5 encounters a digital timed state whose free delay is not stochastic, the item settles `unsupported` with the existing `not-stochastic` cause carrying that state's canonical product key and the typed transition identity (QSL-3143). This is one refusal family and does not turn a supported time-divergent zero-delay component into a refusal. | Test |
@@ -385,19 +389,19 @@ weighted run's step weights and the subsystem witness base.
 | FR-203-AC-26 | For an unconditional subsystem claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-27 | For an unconditional elapsed-time claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-28 | The exact solver refuses before it builds a dense linear system and stops when cancelled while it solves one. Policy evaluation, reward evaluation, stationary distribution and bias each check the inline bytes of a `rows x (rows + 1)` system, counted for the rational system and for the integer system the elimination builds from it, against `certificate_check.max_working_bytes` (`ExactProbLimits.document.storage_bytes`) before the first row is allocated; digits a cell holds on the heap are not counted. A system over the bound settles `incomplete`, `Incomplete(LimitReached{CertificateMaxWorkingBytes, bound, certificate_check.max_working_bytes})`. The bound is exact to the byte, a request for 2^40 rows is refused without allocating, and a system at or under the bound is solved as before. The elimination polls the run's cancel handle at every matrix row and every pivot row, and a cancelled handle settles `incomplete`, `Incomplete(Cancelled{source})`. | Test (TC-638) |
-| FR-203-AC-29 | Certificate production stops at its own state, edge, document-row or obligation-visit bound, carrying that search setting and position; it emits no partial certificate and settles without a truth value. | Test |
-| FR-203-AC-30 | Independent certificate checking stops at its own box, constraint or witness-visit bound, carrying that search setting and certificate position; it emits no accepted certificate and settles without a truth value. | Test |
-| FR-203-AC-31 | Witness production stops at its own discrete state and edge visit bounds, with a stop record carrying the current search position; it emits no partial witness and settles without a truth value. | Test |
-| FR-203-AC-32 | Witness replay stops at its own discrete visit bound with the current replay position; it does not settle `refuted` or emit a replayed witness until replay completes. | Test |
-| FR-203-AC-33 | Undefined-path re-exploration, certificate work and witness work each use their owning stage's discrete visit bound. A stop in any stage preserves the stage position and yields no verdict; a completed run preserves the FR-196-AC-5 result. | Test |
+| FR-203-AC-29 | Certificate production stops when the single item-wide state+edge visit count or its own document-row or obligation-visit count is reached, carrying the relevant `search-limit` setting and position; it emits no partial certificate and settles without a truth value. | Test |
+| FR-203-AC-30 | Independent certificate checking stops when the item-wide state+edge visit count or its own box, constraint or witness-visit count is reached, carrying the relevant `search-limit` setting and certificate position; it emits no accepted certificate and settles without a truth value. | Test |
+| FR-203-AC-31 | Witness production uses the same item-wide state+edge visit count as product construction and certificate work; at the bound it emits no partial witness and settles without a truth value, with the current search position. | Test |
+| FR-203-AC-32 | Witness replay uses the same item-wide state+edge visit count as all earlier phases, with no reset; at the bound it does not settle `refuted` or emit a replayed witness, and its stop record carries the replay position. | Test |
+| FR-203-AC-33 | Undefined-path re-exploration, certificate work and witness work use the same item-wide state+edge visit count, with no phase reset. A stop preserves the phase position and yields no verdict; a completed run preserves the FR-196-AC-5 result. | Test |
 | FR-203-AC-34 | An exact item whose subject has a non-empty `initial` list and no admitted key for the claim's `over` parameter, or none for its `on each` activation type, settles `inconclusive` with cause `no-instance`, `Inconclusive(NoInstance)`, never `proved`, `unsupported` or `failed`, with no certificate, counterexample or numeric entry. This holds also when the claim's form is outside what EN-5 admits. | Test (TC-3241) |
 | FR-203-AC-35 | FR-201's certificate checker, called directly with a well-formed document of the claim's identity, returns `NoInitialState` for AC-20's subjects and `NoInstance` for AC-34's, for an `on each` claim and for a claim that is not, and neither accepts the document nor reports it rejected, malformed or unsupported. The test states each expected cause itself and takes none from an engine result. | Test (TC-3241) |
 | FR-203-AC-36 | Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, an exact claim over `Animal` is a request refusal `invalid_runtime_input/conflicting-identity` with no terminal record; with the universe of a third overlapping population removed it is `RequiresBound`. | Test (TC-3241) |
 | FR-203-AC-37 | An exact item whose claim form EN-5 does not admit, over a subject with an empty `initial` list, settles `inconclusive`, `no-initial-state`, never `unsupported`. | Test (TC-3241) |
-| FR-203-AC-38 | Each certificate-production pass counts its own state, queue, row, edge, candidate and obligation-state visits. It completes at its configured bound and stops before a visit that would exceed it; visit counts are not translated from kernel charges. | Test |
-| FR-203-AC-39 | Each such pass charges `certificate_check.max_working_bytes` for each key copy and document row it retains in its result and nothing for a value it does not retain. Over a hand-written graph whose byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `Incomplete(LimitReached{CertificateMaxWorkingBytes, S - 1, certificate_check.max_working_bytes})` under `S - 1`. | Test |
+| FR-203-AC-38 | State and edge visits in every certificate-production pass increment the single item-wide counter and do not reset between passes; queue, row, candidate and obligation-state visits increment their respective owner-specific counts. Each count is checked before a visit that would exceed it and yields `search-limit` with its setting and position. | Test |
+| FR-203-AC-39 | Each such pass reserves measured bytes against `certificate_check.max_working_bytes` for each key copy and document row it retains and releases them when dropped. Over a hand-written graph whose retained byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `cause: storage-limit`, that setting, bound `S - 1` and needed size `S` under `S - 1`. | Test |
 | FR-203-AC-40 | The origin-activated bounded path-set cases preserve their completed proof/refutation results. If production or replay exceeds its own finite state, edge or witness visit bound, the item stops with that stage's setting and position, no truth value and no counterexample. | Test |
-| FR-203-AC-41 | A metered caller of the shared component analysis of "Certificate-production charges" that decomposes `V` member states with `E` edges between members completes after exactly `6V + 3E` units of the analysis and stops with the work refusal when only `6V + 3E - 1` are granted. Cancelled after `k` paid units, for each `k` in `0`, `2V + E`, `3V + 2E`, `5V + 3E` and `6V + 3E - 1`, it returns the caller's cancelled result carrying the installed cause, with exactly `k` units paid. | Test |
+| FR-203-AC-41 | A component-analysis caller counts each state and edge visit against the item's single `exact_prob.max_state_edge_visits` counter, including visits made by certificate-production analysis. At the exact bound it completes if no further state or edge visit is required; the next visit stops with `cause: search-limit`, that setting, the configured bound and the next position. Cancellation between visits returns the caller's cancelled result carrying the installed cause. | Test |
 
 ## Dependencies
 

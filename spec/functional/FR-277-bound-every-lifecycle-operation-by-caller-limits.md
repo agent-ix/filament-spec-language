@@ -37,10 +37,11 @@ FR-255's `format.output_bytes` row.
 
 Evaluation has no work fuel or shared charge budget. Recursion is bounded by
 live-frame admission, and elapsed effort by the finite monotonic deadline
-inherited from intake through publication. A trusted local run may explicitly
-disable its default deadline; external replay, independent checking, servers
-and third-party packages may not. Every fixpoint has a progress argument or
-an iteration cap. The step counter is diagnostic only under S1 below, never a
+inherited from intake through publication. The finite default deadline applies
+unless the trusted-local path explicitly supplies `DeadlineSupply::Unbounded`;
+external replay, independent checking, servers and third-party packages
+always use a finite deadline. Every fixpoint has a progress argument or an
+iteration cap. The step counter is diagnostic only under S1 below, never a
 semantic limit or verdict.
 
 ## Inputs
@@ -52,9 +53,10 @@ as the limits type's `Default` value, except a field whose type has no
 `text_scalars`, `normalized_scalars`, `unit_edges` and `value_occurrences`),
 `V2ReadLimits.storage`, `EmitLimits.output_bytes` (FR-255) and
 `AnalyzeLimits.deadline` (FR-281's `DeadlineSupply`). A limits type holding
-such a field has no `Default`, and the caller supplies that field explicitly,
-for example from FR-255's published defaults; its other fields keep their
-`Default`.
+such a field has no `Default`; the operation's resolver supplies the finite
+published default when the caller omits the deadline, while a trusted-local
+caller may explicitly provide `DeadlineSupply::Unbounded`. Its other fields
+keep their `Default`.
 
 ## Outputs
 
@@ -93,8 +95,10 @@ as build-specific diagnostic data, and may support an optional
 `--stop-at-step N` control. That control injects a stop before task N's
 effects; a stop observed inside a kernel operation replays from that
 operation's entry. The counter is diagnostic only: it is not a limit,
-contract, verdict input, parity requirement or stop-record field, and no
-other behavior may depend on its value.
+contract, verdict input or parity requirement, and no other behavior may
+depend on its value. A common `StopRecord` may carry its value in the optional
+build-specific `steps` field; `steps` is excluded from standard portable
+fields and cross-build stop comparisons.
 
 ## Supplied-value phase contract
 
@@ -106,8 +110,8 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
 
 | Phase or counter | Unit and owner | Caller-visible bound | Aggregation |
 | --- | --- | --- | --- |
-| Admission helper events | Runtime-value visits and iterative type-comparison events under FSV FR-109 | `supplied.admission_events` | A discrete count owned by supplied-value admission across the request |
-| Conversion helper events | Witness preflight, descriptor inspection, type resolution and materialization events | `supplied.conversion_events` | A discrete count owned by conversion across the request |
+| Admission helper events | Runtime-value visits and iterative type-comparison events under FSV FR-109 | `supplied.admission_work_units` | A discrete count owned by supplied-value admission across the request |
+| Conversion helper events | Witness preflight, descriptor inspection, type resolution and materialization events | `supplied.conversion_work_units` | A discrete count owned by conversion across the request |
 | Converted semantic nodes | FR-098 nodes converted | `supplied.converted_nodes` | Count each converted node once |
 | Semantic value size | One supplied value's occurrence count and payload size | FR-255 value-size settings | Bound one semantic value; independent of traversal counts |
 | Evaluation | Evaluator tasks dispatched | FR-277 evaluator step counter | Diagnostic only under S1; never a bound or outcome cause |
@@ -116,8 +120,8 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   `admission_events` (A) and `conversion_events` (H) fields, and the
   magnitude bound `numeric_magnitude_bits` (B), on its public
   checked-call and replay limits where the phase applies. Their setting
-  names are `supplied.admission_events`,
-  `supplied.conversion_events` and `supplied.numeric_magnitude_bits`,
+  names are `supplied.admission_work_units`,
+  `supplied.conversion_work_units` and `supplied.numeric_magnitude_bits`,
   distinct from population admission's discrete visit count. They are not
   FR-255 setting-table rows: this requirement owns them, each a caller
   limits field with a published default (A and H 16777216 units, B 4096
@@ -143,7 +147,7 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   stated B is a different request. A malformed, above-u64, null or
   `stage_limits` B is a typed input refusal before admission. A bit length
   above B stops before retaining or evaluating the value, with cause
-  `value-limit-exceeded`, setting `supplied.numeric_magnitude_bits`, bound B
+  `value-limit`, setting `supplied.numeric_magnitude_bits`, bound B
   and exact needed bit length; zero has bit length one. The value-in-domain
   operands (3 for Integer, 6 for Rational) are covered; covering type-link
   operands is a norm that no implementation is yet qualified to meet.
@@ -229,9 +233,11 @@ executes under the event tables of this requirement and FR-098, never a
 count predicted from source. The unchanged full fixture's default success
 is required independently of those counts: a default that does not admit
 the fixture fails the contract and is corrected explicitly in FR-255, never
-by a multiplier, reset or bypass. The evaluator's 39,996/39,997 boundary
-stays governed by TC-831's trace, and neither helper default is justified
-by it.
+by a multiplier, reset or bypass. FR-255 names the caller settings for these
+independent owner counts as `supplied.admission_work_units` and
+`supplied.conversion_work_units`; the separate value-size bound is
+`supplied.numeric_magnitude_bits`. None derives from an evaluator task or
+charge boundary.
 
 ### Projection into existing FSL carriers
 
@@ -450,7 +456,7 @@ retain its original typed cause rather than becoming helper-unavailable.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-277-AC-1 | For each field of the limits types of all twelve operations (`parse`, `format`, `select`, `check`, `check_fences`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`), running the operation over its TC-755 step 6 input with that field one below the needed size/count returns FR-286's common stop record naming the cause, setting, bound and needed amount, except that `format.output_bytes` returns FR-003's typed size diagnostic and `intake.input_bytes` uses `resource_exhausted`/`intake-limit-exceeded` with the same stop fields. `execute` returns `Incomplete` with the record; `analyze` settles each open item `incomplete` with that stop as its cause. At the exact needed bound, the operation succeeds. The supplied-value limits type is covered by AC-4 and AC-5. | Test (TC-758, TC-931) |
+| FR-277-AC-1 | For each field of the limits types of all twelve operations (`parse`, `format`, `select`, `check`, `check_fences`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`), running the operation over its TC-755 step 6 input with that field one below the needed size/count returns FR-286's common stop record naming cause, setting, bound and needed amount; `intake.input_bytes` uses `input-limit`. The formatter retains FR-003's typed size diagnostic for `format.output_bytes`. `execute` returns `Incomplete` with the record; `analyze` settles each open item `incomplete` with that stop as its cause. At the exact needed bound, the operation succeeds. The supplied-value limits type is covered by AC-4 and AC-5. | Test (TC-758, TC-931) |
 | FR-277-AC-2 | On a thread with the platform's default stack, a source whose body is a 100,000-term sum checks successfully when the caller raises `s3.nodes` to fit it, and with `s3.nodes` one below its node count refuses with `LimitExceeded` naming `s3.nodes`; no outcome names a depth. | Test (TC-758) |
 | FR-277-AC-3 | `execute` stops at its configured value, storage, live-frame or search bound with the shared stop record carrying cause, setting, bound, needed size or count, location, call stack and route position. The result carries no evaluator usage total. | Test (TC-758) |
 | FR-277-AC-4 | TC-830 and TC-906 distinguish admission/conversion limits, invalid input, caller cancellation, measured storage failure and capacity failure through the typed phase outcome above. A limit uses the common stop record with setting, bound and needed event count; it performs no denied step. A pre-call stop has no call result. Zero ceilings and checked overflow cannot admit a value. | Test (TC-830, TC-906) |
@@ -461,7 +467,7 @@ retain its original typed cause rather than becoming helper-unavailable.
 | FR-277-AC-9 | On TC-3242's left-associated sum of exactly 10,000 integer terms, `check`/lower succeeds when the caller raises `s3.nodes` to the entered-node count; one below returns `LimitExceeded` naming `s3.nodes`, with the configured bound and refused count. | Test (TC-3242) |
 | FR-277-AC-10 | Checking/lowering TC-3242's fixture of exactly 1,000 real enum type declarations, each with two variants, admits `model.declaration_records=1000`. All 1,000 types and their 2,000 variants are retained. At bound 999 it returns the model intake stop with setting `model.declaration_records`, bound 999 and needed count 1000, before S3. A separate `s3.nodes` stop uses the common stop record and does not use the model setting. | Test (TC-3242) |
 | FR-277-AC-11 | Checking/lowering both TC-3242 link fixtures admits the 1,000-edge `extends` chain at `model.ancestor_steps=1000` and the 1,000-edge operation `redefines` chain across 1,001 types at `model.derivation_facts=1504502`; one below each bound returns the common stop naming its setting, bound and needed count. A separate S3 node stop returns the same common record with setting `s3.nodes` (FR-083-AC-5). These check/lower outcomes are independent of FR-869-AC-8's compile-only `emit.output_bytes` refusal for the redefinition package. | Test (TC-3242) |
-| FR-277-AC-12 | For TC-3242's `Sequence<Integer>[0, 100000]` collection, default `model.sequence_maximum=10000` refuses model intake before S3 with `resource_exhausted`/`intake-limit-exceeded`, `kind=node-count-exceeded`, `bound=10000`, `actual=100000` and `setting=model.sequence_maximum` (FR-506-AC-2/7; FR-255 Behavior 1). With that setting raised to 100000, `check`/lower succeeds at its counted `s3.nodes`; one below returns `LimitExceeded{s3.nodes}` with the configured bound, refused count and setting. | Test (TC-3242) |
+| FR-277-AC-12 | For TC-3242's `Sequence<Integer>[0, 100000]` collection, default `model.sequence_maximum=10000` refuses model intake before S3 with the common stop cause `search-limit`, bound 10000, needed maximum 100000 and setting `model.sequence_maximum` (FR-506-AC-2/7; FR-255 Behavior 1). With that setting raised to 100000, `check`/lower succeeds at its counted `s3.nodes`; one below returns the common stop with cause `search-limit`, configured bound, needed count and setting. | Test (TC-3242) |
 | FR-277-AC-13 | Reference-aware task-product and zone-certificate wire construction and restoration, including a zone with no edges and a task product with no subtractions, use one original caller work/storage budget and Cancel for scalar operations and nested members. Fresh exact measured work/storage budgets succeed; work one short or storage one short denies before the next operation and returns no partial carrier. Two nested scalar groups that fit separately still deny when their combined spend exceeds the shared budget. Pre-cancellation and cancellation triggered by a later work/storage callback preserve the original cause and full member pointer. Checked dimension/size overflow and a denied scalar reservation cannot allocate or return partial success. Sufficient resources retain canonical bytes, native round trips and existing malformed-member pointers/order. | Test |
 | FR-277-AC-14 | For each standalone reference-aware transition, task template, task-product certificate and zone certificate writer, let N be the canonical UTF-8 byte length of its complete expected carrier. At the caller scope byte bound N the writer returns that carrier; at N−1 it returns the existing typed `identity.input_bytes` refusal carrying the configured bound and attempted count, with no carrier. Controls include scalar-only certificates, escaped/non-ASCII metadata, supplied identity and nested task-product/template/transition members whose individual encodings fit but whose complete carrier exceeds the bound. Nested builders share one outer-root byte check without resetting its allowance or separately charging nested roots; reusing the scope for another top-level carrier reapplies the same byte ceiling and preserves cumulative actual work/storage. | Test |
 | FR-277-AC-15 | With the nominated Exact cohort, reference-aware restoration of canonical `1/2` and a canonical non-integer rational with a multi-limb part returns the distinct rational-construction helper-unavailable cause citing QSL-3916 at the full scalar member pointer. Canonical `3/1` and a multi-limb integer over denominator `1` restore successfully. A missing/wrong-kind member, zero or negative denominator, and `2/4` preserve the existing malformed/noncanonical scalar refusal instead. A work/storage denial or original cancellation before the next reserved parse/canonicality operation retains that cause. Scalar integer and integer-rational certificate routes, unrelated members and rational encoding remain supported; no unreserved Rational construction, copied arithmetic or replacement numeric cap is used. | Test, Inspection |
