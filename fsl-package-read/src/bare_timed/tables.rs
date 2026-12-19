@@ -303,11 +303,24 @@ impl BarePackage<'_> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<ModelTimeSource, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
-        let unit_node = self.node_key(&root.source.unit).ok_or_else(bad)?;
-        let time_dimension = self.node_key(&root.time_dimension).ok_or_else(bad)?;
+        let unit_node = self
+            .node_key(&root.source.unit, bounds, storage)
+            .map_err(BareTimedModelFailure::Stopped)?
+            .ok_or_else(bad)?;
+        let time_dimension = self
+            .node_key(&root.time_dimension, bounds, storage)
+            .map_err(BareTimedModelFailure::Stopped)?
+            .ok_or_else(bad)?;
         let (unit, nominal_nodes) = self
             .units
-            .direct_time_nodes(self.package(), &unit_node, &time_dimension)
+            .direct_time_nodes(
+                self.package(),
+                &unit_node,
+                &time_dimension,
+                bounds,
+                storage,
+            )
+            .map_err(BareTimedModelFailure::Stopped)?
             .ok_or_else(bad)?;
         let region = if let Some(region) = shared_region {
             region
@@ -349,11 +362,18 @@ impl BarePackage<'_> {
                     return Err(bad());
                 }
                 let anchor = root.source.operation.as_ref().ok_or_else(bad)?;
-                let (declaring, name) = self.operation_anchor(anchor).ok_or_else(bad)?;
+                let (declaring, name) = self
+                    .operation_anchor(anchor, bounds, storage)
+                    .map_err(BareTimedModelFailure::Stopped)?
+                    .ok_or_else(bad)?;
+                let declaring = self
+                    .node_key(declaring, bounds, storage)
+                    .map_err(BareTimedModelFailure::Stopped)?
+                    .ok_or_else(bad)?;
                 let operation = fsl_semantics::source::package_probabilistic_operation(
                     state,
                     operation_table,
-                    &self.node_key(declaring).ok_or_else(bad)?,
+                    &declaring,
                     &name,
                     bounds,
                     storage,
@@ -380,7 +400,11 @@ impl BarePackage<'_> {
                         period,
                     },
                     Some(operation.key().clone()),
-                    Some(self.node_key(anchor).ok_or_else(bad)?),
+                    Some(
+                        self.node_key(anchor, bounds, storage)
+                            .map_err(BareTimedModelFailure::Stopped)?
+                            .ok_or_else(bad)?,
+                    ),
                 )
             }
         };
@@ -467,7 +491,10 @@ impl BarePackage<'_> {
                     // A map slot has a checked key domain and cannot use the
                     // positional ClockReference normalization. Its selected
                     // size joins the original path and declaring member rows.
-                    let key = self.node_key(&place.metadata.node_id).ok_or_else(bad)?;
+                    let key = self
+                        .node_key(&place.metadata.node_id, bounds, storage)
+                        .map_err(BareTimedModelFailure::Stopped)?
+                        .ok_or_else(bad)?;
                     if !clock_size_places.contains(&key) {
                         continue;
                     }
@@ -485,7 +512,11 @@ impl BarePackage<'_> {
             if !joined.insert(place.metadata.node_id.clone()) {
                 return Err(bad());
             }
-            places.push(self.node_key(&place.metadata.node_id).ok_or_else(bad)?);
+            places.push(
+                self.node_key(&place.metadata.node_id, bounds, storage)
+                    .map_err(BareTimedModelFailure::Stopped)?
+                    .ok_or_else(bad)?,
+            );
             place_clocks.insert(
                 place.metadata.node_id.clone(),
                 ClockId::from_index(places.len() - 1),

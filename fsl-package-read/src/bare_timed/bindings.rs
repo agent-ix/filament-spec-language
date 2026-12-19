@@ -30,7 +30,10 @@ impl BarePackage<'_> {
             {
                 return Err(bad());
             }
-            let key = self.node_key(binder).ok_or_else(bad)?;
+            let key = self
+                .node_key(binder, value_bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
             let node = self
                 .node_by_key(&key, value_bounds, storage)
                 .map_err(selection)?

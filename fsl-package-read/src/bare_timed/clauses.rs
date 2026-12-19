@@ -111,7 +111,8 @@ impl TimedClauses<'_, '_> {
             .map_err(BareTimedModelFailure::Stopped)?
             .ok_or_else(bad)?;
         let origin = package
-            .node_key(&checked.metadata.node_id)
+            .node_key(&checked.metadata.node_id, self.value_bounds, self.storage)
+            .map_err(BareTimedModelFailure::Stopped)?
             .ok_or_else(bad)?;
         if let CheckedConstraintTarget::Parameter {
             operation,
@@ -287,7 +288,12 @@ impl TimedClauses<'_, '_> {
             .collect::<Vec<_>>();
         let predicate_binders = predicate_binder_ids
             .iter()
-            .map(|binder| package.node_key(binder).ok_or_else(bad))
+            .map(|binder| {
+                package
+                    .node_key(binder, self.value_bounds, self.storage)
+                    .map_err(BareTimedModelFailure::Stopped)?
+                    .ok_or_else(bad)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let parameter_types = predicate_binder_ids
             .iter()
@@ -397,7 +403,10 @@ impl TimedClauses<'_, '_> {
                     parts,
                     index,
                     context,
-                    package.node_key(&guard.metadata.node_id).ok_or_else(bad)?,
+                    package
+                        .node_key(&guard.metadata.node_id, self.value_bounds, self.storage)
+                        .map_err(BareTimedModelFailure::Stopped)?
+                        .ok_or_else(bad)?,
                     None,
                 )
                 .ok_or_else(bad)?,
@@ -425,7 +434,10 @@ impl TimedClauses<'_, '_> {
             let value = package_rational(&reset.value, self.value_bounds, self.storage)
                 .map_err(BareTimedModelFailure::Stopped)?
                 .ok_or_else(bad)?;
-            let reset_origin = package.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
+            let reset_origin = package
+                .node_key(&reset.metadata.node_id, self.value_bounds, self.storage)
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
             let reset = if let CheckedResetTarget::Parameter { parameter } = &reset.target {
                 let position = package.timed_clock_parameter(
                     &reset.operation,
@@ -530,7 +542,8 @@ impl TimedClauses<'_, '_> {
                         .map(|binder| bindings[binder].clone())
                         .collect(),
                     package
-                        .node_key(&invariant.metadata.node_id)
+                        .node_key(&invariant.metadata.node_id, self.value_bounds, self.storage)
+                        .map_err(BareTimedModelFailure::Stopped)?
                         .ok_or_else(bad)?,
                 )
                 .ok_or_else(bad)?,

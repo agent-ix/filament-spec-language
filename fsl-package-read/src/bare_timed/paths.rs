@@ -17,7 +17,10 @@ impl BarePackage<'_> {
         let mut path = Vec::new();
         let mut seen = BTreeSet::new();
         while seen.insert(next.clone()) {
-            let Some(key) = self.node_key(&next) else {
+            let Some(key) = self
+                .node_key(&next, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-owner-path-node"))?
+            else {
                 return Ok(None);
             };
             let Some(node) = self.node_by_key(&key, bounds, storage)? else {
@@ -73,7 +76,10 @@ impl BarePackage<'_> {
     ) -> Result<Option<Vec<u64>>, BareSelectionFailure> {
         let mut values = Vec::with_capacity(slots.len());
         for slot in slots {
-            let Some(key) = self.node_key(slot) else {
+            let Some(key) = self
+                .node_key(slot, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-slot-value-node"))?
+            else {
                 return Ok(None);
             };
             let Some(node) = self.node_by_key(&key, bounds, storage)? else {

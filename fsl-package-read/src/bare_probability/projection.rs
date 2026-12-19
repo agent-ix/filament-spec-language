@@ -306,9 +306,11 @@ impl Reader<'_, '_, '_, '_, '_> {
                 if &source == target {
                     return Ok(magnitude);
                 }
+                let (bounds, storage) = self.limits();
                 self.package
                     .units
-                    .probability_quantity_value(&magnitude, &source, target)
+                    .probability_quantity_value(&magnitude, &source, target, bounds, storage)
+                    .map_err(super::preparation_stop)?
                     .ok_or_else(|| self.pending("probabilistic-measure-unit"))
             }
             _ => Err(self.pending("probabilistic-measure-unit")),

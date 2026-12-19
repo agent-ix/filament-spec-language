@@ -138,7 +138,8 @@ impl BarePackage<'_> {
                 continue;
             }
             let key = self
-                .node_key(&id)
+                .node_key(&id, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-predicate-node"))?
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
             let node = self
                 .node_by_key(&key, bounds, storage)?
@@ -167,7 +168,8 @@ impl BarePackage<'_> {
             .map(|_| ValueType::Reference(context.clone()))
             .collect();
         self.checked_timed_predicate(
-            self.node_key(expression)
+            self.node_key(expression, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-predicate-node"))?
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?,
             binders,
             types,
