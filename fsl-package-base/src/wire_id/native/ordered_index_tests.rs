@@ -51,9 +51,11 @@ fn insert_with<B: CheckedTraversalBudget>(
 fn native_ordered_inverse_index_keeps_canonical_order_graph_order_and_last_equal_write() {
     let (ids, graph) = original_graph();
     let (bounds, storage) = limits();
-    let (index, ordered) =
-        insert_with(graph.keys(), &mut CheckedNativeTraversalBudget::new(&bounds, &storage))
-            .unwrap();
+    let (index, ordered) = insert_with(
+        graph.keys(),
+        &mut CheckedNativeTraversalBudget::new(&bounds, &storage),
+    )
+    .unwrap();
     let mut expected: Vec<_> = graph
         .keys()
         .iter()

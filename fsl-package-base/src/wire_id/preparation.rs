@@ -1053,10 +1053,14 @@ mod tests {
         ];
         let mut memo = HashSet::new();
         for (root, expected) in roots.iter().zip([vec![3, 1, 3, 1], vec![], vec![2, 3, 1]]) {
-            let original = indices(root, &mut BoundedKey {
-                bounds: &bounds,
-                storage: &storage,
-            }).unwrap();
+            let original = indices(
+                root,
+                &mut BoundedKey {
+                    bounds: &bounds,
+                    storage: &storage,
+                },
+            )
+            .unwrap();
             assert_eq!(original, expected);
             assert_eq!(indices_with_empty_memo(root, &mut memo), original);
         }
@@ -1165,7 +1169,11 @@ mod tests {
                 .expect("original slot-form lookup"),
             paid.keys()[0]
         );
-        assert_eq!(storage.live(), 0, "the preparation holds no storage after it");
+        assert_eq!(
+            storage.live(),
+            0,
+            "the preparation holds no storage after it"
+        );
     }
 
     #[trace("FR-226-AC-16")]
@@ -1237,9 +1245,8 @@ mod tests {
     #[test]
     fn paid_original_graph_observes_a_pre_cancelled_handle() {
         let ids = [id("leaf", Vec::new())];
-        let (bounds, storage) = crate::wire_id::test_limits::limits_cancelled(
-            filament_exact::CancelCause::Deadline,
-        );
+        let (bounds, storage) =
+            crate::wire_id::test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
         let result = WireGraph::try_new_with(
             ids.iter(),
             &mut CheckedNativeTraversalBudget::new(&bounds, &storage),

@@ -506,8 +506,7 @@ mod tests {
             json,
             r#"{"node":{"package":"pkg","path":[{"text":"claim"}],"ordinal":7},"model":{"identity":"model"},"ordinal":3}"#
         );
-        let decoded =
-            decode(&mut serde_json::Deserializer::from_str(&json))
+        let decoded = decode(&mut serde_json::Deserializer::from_str(&json))
             .expect("read the identity through its owner");
         assert_eq!(decoded, identity);
     }
@@ -530,8 +529,7 @@ mod tests {
     #[test]
     fn obligation_identity_serde_rejects_nodes_past_the_depth_limit() {
         let value = serde_json::json!({ "node": nested_wire_node(MAX_OBLIGATION_NODE_DEPTH + 1), "ordinal": 0 });
-        let error = decode(value)
-            .expect_err("a nested key beyond the limit must be refused");
+        let error = decode(value).expect_err("a nested key beyond the limit must be refused");
         assert!(error.to_string().contains("NestingLimit"));
     }
 
@@ -539,15 +537,13 @@ mod tests {
     #[test]
     fn obligation_identity_serde_requires_the_node_and_occurrence_ordinal() {
         let missing_node = serde_json::json!({ "ordinal": 0 });
-        let error = decode(missing_node)
-            .expect_err("the structural node is required");
+        let error = decode(missing_node).expect_err("the structural node is required");
         assert!(error.to_string().contains("node"));
 
         let missing_ordinal = serde_json::json!({
             "node": nested_wire_node(1),
         });
-        let error = decode(missing_ordinal)
-            .expect_err("the occurrence ordinal is required");
+        let error = decode(missing_ordinal).expect_err("the occurrence ordinal is required");
         assert!(error.to_string().contains("ordinal"));
     }
 
@@ -576,14 +572,8 @@ mod tests {
     #[test]
     fn claim_occurrence_ordinals_above_u32_are_not_aliased() {
         let node_key = node(3);
-        let max = OccurrenceKey::new(
-            node_key.clone(),
-            origin("claim", u64::from(u32::MAX)),
-        );
-        let overflow = OccurrenceKey::new(
-            node_key,
-            origin("claim", u64::from(u32::MAX) + 1),
-        );
+        let max = OccurrenceKey::new(node_key.clone(), origin("claim", u64::from(u32::MAX)));
+        let overflow = OccurrenceKey::new(node_key, origin("claim", u64::from(u32::MAX) + 1));
 
         assert_eq!(
             ObligationIdentity::from_claim_occurrence(&max),

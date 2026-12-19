@@ -2762,8 +2762,8 @@ mod accounted_graph_tests {
         let cancel = Cancel::new();
         let identity = IdentityLimits::default();
         let native = NativeJoinBudget::new(1_000_000, 1_000_000);
-        let graph = WireGraph::read_package_bytes_accounted(&bytes(2), &native, identity, &cancel)
-            .unwrap();
+        let graph =
+            WireGraph::read_package_bytes_accounted(&bytes(2), &native, identity, &cancel).unwrap();
         let held = serde_json::json!({"package":"p", "path":["held", {"node":2}], "ordinal":0});
         let structural = graph
             .structural_value_accounted(&held, &native, identity, &cancel)
@@ -2866,10 +2866,20 @@ mod component_slot_tests {
     fn assumption_slot_indices_preserve_the_declaration_binding() {
         let (native, identity, cancel) = context();
         let (own, structural) = assumed_key();
-        let held = component_key_held(&own, &structural, &[3, 7], &native, identity, &cancel).expect("held");
+        let held = component_key_held(&own, &structural, &[3, 7], &native, identity, &cancel)
+            .expect("held");
         assert_eq!(held["assumptions"], serde_json::json!([3, 7]));
         assert_eq!(
-            component_key_structural_accounted(&own, Some("a"), &held, &[3, 7], &native, identity, &cancel).expect("resolves"),
+            component_key_structural_accounted(
+                &own,
+                Some("a"),
+                &held,
+                &[3, 7],
+                &native,
+                identity,
+                &cancel
+            )
+            .expect("resolves"),
             structural
         );
     }
@@ -2881,7 +2891,9 @@ mod component_slot_tests {
     fn malformed_assumption_slot_indices_are_refused() {
         let (native, identity, cancel) = context();
         let (own, structural) = assumed_key();
-        assert!(component_key_held(&own, &structural, &[3, 8], &native, identity, &cancel).is_err());
+        assert!(
+            component_key_held(&own, &structural, &[3, 8], &native, identity, &cancel).is_err()
+        );
         assert!(component_key_held(&own, &structural, &[], &native, identity, &cancel).is_err());
         for malformed in [
             serde_json::json!([7, 3]),
@@ -2895,7 +2907,16 @@ mod component_slot_tests {
             let mut key = structural.clone();
             key["assumptions"] = malformed;
             assert!(component_key_held(&own, &key, &[3, 7], &native, identity, &cancel).is_err());
-            assert!(component_key_structural_accounted(&own, Some("a"), &key, &[3, 7], &native, identity, &cancel).is_err());
+            assert!(component_key_structural_accounted(
+                &own,
+                Some("a"),
+                &key,
+                &[3, 7],
+                &native,
+                identity,
+                &cancel
+            )
+            .is_err());
         }
     }
 
