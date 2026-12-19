@@ -17,6 +17,10 @@ use serde_json::{json, Value as Json};
 
 use super::super::test_support::view::{node_ref, preimage};
 use super::super::{generated_location, type_declaration, Lowering, SemanticGraph, SemanticNode};
+use crate::check::test_exact::{
+    bounds, collection_of, copied, exact, key_text, map_of as map_type_of, option_of, storage,
+    type_environment,
+};
 use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
@@ -138,11 +142,11 @@ fn lower_external_object_references(self_reference: bool, mutual_reference: bool
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
     else {
         panic!("the cyclic object fixture normalizes");
     };
-    let model = AdmittedModel::new(&package, &view)
+    let model = AdmittedModel::new(&package, &view, bounds(), storage())
         .expect("the normalized cyclic object fixture is admitted")
         .with_alias("M");
     let a_id = view.type_identities()[&a].clone();
@@ -161,7 +165,7 @@ fn lower_external_object_references(self_reference: bool, mutual_reference: bool
             ValueType::Reference(b_id.clone()),
             Presence::Required,
         ));
-        let types = TypeEnvironment::new(
+        let types = type_environment(
             [],
             [
                 ObjectTypeDeclaration::new(a_id, "M::CycleA", a_fields),
@@ -176,14 +180,14 @@ fn lower_external_object_references(self_reference: bool, mutual_reference: bool
                 ),
             ],
         )
-        .expect("mutually referential object types admit");
+        ;
         lower_external_object_graph(model, types, &a);
     } else {
-        let types = TypeEnvironment::new(
+        let types = type_environment(
             [],
             [ObjectTypeDeclaration::new(a_id, "M::CycleA", a_fields)],
         )
-        .expect("self-referential object type admits");
+        ;
         lower_external_object_graph(model, types, &a);
     }
 }
@@ -201,7 +205,10 @@ fn lower_external_object_graph(
         Vec::new(),
         None,
         Vec::new(),
-    );
+        bounds(),
+        storage(),
+    )
+    .expect("the scope indexes");
     let (result, graph, _) = lower_in_scope(
         &scope,
         std::slice::from_ref(&model),
@@ -411,11 +418,11 @@ fn admitted(version: &str) -> Acme {
 
 fn admitted_package(version: &str, package: DomainPackage) -> Acme {
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
     else {
         panic!("acme/orders {version} normalizes");
     };
-    let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the view is the package's own");
     let id = |name: &str| view.type_identities()[&key(name)].clone();
     Acme {
         order: id("Order"),
@@ -448,14 +455,20 @@ fn qualified_time_owner_rejects_foreign_and_duplicate_candidates() {
         ..key("Order")
     };
     model.declarations.types.insert(order.clone(), foreign);
-    let cause = model.qualified_time_node(&owner, Some(&order)).unwrap_err();
+    let cause = model
+        .qualified_time_node(&owner, Some(&order), exact())
+        .expect("within the fixture limits")
+        .unwrap_err();
     assert_eq!(
         (cause.code(), cause.tag(), cause.span()),
         (Code::IllTyped, "type-mismatch", owner.span)
     );
     model.declarations.types.insert(order.clone(), key("Order"));
     model.declarations.types.insert(invoice, key("Order"));
-    let cause = model.qualified_time_node(&owner, Some(&order)).unwrap_err();
+    let cause = model
+        .qualified_time_node(&owner, Some(&order), exact())
+        .expect("within the fixture limits")
+        .unwrap_err();
     assert_eq!(
         (cause.code(), cause.tag(), cause.span()),
         (Code::AmbiguousDeclaration, "ambiguous-name", owner.span)
@@ -463,7 +476,11 @@ fn qualified_time_owner_rejects_foreign_and_duplicate_candidates() {
 }
 
 fn int(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap())
+    ValueType::Int(
+        exact()
+            .interval(Integer::from(lower), Integer::from(upper))
+            .unwrap(),
+    )
 }
 
 /// `M::Order`, `M::Invoice` and `M::Sub`, as the acme model declares them:
@@ -474,7 +491,7 @@ fn types(acme: &Acme) -> TypeEnvironment {
         int(0, 9),
         Presence::Required,
     )];
-    TypeEnvironment::new(
+    type_environment(
         [],
         [
             ObjectTypeDeclaration::new(acme.order.clone(), "M::Order", total),
@@ -483,7 +500,7 @@ fn types(acme: &Acme) -> TypeEnvironment {
                 .with_supertypes(vec![acme.order.clone()]),
         ],
     )
-    .expect("the acme object types admit")
+
 }
 
 fn named(name: &str) -> TypeForm {
@@ -549,7 +566,7 @@ fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> SourceCheckedGraph
 /// redefinition renames both parameters.
 fn clauses(acme: &Acme) -> OperationClauses {
     let mut clauses = OperationClauses::default();
-    let literal = |value: i64| Expression::integer(Integer::from(value));
+    let literal = |value: i64| Expression::integer(value);
     let operations = [
         (
             "Order/size",
@@ -619,10 +636,9 @@ fn dispatch(acme: &Acme, root: &str) -> PackageDeclarations {
 
 /// [`dispatch`] over `clauses` in place of [`clauses`].
 fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> PackageDeclarations {
-    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut declarations = checked_dispatch_operation(
         &acme.view,
-        crate::check::model_type_environment("fixture", &acme.view).unwrap(),
+        crate::check::model_type_environment("fixture", &acme.view, bounds(), storage()).unwrap(),
         &DispatchRoot {
             key: key(root),
             closure: GeneralizationClosure::Closed,
@@ -630,8 +646,10 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
         clauses,
         fixture_source(),
         "fixture".to_owned(),
-        &mut exec,
+        &mut crate::model::accounting::NormalizationMeter::new(ModelNormalizationLimits::default()),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("{root} links and checks: {refusal:?}"));
     declarations.types = types(acme);
@@ -736,18 +754,26 @@ fn model_union_refusal(
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::default())
+        normalize(&package, ModelNormalizationLimits::default(), bounds(), storage())
     else {
         panic!("the malformed lowering fixture still normalizes")
     };
-    let mut model = AdmittedModel::new(&package, &view).expect("the admitted model is indexed");
+    let mut model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the admitted model is indexed");
     if !retain_variant_record {
         assert!(model.declarations.records.remove(&case_key).is_some());
     }
-    let handle = model_declaration_key(PACKAGE, "model", "variant_type", union_key.node.as_str())
+    let handle = model_declaration_key(
+        PACKAGE,
+        "model",
+        "variant_type",
+        union_key.node.as_str(),
+        bounds(),
+        storage(),
+    )
         .expect("the model union handle is well formed");
-    let member = UnionMember::from_admitted(handle.clone(), "On").expect("a case identity");
-    let types = TypeEnvironment::new(
+    let member = UnionMember::construct(handle.clone(), "On".to_owned(), bounds(), storage())
+        .expect("a case identity");
+    let types = type_environment(
         [CompositeDeclaration::new(
             handle.clone(),
             "Phase",
@@ -757,8 +783,7 @@ fn model_union_refusal(
             )]),
         )],
         [],
-    )
-    .expect("the union type is admitted");
+    );
     let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
     let models = [model];
     let location = generated_location();
@@ -837,7 +862,7 @@ fn reference_types_key_over_their_model_nodes_and_record_the_correspondence() {
     let r = preimage(graph.node(r_type.clone()).unwrap());
     assert!(r["owner"].is_null());
     // The view renders a key as its display text, which JSON escapes.
-    let escaped = serde_json::to_string(&m1.to_string()).unwrap();
+    let escaped = serde_json::to_string(&key_text(&m1)).unwrap();
     assert!(
         serde_json::to_string(&r["body"])
             .unwrap()
@@ -877,7 +902,7 @@ fn reference_types_key_over_their_model_nodes_and_record_the_correspondence() {
     for node in graph.nodes().filter(|node| node.declaration().is_none()) {
         let owner = &preimage(node)["owner"];
         if !owner.is_null() {
-            assert_eq!(owner["kind"], json!("model"), "{}", node.key());
+            assert_eq!(owner["kind"], json!("model"), "{}", key_text(&node.key()));
         }
     }
 }
@@ -949,7 +974,9 @@ fn selected_relationships_are_rooted_in_the_checked_graph() {
         .collect();
     assert_eq!(relations.len(), 1, "billedTo is one relation node");
     assert_eq!(relations[0].semantic_form(), "relationship");
-    let generated: Vec<_> = occurrences.iter_role(OccurrenceRole::Generated).collect();
+    let generated: Vec<_> = occurrences.iter_role(OccurrenceRole::Generated, exact())
+        .expect("within the fixture limits")
+        .collect();
     assert_eq!(generated.len(), 1, "the unreferenced relation has one root");
     assert_eq!(generated[0].0, relations[0].key());
     assert_eq!(generated[0].2, &declaration);
@@ -980,7 +1007,9 @@ fn repeated_aliases_root_each_relationship_once_at_the_first_alias() {
         .filter(|node| node.node_tag() == NodeTag::Relation)
         .collect();
     assert_eq!(relations.len(), 1, "billedTo is one relation node");
-    let generated: Vec<_> = occurrences.iter_role(OccurrenceRole::Generated).collect();
+    let generated: Vec<_> = occurrences.iter_role(OccurrenceRole::Generated, exact())
+        .expect("within the fixture limits")
+        .collect();
     assert_eq!(
         generated.len(),
         1,
@@ -1098,10 +1127,10 @@ fn population_reference_and_model_rows_lower_to_their_operations() {
     // node.
     let deref = applications(graph, "filament.op.record.project");
     assert_eq!(deref.len(), 1);
-    assert_eq!(member_declaration(deref[0]), json!(m1.to_string()));
+    assert_eq!(member_declaration(deref[0]), json!(key_text(&m1)));
     let dispatch_call = applications(graph, "filament.op.model.dispatch_call");
     assert_eq!(dispatch_call.len(), 1);
-    assert_eq!(member_declaration(dispatch_call[0]), json!(m1.to_string()));
+    assert_eq!(member_declaration(dispatch_call[0]), json!(key_text(&m1)));
 }
 
 /// TC-417 step 6 (FR-094-AC-4): over `s: Reference<M::Sub>`, the attribute
@@ -1137,7 +1166,7 @@ fn model_members_name_the_static_object_type() {
     assert!(parameter(graph, "s", 0).semantic_type().is_some());
     let m5 = model_node_of(graph, "Sub");
     assert_ne!(m5, model_node_of(graph, "Order"));
-    let m5 = json!(m5.to_string());
+    let m5 = json!(key_text(&m5));
     let project = applications(graph, "filament.op.record.project");
     let call = applications(graph, "filament.op.model.dispatch_call");
     assert_eq!(project.len(), 1);
@@ -1155,10 +1184,7 @@ fn unmappable_model_inputs_are_internal_faults() {
     let acme = admitted("1.0.0");
     let models = std::slice::from_ref(&acme.model);
     let location = generated_location();
-    let unknown = filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("acme/unknown", "ix://acme/unknown/Missing"),
-    );
+    let unknown = crate::check::test_exact::effective_id(None, "acme/unknown", "ix://acme/unknown/Missing");
     let other = DeclarationKey {
         package: "acme/other".to_owned(),
         node: "ix://acme/other/Order".to_owned(),
@@ -1462,6 +1488,8 @@ mod quantities {
             owner(),
             vec!["Example".to_owned(), name.to_owned()],
             Vec::new(),
+            bounds(),
+            storage(),
         )
         .expect("a base dimension")
     }
@@ -1472,8 +1500,12 @@ mod quantities {
             vec!["Example".to_owned(), name.to_owned()],
             node_key(dimension),
             None,
-            &filament_exact::Rational::from_integer(Integer::from(1_i64)),
-            &filament_exact::Rational::from_integer(Integer::from(0_i64)),
+            (
+                &exact().of_integer(&Integer::from(1_i64)).expect("within the fixture limits"),
+                &exact().of_integer(&Integer::from(0_i64)).expect("within the fixture limits"),
+            ),
+            bounds(),
+            storage(),
         )
         .expect("a root unit")
     }
@@ -1486,10 +1518,10 @@ mod quantities {
 
     fn node_key(name: &str) -> NodeKey {
         match name {
-            LENGTH => dimension("Length").key(),
-            TIME => dimension("Time").key(),
-            METRE => unit("metre", LENGTH).key(),
-            SECOND => unit("second", TIME).key(),
+            LENGTH => dimension("Length").key(bounds(), storage()),
+            TIME => dimension("Time").key(bounds(), storage()),
+            METRE => unit("metre", LENGTH).key(bounds(), storage()),
+            SECOND => unit("second", TIME).key(bounds(), storage()),
             other => panic!("unknown nominal node {other}"),
         }
         .expect("a nominal preimage keys")
@@ -1498,7 +1530,7 @@ mod quantities {
     /// The `dimension-length`, `dimension-time`, `unit-metre` and
     /// `unit-second` nodes, admitted under the keys their preimages give.
     fn units() -> UnitTable {
-        UnitTable::declared(&unit_graph())
+        UnitTable::declared(&unit_graph(), bounds(), storage()).expect("within the fixture limits")
     }
 
     /// The admitted graph [`units`] reads.
@@ -1513,6 +1545,8 @@ mod quantities {
                 (unit("second", TIME), node_key(SECOND)),
             ],
             &OwnerSelection::new([owner()]),
+            bounds(),
+            storage(),
         )
         .expect("the unit nodes admit")
     }
@@ -1571,7 +1605,7 @@ mod quantities {
             lowering
                 .model_type_unit_nodes(&BTreeMap::from([(
                     "metre".to_owned(),
-                    UnitId::declared(node_key(METRE)),
+                    UnitId::Declared(node_key(METRE)),
                 )]))
                 .expect("the normalized record's unit root lowers");
         });
@@ -1613,7 +1647,7 @@ mod quantities {
     }
 
     fn quantity(hex: &str) -> ValueType {
-        ValueType::Quantity(UnitId::declared(node_key(hex)))
+        ValueType::Quantity(UnitId::Declared(node_key(hex)))
     }
 
     /// TC-419 steps 1-2 (FR-094-AC-6): a declared unit's quantity is typed
@@ -1697,7 +1731,7 @@ mod quantities {
         let table = units();
         let unit = |hex: &str| {
             table
-                .get(UnitId::declared(node_key(hex)))
+                .get(UnitId::Declared(node_key(hex)))
                 .expect("an admitted unit")
                 .clone()
         };
@@ -1788,19 +1822,21 @@ mod quantities {
                 (area, area_key.clone()),
             ],
             &OwnerSelection::new([owner()]),
+            bounds(),
+            storage(),
         )
         .expect("the unit nodes admit");
         let checked = check_declarations(PackageDeclarations {
-            types: TypeEnvironment::default().with_units(UnitTable::declared(&graph)),
+            types: TypeEnvironment::default().with_units(UnitTable::declared(&graph, bounds(), storage()).expect("within the fixture limits")),
             aliases: vec![
                 ("Length".to_owned(), quantity(METRE)),
                 (
                     "One".to_owned(),
-                    ValueType::Quantity(UnitId::declared(one_key)),
+                    ValueType::Quantity(UnitId::Declared(one_key)),
                 ),
                 (
                     "Area".to_owned(),
-                    ValueType::Quantity(UnitId::declared(area_key)),
+                    ValueType::Quantity(UnitId::Declared(area_key)),
                 ),
             ],
             functions: vec![function(
@@ -1905,11 +1941,19 @@ mod quantities {
             vec!["Example".to_owned(), "kilometre".to_owned()],
             node_key(LENGTH),
             Some(node_key(METRE)),
-            &filament_exact::Rational::from_integer(Integer::from(1000_i64)),
-            &filament_exact::Rational::from_integer(Integer::from(0_i64)),
+            (
+                &exact()
+                    .of_integer(&Integer::from(1000_i64))
+                    .expect("within the fixture limits"),
+                &exact().of_integer(&Integer::from(0_i64)).expect("within the fixture limits"),
+            ),
+            bounds(),
+            storage(),
         )
         .expect("a derived unit");
-        let km = kilometre.key().expect("the unit keys");
+        let km = kilometre
+            .key(bounds(), storage())
+            .expect("the unit keys");
         let graph = admit_unit_graph(
             [
                 (dimension("Length"), node_key(LENGTH)),
@@ -1921,11 +1965,13 @@ mod quantities {
                 (kilometre, km.clone()),
             ],
             &OwnerSelection::new([owner()]),
+            bounds(),
+            storage(),
         )
         .expect("metre, second and kilometre admit");
-        let km_type = ValueType::Quantity(UnitId::declared(km.clone()));
+        let km_type = ValueType::Quantity(UnitId::Declared(km.clone()));
         let checked = check_declarations(PackageDeclarations {
-            types: TypeEnvironment::default().with_units(UnitTable::declared(&graph)),
+            types: TypeEnvironment::default().with_units(UnitTable::declared(&graph, bounds(), storage()).expect("within the fixture limits")),
             aliases: vec![
                 ("Length".to_owned(), quantity(METRE)),
                 ("Km".to_owned(), km_type),
@@ -1967,7 +2013,7 @@ mod quantities {
         use filament_exact::{CarriedQuantityType, IntegerInterval, QuantityCarrier, RoundingMode};
 
         let carried = ValueType::carried_quantity(CarriedQuantityType::new(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Integer {
                 domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
                     .expect("ordered bounds"),
@@ -2023,7 +2069,7 @@ mod quantities {
 
         let carried = |rounding| {
             ValueType::carried_quantity(CarriedQuantityType::new(
-                UnitId::declared(node_key(METRE)),
+                UnitId::Declared(node_key(METRE)),
                 QuantityCarrier::Decimal(
                     DecimalType::new(
                         Integer::from(-100_i64),
@@ -2103,7 +2149,7 @@ mod quantities {
     fn carried_quantity_types_lower_with_their_complete_carrier_identity() {
         use filament_exact::{CarriedQuantityType, DecimalType, QuantityCarrier, RoundingMode};
 
-        let unit = UnitId::declared(node_key(METRE));
+        let unit = UnitId::Declared(node_key(METRE));
         let integer_carrier = QuantityCarrier::Integer {
             domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
                 .expect("ordered bounds"),
@@ -2123,7 +2169,7 @@ mod quantities {
             },
         ));
         let decimal = ValueType::carried_quantity(CarriedQuantityType::new(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Decimal(
                 DecimalType::new(
                     Integer::from(-100_i64),
@@ -2141,11 +2187,11 @@ mod quantities {
         )
         .expect("valid rational bounds");
         let rational = ValueType::carried_quantity(CarriedQuantityType::new(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Rational(rational_domain.clone()),
         ));
         let same_rational = ValueType::carried_quantity(CarriedQuantityType::new(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Rational(rational_domain),
         ));
         let (keys, graph) = lower(&[], units(), |lowering| {
@@ -2193,7 +2239,7 @@ mod quantities {
         };
         let carried = |numerator: (i64, i64), denominator: (i64, i64)| {
             ValueType::carried_quantity(CarriedQuantityType::new(
-                UnitId::declared(node_key(METRE)),
+                UnitId::Declared(node_key(METRE)),
                 QuantityCarrier::Rational(
                     RationalDomain::new(
                         interval(numerator.0, numerator.1),
@@ -2253,7 +2299,7 @@ mod quantities {
         use filament_exact::{CarriedQuantityType, QuantityCarrier, RationalDomain};
 
         let carried = ValueType::carried_quantity(CarriedQuantityType::new(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Rational(
                 RationalDomain::new(
                     IntegerInterval::new(Integer::from(-3_i64), Integer::from(7_i64))
@@ -2322,7 +2368,7 @@ mod quantities {
                 .insert(QuantityUnit::Declared(Box::new(unit.clone())))
                 .expect("a declared unit's id is its key");
         }
-        assert!(table.get(UnitId::declared(node_key(METRE))).is_some());
+        assert!(table.get(UnitId::Declared(node_key(METRE))).is_some());
         let (result, graph) = lower(&[], table, |lowering| {
             lowering.type_node(&quantity(METRE), &generated_location())
         });
@@ -2404,11 +2450,11 @@ fn state_machine_declaration_keys_as_a_state_machine_model_node() {
         ],
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
     else {
         panic!("the state machine normalizes");
     };
-    let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the view is the package's own");
     let models = std::slice::from_ref(&model);
     let location = generated_location();
     let (node, graph) = lower(models, Default::default(), |lowering| {
@@ -2462,11 +2508,11 @@ fn keyed_form(records: Vec<DomainPackageRecord>, name: &str) -> (NodeTag, String
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
     else {
         panic!("the package normalizes");
     };
-    let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the view is the package's own");
     let location = generated_location();
     let (node, graph) = lower(
         std::slice::from_ref(&model),

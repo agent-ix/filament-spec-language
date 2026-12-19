@@ -47,8 +47,8 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
     )
     .expect("the shared-dimension unit graph admits");
     let units = UnitTable::declared(&graph);
-    let centimetre = UnitId::declared(centimetre_key.clone());
-    let metre = UnitId::declared(node_key(METRE));
+    let centimetre = UnitId::Declared(centimetre_key.clone());
+    let metre = UnitId::Declared(node_key(METRE));
     assert!(units
         .get(metre.clone())
         .expect("metre")
@@ -60,12 +60,12 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
         value_type(metre.clone(), rational(-1, 2), rational(7, 4)),
         value_type(metre, rational(-3, 2), rational(8, 4)),
         value_type(
-            UnitId::declared(node_key(SECOND)),
+            UnitId::Declared(node_key(SECOND)),
             rational(-3, 2),
             rational(7, 4),
         ),
         value_type(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             rational(0, 1),
             rational(20, 1),
         ),
@@ -136,7 +136,7 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
 #[trace("TC-413", "FR-092-AC-30")]
 #[test]
 fn bounded_quantity_missing_reversed_or_compound_endpoints_are_refused() {
-    let metre = UnitId::declared(node_key(METRE));
+    let metre = UnitId::Declared(node_key(METRE));
     let types = [
         bounded(metre.clone(), None, Some(rational(2, 1))),
         bounded(metre.clone(), Some(rational(0, 1)), None),
@@ -167,7 +167,7 @@ fn bounded_quantity_missing_reversed_or_compound_endpoints_are_refused() {
 #[test]
 fn bounded_quantity_add_and_less_than_preserve_operand_types() {
     let ty = bounded(
-        UnitId::declared(node_key(METRE)),
+        UnitId::Declared(node_key(METRE)),
         Some(rational(0, 1)),
         Some(rational(2, 1)),
     );
@@ -218,7 +218,7 @@ fn bounded_quantity_add_and_less_than_preserve_operand_types() {
 #[test]
 fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
     let length = bounded(
-        UnitId::declared(node_key(METRE)),
+        UnitId::Declared(node_key(METRE)),
         Some(rational(0, 1)),
         Some(rational(2, 1)),
     );
@@ -264,7 +264,7 @@ fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
 #[test]
 fn bounded_quantity_negation_is_operator_ineligible() {
     let length = bounded(
-        UnitId::declared(node_key(METRE)),
+        UnitId::Declared(node_key(METRE)),
         Some(rational(0, 1)),
         Some(rational(2, 1)),
     );
