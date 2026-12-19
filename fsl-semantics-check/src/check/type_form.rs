@@ -1446,7 +1446,7 @@ mod tests {
         assert_eq!(
             resolved.key(),
             &ValueType::Int(
-                IntegerInterval::new(Integer::from(0_i64), Integer::from(3_i64))
+                crate::check::test_exact::exact().interval(Integer::from(0_i64), Integer::from(3_i64))
                     .expect("ordered bounds"),
             )
         );
@@ -1494,7 +1494,7 @@ mod tests {
     }
 
     fn resolve_in(scope: &Scope, form: &TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
-        resolve_type_form(&scope.in_source(None), form, &root_location())
+        resolve_type_form(&scope.in_source(None, crate::check::test_exact::exact()), form, &root_location())
     }
 
     fn resolve(form: &TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
@@ -1514,18 +1514,15 @@ mod tests {
     }
 
     fn object_type(name: &str) -> TypeEnvironment {
-        TypeEnvironment::new(
+        crate::check::test_exact::type_environment(
             [],
             [ObjectTypeDeclaration::new(
-                filament_exact::EffectiveId::new(
-                    None,
-                    filament_exact::OriginalDeclarationKey::new("fixture", "o7"),
-                ),
+                crate::check::test_exact::effective_id(None, "fixture", "o7"),
                 name,
                 Vec::new(),
             )],
         )
-        .expect("one object type admits")
+        
     }
 
     /// FR-091-OQ-4 (TC-405): `Float32[mode]`/`Float64[mode]` resolve to a
@@ -1585,8 +1582,8 @@ mod tests {
     #[ix_trace_rs::trace("FR-497-AC-1", "TC-1287")]
     #[test]
     fn carried_quantity_resolution_retains_carrier_identity() {
-        let unit = UnitId::declared(
-            filament_exact::NodeKey::new(
+        let unit = UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -1637,7 +1634,7 @@ mod tests {
         assert_eq!(
             exact.carrier(),
             &QuantityCarrier::Integer {
-                domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+                domain: crate::check::test_exact::exact().interval(Integer::from(-2_i64), Integer::from(2_i64))
                     .expect("ordered bounds"),
                 rounding: RoundingMode::Exact,
             }
@@ -1677,8 +1674,8 @@ mod tests {
     )]
     #[test]
     fn carried_quantity_rejects_unbounded_or_invalid_carriers() {
-        let names = OneUnit::new(UnitId::declared(
-            filament_exact::NodeKey::new(
+        let names = OneUnit::new(UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -1738,24 +1735,27 @@ mod tests {
             panic!("a rational type");
         };
         let value = |numerator: i64, denominator: i64| {
-            filament_exact::Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("a nonzero denominator")
+            crate::check::test_exact::rational_of(numerator, denominator)
         };
         for (numerator, denominator) in [(1, 4), (-3, 1), (0, 1), (7, 12)] {
             assert!(
-                domain.contains(&value(numerator, denominator)),
+                crate::check::test_exact::exact()
+                    .contains_rational(&domain, &value(numerator, denominator))
+                    .expect("within the fixture limits"),
                 "{numerator}/{denominator} is a member"
             );
         }
         for (numerator, denominator) in [(8, 1), (-4, 1), (1, 13), (127, 5000)] {
             assert!(
-                !domain.contains(&value(numerator, denominator)),
+                !crate::check::test_exact::exact()
+                    .contains_rational(&domain, &value(numerator, denominator))
+                    .expect("within the fixture limits"),
                 "{numerator}/{denominator} is not a member"
             );
         }
 
-        let names = OneUnit::new(UnitId::declared(
-            filament_exact::NodeKey::new(
+        let names = OneUnit::new(UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -1837,7 +1837,7 @@ mod tests {
         );
         assert_ne!(unbounded, bounded);
         let inverted = resolve_form(
-            &empty_scope().in_source(None),
+            &empty_scope().in_source(None, crate::check::test_exact::exact()),
             &collection(CollectionKind::Set, &["3", "2"]),
         )
         .expect_err("an inverted bound refuses");
@@ -1906,10 +1906,7 @@ mod tests {
         let scope = scope_with(object_type("M::A"), Vec::new());
         assert_eq!(
             resolve_in(&scope, &reference("M::A")).expect("M::A is declared"),
-            ValueType::Reference(filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new("fixture", "o7")
-            ))
+            ValueType::Reference(crate::check::test_exact::effective_id(None, "fixture", "o7"))
         );
         let refusal = resolve_in(&scope, &reference("M::B")).unwrap_err();
         assert!(
@@ -1995,8 +1992,8 @@ mod stack_safe_type_form_carried_tests {
     }
 
     fn metre() -> UnitId {
-        UnitId::declared(
-            filament_exact::NodeKey::new(
+        UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -2028,7 +2025,9 @@ mod stack_safe_type_form_carried_tests {
                 optional_bounds(form, 5)?;
                 let decimal = match resolve_builtin(names, BuiltinType::Decimal, form)? {
                     Step::Leaf(value) => match &value {
-                        ValueType::Decimal(decimal) => decimal.clone(),
+                        ValueType::Decimal(decimal) => decimal
+                            .checked_copy(names.exact().bounds(), names.exact().storage())
+                            .map_err(|halt| stopped(form, halt))?,
                         _ => return Err(malformed(form)),
                     },
                     Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
@@ -2041,7 +2040,9 @@ mod stack_safe_type_form_carried_tests {
                 optional_bounds(form, 4)?;
                 let domain = match resolve_builtin(names, BuiltinType::Rational, form)? {
                     Step::Leaf(value) => match &value {
-                        ValueType::Rational(domain) => domain.clone(),
+                        ValueType::Rational(domain) => domain
+                            .checked_copy(names.exact().bounds(), names.exact().storage())
+                            .map_err(|halt| stopped(form, halt))?,
                         _ => return Err(malformed(form)),
                     },
                     Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
@@ -2104,7 +2105,10 @@ mod stack_safe_type_form_carried_tests {
         let names = OneUnit::new(metre());
         let (mut accepted, mut refused) = (0, 0);
         for form in carriers() {
-            let new = format!("{:?}", carried_quantity_type(metre(), &form));
+            let new = format!(
+                "{:?}",
+                carried_quantity_type(metre(), &form, names.exact())
+            );
             let old = format!(
                 "{:?}",
                 carried_quantity_type_recursive(&names, metre(), &form)
@@ -2138,8 +2142,14 @@ mod stack_safe_type_form_carried_tests {
                 TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
             });
             let resolved = resolve_form(&names, &form).expect("the form resolves");
-            let nodes = resolved.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            let mut nodes = 1;
+            let mut held = &resolved;
+            while let ValueType::Option(option) = held {
+                held = option.payload();
+                nodes += 1;
+            }
             assert_eq!(nodes, 100_001);
+            assert!(matches!(held, ValueType::CarriedQuantity(_)));
         });
     }
 }
