@@ -869,7 +869,8 @@ mod stack_safe {
     use ix_trace_rs::trace;
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("t", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+        crate::check::test_exact::node_key_of("t", vec![PathSegment::Text(name.to_owned())], 0)
+            .expect("a key")
     }
 
     fn nominal(name: &str, dependencies: &[&str]) -> TimeNominalNode {
@@ -1003,11 +1004,13 @@ mod stack_safe {
         dimension: NodeKey,
         identity: &str,
     ) -> Option<Vec<TimeNominalNode>> {
+        let exact = crate::check::test_exact::exact();
         fn resolve(
             unit: &PackageUnitRecord,
             units: &[PackageUnitRecord],
             dimension: NodeKey,
             identity: &str,
+            exact: Exact<'_>,
             seen: &mut BTreeSet<filament_checked::key::DeclarationKey>,
         ) -> Option<Vec<TimeNominalNode>> {
             if !seen.insert(unit.key.clone()) {
@@ -1016,14 +1019,14 @@ mod stack_safe {
             let target_nodes = match &unit.target {
                 Some(key) => {
                     let target = units.iter().find(|candidate| candidate.key == *key)?;
-                    resolve(target, units, dimension.clone(), identity, seen)?
+                    resolve(target, units, dimension.clone(), identity, exact, seen)?
                 }
                 None => Vec::new(),
             };
             let target = target_nodes.last().map(|node| node.key.clone());
-            let factor = rational(&unit.scale)?;
-            let offset = rational(&unit.offset)?;
-            let key = scalar_type_key(&unit.key, "unit", exact)?;
+            let factor = rational(&unit.scale, exact).expect("within the fixture limits")?;
+            let offset = rational(&unit.offset, exact).expect("within the fixture limits")?;
+            let key = scalar_type_key(&unit.key, "unit", exact).expect("within the fixture limits");
             let mut nodes = target_nodes;
             nodes.push(TimeNominalNode {
                 key,
@@ -1032,17 +1035,21 @@ mod stack_safe {
                     identity: identity.to_owned(),
                     node: unit.key.node.clone(),
                 }),
-                nominal: Some(NominalPayload::Unit(UnitPayload::new(
-                    dimension.clone(),
-                    target.clone(),
-                    factor,
-                    offset,
-                ))),
+                nominal: Some(
+                    exact
+                        .retain(NominalPayload::Unit(Box::new(UnitPayload::new(
+                            dimension.clone(),
+                            target.clone(),
+                            factor,
+                            offset,
+                        ))))
+                        .expect("within the fixture limits"),
+                ),
                 dependencies: std::iter::once(dimension).chain(target).collect(),
             });
             Some(nodes)
         }
-        resolve(start, units, dimension, identity, &mut BTreeSet::new())
+        resolve(start, units, dimension, identity, exact, &mut BTreeSet::new())
     }
 
     /// Chains of up to four units over every combination of a good or bad
@@ -1072,8 +1079,14 @@ mod stack_safe {
                             unit(at, target, scale, offset)
                         })
                         .collect();
-                    let new =
-                        package_unit_nominal_nodes(&units[0], &units, dimension.clone(), "id");
+                    let new = package_unit_nominal_nodes(
+                        &units[0],
+                        &units,
+                        dimension.clone(),
+                        "id",
+                        crate::check::test_exact::exact(),
+                    )
+                    .expect("within the fixture limits");
                     let old = package_unit_nominal_nodes_recursive(
                         &units[0],
                         &units,
@@ -1099,8 +1112,15 @@ mod stack_safe {
             let units: Vec<PackageUnitRecord> = (0..DEPTH)
                 .map(|at| unit(at, (at + 1 < DEPTH).then_some(at + 1), "2", "0"))
                 .collect();
-            let nodes = package_unit_nominal_nodes(&units[0], &units, key("Time"), "id")
-                .expect("the chain resolves");
+            let nodes = package_unit_nominal_nodes(
+                &units[0],
+                &units,
+                key("Time"),
+                "id",
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits")
+            .expect("the chain resolves");
             assert_eq!(nodes.len(), DEPTH);
             assert_eq!(nodes[DEPTH - 1].dependencies.len(), 2);
         });
