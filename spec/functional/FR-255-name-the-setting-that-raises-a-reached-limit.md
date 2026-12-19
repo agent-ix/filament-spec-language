@@ -69,8 +69,7 @@ size or count needed to diagnose or raise it (ADR-030 D-3). Every configurable
 value, storage, live-frame and search limit of FSL has one stable setting
 name. The same name raises it from the library, replay request and driver CLI
 where each entry point accepts that setting. Evaluation exposes eight value
-size limits with finite practical defaults; this ticket uses explicit
-`TBD(measurement)` placeholders until QSL-4938 publishes measured values.
+size limits with finite practical defaults from the measured table below.
 `u64::MAX` is not a default. Each storage owner also has a separate finite
 byte limit reserved before growth and released when its retained value is
 dropped. Cumulative `work_units`, `result_units` and `projection_bytes` are
@@ -111,14 +110,14 @@ engine limits and the typed inspection operation's limit have their own table
 
 | Setting | Stage | Limit kind | Library field | Default |
 | --- | --- | --- | --- | --- |
-| `value.integer_bits` | S6a | integer bits | `Bounds.integer_bits` | `TBD(measurement)` |
-| `value.decimal_digits` | S6a | decimal digits | `Bounds.decimal_digits` | `TBD(measurement)` |
-| `value.scale_expansion` | S6a | scale expansion | `Bounds.scale_expansion` | `TBD(measurement)` |
-| `value.text_input_bytes` | S6a | text bytes | `Bounds.text_input_bytes` | `TBD(measurement)` |
-| `value.text_scalars` | S6a | text scalars | `Bounds.text_scalars` | `TBD(measurement)` |
-| `value.normalized_scalars` | S6a | normalized scalars | `Bounds.normalized_scalars` | `TBD(measurement)` |
-| `value.value_occurrences` | S6a | value occurrences | `Bounds.value_occurrences` | `TBD(measurement)` |
-| `value.unit_edges` | S6a | unit-path edges | `Bounds.unit_edges` | `TBD(measurement)` |
+| `value.integer_bits` | S6a | integer bits | `Bounds.integer_bits` | 65536 bits |
+| `value.decimal_digits` | S6a | decimal digits | `Bounds.decimal_digits` | 16384 digits |
+| `value.scale_expansion` | S6a | scale expansion | `Bounds.scale_expansion` | 4096 digits |
+| `value.text_input_bytes` | S6a | text bytes | `Bounds.text_input_bytes` | 1048576 bytes |
+| `value.text_scalars` | S6a | text scalars | `Bounds.text_scalars` | 1048576 scalars |
+| `value.normalized_scalars` | S6a | normalized scalars | `Bounds.normalized_scalars` | 4194304 scalars |
+| `value.value_occurrences` | S6a | value occurrences | `Bounds.value_occurrences` | 1048576 occurrences |
+| `value.unit_edges` | S6a | unit-path edges | `Bounds.unit_edges` | 1024 edges |
 | `storage.builder_bytes` | S6a collection formation | retained bytes | collection-builder storage owner | `TBD(measurement)` |
 | `storage.session_bytes` | S6a suspended evaluation | retained bytes | session storage owner | `TBD(measurement)` |
 | `storage.checker_bytes` | certificate checking | retained bytes | mandatory checker storage owner | `TBD(measurement)` |
@@ -156,7 +155,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `temporal_evidence.valuations` | temporal evidence call | node count | `TemporalEvidenceLimits` valuation lookups | 1000000 lookups |
 | `temporal_evidence.captures` | temporal evidence call | node count | `TemporalEvidenceLimits` retained captures | 100000 captures |
 | `temporal_evidence.support` | temporal evidence call | node count | `TemporalEvidenceLimits` retained support | 1000000 pairs |
-| `temporal_evidence.history_span` | temporal evidence call | tick count | `TemporalEvidenceLimits` history span | 18446744073709551615 ticks |
+| `temporal_evidence.history_span` | temporal evidence call | tick count | `TemporalEvidenceLimits` history span | 1048576 ticks |
 | `temporal_evidence.evaluation_steps` | temporal evidence call | temporal-node visit count | `TemporalEvidenceLimits` temporal-node visits (`temporal.visit`) | 1000000 visits |
 | `temporal_evidence.lineage` | temporal evidence call | node count | `TemporalEvidenceLimits` result lineage | 1024 results |
 | `temporal_evidence.visited` | temporal evidence call | visit count | `TemporalEvidenceLimits` discrete visits | 2000000 visits |
@@ -204,7 +203,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `explore.states` | exploration | node count | exploration `Limits` max_states | 10000000 states |
 | `explore.transitions` | exploration | edge count | exploration `Limits` max_transitions | 100000000 transitions |
 | `evaluation.live_occurrences` | S6a evaluation | occurrence count | the evaluator's live-occurrence bound (NFR-130): call frames in progress and their bound argument values | 1048576 occurrences |
-| `evaluation.deadline_ms` | lifecycle evaluation | elapsed time | finite operation deadline supplied through `DeadlineSupply` | `TBD(QSL-4938)` milliseconds |
+| `evaluation.deadline_ms` | lifecycle evaluation | elapsed time | finite operation deadline supplied through `DeadlineSupply` | 600000 milliseconds |
 | `prepare.compile_work_units` | execution-backend prepare | discrete compile visits | `PrepareLimits` compile_work_units | 16777216 visits |
 | `prepare.code_bytes` | execution-backend prepare | input bytes | `PrepareLimits` code_bytes | 67108864 bytes |
 
@@ -736,8 +735,7 @@ registers it.
 The eight semantic value-size settings are `integer_bits`,
 `decimal_digits`, `scale_expansion`, `text_input_bytes`, `text_scalars`,
 `normalized_scalars`, `unit_edges` and `value_occurrences`. Each bounds one
-value at its language-level boundary and has a finite practical default,
-recorded as `TBD(measurement)` until QSL-4938 publishes calibrated values.
+value at its language-level boundary and has a finite practical default from the setting table.
 Raw input bytes, scale distances and unit-path lengths retain their own named
 input constraints. A workspace reservation denial is distinct from a
 semantic value-limit refusal.
@@ -828,15 +826,14 @@ add aliases to `StopRecord.cause`.
    return a usage refusal that names the operand, and no stage runs; a worker name whose `<value>` is 0 returns that refusal with cause `invalid_runtime_input`/`invalid-value`.
 7. **Absent settings take finite defaults.** When a caller does not
    configure a value, storage or stage-local search limit at an entry point,
-   FSL SHALL run with the finite default from its table. The eight value-size
-   defaults remain `TBD(measurement)` until QSL-4938 supplies measured values.
+   FSL SHALL run with the finite default from its table. No setting defaults to
+   `u64::MAX`.
 8. **Closed stop causes.** A stop cause SHALL be one of `value-limit`,
    `storage-limit`, `search-limit`, `live-frames`, `input-limit`, `deadline`
    or `cancelled`. Stage record, edge and candidate visit limits use
    `search-limit` while retaining their existing setting names.
 9. **Finite default deadline.** Every lifecycle evaluation has a finite
-   default deadline from `evaluation.deadline_ms`, pending the measured default
-   in QSL-4938. The trusted-local caller may opt out with
+   default deadline from `evaluation.deadline_ms` (600000 milliseconds). The trusted-local caller may opt out with
    `DeadlineSupply::Unbounded`; external replay, independent checking,
    server and third-party routes always use a finite deadline and cannot
    disable it.
@@ -945,7 +942,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-4 | For each row of the setting table, an input or operation that reaches that limit at its default succeeds once the row's setting is raised to fit it, through each applicable entry point: the library limits type's builder method, the replay request's `stage_limits` entry of that name, and the settings operation given the operand `<name>=<value>`. `replay.input_bytes`, `format.output_bytes`, and a row whose stage a replay does not run are exercised through the builder and the settings operation; the formatter receives the resulting `FormatLimits`. The supplied-value ceilings of FR-277 are not setting-table rows and travel in the typed `limits.supplied` member, not in `stage_limits`. | Test (TC-721, TC-931) |
 | FR-255-AC-5 | The settings operation given `s9.nodes=1`, given `s3.nodes=ten`, given `s3.nodes=-1`, and given `s3.nodes=5` and `s3.nodes=6` together, each returns a usage refusal naming the offending operand, and no stage runs. | Test (TC-721) |
 | FR-255-AC-6 | A compile with no limit configured at any entry point runs each stage at the defaults the table lists, and the effective limits a checked package records equal those defaults; an unconfigured format operation uses 1048576 output bytes. | Test (TC-721, TC-931) |
-| FR-255-AC-7 | The settings operation exposes the eight value-size limits with finite defaults; each is `TBD(measurement)` until the QSL-4938 measured table lands, and no default is `u64::MAX`. A caller override changes only the selected setting. | Test (TC-921) |
+| FR-255-AC-7 | The settings operation exposes the eight value-size limits with finite defaults; with the table defaults 65536 integer bits, 16384 decimal digits, 4096 scale expansion, 1048576 text input bytes, 1048576 text scalars, 4194304 normalized scalars, 1024 unit edges and 1048576 value occurrences, and no setting defaults to `u64::MAX`; `temporal_evidence.history_span` defaults to 1048576 ticks. A caller override changes only the selected setting. | Test (TC-921) |
 | FR-255-AC-8 | Every retained-storage owner reserves its finite byte bound before growth and releases reserved bytes when the value is dropped. Mandatory checker storage stops on denial; an optional cache skips or evicts; spilled keys remain included in logical retained bytes. | Test (TC-921) |
 | FR-255-AC-9 | Setting names are unique across value, storage, stage and engine limits and match the FSL setting-name grammar. A reached limit reports the owning setting, bound and needed size or count. | Test (TC-1161, TC-3245) |
 | FR-255-AC-13 | FR-126-AC-8's run stopped by `max_states` 2 settles `incomplete`, `LimitReached{limit: max_states, value: 2, setting: model_check.max_states}`, and the settings operation given `model_check.max_states=3` raises it; FR-101-AC-15's exploration with `max_states` 2 returns `Outcome::Bounded` at `Limit::States` with value 2 under setting `explore.states`, and `explore.states=3` leaves a model check's `max_states` at its default. FR-126-AC-6's `max_automaton_states` 50 stop names `max_automaton_states` and `model_check.max_automaton_states`; a ceiling of 1024 bytes that stops after spill names `spill_memory_bytes`, value 1024 and `model_check.spill_memory_ceiling_bytes`; FR-254-AC-3's `max_sample_steps` 1 stop names `statistical.max_sample_steps`. | Test (TC-1161, TC-3245) |
