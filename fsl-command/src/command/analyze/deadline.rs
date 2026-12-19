@@ -404,7 +404,7 @@ mod tests {
             )
         })
         .expect_err("prove must stop before file intake");
-        assert_intake_stop(error, &path, "replay");
+        assert_intake_stop(error, &path, "prove");
         let cancel = Cancel::new();
         let error = super::with_fake_elapsed(Duration::from_millis(2), || {
             command::replay_with_limits_and_cancel(
@@ -415,7 +415,7 @@ mod tests {
             )
         })
         .expect_err("replay must stop before file intake");
-        assert_intake_stop(error, &path, "monitor");
+        assert_intake_stop(error, &path, "replay");
         let cancel = Cancel::new();
         let error = super::with_fake_elapsed(Duration::from_millis(2), || {
             command::monitor(
@@ -436,7 +436,7 @@ mod tests {
             )
         })
         .expect_err("monitor must stop before opening a session");
-        assert_intake_stop(error);
+        assert_intake_stop(error, &path, "monitor");
     }
 
     #[test]
@@ -460,7 +460,7 @@ mod tests {
         })
         .err()
         .expect("compile must stop before file intake");
-        assert_intake_stop(error);
+        assert_intake_stop(error, &path, "package");
         let cancel = Cancel::new();
         let outcome = super::with_fake_elapsed(Duration::from_millis(2), || {
             command::check_outcome_with_source(
@@ -478,6 +478,18 @@ mod tests {
         assert_eq!(document.category().exit_code(), 22);
         assert_eq!(document.diagnostics()[0].code(), "cancelled");
         assert_eq!(document.diagnostics()[0].cause(), Some("deadline"));
+        assert_eq!(
+            document.diagnostics()[0].locus(),
+            Some(&fsl_replay::OutcomeLocus::Input {
+                operand: path.to_string_lossy().into_owned(),
+                member: None,
+                pointer: None,
+            })
+        );
+        let outcome = crate::outcome_format::outcome_document_value(document).unwrap();
+        assert_eq!(outcome["operation"], "check");
+        assert!(outcome["result"].is_null(), "{outcome}");
+        assert_eq!(outcome["items"], serde_json::json!([]), "{outcome}");
     }
 
     #[test]

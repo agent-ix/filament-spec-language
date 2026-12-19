@@ -427,6 +427,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::PlanOutputAdmission(_) | RunCause::AnalyzeAccounting(_) => {
             (types::Stage::Request, types::Details::Empty {})
         }
+        RunCause::InputCancelled { .. } => (types::Stage::Intake, types::Details::Empty {}),
         RunCause::Json(error) => (
             types::Stage::Request,
             types::Details::Json {
@@ -816,6 +817,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
+            RunCause::InputCancelled { cause, .. } => Some(super::cancel_cause_name(*cause)),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::PlanTimedPredicate(_)
             | RunCause::PlanTransition(_)

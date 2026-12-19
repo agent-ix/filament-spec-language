@@ -170,6 +170,7 @@ impl RunCause {
                 original.catalog().0
             }
             Self::Io { .. } => Code::IoError,
+            Self::InputCancelled { .. } => Code::Cancelled,
             Self::Json(_) => Code::InvalidRequest,
             Self::ClauseRequest { .. }
             | Self::MonitorTargetRequest { .. }

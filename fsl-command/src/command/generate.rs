@@ -3787,15 +3787,11 @@ fn stopped_settlement(
         _ => GenerateItemResult::Incomplete,
     };
     let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
-        Some("cancelled"),
+        cause.map(super::cancel_cause_name),
         "cancelled",
         None,
         "generation was cancelled",
-    )
-    .with_details(Some(serde_json::Map::from_iter([(
-        "cause".to_owned(),
-        Value::String(format!("{cause:?}")),
-    )])));
+    );
     GenerateSettlement {
         result: typed_result,
         record: GenerateRecord::RouteDisposition {
@@ -3872,9 +3868,13 @@ mod tests {
         assert_eq!(executor.calls, 0);
         assert!(!target.exists());
         assert_eq!(result.outcome.items().len(), 2);
-        for item in result.outcome.items() {
+        let document: Value = serde_json::from_slice(&result.bytes).unwrap();
+        assert_eq!(document["operation"], "generate");
+        assert!(document["result"].is_null(), "{document}");
+        for (index, item) in result.outcome.items().iter().enumerate() {
+            assert_eq!(item["request_index"], index);
             assert_eq!(item["result"], "incomplete");
-            assert!(item.to_string().contains("deadline"), "{item}");
+            assert_eq!(item["diagnostics"][0]["cause"], "deadline", "{item}");
             assert!(item["artifacts"].as_array().unwrap().is_empty());
         }
     }

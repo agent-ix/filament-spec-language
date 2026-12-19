@@ -668,7 +668,8 @@ fn prepare_source_check(
     files: &CheckFiles<'_>,
     intake: &mut Intake<'_>,
 ) -> Result<(FormalSource, PreparedSourceCheck)> {
-    files.poll()?;
+    let _ = files.cancel.poll();
+    poll_input_cancel(files.cancel, source_path)?;
     validate_check_selections(&inputs.models, "--model")?;
     validate_check_selections(&inputs.libraries, "--library")?;
     let extensions = inputs
@@ -1073,6 +1074,14 @@ impl PreparedRun {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunCause {
+    /// Cancellation observed while admitting a named input.
+    #[error("the operation was cancelled at input {operand}")]
+    InputCancelled {
+        /// The first cancellation cause reported by the original handle.
+        cause: filament_exact::CancelCause,
+        /// The caller's input operand.
+        operand: String,
+    },
     /// The original runtime constructor stopped with its actual native cause.
     #[error("resource_exhausted/allocation-failed: {requested} bytes")]
     NativeConstruction {
@@ -2130,6 +2139,20 @@ impl RunError {
 
         let operation = self.operation;
         match &self.cause {
+            RunCause::InputCancelled { cause, operand } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(cancel_cause_name(*cause)),
+                        Code::Cancelled.as_str(),
+                        Some(OutcomeLocus::Input {
+                            operand: operand.clone(),
+                            member: None,
+                            pointer: None,
+                        }),
+                        "the operation was cancelled during input admission",
+                    ),
+                ])
+            }
             RunCause::PlanTimedPredicate(_)
             | RunCause::PlanTransition(_)
             | RunCause::PlanTransitionIdentity(_)
@@ -2742,6 +2765,24 @@ fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
     Ok(())
 }
 
+fn cancel_cause_name(cause: filament_exact::CancelCause) -> &'static str {
+    match cause {
+        filament_exact::CancelCause::Requested => "requested",
+        filament_exact::CancelCause::Deadline => "deadline",
+    }
+}
+
+/// Name the operand at the input boundary where cancellation was observed.
+fn poll_input_cancel(cancel: &filament_exact::Cancel, path: &Path) -> Result<()> {
+    if let Some(cause) = cancel.cause() {
+        return Err(RunCause::InputCancelled {
+            cause,
+            operand: path.to_string_lossy().into_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn read_file_with_cancel(
     path: &Path,
     limit: usize,
@@ -2751,21 +2792,21 @@ fn read_file_with_cancel(
         path: path.into(),
         error,
     };
-    poll_cancel(cancel)?;
+    poll_input_cancel(cancel, path)?;
     let file = File::open(path).map_err(io)?;
     let ceiling = u64::try_from(limit).map_err(|error| io(io::Error::other(error)))?;
     let mut input = file.take(ceiling.saturating_add(1));
     let mut bytes = Vec::new();
     let mut block = [0; 64 * 1024];
     loop {
-        poll_cancel(cancel)?;
+        poll_input_cancel(cancel, path)?;
         let read = input.read(&mut block).map_err(io)?;
         if read == 0 {
             break;
         }
         bytes.extend_from_slice(&block[..read]);
     }
-    poll_cancel(cancel)?;
+    poll_input_cancel(cancel, path)?;
     if bytes.len() > limit {
         return Err(RunCause::Limit(IntakeLimitKind::FileBytes));
     }
@@ -3174,6 +3215,7 @@ fn run_with_deadline(
             |bytes| export::check_selected(bytes, selection),
             |directory, bytes| {
                 deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
+                poll_input_cancel(cancel, path)?;
                 export::run_selected_bytes(directory, bytes, selection, limits, overrides, cancel)
             },
         );
@@ -3251,6 +3293,7 @@ fn run_configured(
                 analyze::deadline::request_milliseconds(bytes)?
             };
             deadline.shorten(requested);
+            poll_input_cancel(cancel, path)?;
             if trusted_unbounded && requested.is_none() {
                 deadline.finish_window();
             }
