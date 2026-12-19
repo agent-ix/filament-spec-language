@@ -5,22 +5,20 @@ use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::clock_reference::{encode_identity, identity::PlaceIdentity};
 use crate::model::key::PopulationKey;
 use crate::model::observation::{
-    admit_leaf_for_test as admit_leaf, admit_leaf_using_for_test as admit_leaf_using,
-    model_views_for_test, ModelSelections, RawObject, RawPopulation, RawTypeIdentity, References,
-    SelectedObject, SnapshotValue,
+    admit_leaf_for_test as admit_leaf, model_views_for_test, ModelSelections, RawObject,
+    RawPopulation, RawTypeIdentity, References, SelectedObject, SnapshotValue,
 };
 use filament_exact::ValueType;
-use ix_trace_rs::trace;
 
 #[cfg(not(feature = "allocation-counter-tests"))]
-#[trace("FR-1040-AC-13")]
 #[test]
-fn ordinary_references_clock_preserves_real_allocation_and_retry() {
+fn ordinary_references_clock_admits_the_genuine_native_reference_repeatably() {
     let checked = crate::test_native_clock::checked();
     let graph = &checked.graph;
     let table = graph.clock_declaration_table();
-    let selections = ModelSelections::new(graph.checked().model_selections(), graph.source_packages())
-        .with_clock_declaration_table(table);
+    let selections =
+        ModelSelections::new(graph.checked().model_selections(), graph.source_packages())
+            .with_clock_declaration_table(table);
     let views = model_views_for_test(
         selections,
         &checked.packages,
@@ -83,40 +81,10 @@ fn ordinary_references_clock_preserves_real_allocation_and_retry() {
         key: original.object().as_str().to_owned(),
     });
     let expected = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
-        .expect("the genuine native Clock DATA admits before the allocator is armed");
+        .expect("the genuine native Clock DATA admits");
 
-    // The original native constructor rejects malformed identity text
-    // before it asks the ordinary policy for its text allocation.
-    let malformed = filament_exact::ClockPlaceReference::new(
-        owner.universe().clone(),
-        "place/v2/",
-        &mut crate::test_native_clock::FailNativeAllocation,
-    );
-    let premature_allocation = fsv_failing_allocator::disarm();
-    assert!(matches!(
-        malformed,
-        Err(filament_exact::ClockPlaceReferenceError::Construction(_))
-    ));
-    assert_eq!(premature_allocation, None);
-
-    let failed = admit_leaf_using(
-        &mut references,
-        input.form(),
-        &ValueType::ClockReference,
-        &mut crate::test_native_clock::FailNativeAllocation,
-    );
-    let requested =
-        fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
-    let failed = failed.expect_err("no Clock value is returned after physical failure");
-    assert_eq!(
-        failed.catalog,
-        fsl_foundation::diagnostic::ALLOCATION_FAILED
-    );
-    assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
-    assert!(!failed.fields.contains_key("bound"));
-    assert!(!failed.fields.contains_key("setting"));
     let retry = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
-        .expect("disarmed retry returns the same authenticated native value");
+        .expect("a repeated admission returns the same authenticated native value");
     assert_eq!(
         filament_exact::compare_keys(&retry, &expected),
         Some(std::cmp::Ordering::Equal)

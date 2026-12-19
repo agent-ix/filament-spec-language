@@ -69,12 +69,9 @@ use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::fault::temporal_clause as fault;
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::NodeKey;
-use filament_exact::{Integer, Rational, ValueType};
+use filament_exact::{Integer, Rational, Stop, StorageLease, ValueType};
 #[cfg(test)]
 use filament_semantic_value::bound::TimedInterval;
 use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
@@ -2078,17 +2075,21 @@ pub enum PackagePropertyRefusal {
     /// The original package formula refusal, without changing its condition.
     #[error(transparent)]
     Form(#[from] PackageClauseRefusal),
-    /// The caller's original native ledger denied a charge before its operation.
-    #[error(
-        "native property charge denied: {denied:?} (bound {configured_bound}, locus {locus:?})"
-    )]
-    Native {
-        /// Original first unpaid resource and attempted amount.
-        denied: NativeJoinDeniedCharge,
-        /// Original non-owning denial locus, including an earlier caller phase.
-        locus: Option<NativeJoinLocus>,
-        /// Original configured ceiling for the denied resource.
-        configured_bound: u64,
+    /// The caller's discrete visit limit was exhausted.
+    #[error("native property visit limit {limit} exhausted at {locus:?}")]
+    Visits {
+        /// The caller's configured visit limit.
+        limit: u64,
+        /// The step that needed the refused visit.
+        locus: NativeJoinLocus,
+    },
+    /// The caller's live storage owner refused a reservation.
+    #[error("native property storage refused: {stop:?} at {locus:?}")]
+    Storage {
+        /// The owner's refusal.
+        stop: Stop,
+        /// The step that needed the refused storage.
+        locus: NativeJoinLocus,
     },
     /// A prepaid working vector could not reserve storage.
     #[error(transparent)]
@@ -2114,7 +2115,7 @@ impl PackageClauseForm {
         &self,
         budget: &mut NativeJoinBudget,
     ) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
-        let mut provision = MeteredProperty { budget };
+        let mut provision = MeteredProperty::new(budget);
         provision.work(None)?;
         check_package_fairness(self.profile, &self.fairness)?;
         let (formula, _) = package::package_formula_with_provision(&self.formula, &mut provision)?;
@@ -2182,43 +2183,51 @@ impl PropertyProvision for UnmeteredProperty {
 
 struct MeteredProperty<'a> {
     budget: &'a mut NativeJoinBudget,
+    visits: u64,
+    storage: Option<StorageLease>,
 }
 
-impl MeteredProperty<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        row: Option<usize>,
-    ) -> Result<(), PackagePropertyRefusal> {
-        let locus = NativeJoinLocus {
+impl<'a> MeteredProperty<'a> {
+    fn new(budget: &'a mut NativeJoinBudget) -> Self {
+        Self {
+            budget,
+            visits: 0,
+            storage: None,
+        }
+    }
+
+    fn locus(row: Option<usize>) -> NativeJoinLocus {
+        NativeJoinLocus {
             source: row.map_or(
                 NativeJoinLocusSource::Package,
                 NativeJoinLocusSource::AdapterRow,
             ),
             form: "package_clause_property",
-        };
-        self.budget
-            .accounted_charge(kind, amount, locus)
-            .map_err(|denied| PackagePropertyRefusal::Native {
-                denied,
-                locus: self.budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => self.budget.work_limit(),
-                    NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                },
-            })
+        }
+    }
+
+    fn reserve(&mut self, bytes: u128, row: Option<usize>) -> Result<(), PackagePropertyRefusal> {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let lease = self.budget.storage().reserve(bytes).map_err(|stop| {
+            PackagePropertyRefusal::Storage {
+                stop,
+                locus: Self::locus(row),
+            }
+        })?;
+        match &mut self.storage {
+            Some(held) => held
+                .merge(lease)
+                .expect("one storage owner backs the property walk"),
+            None => self.storage = Some(lease),
+        }
+        Ok(())
     }
 
     fn integer(&mut self, integer: &Integer, row: usize) -> Result<(), PackagePropertyRefusal> {
         self.work(Some(row))?;
         let footprint = integer.copy_footprint();
         if footprint.bytes != 0 {
-            self.charge(
-                NativeJoinChargeKind::Storage,
-                1 + footprint.bytes as u128,
-                Some(row),
-            )?;
+            self.reserve(footprint.bytes as u128, Some(row))?;
         }
         Ok(())
     }
@@ -2228,7 +2237,17 @@ impl PropertyProvision for MeteredProperty<'_> {
     type Error = PackagePropertyRefusal;
 
     fn work(&mut self, row: Option<usize>) -> Result<(), Self::Error> {
-        self.charge(NativeJoinChargeKind::Work, 1, row)
+        let limit = self.budget.visit_limit();
+        match self.visits.checked_add(1).filter(|visits| *visits <= limit) {
+            Some(visits) => {
+                self.visits = visits;
+                Ok(())
+            }
+            None => Err(PackagePropertyRefusal::Visits {
+                limit,
+                locus: Self::locus(row),
+            }),
+        }
     }
     fn room<T>(
         &mut self,
@@ -2239,7 +2258,7 @@ impl PropertyProvision for MeteredProperty<'_> {
         let needed = list.len() as u128 + additional as u128;
         if needed > list.capacity() as u128 {
             let target = needed.max(list.capacity().saturating_mul(2) as u128);
-            self.charge(NativeJoinChargeKind::Storage, 1 + target, row)?;
+            self.reserve(target.saturating_mul(std::mem::size_of::<T>() as u128), row)?;
             list.try_reserve_exact(usize::try_from(target).unwrap_or(usize::MAX) - list.len())?;
         }
         Ok(())
@@ -2310,10 +2329,18 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
 mod package_property_budget_tests {
     use super::*;
 
-    fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
-        let mut ledger = NativeJoinBudget::new(work, storage);
-        ledger.resume();
-        ledger
+    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
+        NativeJoinBudget::new(visits, storage)
+    }
+
+    /// The least limit under which `form` still classifies.
+    fn least_limit(form: &PackageClauseForm, ledger_for: impl Fn(u64) -> NativeJoinBudget) -> u64 {
+        (0..100_000u64)
+            .find(|limit| {
+                form.property_form_with_budget(&mut ledger_for(*limit))
+                    .is_ok()
+            })
+            .expect("a finite limit admits the property read")
     }
 
     fn form(formula: Vec<PackageFormulaNode>) -> PackageClauseForm {
@@ -2596,78 +2623,41 @@ mod package_property_budget_tests {
 
     /// Trace: FR-1044-AC-1, FR-940-AC-1
     #[test]
-    fn property_budget_exact_short_and_zero_limits_retain_native_denial_data() {
+    fn property_budget_exact_and_short_limits_retain_typed_denials() {
         let form = nested();
-        let mut measured = ledger(10_000, 10_000);
+        let visits = least_limit(&form, |limit| ledger(limit, 10_000));
+        let bytes = least_limit(&form, |limit| ledger(10_000, limit));
+        assert!(visits > 0 && bytes > 0);
         assert_eq!(
-            form.property_form_with_budget(&mut measured).unwrap(),
+            form.property_form_with_budget(&mut ledger(visits, bytes))
+                .unwrap(),
             Some(PropertyForm::Safety)
         );
-        let paid = measured.consumed();
-        let mut exact = ledger(paid.work, paid.storage);
-        assert_eq!(
-            form.property_form_with_budget(&mut exact).unwrap(),
-            Some(PropertyForm::Safety)
-        );
-        assert_eq!(exact.consumed(), paid);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            for bound in [
-                0,
-                match kind {
-                    NativeJoinChargeKind::Work => paid.work - 1,
-                    NativeJoinChargeKind::Storage => paid.storage - 1,
-                },
-            ] {
-                let mut short = ledger(
-                    if kind == NativeJoinChargeKind::Work {
-                        bound
-                    } else {
-                        paid.work
-                    },
-                    if kind == NativeJoinChargeKind::Storage {
-                        bound
-                    } else {
-                        paid.storage
-                    },
-                );
-                let refusal = form.property_form_with_budget(&mut short).unwrap_err();
-                let PackagePropertyRefusal::Native {
-                    denied,
-                    locus,
-                    configured_bound,
-                } = refusal
-                else {
-                    panic!("the native owner must retain its typed refusal");
-                };
-                assert_eq!(denied.kind, kind);
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(configured_bound, bound);
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert_eq!(locus.unwrap().form, "package_clause_property");
-                assert!(denied.amount > 0);
-                if kind == NativeJoinChargeKind::Work && bound == 0 {
-                    assert_eq!(short.consumed().storage, 0);
-                    assert_eq!(denied.amount, 1);
-                }
-            }
+        for limit in [0, visits - 1] {
+            let refusal = form
+                .property_form_with_budget(&mut ledger(limit, 10_000))
+                .unwrap_err();
+            assert!(matches!(
+                refusal,
+                PackagePropertyRefusal::Visits { limit: bound, locus }
+                    if bound == limit && locus.form == "package_clause_property"
+            ));
         }
-        let mut reused = ledger(paid.work * 2, paid.storage * 2 - 1);
-        form.property_form_with_budget(&mut reused).unwrap();
-        assert!(matches!(
-            form.property_form_with_budget(&mut reused),
-            Err(PackagePropertyRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
-        ));
+        for limit in [0, bytes - 1] {
+            let refusal = form
+                .property_form_with_budget(&mut ledger(10_000, limit))
+                .unwrap_err();
+            assert!(matches!(
+                refusal,
+                PackagePropertyRefusal::Storage { stop: Stop::Physical(_), locus }
+                    if locus.form == "package_clause_property"
+            ));
+        }
     }
 
     /// Trace: FR-940-AC-1
     #[test]
-    fn property_budget_pays_each_actual_rational_interval_copy() {
+    fn property_budget_reserves_each_actual_rational_interval_copy() {
         let large: Integer = "680564733841876926926749214863536422912".parse().unwrap();
         let bytes = large.copy_footprint().bytes as u64;
         assert!(bytes > 0);
@@ -2684,23 +2674,11 @@ mod package_property_budget_tests {
         };
         let small_form = form(vec![eventually(Some(timed(Integer::one())), 1), holds()]);
         let large_form = form(vec![eventually(Some(timed(large)), 1), holds()]);
-        let mut small = ledger(10_000, 10_000);
-        let mut big = ledger(10_000, 10_000);
-        assert_eq!(
-            small_form.property_form_with_budget(&mut small).unwrap(),
-            Some(PropertyForm::Safety)
-        );
-        assert_eq!(
-            large_form.property_form_with_budget(&mut big).unwrap(),
-            Some(PropertyForm::Safety)
-        );
+        let small = least_limit(&small_form, |limit| ledger(10_000, limit));
+        let big = least_limit(&large_form, |limit| ledger(10_000, limit));
         // Two owned integer numerators per interval; the arena and operator
         // list each retain their own interval copy. Inline denominators allocate nothing.
-        assert_eq!(
-            big.consumed().storage - small.consumed().storage,
-            4 * (1 + bytes)
-        );
-        assert_eq!(big.consumed().work, small.consumed().work);
+        assert_eq!(big - small, 4 * bytes);
         let (checked, operators) = package::package_formula(&large_form.formula).unwrap();
         assert_eq!(
             operators[0].interval,
@@ -2709,28 +2687,21 @@ mod package_property_budget_tests {
                 _ => panic!("unary interval"),
             }
         );
-        let total = big.consumed();
         assert_eq!(
             large_form
-                .property_form_with_budget(&mut ledger(total.work, total.storage))
+                .property_form_with_budget(&mut ledger(10_000, big))
                 .unwrap(),
             Some(PropertyForm::Safety)
         );
         assert!(matches!(
-            large_form.property_form_with_budget(&mut ledger(total.work, total.storage - 1)),
-            Err(PackagePropertyRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
+            large_form.property_form_with_budget(&mut ledger(10_000, big - 1)),
+            Err(PackagePropertyRefusal::Storage { .. })
         ));
     }
 
     /// Trace: FR-940-AC-1
     #[test]
-    fn property_denial_precedes_allocation_and_keeps_an_earlier_locus() {
+    fn property_denial_precedes_allocation() {
         let form = nested();
         let mut zero = ledger(10_000, 0);
         fsv_failing_allocator::arm(0);
@@ -2739,13 +2710,7 @@ mod package_property_budget_tests {
         assert_eq!(denied_allocation, None);
         assert!(matches!(
             refusal,
-            Err(PackagePropertyRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
+            Err(PackagePropertyRefusal::Storage { .. })
         ));
 
         let mut paid = ledger(10_000, 10_000);
@@ -2757,22 +2722,5 @@ mod package_property_budget_tests {
             refusal,
             Err(PackagePropertyRefusal::Allocation(_))
         ));
-        assert!(paid.consumed().storage > 0);
-        assert_eq!(paid.first_unpaid(), None);
-
-        let mut prior = ledger(0, 0);
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "composition_owner",
-        };
-        let original = prior
-            .accounted_charge(NativeJoinChargeKind::Storage, 19, locus)
-            .unwrap_err();
-        let before = prior.consumed();
-        let refusal = form.property_form_with_budget(&mut prior).unwrap_err();
-        assert!(matches!(refusal, PackagePropertyRefusal::Native {
-            denied, locus: Some(actual), configured_bound: 0,
-        } if denied == original && actual == locus));
-        assert_eq!(prior.consumed(), before);
     }
 }

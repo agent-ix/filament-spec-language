@@ -354,13 +354,12 @@ impl ModelSpellings {
         budget: &mut B,
         mut visit: impl FnMut(&'a str, &'a str, super::SourceUseLocus, &mut B) -> Result<(), B::Error>,
     ) -> Result<(), B::Error> {
-        use filament_contract_model::NativeJoinChargeKind::Work;
         use super::SourceUseLocus::ModelAlias;
 
-        budget.charge(Work, 0, ModelAlias(0))?;
+        budget.visit(0, ModelAlias(0))?;
         for (position, alias) in self.declared_aliases(Some(unit)).iter().enumerate() {
             let locus = ModelAlias(position);
-            budget.charge(Work, 1, locus)?;
+            budget.visit(1, locus)?;
             if super::source_model::is_source_alias(alias) {
                 continue;
             }
@@ -521,10 +520,18 @@ impl ModelSpellings {
         &'a self,
         unit: Option<&RawSourceRef>,
         spelling: &'a str,
-    ) -> (&'a str, impl Iterator<Item = (&'a str, Option<&'a EffectiveId>)>) {
-        let alias = spelling.split_once("::").map_or(super::source_model::ALIAS, |(alias, _)| alias);
+    ) -> (
+        &'a str,
+        impl Iterator<Item = (&'a str, Option<&'a EffectiveId>)>,
+    ) {
+        let alias = spelling
+            .split_once("::")
+            .map_or(super::source_model::ALIAS, |(alias, _)| alias);
         let entries = self.package(unit, alias).into_iter().flat_map(|package| {
-            package.names.iter().map(|(name, row)| (name.as_str(), row.object.as_ref()))
+            package
+                .names
+                .iter()
+                .map(|(name, row)| (name.as_str(), row.object.as_ref()))
         });
         (alias, entries)
     }

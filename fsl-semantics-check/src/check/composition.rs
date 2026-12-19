@@ -22,11 +22,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
-use filament_exact::{Identifier, NodeKey};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, PropertyForm,
@@ -1240,15 +1237,21 @@ pub enum CompositionGraphErrorCode {
 /// A composition graph refusal without an allocated diagnostic payload.
 #[derive(Debug, thiserror::Error)]
 pub enum CompositionGraphRefusal {
-    /// The original caller ledger denied a charge before its operation.
-    #[error("composition graph charge denied: {denied:?} at {locus:?}")]
-    Budget {
-        /// The first unpaid resource and attempted amount.
-        denied: NativeJoinDeniedCharge,
-        /// The original denial locus, including an earlier caller phase.
-        locus: Option<NativeJoinLocus>,
-        /// The caller's configured ceiling for the denied resource.
-        configured_bound: u64,
+    /// The caller's discrete visit limit was exhausted.
+    #[error("composition graph visit limit {limit} exhausted at {locus:?}")]
+    Visits {
+        /// The caller's configured visit limit.
+        limit: u64,
+        /// The step that needed the refused visits.
+        locus: NativeJoinLocus,
+    },
+    /// The caller's live storage owner refused a reservation.
+    #[error("composition graph storage refused: {stop:?} at {locus:?}")]
+    Storage {
+        /// The owner's refusal.
+        stop: Stop,
+        /// The step that needed the refused storage.
+        locus: NativeJoinLocus,
     },
     /// A successor index lies outside the supplied graph.
     #[error("composition row {row} successor {index} is outside {len} rows")]
@@ -1269,10 +1272,8 @@ impl CompositionGraphRefusal {
     /// Stable typed condition for this refusal.
     pub fn code(&self) -> CompositionGraphErrorCode {
         match self {
-            Self::Budget { denied, .. } => match denied.kind {
-                NativeJoinChargeKind::Work => CompositionGraphErrorCode::WorkLimit,
-                NativeJoinChargeKind::Storage => CompositionGraphErrorCode::StorageLimit,
-            },
+            Self::Visits { .. } => CompositionGraphErrorCode::WorkLimit,
+            Self::Storage { .. } => CompositionGraphErrorCode::StorageLimit,
             Self::IndexOutOfRange { .. } => CompositionGraphErrorCode::IndexOutOfRange,
             Self::Allocation(_) => CompositionGraphErrorCode::Allocation,
         }
@@ -1305,43 +1306,70 @@ pub fn strongly_connected_components(
     successors: &[Vec<usize>],
     budget: &mut NativeJoinBudget,
 ) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
-    composition_components_core(
-        successors,
-        &mut CompositionProvision {
-            budget: Some(budget),
-        },
-    )
+    composition_components_core(successors, &mut CompositionProvision::new(budget))
 }
 
 struct CompositionProvision<'a> {
-    budget: Option<&'a mut NativeJoinBudget>,
+    budget: &'a mut NativeJoinBudget,
+    visits: u64,
+    storage: Option<StorageLease>,
 }
 
-impl CompositionProvision<'_> {
-    fn charge(
+impl<'a> CompositionProvision<'a> {
+    fn new(budget: &'a mut NativeJoinBudget) -> Self {
+        Self {
+            budget,
+            visits: 0,
+            storage: None,
+        }
+    }
+
+    fn locus(row: Option<usize>) -> NativeJoinLocus {
+        NativeJoinLocus {
+            source: row.map_or(
+                NativeJoinLocusSource::Package,
+                NativeJoinLocusSource::AdapterRow,
+            ),
+            form: "composition_components",
+        }
+    }
+
+    fn visit(&mut self, amount: u128, row: Option<usize>) -> Result<(), CompositionGraphRefusal> {
+        let limit = self.budget.visit_limit();
+        match u64::try_from(amount)
+            .ok()
+            .and_then(|amount| self.visits.checked_add(amount))
+            .filter(|visits| *visits <= limit)
+        {
+            Some(visits) => {
+                self.visits = visits;
+                Ok(())
+            }
+            None => Err(CompositionGraphRefusal::Visits {
+                limit,
+                locus: Self::locus(row),
+            }),
+        }
+    }
+
+    fn reserve(
         &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
+        entries: u128,
         row: Option<usize>,
     ) -> Result<(), CompositionGraphRefusal> {
-        if let Some(budget) = &mut self.budget {
-            let locus = NativeJoinLocus {
-                source: row.map_or(
-                    NativeJoinLocusSource::Package,
-                    NativeJoinLocusSource::AdapterRow,
-                ),
-                form: "composition_components",
-            };
-            budget
-                .accounted_charge(kind, amount, locus)
-                .map_err(|denied| CompositionGraphRefusal::Budget {
-                    denied,
-                    locus: budget.first_unpaid_locus(),
-                    configured_bound: match denied.kind {
-                        NativeJoinChargeKind::Work => budget.work_limit(),
-                        NativeJoinChargeKind::Storage => budget.storage_limit(),
-                    },
-                })?;
+        let refuse = |stop| CompositionGraphRefusal::Storage {
+            stop,
+            locus: Self::locus(row),
+        };
+        let bytes = entries
+            .saturating_mul(std::mem::size_of::<usize>() as u128)
+            .min(u128::from(u64::MAX)) as u64;
+        let lease = self.budget.storage().reserve(bytes).map_err(refuse)?;
+        match &mut self.storage {
+            Some(held) => held
+                .merge(lease)
+                .expect("one storage owner backs the composition walk"),
+            None => self.storage = Some(lease),
         }
         Ok(())
     }
@@ -1377,17 +1405,16 @@ impl crate::check::scc::Meter for CompositionProvision<'_> {
         amount: u128,
         row: Option<usize>,
     ) -> Result<(), Self::Error> {
-        let kind = match kind {
-            crate::check::scc::ChargeKind::WorkRootVisit
-            | crate::check::scc::ChargeKind::WorkEdge => return Ok(()),
-            crate::check::scc::ChargeKind::WorkAdmission
-            | crate::check::scc::ChargeKind::WorkRootLoop
-            | crate::check::scc::ChargeKind::WorkTraversal
-            | crate::check::scc::ChargeKind::WorkStack
-            | crate::check::scc::ChargeKind::WorkOutput => NativeJoinChargeKind::Work,
-            crate::check::scc::ChargeKind::Storage => NativeJoinChargeKind::Storage,
-        };
-        CompositionProvision::charge(self, kind, amount, row)
+        use crate::check::scc::ChargeKind;
+        match kind {
+            ChargeKind::WorkRootVisit | ChargeKind::WorkEdge => Ok(()),
+            ChargeKind::WorkAdmission
+            | ChargeKind::WorkRootLoop
+            | ChargeKind::WorkTraversal
+            | ChargeKind::WorkStack
+            | ChargeKind::WorkOutput => self.visit(amount, row),
+            ChargeKind::Storage => self.reserve(amount, row),
+        }
     }
 }
 
@@ -1395,10 +1422,8 @@ impl crate::check::scc::Meter for CompositionProvision<'_> {
 mod bounded_components_tests {
     use super::*;
 
-    fn budget(work: u64, storage: u64) -> NativeJoinBudget {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        budget.resume();
-        budget
+    fn budget(visits: u64, storage: u64) -> NativeJoinBudget {
+        NativeJoinBudget::new(visits, storage)
     }
 
     /// Trace: FR-1044-AC-6
@@ -1437,97 +1462,57 @@ mod bounded_components_tests {
                 len: 1,
             }
         ));
-        assert_eq!(ledger.first_unpaid(), None);
+        assert_eq!(ledger.visits(), 0);
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
-    fn bounded_components_pay_exactly_and_refuse_short_or_zero_allowances() {
+    fn bounded_components_refuse_short_visit_and_storage_allowances() {
         // Repeated edges, nested DFS frames, a singleton, and more than one
         // component exercise every working buffer and its growth.
         let graph = vec![vec![1, 1], vec![2], vec![0, 3], vec![], vec![4]];
-        let mut measured = budget(10_000, 10_000);
-        let expected = composition_components(&graph, &mut measured).unwrap();
-        let paid = measured.consumed();
-        let mut exact = budget(paid.work, paid.storage);
+        let expected = composition_components(&graph, &mut budget(10_000, 10_000)).unwrap();
+
+        let visits = (0..10_000u64)
+            .find(|limit| composition_components(&graph, &mut budget(*limit, 10_000)).is_ok())
+            .expect("a finite visit limit admits the walk");
+        assert!(visits > 0);
         assert_eq!(
-            composition_components(&graph, &mut exact).unwrap(),
+            composition_components(&graph, &mut budget(visits, 10_000)).unwrap(),
             expected
         );
-        assert_eq!(exact.consumed(), paid);
+        let refusal = composition_components(&graph, &mut budget(visits - 1, 10_000)).unwrap_err();
+        assert_eq!(refusal.code(), CompositionGraphErrorCode::WorkLimit);
+        assert!(matches!(
+            refusal,
+            CompositionGraphRefusal::Visits { limit, locus }
+                if limit == visits - 1 && locus.form == "composition_components"
+        ));
 
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            for bound in [
-                0,
-                match kind {
-                    NativeJoinChargeKind::Work => paid.work - 1,
-                    NativeJoinChargeKind::Storage => paid.storage - 1,
-                },
-            ] {
-                let mut short = budget(
-                    if kind == NativeJoinChargeKind::Work {
-                        bound
-                    } else {
-                        paid.work
-                    },
-                    if kind == NativeJoinChargeKind::Storage {
-                        bound
-                    } else {
-                        paid.storage
-                    },
-                );
-                let refusal = composition_components(&graph, &mut short).unwrap_err();
-                let CompositionGraphRefusal::Budget {
-                    denied,
-                    locus,
-                    configured_bound,
-                } = refusal
-                else {
-                    panic!("the unpaid operation must be a native budget refusal");
-                };
-                assert_eq!(denied.kind, kind);
-                assert_eq!(configured_bound, bound);
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert_eq!(locus.unwrap().form, "composition_components");
-                assert!(denied.amount > 0);
-                if kind == NativeJoinChargeKind::Work && bound == 0 {
-                    assert_eq!(short.consumed().storage, 0);
-                }
-            }
-        }
-
-        // A second call cannot warm a hidden cache or manufacture a fresh ledger.
-        let mut reused = budget(paid.work * 2, paid.storage * 2 - 1);
-        composition_components(&graph, &mut reused).unwrap();
-        let before = reused.consumed();
+        let bytes = (0..10_000u64)
+            .find(|bound| composition_components(&graph, &mut budget(10_000, *bound)).is_ok())
+            .expect("a finite storage bound admits the walk");
         assert_eq!(
-            composition_components(&graph, &mut reused)
-                .unwrap_err()
-                .code(),
-            CompositionGraphErrorCode::StorageLimit
+            composition_components(&graph, &mut budget(10_000, bytes)).unwrap(),
+            expected
         );
-        assert!(reused.consumed().work >= before.work);
-        assert!(reused.consumed().storage >= before.storage);
+        let refusal = composition_components(&graph, &mut budget(10_000, bytes - 1)).unwrap_err();
+        assert_eq!(refusal.code(), CompositionGraphErrorCode::StorageLimit);
+        assert!(matches!(
+            refusal,
+            CompositionGraphRefusal::Storage { stop: Stop::Physical(_), locus }
+                if locus.form == "composition_components"
+        ));
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
-    fn bounded_components_preserve_an_earlier_unpaid_charge_even_for_empty_input() {
-        let mut ledger = budget(0, 0);
-        let original_locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "composition_selection",
-        };
-        let denied = ledger
-            .accounted_charge(NativeJoinChargeKind::Storage, 9, original_locus)
-            .unwrap_err();
-        let before = ledger.consumed();
-        let refusal = composition_components(&[], &mut ledger).unwrap_err();
-        assert!(matches!(refusal, CompositionGraphRefusal::Budget {
-            denied: original, locus: Some(locus), configured_bound: 0,
-        } if original == denied && locus == original_locus));
-        assert_eq!(ledger.consumed(), before);
+    fn bounded_components_release_their_storage_when_the_walk_ends() {
+        let graph = vec![vec![1], vec![0]];
+        let mut ledger = budget(10_000, 10_000);
+        composition_components(&graph, &mut ledger).unwrap();
+        composition_components(&graph, &mut ledger).unwrap();
+        assert_eq!(ledger.storage().live(), 0);
     }
 }
 

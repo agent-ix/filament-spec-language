@@ -33,11 +33,15 @@ impl fsl_semantics::model::reward::RewardEvaluator for NoRewards {
         _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<filament_exact::Value>,
-        _meter: &mut filament_exact::Meter,
-    ) -> Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure> {
-        Ok(filament_exact::Value::Integer(
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+    ) -> Result<
+        Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure>,
+        filament_exact::Stop,
+    > {
+        Ok(Ok(filament_exact::Value::Integer(
             filament_exact::Integer::from(0_i64),
-        ))
+        )))
     }
 }
 
