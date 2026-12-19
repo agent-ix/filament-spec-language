@@ -8,14 +8,14 @@
 //! same [`SettingLimits::set_bound`], so one name raises one limit at every
 //! entry point.
 
-use filament_exact::{LimitKind as Counter, ScalarLimits};
+use filament_exact::{LimitKind as Counter, ValueLimits};
 use fsl_eval::execution::PrepareLimits;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
-    AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
-    DEFAULT_TASK_PRODUCT_MAX_WORK,
+    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal,
+    DEFAULT_TASK_PRODUCT_MAX_WORK, VALUE_SETTINGS,
 };
 use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -34,57 +34,39 @@ pub use zone_check::ZoneCheckLimits;
 use crate::bounds::ReplayLimits;
 use fsl_eval::smt::SmtEncodingLimits;
 use model_check_limits::{ExactProbLimits, ModelCheckLimits};
-use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
+use spine_limits::{default_accounting, SpineLimits};
 use statistical_limits::{StatisticalLimits, TimedSampling};
 
-/// The call's accounting limits (`filament.value.accounting/v1`): each of the
-/// eleven counters is an [`AccountingSetting`] named `accounting.<counter>` (FR-255's
-/// accounting table). A newtype over the foreign [`ScalarLimits`]. The
-/// default is FR-100's: `work_units` 1,000,000 and every other counter
-/// `u64::MAX`.
+/// The call's value limits: the eight `value.*` settings of FR-255, each
+/// bounding one single-value size dimension of the kernel's [`ValueLimits`].
+/// A newtype over the foreign [`ValueLimits`]; the default is the published
+/// `value.*` table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AccountingLimits(pub ScalarLimits);
+pub struct AccountingLimits(pub ValueLimits);
 
 impl Default for AccountingLimits {
     fn default() -> Self {
-        Self(default_accounting(DEFAULT_WORK_UNITS))
+        Self(default_accounting())
     }
 }
 
 impl AccountingLimits {
-    /// The setting that raises `counter`'s bound (FR-255 Behavior 9).
+    /// The setting that raises `counter`'s bound, or `None` for the
+    /// evaluation-session live-occurrence limit, which has no `value.*` row.
     #[must_use]
-    pub const fn setting_of(counter: Counter) -> Option<AccountingSetting> {
-        match counter {
-            Counter::IntegerBits => Some(AccountingSetting::IntegerBits),
-            Counter::DecimalDigits => Some(AccountingSetting::DecimalDigits),
-            Counter::ScaleExpansion => Some(AccountingSetting::ScaleExpansion),
-            Counter::TextInputBytes => Some(AccountingSetting::TextInputBytes),
-            Counter::TextScalars => Some(AccountingSetting::TextScalars),
-            Counter::NormalizedScalars => Some(AccountingSetting::NormalizedScalars),
-            Counter::UnitEdges => Some(AccountingSetting::UnitEdges),
-            Counter::ValueOccurrences => Some(AccountingSetting::ValueOccurrences),
-            Counter::WorkUnits => Some(AccountingSetting::WorkUnits),
-            Counter::ResultUnits => Some(AccountingSetting::ResultUnits),
-            Counter::ProjectionBytes => Some(AccountingSetting::ProjectionBytes),
-            Counter::LiveOccurrences => None,
-        }
+    pub fn setting_of(counter: Counter) -> Option<Setting> {
+        Setting::from_name(fsl_foundation::limit_setting(counter))
     }
 
-    /// The public setting name for an incomplete evaluation record, including
-    /// the evaluation-session limit that is outside `ScalarLimits`.
+    /// The public setting name for a stopped evaluation, including the
+    /// evaluation-session limit that is outside [`ValueLimits`].
     #[must_use]
-    pub fn setting_name(counter: Counter) -> &'static str {
-        match counter {
-            Counter::LiveOccurrences => "evaluation.live_occurrences",
-            _ => Self::setting_of(counter)
-                .map(AccountingSetting::name)
-                .unwrap_or("evaluation.live_occurrences"),
-        }
+    pub const fn setting_name(counter: Counter) -> &'static str {
+        fsl_foundation::limit_setting(counter)
     }
 
-    /// The `limit` spelling an incomplete outcome writes for `counter`: the
-    /// counter name, or the setting name of the evaluation-session limit.
+    /// The `limit` spelling a stop writes for `counter`: the counter name, or
+    /// the setting name of the evaluation-session limit.
     #[must_use]
     pub fn limit_field(counter: Counter) -> &'static str {
         match counter {
@@ -92,87 +74,23 @@ impl AccountingLimits {
             _ => counter.as_str(),
         }
     }
-
-    /// The three members every incomplete outcome of an exhausted meter or
-    /// session charge writes: its `limit` spelling, the configured bound and
-    /// the setting that raises it. The one constructor of those members.
-    #[must_use]
-    pub fn reached(record: &filament_exact::Incomplete) -> (&'static str, u64, &'static str) {
-        (
-            Self::limit_field(record.limit_kind),
-            record.limit,
-            Self::setting_name(record.limit_kind),
-        )
-    }
-
-    /// Every counter with its setting and current bound, in the accounting
-    /// table's order.
-    #[must_use]
-    pub fn bounds(&self) -> Vec<(AccountingSetting, u64)> {
-        let limits = &self.0;
-        vec![
-            (AccountingSetting::IntegerBits, limits.integer_bits),
-            (AccountingSetting::DecimalDigits, limits.decimal_digits),
-            (AccountingSetting::ScaleExpansion, limits.scale_expansion),
-            (AccountingSetting::TextInputBytes, limits.text_input_bytes),
-            (AccountingSetting::TextScalars, limits.text_scalars),
-            (
-                AccountingSetting::NormalizedScalars,
-                limits.normalized_scalars,
-            ),
-            (AccountingSetting::UnitEdges, limits.unit_edges),
-            (
-                AccountingSetting::ValueOccurrences,
-                limits.value_occurrences,
-            ),
-            (AccountingSetting::WorkUnits, limits.work_units),
-            (AccountingSetting::ResultUnits, limits.result_units),
-            (AccountingSetting::ProjectionBytes, limits.projection_bytes),
-        ]
-    }
-
-    /// Set the bound of the counter `setting` names and change nothing else.
-    pub fn set_bound(&mut self, setting: AccountingSetting, bound: u64) {
-        let limits = &mut self.0;
-        let field = match setting {
-            AccountingSetting::IntegerBits => &mut limits.integer_bits,
-            AccountingSetting::DecimalDigits => &mut limits.decimal_digits,
-            AccountingSetting::ScaleExpansion => &mut limits.scale_expansion,
-            AccountingSetting::TextInputBytes => &mut limits.text_input_bytes,
-            AccountingSetting::TextScalars => &mut limits.text_scalars,
-            AccountingSetting::NormalizedScalars => &mut limits.normalized_scalars,
-            AccountingSetting::UnitEdges => &mut limits.unit_edges,
-            AccountingSetting::ValueOccurrences => &mut limits.value_occurrences,
-            AccountingSetting::WorkUnits => &mut limits.work_units,
-            AccountingSetting::ResultUnits => &mut limits.result_units,
-            AccountingSetting::ProjectionBytes => &mut limits.projection_bytes,
-        };
-        *field = bound;
-    }
 }
 
-/// Internal operations on [`AccountingLimits`] used by higher replay layers.
-#[doc(hidden)]
-pub trait AccountingLimitsExt: Sized {
-    /// The accounting limits a replay's call runs under (FR-255
-    /// Behavior 10): `base`, the request's own accounting limits, with each
-    /// counter an entry names at the entry's bound.
-    fn with_entries(
-        base: ScalarLimits,
-        entries: impl IntoIterator<Item = (AccountingSetting, u64)>,
-    ) -> ScalarLimits;
-}
+impl SettingLimits for AccountingLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        let mut limits = self.0;
+        VALUE_SETTINGS
+            .into_iter()
+            .filter_map(|setting| {
+                value_limit_field(&mut limits, setting).map(|field| (setting, *field))
+            })
+            .collect()
+    }
 
-impl AccountingLimitsExt for AccountingLimits {
-    fn with_entries(
-        base: ScalarLimits,
-        entries: impl IntoIterator<Item = (AccountingSetting, u64)>,
-    ) -> ScalarLimits {
-        let mut limits = Self(base);
-        for (setting, bound) in entries {
-            limits.set_bound(setting, bound);
-        }
-        limits.0
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        value_limit_field(&mut self.0, setting)
+            .map(|field| *field = bound)
+            .is_some()
     }
 }
 
@@ -615,7 +533,7 @@ pub struct CallerLimits {
     pub temporal_evidence: TemporalEvidenceLimits,
     /// The typed-view entry limit consumed by `fsl-inspect`.
     pub inspect_max_view_entries: u64,
-    /// The call's accounting budgets (`filament.value.accounting/v1`).
+    /// The call's eight value limits (`value.*`).
     pub accounting: AccountingLimits,
     /// Caller-selected worker counts, separate from resource limits.
     pub workers: WorkerCounts,
@@ -695,24 +613,20 @@ impl CallerLimits {
                 .into_iter()
                 .next()
                 .expect("one operand yields one setting");
-            match setting {
-                SettingName::Stage(setting) => {
-                    if !limits.set_bound(setting, bound) {
-                        return Err(UsageRefusal {
-                            operand: format!("{}={bound}", setting.name()),
-                            cause: fsl_foundation::UsageCause::UnavailableSetting,
-                        });
-                    }
-                }
-                SettingName::Accounting(setting) => limits.accounting.set_bound(setting, bound),
+            if !limits.set_bound(setting, bound) {
+                return Err(UsageRefusal {
+                    operand: format!("{}={bound}", setting.name()),
+                    cause: fsl_foundation::UsageCause::UnavailableSetting,
+                });
             }
         }
         Ok(limits)
     }
 
     #[implements("FR-255-AC-3", "FR-255-AC-59")]
-    fn parts(&self) -> [&dyn SettingLimits; 12] {
+    fn parts(&self) -> [&dyn SettingLimits; 13] {
         [
+            &self.accounting,
             &self.spine,
             &self.spine.evidence,
             &self.library,
@@ -736,12 +650,12 @@ pub trait CallerLimitsExt: Sized {
     /// `replay.input_bytes` from the library entry's own limit (a
     /// `stage_limits` entry for it is ignored, whichever way the map was
     /// built), and every other setting at the request's entry or its
-    /// default. `accounting` is the request's own accounting limits; the
-    /// result's [`Self::accounting`] is those with each counter a
-    /// `stage_limits` entry names replaced (FR-255 Behavior 10).
+    /// default. `accounting` is the request's own value limits; the
+    /// result's [`Self::accounting`] is those with each `value.*` entry of
+    /// `stage_limits` applied (FR-255 Behavior 10).
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         replay: ReplayLimits,
     ) -> Self;
 }
@@ -749,15 +663,12 @@ pub trait CallerLimitsExt: Sized {
 impl CallerLimitsExt for CallerLimits {
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         replay: ReplayLimits,
     ) -> Self {
         let mut limits = Self {
             replay,
-            accounting: AccountingLimits(AccountingLimits::with_entries(
-                accounting,
-                stage_limits.accounting_entries(),
-            )),
+            accounting: AccountingLimits(accounting),
             ..Self::default()
         };
         for (setting, bound) in stage_limits.iter() {
@@ -792,7 +703,8 @@ impl SettingLimits for CallerLimits {
         if self.spine.evidence.set_bound(setting, bound) {
             return true;
         }
-        let parts: [&mut dyn SettingLimits; 11] = [
+        let parts: [&mut dyn SettingLimits; 12] = [
+            &mut self.accounting,
             &mut self.spine,
             &mut self.library,
             &mut self.admission,
@@ -836,10 +748,10 @@ mod tests {
     ];
 
     /// FR-255-AC-3: the session occurrence counter is deliberately not a
-    /// scalar accounting setting and therefore has no `AccountingSetting`.
+    /// `value.*` setting and therefore has no value-limit row.
     #[trace("FR-255-AC-3")]
     #[test]
-    fn live_occurrences_has_no_scalar_accounting_setting() {
+    fn live_occurrences_has_no_value_setting() {
         assert_eq!(AccountingLimits::setting_of(Counter::LiveOccurrences), None);
         assert_eq!(
             AccountingLimits::setting_name(Counter::LiveOccurrences),
@@ -1309,14 +1221,14 @@ mod tests {
         }
     }
 
-    /// FR-255-AC-8: each accounting setting sets its counter alone, no
+    /// FR-255-AC-8: each value setting sets its limit alone, no
     /// operand gives the defaults, and `u64::MAX` is a bound. Partial evidence
     /// for NFR-009-AC-1: counters are set independently and zero stays
     /// effective; it does not assert that the retired evaluation-work
     /// identity is unexposed.
     #[trace("TC-921", "FR-255-AC-8", "NFR-009-AC-1")]
     #[test]
-    fn each_accounting_setting_sets_its_counter_alone() {
+    fn each_value_setting_sets_its_limit_alone() {
         let defaults = CallerLimits::from_operands([]).unwrap().accounting;
         assert_eq!(defaults, AccountingLimits::default());
         for (setting, _) in defaults.bounds() {
@@ -1333,21 +1245,30 @@ mod tests {
                 }
             }
         }
-        let max =
-            CallerLimits::from_operands(["accounting.work_units=18446744073709551615"]).unwrap();
-        assert_eq!(max.accounting.0.work_units, u64::MAX);
+        let max = CallerLimits::from_operands(["value.integer_bits=18446744073709551615"]).unwrap();
+        assert_eq!(max.accounting.0.integer_bits, u64::MAX);
     }
 
     /// FR-255-AC-9: the grammar, duplicate and overflow rules of the stage
-    /// settings hold for the accounting names.
+    /// settings hold for the value names.
     #[trace("TC-921", "FR-255-AC-9")]
     #[test]
-    fn a_malformed_accounting_operand_is_a_usage_refusal_naming_it() {
+    fn a_malformed_value_operand_is_a_usage_refusal_naming_it() {
         for (operands, operand, cause) in [
             (vec!["depth=1"], "depth=1", UsageCause::UnknownSetting),
             (
-                vec!["work_units=1"],
-                "work_units=1",
+                vec!["integer_bits=1"],
+                "integer_bits=1",
+                UsageCause::UnknownSetting,
+            ),
+            (
+                vec!["accounting.work_units=1"],
+                "accounting.work_units=1",
+                UsageCause::UnknownSetting,
+            ),
+            (
+                vec!["accounting.integer_bits=1"],
+                "accounting.integer_bits=1",
                 UsageCause::UnknownSetting,
             ),
             (
@@ -1356,23 +1277,23 @@ mod tests {
                 UsageCause::UnknownSetting,
             ),
             (
-                vec!["accounting.work_units=ten"],
-                "accounting.work_units=ten",
+                vec!["value.integer_bits=ten"],
+                "value.integer_bits=ten",
                 UsageCause::NotAnInteger,
             ),
             (
-                vec!["accounting.work_units=-1"],
-                "accounting.work_units=-1",
+                vec!["value.integer_bits=-1"],
+                "value.integer_bits=-1",
                 UsageCause::NotAnInteger,
             ),
             (
-                vec!["accounting.work_units=18446744073709551616"],
-                "accounting.work_units=18446744073709551616",
+                vec!["value.integer_bits=18446744073709551616"],
+                "value.integer_bits=18446744073709551616",
                 UsageCause::NotAnInteger,
             ),
             (
-                vec!["accounting.work_units=5", "accounting.work_units=6"],
-                "accounting.work_units=6",
+                vec!["value.integer_bits=5", "value.integer_bits=6"],
+                "value.integer_bits=6",
                 UsageCause::Repeated,
             ),
         ] {
@@ -1400,17 +1321,19 @@ mod tests {
         }
     }
 
-    /// FR-255-AC-10: a `stage_limits` counter entry replaces that counter of
-    /// the request's accounting limits and no other.
+    /// FR-255-AC-10: a `stage_limits` `value.*` entry replaces that limit of
+    /// the request's value limits and no other.
     #[trace("TC-921", "FR-255-AC-10")]
     #[test]
-    fn a_stage_limits_counter_replaces_only_that_accounting_counter() {
-        let base = spine_limits::default_accounting(77);
-        let effective = AccountingLimits::with_entries(base, [(AccountingSetting::WorkUnits, 5)]);
+    fn a_stage_limits_value_entry_replaces_only_that_limit() {
+        let base = spine_limits::default_accounting();
+        let stage_limits: spine_limits::StageLimits =
+            [(Setting::ValueIntegerBits, 5)].into_iter().collect();
+        let effective = CallerLimits::for_request(&stage_limits, base, ReplayLimits::default());
         assert_eq!(
-            effective,
-            ScalarLimits {
-                work_units: 5,
+            effective.accounting.0,
+            ValueLimits {
+                integer_bits: 5,
                 ..base
             }
         );

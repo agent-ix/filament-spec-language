@@ -23,7 +23,7 @@
 
 pub use crate::limits::spine_limits::{
     default_accounting, DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits,
-    ProgressLimits, SpineLimits, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
+    ProgressLimits, SpineLimits, EMIT_OUTPUT_BYTES_DEFAULT,
     I2_NATIVE_JOIN_STORAGE_DEFAULT,
 };
 pub(crate) use crate::outcome::front_end_refusal::LocatedAssemblyRefusal;

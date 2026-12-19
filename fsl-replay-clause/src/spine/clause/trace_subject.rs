@@ -899,9 +899,7 @@ mod tests {
             subject,
             samples,
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(
-                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
-            ),
+            accounting: fsl_replay_spine::spine::default_accounting(),
         }
     }
 
@@ -1169,9 +1167,7 @@ mod tests {
             subject,
             samples: vec![Value::Boolean(true)],
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(
-                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
-            ),
+            accounting: fsl_replay_spine::spine::default_accounting(),
         };
         let report = run_trace_subject_clause(request).expect("request reports");
         assert_eq!(

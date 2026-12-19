@@ -849,10 +849,7 @@ fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
     let run_at = |bound| {
         let mut limits = CommandLimits::prove();
         limits
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
-                bound,
-            )
+            .set(fsl_foundation::Setting::ReplayInputBytes, bound)
             .expect("Prove accepts its replay input bound");
         command::prove_with_limits(
             &path,
@@ -1116,10 +1113,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     let run_bounded = |path: &std::path::Path| {
         let mut limits = CommandLimits::prove();
         limits
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
-                replay_bound,
-            )
+            .set(fsl_foundation::Setting::ReplayInputBytes, replay_bound)
             .expect("prove accepts replay.input_bytes");
         command::prove_with_limits(
             path,

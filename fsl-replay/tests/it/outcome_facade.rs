@@ -186,7 +186,7 @@ mod determinism {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
-            default_accounting(spine::DEFAULT_WORK_UNITS),
+            default_accounting(),
             Default::default(),
         );
         let mut result = spine::run(fsl_replay::RunRequest::new(
@@ -229,7 +229,7 @@ mod determinism {
                 call: Box::new(Call::new(
                     (*function).to_owned(),
                     Vec::new(),
-                    default_accounting(spine::DEFAULT_WORK_UNITS),
+                    default_accounting(),
                     Default::default(),
                 )),
                 include_requirements: false,
@@ -291,7 +291,7 @@ mod determinism {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
-            default_accounting(spine::DEFAULT_WORK_UNITS),
+            default_accounting(),
             Default::default(),
         );
         match spine::run(fsl_replay::RunRequest::new(

@@ -131,7 +131,7 @@ impl ReplayDerivation {
                 expansion: ExpansionLimits {
                     max_candidates: DEFAULT_MODEL_MAX_CANDIDATES,
                 },
-                meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                meter: fsl_replay::spine::default_accounting(),
                 emit: self.limits.package.emit(),
             },
         })

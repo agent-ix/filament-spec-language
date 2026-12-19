@@ -6,7 +6,7 @@
 use std::path::{Component, Path};
 
 use fsl_foundation::unique_json::{self, Deep};
-use fsl_foundation::{SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
 use ix_trace_rs::implements;
@@ -56,21 +56,15 @@ pub(super) fn execute(
         let Some((name, _)) = operand.split_once('=') else {
             continue;
         };
-        let bound = match SettingName::from_name(name) {
-            Some(SettingName::Accounting(setting)) => limits
+        let bound = Setting::from_name(name).and_then(|setting| {
+            limits
                 .accounting
                 .bounds()
                 .into_iter()
+                .chain(limits.spine.bounds())
                 .find(|(candidate, _)| *candidate == setting)
-                .map(|(_, bound)| bound),
-            Some(SettingName::Stage(setting)) => limits
-                .spine
-                .bounds()
-                .into_iter()
-                .find(|(candidate, _)| *candidate == setting)
-                .map(|(_, bound)| bound),
-            None => None,
-        };
+                .map(|(_, bound)| bound)
+        });
         if let Some(bound) = bound {
             if fsl_replay::StageLimits::default()
                 .with_named(name, bound)

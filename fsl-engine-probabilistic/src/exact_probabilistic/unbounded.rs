@@ -25,9 +25,7 @@ pub use proper_terminal::solve as decide_proper_terminal;
 /// The refinement meter of a caller that supplies none: FR-100's published
 /// default `work_units` allowance (FR-255), polling `cancel`.
 pub(super) fn default_refinement_meter(cancel: &Cancel) -> Meter {
-    Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
-        fsl_replay_base::limits::spine_limits::DEFAULT_WORK_UNITS,
-    ))
+    Meter::new(fsl_replay_base::limits::spine_limits::default_accounting())
     .with_cancel(cancel.clone())
 }
 

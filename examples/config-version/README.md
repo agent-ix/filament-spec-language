@@ -49,7 +49,7 @@ clause-run request members are `models`, `program` and `clause`
 | below-range | refused: root version -1 is outside the model's bounds | 20 |
 | above-range | refused: child version 1001 is outside the model's bounds | 20 |
 | incomplete-population | incomplete: the data does not claim to hold every object | 22 |
-| exhausted-work | incomplete: the work budget is zero | 22 |
+| value-limit-stop | incomplete: the integer-bits value limit is zero | 22 |
 
 [`tests/it/config_version_spine.rs`](../../tests/it/config_version_spine.rs)
 checks every row through the library, and runs `healthy-parent` and

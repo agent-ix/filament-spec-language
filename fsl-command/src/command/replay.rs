@@ -302,7 +302,7 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     poll()?;
-    caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
+    caller.apply_to_replay(&mut request.stage_limits);
     let work_units = request.accounting_limits.work_units;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {

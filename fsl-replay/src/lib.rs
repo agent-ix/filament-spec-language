@@ -836,7 +836,7 @@ pub mod spine {
         TimestampedOrderKey, TimestampedParts, TlClosure, TlSupport, TlTarget, TlUnmatched,
         TypeDeclaration, TypeReport, TypeRequirement, UndefinedLocusRead, UnitBoundDefect,
         UnitCheckOptions, UnitListRefusal, UnsupportedDiagnostic, ValueInvariantEvaluation,
-        WireArgument, DEFAULT_LIVE_OCCURRENCES, DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS,
+        WireArgument, DEFAULT_LIVE_OCCURRENCES, DEFAULT_MODEL_MAX_CANDIDATES,
         EMIT_OUTPUT_BYTES_DEFAULT, EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT,
         SAMPLE_AUTHORITY,
     };

@@ -3892,7 +3892,7 @@ pub(super) fn analyze_limits(
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut accounting = fsl_replay::AccountingLimits(limits.subject.meter);
     for (setting, bound) in request.accounting.entries() {
-        accounting.set_bound(setting, bound);
+        let _ = fsl_foundation::SettingLimits::set_bound(&mut accounting, setting, bound);
     }
     limits.subject.meter = accounting.0;
     limits.subject.observation = request.observation.resolve();

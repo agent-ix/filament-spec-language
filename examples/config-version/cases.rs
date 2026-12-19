@@ -57,7 +57,7 @@ pub(crate) struct CaseSpec {
     pub input: Input,
     pub complete: bool,
     pub include_model: bool,
-    pub expression_steps: Option<u64>,
+    pub integer_bits: Option<u64>,
 }
 
 const PARENT_CASE: CaseSpec = CaseSpec {
@@ -70,7 +70,7 @@ const PARENT_CASE: CaseSpec = CaseSpec {
     },
     complete: true,
     include_model: true,
-    expression_steps: None,
+    integer_bits: None,
 };
 
 // Defining a case adds it to both the enum and generated list; the test oracle's
@@ -149,7 +149,7 @@ cases! {
         ..PARENT_CASE
     },
     MissingModel => CaseSpec { id: "missing-model", include_model: false, ..PARENT_CASE },
-    Exhausted => CaseSpec { id: "exhausted-work", expression_steps: Some(0), ..PARENT_CASE },
+    ValueLimit => CaseSpec { id: "value-limit-stop", integer_bits: Some(0), ..PARENT_CASE },
     Unchanged => CaseSpec {
         id: "unchanged-version", clause: ADVANCES,
         input: Input::Update { pre: HEALTHY, post: HEALTHY, result: false },

@@ -80,21 +80,9 @@ fn execute_inner(
     }
     let settings = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
-    let mut stages = BTreeMap::new();
-    let mut accounting = BTreeMap::new();
-    for (setting, bound) in settings {
-        match setting {
-            fsl_foundation::SettingName::Stage(setting) => {
-                stages.insert(setting, bound);
-            }
-            fsl_foundation::SettingName::Accounting(setting) => {
-                accounting.insert(setting, bound);
-            }
-        }
-    }
+    let stages: BTreeMap<_, _> = settings.into_iter().collect();
     let overrides = RequestOverrides {
         limits: (!stages.is_empty()).then_some(&stages),
-        accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
     let outcome = match command::compile(&fsl_command::command::CompileRequest {

@@ -14,6 +14,7 @@
 
 use crate::diagnostic::LimitKind;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use filament_exact::ValueLimits;
 use ix_trace_rs::implements;
 
 /// The shared proof-pass and certificate-check work default (FR-239, FR-255).
@@ -95,6 +96,14 @@ macro_rules! settings {
 }
 
 settings! {
+    ValueIntegerBits => "value.integer_bits", "S6a", RationalBits, Some(65_536);
+    ValueDecimalDigits => "value.decimal_digits", "S6a", NodeCount, Some(16_384);
+    ValueScaleExpansion => "value.scale_expansion", "S6a", NodeCount, Some(4096);
+    ValueTextInputBytes => "value.text_input_bytes", "S6a", InputBytes, Some(1_048_576);
+    ValueTextScalars => "value.text_scalars", "S6a", NodeCount, Some(1_048_576);
+    ValueNormalizedScalars => "value.normalized_scalars", "S6a", NodeCount, Some(4_194_304);
+    ValueUnitEdges => "value.unit_edges", "S6a", EdgeCount, Some(1024);
+    ValueValueOccurrences => "value.value_occurrences", "S6a", OccurrenceCount, Some(1_048_576);
     ExtractionSourceBytes => "extraction.source_bytes", "S0", InputBytes, Some(1_048_576);
     ExtractionLines => "extraction.lines", "S0", LineCount, Some(4096);
     S1InputBytes => "s1.input_bytes", "S1", InputBytes, Some(1_048_576);
@@ -125,7 +134,7 @@ settings! {
     TemporalEvidenceValuations => "temporal_evidence.valuations", "temporal evidence call", NodeCount, Some(1_000_000);
     TemporalEvidenceCaptures => "temporal_evidence.captures", "temporal evidence call", NodeCount, Some(100_000);
     TemporalEvidenceSupport => "temporal_evidence.support", "temporal evidence call", NodeCount, Some(1_000_000);
-    TemporalEvidenceHistorySpan => "temporal_evidence.history_span", "temporal evidence call", TickCount, Some(u64::MAX);
+    TemporalEvidenceHistorySpan => "temporal_evidence.history_span", "temporal evidence call", TickCount, Some(1_048_576);
     TemporalEvidenceEvaluationSteps => "temporal_evidence.evaluation_steps", "temporal evidence call", WorkBudget, Some(1_000_000);
     TemporalEvidenceLineage => "temporal_evidence.lineage", "temporal evidence call", NodeCount, Some(1024);
     TemporalEvidenceVisited => "temporal_evidence.visited", "temporal evidence call", WorkBudget, Some(2_000_000);
@@ -385,139 +394,55 @@ impl core::fmt::Display for Setting {
     }
 }
 
-/// The eleven accounting budgets of a call (`filament.value.accounting/v1`
-/// counters), each named `accounting.<counter>` (FR-255's accounting
-/// table, Behavior 9). They are settings but not stage limits: a reached budget settles
-/// `Incomplete`, so they have no [`LimitKind`] and are not [`Setting`]s,
-/// which keeps every `stage_limit_exceeded` producer total over its kind.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum AccountingSetting {
-    /// `integer_bits`.
-    IntegerBits,
-    /// `decimal_digits`.
-    DecimalDigits,
-    /// `scale_expansion`.
-    ScaleExpansion,
-    /// `text_input_bytes`.
-    TextInputBytes,
-    /// `text_scalars`.
-    TextScalars,
-    /// `normalized_scalars`.
-    NormalizedScalars,
-    /// `unit_edges`.
-    UnitEdges,
-    /// `value_occurrences`.
-    ValueOccurrences,
-    /// `work_units`.
-    WorkUnits,
-    /// `result_units`.
-    ResultUnits,
-    /// `projection_bytes`.
-    ProjectionBytes,
-}
+/// The eight single-value size settings, in the kernel's [`ValueLimits`] field
+/// order.
+pub const VALUE_SETTINGS: [Setting; 8] = [
+    Setting::ValueIntegerBits,
+    Setting::ValueDecimalDigits,
+    Setting::ValueScaleExpansion,
+    Setting::ValueTextInputBytes,
+    Setting::ValueTextScalars,
+    Setting::ValueNormalizedScalars,
+    Setting::ValueUnitEdges,
+    Setting::ValueValueOccurrences,
+];
 
-impl AccountingSetting {
-    /// Every accounting setting, in FR-255's accounting-table order.
-    pub const ALL: [Self; 11] = [
-        Self::IntegerBits,
-        Self::DecimalDigits,
-        Self::ScaleExpansion,
-        Self::TextInputBytes,
-        Self::TextScalars,
-        Self::NormalizedScalars,
-        Self::UnitEdges,
-        Self::ValueOccurrences,
-        Self::WorkUnits,
-        Self::ResultUnits,
-        Self::ProjectionBytes,
-    ];
-
-    /// The setting name, `accounting.<counter>`, such as `accounting.work_units`.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::IntegerBits => "accounting.integer_bits",
-            Self::DecimalDigits => "accounting.decimal_digits",
-            Self::ScaleExpansion => "accounting.scale_expansion",
-            Self::TextInputBytes => "accounting.text_input_bytes",
-            Self::TextScalars => "accounting.text_scalars",
-            Self::NormalizedScalars => "accounting.normalized_scalars",
-            Self::UnitEdges => "accounting.unit_edges",
-            Self::ValueOccurrences => "accounting.value_occurrences",
-            Self::WorkUnits => "accounting.work_units",
-            Self::ResultUnits => "accounting.result_units",
-            Self::ProjectionBytes => "accounting.projection_bytes",
-        }
-    }
-
-    /// The counter's bare `filament.value.accounting/v1` member name, such as
-    /// `work_units`: the key a call's `accounting` object uses, which is no
-    /// setting name.
-    #[must_use]
-    pub const fn counter(self) -> &'static str {
-        match self {
-            Self::IntegerBits => "integer_bits",
-            Self::DecimalDigits => "decimal_digits",
-            Self::ScaleExpansion => "scale_expansion",
-            Self::TextInputBytes => "text_input_bytes",
-            Self::TextScalars => "text_scalars",
-            Self::NormalizedScalars => "normalized_scalars",
-            Self::UnitEdges => "unit_edges",
-            Self::ValueOccurrences => "value_occurrences",
-            Self::WorkUnits => "work_units",
-            Self::ResultUnits => "result_units",
-            Self::ProjectionBytes => "projection_bytes",
-        }
-    }
-
-    /// The setting of the counter whose member name is `counter`, or `None`.
-    #[must_use]
-    pub fn from_counter(counter: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|setting| setting.counter() == counter)
+/// The kernel's value limits with each field read from the `value.*` setting
+/// that names it. The one place the eight settings map to the kernel type.
+#[must_use]
+pub fn value_limits(bound_of: impl Fn(Setting) -> u64) -> ValueLimits {
+    ValueLimits {
+        integer_bits: bound_of(Setting::ValueIntegerBits),
+        decimal_digits: bound_of(Setting::ValueDecimalDigits),
+        scale_expansion: bound_of(Setting::ValueScaleExpansion),
+        text_input_bytes: bound_of(Setting::ValueTextInputBytes),
+        text_scalars: bound_of(Setting::ValueTextScalars),
+        normalized_scalars: bound_of(Setting::ValueNormalizedScalars),
+        unit_edges: bound_of(Setting::ValueUnitEdges),
+        value_occurrences: bound_of(Setting::ValueValueOccurrences),
     }
 }
 
-impl core::fmt::Display for AccountingSetting {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str(self.name())
-    }
+/// The kernel's value limits at the published `value.*` defaults.
+#[must_use]
+pub fn default_value_limits() -> ValueLimits {
+    value_limits(|setting| setting.default_bound().unwrap_or(0))
 }
 
-/// Any name the settings operation and a request's `stage_limits` accept:
-/// a stage [`Setting`] or an [`AccountingSetting`]. A stage name holds a
-/// `.` and an accounting name holds none, so no name is both.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum SettingName {
-    /// A stage limit.
-    Stage(Setting),
-    /// An accounting budget.
-    Accounting(AccountingSetting),
-}
-
-impl SettingName {
-    /// The setting named `name` in either table, or `None`.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Setting::from_name(name).map(Self::Stage).or_else(|| {
-            AccountingSetting::ALL
-                .iter()
-                .copied()
-                .find(|setting| setting.name() == name)
-                .map(Self::Accounting)
-        })
-    }
-
-    /// The setting's name.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Stage(setting) => setting.name(),
-            Self::Accounting(setting) => setting.name(),
-        }
-    }
+/// The field of `limits` that the `value.*` setting `setting` bounds, or
+/// `None` when `setting` is not one of [`VALUE_SETTINGS`].
+pub fn value_limit_field(limits: &mut ValueLimits, setting: Setting) -> Option<&mut u64> {
+    Some(match setting {
+        Setting::ValueIntegerBits => &mut limits.integer_bits,
+        Setting::ValueDecimalDigits => &mut limits.decimal_digits,
+        Setting::ValueScaleExpansion => &mut limits.scale_expansion,
+        Setting::ValueTextInputBytes => &mut limits.text_input_bytes,
+        Setting::ValueTextScalars => &mut limits.text_scalars,
+        Setting::ValueNormalizedScalars => &mut limits.normalized_scalars,
+        Setting::ValueUnitEdges => &mut limits.unit_edges,
+        Setting::ValueValueOccurrences => &mut limits.value_occurrences,
+        _ => return None,
+    })
 }
 
 /// A limits type: the settings its fields carry, and the one place that maps
@@ -572,9 +497,6 @@ impl core::fmt::Display for UsageRefusal {
             for setting in Setting::ALL {
                 write!(formatter, " {}", setting.name())?;
             }
-            for setting in AccountingSetting::ALL {
-                write!(formatter, " {}", setting.name())?;
-            }
         }
         Ok(())
     }
@@ -583,7 +505,7 @@ impl core::fmt::Display for UsageRefusal {
 impl core::error::Error for UsageRefusal {}
 
 /// Parse the `<name>=<value>` operands of the settings operation (a name of
-/// either FR-255 table) into settings and bounds, in operand order.
+/// FR-255's table) into settings and bounds, in operand order.
 ///
 /// # Errors
 ///
@@ -593,8 +515,8 @@ impl core::error::Error for UsageRefusal {}
 #[implements("FR-255-AC-27")]
 pub fn parse_operands<'a>(
     operands: impl IntoIterator<Item = &'a str>,
-) -> Result<Vec<(SettingName, u64)>, UsageRefusal> {
-    let mut parsed: Vec<(SettingName, u64)> = Vec::new();
+) -> Result<Vec<(Setting, u64)>, UsageRefusal> {
+    let mut parsed: Vec<(Setting, u64)> = Vec::new();
     for operand in operands {
         let refuse = |cause| UsageRefusal {
             operand: operand.to_owned(),
@@ -603,18 +525,14 @@ pub fn parse_operands<'a>(
         let (name, value) = operand
             .split_once('=')
             .ok_or_else(|| refuse(UsageCause::NotAnAssignment))?;
-        let setting =
-            SettingName::from_name(name).ok_or_else(|| refuse(UsageCause::UnknownSetting))?;
+        let setting = Setting::from_name(name).ok_or_else(|| refuse(UsageCause::UnknownSetting))?;
         let bound = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
             value
                 .parse::<u64>()
                 .ok()
-                .filter(|bound| match setting {
-                    SettingName::Stage(stage) => {
-                        *bound <= stage.greatest_bound()
-                            && (*bound != 0 || !stage.is_positive_count())
-                    }
-                    SettingName::Accounting(_) => true,
+                .filter(|bound| {
+                    *bound <= setting.greatest_bound()
+                        && (*bound != 0 || !setting.is_positive_count())
                 })
                 .ok_or_else(|| refuse(UsageCause::NotAnInteger))?
         } else {
@@ -630,7 +548,10 @@ pub fn parse_operands<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_operands, AccountingSetting, Setting, SettingName, UsageCause};
+    use super::{
+        default_value_limits, parse_operands, value_limit_field, value_limits, Setting, UsageCause,
+        VALUE_SETTINGS,
+    };
     use alloc::vec;
     use ix_trace_rs::trace;
 
@@ -647,32 +568,61 @@ mod tests {
         }
     }
 
-    #[ix_trace_rs::trace("FR-255-AC-3")]
+    #[trace("FR-255-AC-7")]
     #[test]
-    fn accounting_names_are_prefixed_counters_in_neither_stage_table_nor_bare() {
-        for counter in AccountingSetting::ALL {
-            let bare = counter
-                .name()
-                .strip_prefix("accounting.")
-                .expect("an accounting setting is `accounting.<counter>`");
-            assert_eq!(Setting::from_name(counter.name()), None, "{counter}");
-            assert_eq!(
-                SettingName::from_name(counter.name()),
-                Some(SettingName::Accounting(counter))
-            );
-            assert_eq!(SettingName::from_name(bare), None, "bare counter {bare}");
-            assert_eq!(counter.counter(), bare);
-            assert_eq!(AccountingSetting::from_counter(bare), Some(counter));
+    fn the_eight_value_settings_default_to_the_ruled_table_and_build_the_kernel_limits() {
+        let ruled = [
+            ("value.integer_bits", 65_536),
+            ("value.decimal_digits", 16_384),
+            ("value.scale_expansion", 4_096),
+            ("value.text_input_bytes", 1_048_576),
+            ("value.text_scalars", 1_048_576),
+            ("value.normalized_scalars", 4_194_304),
+            ("value.unit_edges", 1_024),
+            ("value.value_occurrences", 1_048_576),
+        ];
+        for (setting, (name, default)) in VALUE_SETTINGS.into_iter().zip(ruled) {
+            assert_eq!(setting.name(), name);
+            assert_eq!(setting.default_bound(), Some(default), "{name}");
         }
-        assert!(Setting::ALL
-            .iter()
-            .all(|setting| !setting.name().starts_with("accounting.")));
+        let limits = default_value_limits();
+        assert_eq!(limits.integer_bits, 65_536);
+        assert_eq!(limits.value_occurrences, 1_048_576);
+        for setting in VALUE_SETTINGS {
+            let mut changed = default_value_limits();
+            *value_limit_field(&mut changed, setting).expect("a value setting has a field") = 7;
+            let read = value_limits(|each| {
+                if each == setting {
+                    7
+                } else {
+                    each.default_bound().unwrap()
+                }
+            });
+            assert_eq!(read, changed, "{setting}");
+            assert_ne!(changed, limits, "{setting}");
+        }
+        assert!(value_limit_field(&mut default_value_limits(), Setting::S3Nodes).is_none());
+    }
+
+    #[test]
+    fn no_setting_defaults_to_u64_max() {
+        for setting in Setting::ALL {
+            assert_ne!(setting.default_bound(), Some(u64::MAX), "{setting}");
+        }
     }
 
     #[trace("FR-255-AC-6", "FR-255-AC-15")]
     #[test]
     fn every_row_defaults_to_the_value_fr_255_tabulates() {
         const TABLE: &[(&str, Option<u64>)] = &[
+            ("value.integer_bits", Some(65536)),
+            ("value.decimal_digits", Some(16384)),
+            ("value.scale_expansion", Some(4096)),
+            ("value.text_input_bytes", Some(1048576)),
+            ("value.text_scalars", Some(1048576)),
+            ("value.normalized_scalars", Some(4194304)),
+            ("value.unit_edges", Some(1024)),
+            ("value.value_occurrences", Some(1048576)),
             ("extraction.source_bytes", Some(1048576)),
             ("extraction.lines", Some(4096)),
             ("s1.input_bytes", Some(1048576)),
@@ -703,7 +653,7 @@ mod tests {
             ("temporal_evidence.valuations", Some(1000000)),
             ("temporal_evidence.captures", Some(100000)),
             ("temporal_evidence.support", Some(1000000)),
-            ("temporal_evidence.history_span", Some(u64::MAX)),
+            ("temporal_evidence.history_span", Some(1048576)),
             ("temporal_evidence.evaluation_steps", Some(1000000)),
             ("temporal_evidence.lineage", Some(1024)),
             ("temporal_evidence.visited", Some(2000000)),
@@ -830,10 +780,7 @@ mod tests {
     fn operands_parse_in_order_and_refuse_the_first_bad_one() {
         assert_eq!(
             parse_operands(["s3.nodes=5", "s1.tokens=0"]),
-            Ok(vec![
-                (SettingName::Stage(Setting::S3Nodes), 5),
-                (SettingName::Stage(Setting::S1Tokens), 0)
-            ])
+            Ok(vec![(Setting::S3Nodes, 5), (Setting::S1Tokens, 0)])
         );
         for (operand, cause) in [
             ("s9.nodes=1", UsageCause::UnknownSetting),

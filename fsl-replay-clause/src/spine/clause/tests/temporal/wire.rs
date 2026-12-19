@@ -644,7 +644,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome.limit",
     );
 
-    // FR-109-AC-3's exhausted-work report is a stage `evaluate` incomplete.
+    // FR-109-AC-3's value-limit-stop report is a stage `evaluate` incomplete.
     let mut exhausted = super::super::witness::parent_order_request(
         "healthy-parent",
         vec![

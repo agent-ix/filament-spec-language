@@ -588,12 +588,7 @@ fn caller_schedule_max_demand_points_bounds_both_routes() {
         );
     }
     let mut replay = fsl_command::command::CommandLimits::replay();
-    assert!(replay
-        .set(
-            fsl_foundation::SettingName::Stage(Setting::ScheduleMaxDemandPoints),
-            3
-        )
-        .is_err());
+    assert!(replay.set(Setting::ScheduleMaxDemandPoints, 3).is_err());
 }
 
 /// FR-248-AC-6: one source holding the schedulable `Pair3` (`PairOk`) and the

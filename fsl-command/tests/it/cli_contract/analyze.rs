@@ -569,11 +569,10 @@ fn analyze_with_limit(
     bound: u64,
 ) -> super::Outcome {
     use fsl_command::command::CommandLimits;
-    use fsl_foundation::SettingName;
 
     let mut limits = CommandLimits::analyze();
     limits
-        .set(SettingName::Stage(setting), bound)
+        .set(setting, bound)
         .expect("analyze exposes the setting");
     match fsl_command::command::analyze_with_providers_and_limits(
         path,
@@ -2445,7 +2444,6 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
 #[trace("FR-255-AC-1")]
 fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_failure() {
     use fsl_command::command::{self, CommandLimits};
-    use fsl_foundation::SettingName;
 
     let request = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/corpus/refinement/hyper-single-reaches-three.analyze.json");

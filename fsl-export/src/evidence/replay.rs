@@ -243,7 +243,7 @@ pub(crate) fn reproduces(
         Ok(target) => target,
         Err(_) => return Ok(Err(ReplayMismatch::InternalTarget)),
     };
-    let run_limits = fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS);
+    let run_limits = fsl_replay::spine::default_accounting();
     for over_binding in candidates {
         let payload = TemporalCounterexample {
             initial_state,

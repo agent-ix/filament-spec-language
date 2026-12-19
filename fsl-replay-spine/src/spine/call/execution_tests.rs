@@ -2,7 +2,7 @@
 //! FR-279, FR-294, FR-296 (TC-760, TC-778, TC-781): the execution-backend
 //! seam over the spine-run fixture, function path.
 use super::*;
-use crate::limits::spine_limits::{default_accounting, DEFAULT_WORK_UNITS};
+use crate::limits::spine_limits::default_accounting;
 use crate::spine::call_location_fixture::location;
 use crate::spine::run;
 use crate::spine::DependencyInput;
@@ -215,7 +215,7 @@ fn direct(
     function: &str,
     arguments: Vec<Value>,
 ) -> Result<Evaluation, CallFailure> {
-    let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS));
+    let mut meter = Meter::new(default_accounting());
     unit.package().call(
         &name(function),
         arguments,
@@ -407,7 +407,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
             ),
             &SuppliedBackends::default(),
             &limits(),
-            &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+            &mut Meter::new(default_accounting()),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("default supplied limits initialize"),
             &cancel,
@@ -429,7 +429,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         ),
         &SuppliedBackends::default(),
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -447,7 +447,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         &request("id", vec![integer(12)], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -605,7 +605,7 @@ fn a_compile_work_units_stop_exits_22() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -645,7 +645,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -681,7 +681,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -717,7 +717,7 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
             &request("seven", vec![], ExecutionBackendChoice::Aot),
             &backends,
             &limits(),
-            &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+            &mut Meter::new(default_accounting()),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("default supplied limits initialize"),
             &cancel,
@@ -748,13 +748,13 @@ fn supplied_limits_reach_the_function_call() {
                 &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
                 &SuppliedBackends::default(),
                 &execute_limits,
-                &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+                &mut Meter::new(default_accounting()),
                 &mut run,
                 &cancel,
             )
             .map(|executed| executed.evaluation)
         });
-    let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS));
+    let mut meter = Meter::new(default_accounting());
     let expected = match SuppliedRun::new(tight, Cancel::new()) {
         Err(stop) => Err(CallFailure::Supplied(stop)),
         Ok(mut run) => unit.package().call_supplied(
@@ -776,7 +776,7 @@ fn supplied_limits_reach_the_function_call() {
         &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -830,7 +830,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
         let supplied = SuppliedLimits::default();
         let mut run = SuppliedRun::new(supplied, cancel.clone())
             .expect("existing supplied limits initialize");
-        let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS));
+        let mut meter = Meter::new(default_accounting());
         let environment = ObjectEnvironment::default();
         let limits = CallLimits {
             session: Default::default(),
@@ -890,7 +890,7 @@ fn a_cancelled_handle_stops_prepare_and_call() {
     let limits = CallLimits {
         session: Default::default(),
     };
-    let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS)).with_cancel(cancel.clone());
+    let mut meter = Meter::new(default_accounting()).with_cancel(cancel.clone());
     let called = prepared.call(PreparedCall {
         entry: entries[0].name().expect("selected call entries are named"),
         arguments: &[],
@@ -1459,7 +1459,7 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
             .expect("projection byte accounting is a request setting");
         let accounting = crate::CallerLimits::for_request(
             &stage_limits,
-            default_accounting(DEFAULT_WORK_UNITS),
+            default_accounting(),
             crate::ReplayLimits::default(),
         )
         .accounting
@@ -1602,7 +1602,7 @@ fn the_interpreter_runs_seven_by_default() {
         &request("seven", vec![], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1652,7 +1652,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &SuppliedBackends::default(),
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1718,7 +1718,7 @@ fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &backends,
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1771,7 +1771,7 @@ fn only_the_chosen_supplied_backend_prepares() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &backends,
         &limits(),
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+        &mut Meter::new(default_accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1835,7 +1835,7 @@ fn mismatched_implementation_kind_refuses_before_prepare() {
             &request("seven", vec![], backend),
             &backends,
             &limits(),
-            &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+            &mut Meter::new(default_accounting()),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
             &cancel,
         )

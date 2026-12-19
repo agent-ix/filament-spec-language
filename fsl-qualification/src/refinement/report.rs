@@ -5,7 +5,7 @@
 //! gate's exit code is chosen.
 
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::spine::{
     Classification, ClauseRunStage, ReachedLimit, RefinementClass, RefusalCause,
 };
@@ -288,10 +288,7 @@ pub fn limit_reports(side: SideName, classification: &Classification) -> Vec<Lim
         .limits()
         .iter()
         .map(|limit| {
-            let name = match SettingName::from_name(limit.name) {
-                Some(SettingName::Accounting(setting)) => setting.counter(),
-                _ => limit.name,
-            };
+            let name = limit.name.strip_prefix("value.").unwrap_or(limit.name);
             LimitReport {
                 side,
                 name,

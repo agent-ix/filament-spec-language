@@ -10,7 +10,6 @@ use fsl_command::command::{
 };
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::SettingName;
 use fsl_replay::Cancel;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -28,7 +27,7 @@ fn caller_limits(operands: &[String]) -> Result<CommandLimits, Failure> {
     let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error))?;
     for (setting, bound) in parsed {
-        if matches!(setting, SettingName::Stage(stage) if !caller.exposes(stage)) {
+        if !caller.exposes(setting) {
             continue;
         }
         // The command owns which limits require items or a target. Such
