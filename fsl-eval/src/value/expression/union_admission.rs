@@ -132,7 +132,7 @@ fn a_dangling_reference_in_a_union_payload_is_refused_by_the_reference_walk() {
 /// the default supplied limits and equals itself, with no host stack growth.
 /// The value-occurrence stop is the replay conversion's
 /// (`fsl-replay`'s `union` tests); a directly supplied value is bounded by the
-/// meter at its first charge.
+/// value-occurrence limit of its context.
 #[trace("FR-321-AC-4", "TC-830")]
 #[test]
 fn a_ten_thousand_level_supplied_tree_is_admitted() {

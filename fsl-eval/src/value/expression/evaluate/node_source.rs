@@ -70,7 +70,12 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// The original reader projection and node index, when this is a reader
     /// node. Equal authored locations do not substitute for this identity.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn reader_point(self) -> Option<(&'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection, usize)> {
+    fn reader_point(
+        self,
+    ) -> Option<(
+        &'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+        usize,
+    )> {
         None
     }
 
