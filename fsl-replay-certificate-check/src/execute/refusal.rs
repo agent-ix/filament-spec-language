@@ -387,10 +387,10 @@ pub enum ReplayRefusal {
     /// limit, a cancellation, storage and capacity.
     #[error("supplied-value {phase} reached the unqualified {family:?} helper", phase = .0.context.phase.as_str(), family = .0.family)]
     UnsupportedHelper(Box<UnsupportedHelperStop>),
-    /// The caller's [`Cancel`](filament_exact::Cancel) stopped the evaluation (ADR-029 LC-3): no
+    /// A cancel, deadline, storage or search-limit stop (ADR-029 LC-3): no
     /// value and no verdict.
-    #[error("the replay was cancelled: {0:?}")]
-    Cancelled(CancelCause),
+    #[error("the replay stopped: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// The selected function's declared result is not `Boolean`, so it
     /// states no property a counterexample refutes. Refused before the
     /// call, from the declaration alone.

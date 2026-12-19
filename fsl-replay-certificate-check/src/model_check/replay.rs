@@ -42,7 +42,8 @@ use crate::certificate::fairness::{check_loop, enablement_constraint};
 use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, FairnessInputs};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
-use filament_exact::{Cancel, Meter, ScalarLimits, ValueType};
+use filament_exact::ValueType;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -2556,19 +2557,11 @@ fn replay_on(
     replay((package, library), &simulation, meter)
 }
 
-/// Retain the original cancellation cause at the trace admission boundary.
+/// Poll the route's cancellation at the trace admission boundary. A cancel or
+/// deadline stop keeps its observed cause and establishes nothing.
 #[implements("FR-128-AC-20", "FR-145-AC-9", "FR-237-AC-17")]
-pub fn poll_cancel(cancel: &Cancel) -> Result<(), ReplayRefusal> {
-    if let Some(cause) = cancel.tripped() {
-        return Err(ReplayRefusal::Cancelled(cause));
-    }
-    if cancel.poll() {
-        return Err(match cancel.tripped() {
-            Some(cause) => ReplayRefusal::Cancelled(cause),
-            None => fault("cancellation-has-its-original-cause"),
-        });
-    }
-    Ok(())
+pub fn poll_cancel(exec: &Exec<'_>) -> Result<(), ReplayRefusal> {
+    exec.poll().map_err(ReplayRefusal::Stopped)
 }
 
 pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
