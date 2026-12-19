@@ -486,11 +486,16 @@ impl TimeUnits {
         timestamp_unit: &str,
         exact: Exact<'_>,
     ) -> Result<Option<TimeScale>, Stop> {
-        let Some((name, _)) = self.units.iter().find(|(_, unit)| {
-            unit.node
-                .as_ref()
-                .is_some_and(|node| is_clock_unit_node(node, timestamp_unit))
-        }) else {
+        let mut found = None;
+        for (name, unit) in &self.units {
+            if let Some(node) = &unit.node {
+                if is_clock_unit_node(node, timestamp_unit, exact.bounds(), exact.storage())? {
+                    found = Some(name);
+                    break;
+                }
+            }
+        }
+        let Some(name) = found else {
             return Ok(None);
         };
         match self.target(name, exact) {
@@ -601,7 +606,16 @@ impl TimeUnits {
 /// `[timestamp_unit]` for a unit the clause's own source declares. A declared
 /// name is an identifier and an FCD identity an `ix://` URI, so the two
 /// paths never name one clock unit.
-pub fn is_clock_unit_node(unit: &NodeKey, timestamp_unit: &str) -> bool {
+///
+/// # Errors
+///
+/// The stop that ends reading `timestamp_unit` under `bounds`.
+pub fn is_clock_unit_node(
+    unit: &NodeKey,
+    timestamp_unit: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, Stop> {
     use filament_exact::PathSegmentView as Segment;
     let mut path = unit.view().path();
     match (path.next(), path.next(), path.next(), path.next()) {
@@ -610,11 +624,10 @@ pub fn is_clock_unit_node(unit: &NodeKey, timestamp_unit: &str) -> bool {
             Some(Segment::Text("unit")),
             Some(Segment::Text(last)),
             None,
-        ) => last == timestamp_unit,
-        (Some(Segment::Text(declared)), None, None, None) => {
-            declared == timestamp_unit && filament_exact::is_identifier(timestamp_unit)
-        }
-        _ => false,
+        ) => Ok(last == timestamp_unit),
+        (Some(Segment::Text(declared)), None, None, None) => Ok(declared == timestamp_unit
+            && filament_exact::is_identifier(timestamp_unit, bounds, storage)?),
+        _ => Ok(false),
     }
 }
 

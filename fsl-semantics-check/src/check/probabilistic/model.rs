@@ -114,9 +114,13 @@ impl RewardDraft {
     /// Record the function node the expression lowered to and the operand
     /// that names its content.
     /// The provider reward.
-    pub(crate) fn publish(self) -> CheckedReward {
-        let value_type = self.body.root().value_type().clone();
-        filament_checked::construct::checked_reward(
+    pub(crate) fn publish(self, exact: Exact<'_>) -> Result<CheckedReward, Stop> {
+        let value_type = self
+            .body
+            .root()
+            .value_type()
+            .checked_copy(exact.bounds(), exact.storage())?;
+        Ok(filament_checked::construct::checked_reward(
             self.declared,
             self.name,
             self.operation,
@@ -129,7 +133,7 @@ impl RewardDraft {
             self.expression_operand,
             self.declaring_node,
             self.function_mode,
-        )
+        ))
     }
 
     pub(crate) fn set_function(&mut self, lowered: Option<crate::check::lowering::LoweredReward>) {
@@ -240,8 +244,11 @@ impl ProbabilisticModelDraft {
 
     /// The provider model and its facts. Every stage that builds the model
     /// has run: the draft is consumed.
-    pub(crate) fn publish(self) -> (CheckedProbabilisticModel, ProbabilisticModelFacts) {
-        self.publish_with(Vec::new())
+    pub(crate) fn publish(
+        self,
+        exact: Exact<'_>,
+    ) -> Result<(CheckedProbabilisticModel, ProbabilisticModelFacts), Stop> {
+        self.publish_with(Vec::new(), exact)
     }
 
     /// [`Self::publish`] with the already published claims of an admitted
@@ -252,7 +259,8 @@ impl ProbabilisticModelDraft {
             filament_checked::model::probabilistic::CheckedProbabilisticClaim,
             crate::check::source_facts::ClaimFacts,
         )>,
-    ) -> (CheckedProbabilisticModel, ProbabilisticModelFacts) {
+        exact: Exact<'_>,
+    ) -> Result<(CheckedProbabilisticModel, ProbabilisticModelFacts), Stop> {
         let Self {
             random_parameters,
             rewards,
@@ -261,13 +269,16 @@ impl ProbabilisticModelDraft {
             delays,
             claims,
         } = self;
-        let rewards = rewards.into_iter().map(RewardDraft::publish).collect();
+        let rewards = rewards
+            .into_iter()
+            .map(|reward| reward.publish(exact))
+            .collect::<Result<Vec<_>, Stop>>()?;
         let (claims, claim_facts): (Vec<_>, Vec<_>) = claims
             .into_iter()
             .map(ClaimDraft::publish)
             .chain(admitted)
             .unzip();
-        (
+        Ok((
             construct::checked_probabilistic_model(
                 random_parameters,
                 rewards,
@@ -279,7 +290,7 @@ impl ProbabilisticModelDraft {
             ProbabilisticModelFacts {
                 claims: claim_facts,
             },
-        )
+        ))
     }
 }
 
@@ -661,20 +672,24 @@ impl<'a> ProbabilisticInput<'a> {
     }
 
     /// The operation `written` names: in the model `model` only when given,
-    /// else in every selected model.
+    /// else in every selected model; the stop that ended resolving it under
+    /// `exact`.
     pub(crate) fn operation(
         &self,
         written: &NameForm,
         model: Option<&str>,
         seen: Seen<'_>,
-    ) -> Result<(ProbabilisticOperation, &'a OperationDeclaration), Unresolved> {
+        exact: Exact<'_>,
+    ) -> Result<Result<(ProbabilisticOperation, &'a OperationDeclaration), Unresolved>, Stop> {
         let segments: Vec<&str> = written.name.split("::").collect();
         let (alias, object, operation) = match segments[..] {
             [alias, object, operation] => (Some(alias), object, operation),
             [object, operation] => (None, object, operation),
-            _ => return Err(Unresolved::Missing),
+            _ => return Ok(Err(Unresolved::Missing)),
         };
-        let object = Identifier::new(object).map_err(|_| Unresolved::Missing)?;
+        let Some(object) = identifier(object, exact)? else {
+            return Ok(Err(Unresolved::Missing));
+        };
         let candidates: Vec<(&String, &DeclarationKey)> = self
             .model_objects
             .aliases()
@@ -688,41 +703,49 @@ impl<'a> ProbabilisticInput<'a> {
             })
             .collect();
         let (alias, key) = match candidates[..] {
-            [] => return Err(Unresolved::Missing),
+            [] => return Ok(Err(Unresolved::Missing)),
             [found] => found,
-            _ => return Err(Unresolved::Ambiguous),
+            _ => return Ok(Err(Unresolved::Ambiguous)),
         };
-        let objects = self.objects_of(alias, seen).ok_or(Unresolved::Missing)?;
-        let context = self
-            .object_types
-            .get(key)
-            .ok_or(Unresolved::Missing)?
-            .clone();
-        let (declaring, declaration) =
-            match self
-                .scope
-                .operations()
-                .resolve(self.scope.types(), context, operation)
+        let Some(objects) = self.objects_of(alias, seen) else {
+            return Ok(Err(Unresolved::Missing));
+        };
+        let Some(context) = self.object_types.get(key) else {
+            return Ok(Err(Unresolved::Missing));
+        };
+        let (declaring, declaration) = match self.scope.operations().resolve(
+            self.scope.types(),
+            context.clone(),
+            operation,
+            exact.bounds(),
+            exact.storage(),
+        )? {
+            OperationLookup::Declared {
+                declaring,
+                operation,
+            } => (declaring, operation),
+            OperationLookup::Missing => return Ok(Err(Unresolved::Missing)),
+            OperationLookup::Ambiguous(_) => return Ok(Err(Unresolved::Ambiguous)),
+        };
+        let resolved = filament_checked::construct::clause_operation(
+            declaring.clone(),
+            crate::check::declaration_copy::operation(declaration, exact.bounds(), exact.storage())?,
+        );
+        let mut key = None;
+        for candidate in self.models {
+            if candidate.alias() == Some(alias.as_str())
+                && self.scope.model_spellings().reads(seen.0, candidate)
             {
-                OperationLookup::Declared {
-                    declaring,
-                    operation,
-                } => (declaring, operation),
-                OperationLookup::Missing => return Err(Unresolved::Missing),
-                OperationLookup::Ambiguous(_) => return Err(Unresolved::Ambiguous),
-            };
-        let resolved =
-            filament_checked::construct::clause_operation(declaring.clone(), declaration.clone());
-        let key = self
-            .models
-            .iter()
-            .filter(|candidate| {
-                candidate.alias() == Some(alias.as_str())
-                    && self.scope.model_spellings().reads(seen.0, candidate)
-            })
-            .find_map(|candidate| candidate.operation_key(&resolved))
-            .ok_or(Unresolved::Missing)?;
-        Ok((
+                if let Some(found) = candidate.operation_key(&resolved) {
+                    key = Some(found);
+                    break;
+                }
+            }
+        }
+        let Some(key) = key else {
+            return Ok(Err(Unresolved::Missing));
+        };
+        Ok(Ok((
             construct::probabilistic_operation(
                 alias.clone(),
                 key.clone(),
@@ -731,7 +754,7 @@ impl<'a> ProbabilisticInput<'a> {
                 declaration.name().to_owned(),
             ),
             declaration,
-        ))
+        )))
     }
 
     /// FR-185 "Workloads": what the `on` name of a workload names, resolved as
@@ -743,21 +766,27 @@ impl<'a> ProbabilisticInput<'a> {
         &self,
         written: &str,
         declaration: usize,
-    ) -> Option<(String, Option<DeclarationKey>)> {
+        exact: Exact<'_>,
+    ) -> Result<Option<(String, Option<DeclarationKey>)>, Stop> {
         if self.model_objects.contains_alias(written) {
-            return Some((written.to_owned(), None));
+            return Ok(Some((written.to_owned(), None)));
         }
-        let object = Identifier::new(written).ok()?;
-        let key = self
-            .objects_of(super::super::source_model::ALIAS, self.seen_by(declaration))?
-            .get(&object)?;
+        let Some(object) = identifier(written, exact)? else {
+            return Ok(None);
+        };
+        let Some(key) = self
+            .objects_of(super::super::source_model::ALIAS, self.seen_by(declaration))
+            .and_then(|objects| objects.get(&object))
+        else {
+            return Ok(None);
+        };
         if !self.visible(self.seen_by(declaration), key) {
-            return None;
+            return Ok(None);
         }
-        Some((
+        Ok(Some((
             super::super::source_model::ALIAS.to_owned(),
             Some(key.clone()),
-        ))
+        )))
     }
 
     /// Every operation of the model `alias`, each with its spelling
@@ -767,9 +796,11 @@ impl<'a> ProbabilisticInput<'a> {
         alias: &str,
         only: Option<&DeclarationKey>,
         seen: Seen<'_>,
-    ) -> Vec<(EffectiveId, &'a str, String)> {
+        exact: Exact<'_>,
+    ) -> Result<Vec<(EffectiveId, &'a str, String)>, Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
         let Some(objects) = self.objects_of(alias, seen) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut operations = Vec::new();
         if let Some(only) = only {
@@ -780,26 +811,34 @@ impl<'a> ProbabilisticInput<'a> {
             // instances carry each (FR-104 refuses only a written `Type::op`
             // that names several).
             let Some(of) = self.object_types.get(only) else {
-                return operations;
+                return Ok(operations);
             };
             let types = self.scope.types();
-            let reachable: Vec<(&Identifier, &EffectiveId)> = objects
-                .iter()
-                .filter_map(|(artifact, key)| Some((artifact, self.object_types.get(key)?)))
-                .filter(|(_, declaring)| types.conforms(of.clone(), (*declaring).clone()))
-                .collect();
+            let mut reachable: Vec<(&Identifier, &EffectiveId)> = Vec::new();
+            for (artifact, key) in objects {
+                if let Some(declaring) = self.object_types.get(key) {
+                    if types.conforms(of, declaring, bounds, storage)? {
+                        reachable.push((artifact, declaring));
+                    }
+                }
+            }
             for (artifact, declaring) in &reachable {
                 for operation in self.scope.operations().declared_by((*declaring).clone()) {
-                    let hidden = reachable.iter().any(|(_, other)| {
-                        other != declaring
-                            && types.conforms((*other).clone(), (*declaring).clone())
+                    let mut hidden = false;
+                    for (_, other) in &reachable {
+                        if other != declaring
+                            && types.conforms(other, declaring, bounds, storage)?
                             && self
                                 .scope
                                 .operations()
                                 .declared_by((*other).clone())
                                 .iter()
                                 .any(|redefined| redefined.name() == operation.name())
-                    });
+                        {
+                            hidden = true;
+                            break;
+                        }
+                    }
                     if !hidden {
                         operations.push((
                             (*declaring).clone(),
@@ -809,7 +848,7 @@ impl<'a> ProbabilisticInput<'a> {
                     }
                 }
             }
-            return operations;
+            return Ok(operations);
         }
         for (artifact, key) in objects {
             let Some(declaring) = self.object_types.get(key).cloned() else {
@@ -823,7 +862,7 @@ impl<'a> ProbabilisticInput<'a> {
                 ));
             }
         }
-        operations
+        Ok(operations)
     }
 
     /// The object type of the model `alias` whose supertype lineage declares
@@ -836,34 +875,46 @@ impl<'a> ProbabilisticInput<'a> {
         alias: &str,
         only: Option<&DeclarationKey>,
         seen: Seen<'_>,
-    ) -> Option<DeclarationKey> {
-        let objects = self.objects_of(alias, seen)?;
+        exact: Exact<'_>,
+    ) -> Result<Option<DeclarationKey>, Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let Some(objects) = self.objects_of(alias, seen) else {
+            return Ok(None);
+        };
         let types = self.scope.types();
         let declaring: Vec<EffectiveId> = self
-            .model_operations(alias, only, seen)
+            .model_operations(alias, only, seen, exact)?
             .into_iter()
             .map(|(declaring, _, _)| declaring)
             .collect();
-        let identities: Vec<(&DeclarationKey, EffectiveId)> = objects
+        let identities: Vec<(&DeclarationKey, &EffectiveId)> = objects
             .values()
             .filter(|key| only.is_none_or(|only| only == *key))
-            .filter_map(|key| Some((key, self.object_types.get(key)?.clone())))
+            .filter_map(|key| Some((key, self.object_types.get(key)?)))
             .collect();
-        identities
-            .iter()
-            .filter(|(_, candidate)| {
-                declaring
-                    .iter()
-                    .all(|declaring| types.conforms(candidate.clone(), declaring.clone()))
-            })
-            .min_by_key(|(key, candidate)| {
-                let lineage = identities
-                    .iter()
-                    .filter(|(_, ancestor)| types.conforms(candidate.clone(), ancestor.clone()))
-                    .count();
-                (lineage, (*key).clone())
-            })
-            .map(|(key, _)| (*key).clone())
+        let mut best: Option<(usize, &DeclarationKey)> = None;
+        for (key, candidate) in &identities {
+            let mut declares_all = true;
+            for declaring in &declaring {
+                if !types.conforms(candidate, declaring, bounds, storage)? {
+                    declares_all = false;
+                    break;
+                }
+            }
+            if !declares_all {
+                continue;
+            }
+            let mut lineage = 0_usize;
+            for (_, ancestor) in &identities {
+                if types.conforms(candidate, ancestor, bounds, storage)? {
+                    lineage += 1;
+                }
+            }
+            if best.is_none_or(|(least, held)| (lineage, *key) < (least, held)) {
+                best = Some((lineage, key));
+            }
+        }
+        Ok(best.map(|(_, key)| key.clone()))
     }
 
     /// A typer over this input's scope, charging `nodes`.
@@ -896,6 +947,15 @@ impl<'a> Seen<'a> {
     }
 }
 
+/// `text` as an identifier, `None` when it is not one.
+pub(super) fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
+    if !filament_exact::is_identifier(text, bounds, storage)? {
+        return Ok(None);
+    }
+    Identifier::construct(text.to_owned(), bounds, storage).map(Some)
+}
+
 /// The refusal of an operation name that resolves to no single operation.
 pub(super) fn unresolved(unresolved: Unresolved, written: &NameForm) -> ProbabilisticCause {
     match unresolved {
@@ -918,9 +978,10 @@ fn weight(
     location: Location,
     zero_is_valid: bool,
     owner: impl FnOnce() -> WeightOwner,
+    exact: Exact<'_>,
 ) -> Result<Rational, SemanticCheckRefusal> {
     let span = value.span;
-    let rational = exact::value(value, ceiling)
+    let rational = exact::value(value, ceiling, exact)
         .map_err(|fault| super::exact_refusal(fault, ceiling, span, location))?;
     if rational.numerator().is_negative() || (!zero_is_valid && rational.is_zero()) {
         return Err(refusal(ProbabilisticCause::InvalidWeight {
@@ -933,19 +994,21 @@ fn weight(
 
 /// The literal value a checked support value is, admitted into its type's
 /// integer interval when it is coerced into one.
-pub(super) fn literal(node: CheckedNode<'_>) -> Option<CheckedLiteral> {
-    match node.kind() {
-        NodeKind::Literal(literal) => Some(literal.clone()),
+pub(super) fn literal(node: CheckedNode<'_>, exact: Exact<'_>) -> Result<Option<CheckedLiteral>, Stop> {
+    Ok(match node.kind() {
+        NodeKind::Literal(CheckedLiteral(value)) => Some(CheckedLiteral(
+            value.checked_copy(exact.bounds(), exact.storage())?,
+        )),
         NodeKind::Coerce(operand, interval) => match node.at(*operand).kind() {
             NodeKind::Literal(CheckedLiteral(Value::Integer(value)))
-                if interval.contains(value) =>
+                if exact.contains(interval, value)? =>
             {
-                Some(CheckedLiteral(Value::Integer(value.clone())))
+                Some(CheckedLiteral(Value::Integer(exact.copy(value)?)))
             }
             _ => None,
         },
         _ => None,
-    }
+    })
 }
 
 /// A broken invariant of this check, never a refusal of the input.
@@ -976,23 +1039,11 @@ pub(crate) fn check(
         refusals: Vec::new(),
         exec: StageExec::checking(&input.limits, input.cancel.clone()),
     };
-    for (index, declaration) in declarations.iter().enumerate() {
-        match declaration {
-            ProbabilisticDeclaration::Random(form) => pass.random(index, form, cx, nodes),
-            ProbabilisticDeclaration::Reward(form) => pass.reward(index, form, cx, nodes),
-            ProbabilisticDeclaration::Delay(form) => pass.delay(index, form),
-            ProbabilisticDeclaration::Workload(form) => pass.workload(index, form),
-            ProbabilisticDeclaration::Claim(_) => {}
-        }
+    if let Err((index, stop)) = pass.declarations(declarations, cx, nodes) {
+        pass.stopped(&site_location(index, Site::Declaration), &stop);
+    } else {
+        pass.preconditions();
     }
-    // A claim names workloads and rewards declared anywhere in the unit, so
-    // it is checked once every declaration is.
-    for (index, declaration) in declarations.iter().enumerate() {
-        if let ProbabilisticDeclaration::Claim(form) = declaration {
-            pass.claim(index, form, cx, nodes);
-        }
-    }
-    pass.preconditions();
     Checked {
         model: pass.model,
         formed_units: pass.formed_units,
@@ -1022,6 +1073,34 @@ pub(super) struct Pass<'i, 'a> {
 }
 
 impl Pass<'_, '_> {
+    /// Checks each declaration, then each claim: a claim names workloads
+    /// and rewards declared anywhere in the unit. The first stop ends the
+    /// pass, with the index of the declaration it stopped.
+    fn declarations(
+        &mut self,
+        declarations: &[ProbabilisticDeclaration],
+        cx: &mut CheckContext<'_, Scope>,
+        nodes: &mut u64,
+    ) -> Result<(), (usize, Stop)> {
+        for (index, declaration) in declarations.iter().enumerate() {
+            match declaration {
+                ProbabilisticDeclaration::Random(form) => self.random(index, form, cx, nodes),
+                ProbabilisticDeclaration::Reward(form) => self.reward(index, form, cx, nodes),
+                ProbabilisticDeclaration::Delay(form) => self.delay(index, form),
+                ProbabilisticDeclaration::Workload(form) => self.workload(index, form),
+                ProbabilisticDeclaration::Claim(_) => Ok(()),
+            }
+            .map_err(|stop| (index, stop))?;
+        }
+        for (index, declaration) in declarations.iter().enumerate() {
+            if let ProbabilisticDeclaration::Claim(form) = declaration {
+                self.claim(index, form, cx, nodes)
+                    .map_err(|stop| (index, stop))?;
+            }
+        }
+        Ok(())
+    }
+
     fn refuse(&mut self, cause: ProbabilisticCause) {
         self.refusals.push(refusal(cause));
     }
@@ -1044,15 +1123,20 @@ impl Pass<'_, '_> {
         form: &RandomForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) {
-        let (operation, declaration) =
-            match self
-                .input
-                .operation(&form.operation, None, self.input.seen_by(index))
-            {
-                Ok(resolved) => resolved,
-                Err(fault) => return self.refuse(unresolved(fault, &form.operation)),
-            };
+    ) -> Result<(), Stop> {
+        let exact = Exact::new(self.exec.bounds(), self.exec.storage());
+        let (operation, declaration) = match self.input.operation(
+            &form.operation,
+            None,
+            self.input.seen_by(index),
+            exact,
+        )? {
+            Ok(resolved) => resolved,
+            Err(fault) => {
+                self.refuse(unresolved(fault, &form.operation));
+                return Ok(());
+            }
+        };
         let parameter = form.parameter.name.as_str();
         let Some((position, (_, value_type))) = declaration
             .parameters()
@@ -1060,11 +1144,12 @@ impl Pass<'_, '_> {
             .enumerate()
             .find(|(_, (name, _))| name.as_str() == parameter)
         else {
-            return self.refuse(ProbabilisticCause::UnresolvedParameter {
+            self.refuse(ProbabilisticCause::UnresolvedParameter {
                 operation: form.operation.name.clone(),
                 parameter: parameter.to_owned(),
                 span: form.parameter.span,
             });
+            return Ok(());
         };
         let names = || (form.operation.name.clone(), parameter.to_owned());
         if self
@@ -1073,11 +1158,12 @@ impl Pass<'_, '_> {
             .any(|(earlier, name)| earlier.key() == operation.key() && name.as_str() == parameter)
         {
             let (operation, parameter) = names();
-            return self.refuse(ProbabilisticCause::DuplicateDistribution {
+            self.refuse(ProbabilisticCause::DuplicateDistribution {
                 operation,
                 parameter,
                 span: form.span,
             });
+            return Ok(());
         }
         self.distributions
             .push((operation.clone(), parameter.to_owned()));
@@ -1097,6 +1183,7 @@ impl Pass<'_, '_> {
                         parameter,
                     }
                 },
+                exact,
             );
             let value_span = pair.value.spans.at(&[]).unwrap_or(pair.span);
             let location = site_location(index, Site::Value(pair_index));
@@ -1105,7 +1192,7 @@ impl Pass<'_, '_> {
                 .typer(nodes, cx, self.input.seen_by(index))
                 .check_as(&pair.value.expression, value_type, &location);
             let value = match typed {
-                Ok(body) => literal(body.root()),
+                Ok(body) => literal(body.root(), exact)?,
                 Err(refusal) if refusal.cause.code() == Code::IllTyped => None,
                 Err(refusal) => {
                     refusals.extend(weight.err());
@@ -1123,7 +1210,14 @@ impl Pass<'_, '_> {
                 }));
                 continue;
             };
-            if seen.contains(&value) {
+            let mut repeated = false;
+            for earlier in &seen {
+                if earlier.equals(&value, exact.bounds(), exact.storage())? {
+                    repeated = true;
+                    break;
+                }
+            }
+            if repeated {
                 let (operation, parameter) = names();
                 refusals.push(refusal(ProbabilisticCause::RepeatedSupportValue {
                     operation,
@@ -1131,7 +1225,9 @@ impl Pass<'_, '_> {
                     span: value_span,
                 }));
             }
-            seen.push(value.clone());
+            seen.push(CheckedLiteral(
+                value.0.checked_copy(exact.bounds(), exact.storage())?,
+            ));
             match weight {
                 Ok(weight) => support.push((value, weight)),
                 Err(refused) => refusals.push(refused),
@@ -1139,7 +1235,7 @@ impl Pass<'_, '_> {
         }
         if !refusals.is_empty() || support.len() != form.support.len() {
             self.refusals.extend(refusals);
-            return;
+            return Ok(());
         }
         match self.probabilities(index, support) {
             Ok(support) => self
@@ -1150,11 +1246,12 @@ impl Pass<'_, '_> {
                     operation,
                     parameter.to_owned(),
                     position,
-                    value_type.clone(),
+                    value_type.checked_copy(exact.bounds(), exact.storage())?,
                     support,
                 )),
             Err(refused) => self.refusals.push(refused),
         }
+        Ok(())
     }
 
     /// Each value's probability: its weight over the sum of the weights.
@@ -1168,28 +1265,34 @@ impl Pass<'_, '_> {
         index: usize,
         support: Vec<(CheckedLiteral, Rational)>,
     ) -> Result<Vec<SupportValue>, SemanticCheckRefusal> {
+        let exact = self.exact();
         let location = site_location(index, Site::Declaration);
         let ceiling = self.input.limits.rational_bits();
-        let mut total = Rational::from_integer(filament_exact::Integer::zero());
+        let parameter = site_location(index, Site::Parameter);
+        let at_parameter = |stop: Stop| stop_refusal(&parameter, &stop);
+        let mut total = exact
+            .of_integer(&filament_exact::Integer::zero())
+            .map_err(at_parameter)?;
         for (_, weight) in &support {
-            super::super::check::poll_cancel(Some(&self.input.cancel), &location)?;
-            total = total.add(weight);
+            total = exact.rational_add(&total, weight).map_err(at_parameter)?;
             let bits = total.max_part_bits();
             if bits > ceiling {
                 return Err(super::limit_refusal(
                     super::Excess { bits, ceiling },
-                    site_location(index, Site::Parameter),
+                    parameter.clone(),
                 ));
             }
+        }
+        // `total` is a sum of positive weights, so it is not zero.
+        if total.is_zero() {
+            return Err(fault(location, "probabilistic-weight-sum-is-nonzero"));
         }
         support
             .into_iter()
             .map(|(value, weight)| {
-                super::super::check::poll_cancel(Some(&self.input.cancel), &location)?;
-                // `total` is a sum of positive weights, so it is not zero.
-                let probability = weight.div(&total).ok_or_else(|| {
-                    fault(location.clone(), "probabilistic-weight-sum-is-nonzero")
-                })?;
+                let probability = exact
+                    .rational_div(&weight, &total)
+                    .map_err(|stop| stop_refusal(&location, &stop))?;
                 Ok(construct::support_value(value, weight, probability))
             })
             .collect()
@@ -1202,35 +1305,45 @@ impl Pass<'_, '_> {
         form: &RewardForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) {
+    ) -> Result<(), Stop> {
+        let exact = Exact::new(self.exec.bounds(), self.exec.storage());
         let reads = super::reward(form);
-        let (operation, declaration) =
-            match self
-                .input
-                .operation(&form.operation, None, self.input.seen_by(index))
-            {
-                Ok(resolved) => resolved,
-                Err(fault) => {
-                    self.refusals.extend(reads.into_iter().map(refusal));
-                    return self.refuse(unresolved(fault, &form.operation));
-                }
-            };
+        let (operation, declaration) = match self.input.operation(
+            &form.operation,
+            None,
+            self.input.seen_by(index),
+            exact,
+        )? {
+            Ok(resolved) => resolved,
+            Err(fault) => {
+                self.refusals.extend(reads.into_iter().map(refusal));
+                self.refuse(unresolved(fault, &form.operation));
+                return Ok(());
+            }
+        };
         let name = form.name.name.as_str();
         let declared = (operation.key().clone(), name.to_owned());
         if self.rewards.contains(&declared) {
             self.refusals.extend(reads.into_iter().map(refusal));
-            return self.refuse(ProbabilisticCause::DuplicateReward {
+            self.refuse(ProbabilisticCause::DuplicateReward {
                 reward: name.to_owned(),
                 operation: form.operation.name.clone(),
                 span: form.span,
             });
+            return Ok(());
         }
         self.rewards.push(declared);
         if !reads.is_empty() {
             self.refusals.extend(reads.into_iter().map(refusal));
-            return;
+            return Ok(());
         }
-        let parameters = declaration.parameters().to_vec();
+        let mut parameters = Vec::with_capacity(declaration.parameters().len());
+        for (name, value_type) in declaration.parameters() {
+            parameters.push((
+                name.clone(),
+                value_type.checked_copy(exact.bounds(), exact.storage())?,
+            ));
+        }
         let location = site_location(index, Site::Reward);
         match self.typed_reward(
             form,
@@ -1249,11 +1362,12 @@ impl Pass<'_, '_> {
                     typed,
                     ValueType::Integer | ValueType::Int(_) | ValueType::Quantity(_)
                 ) {
-                    return self.refuse(ProbabilisticCause::RewardType {
+                    self.refuse(ProbabilisticCause::RewardType {
                         reward: name.to_owned(),
                         operation: form.operation.name.clone(),
                         span: expression_span(&form.expression, form.span),
                     });
+                    return Ok(());
                 }
                 self.model.rewards.push(RewardDraft {
                     declared: index,
@@ -1271,6 +1385,7 @@ impl Pass<'_, '_> {
             }
             Err(refusal) => self.refusals.push(refusal),
         }
+        Ok(())
     }
 
     /// The reward's expression typed over the operation's parameters, with
@@ -1294,6 +1409,7 @@ impl Pass<'_, '_> {
             parameters.len(),
             self.input.dispatch_tables,
             &self.input.scope.dispatch_operations,
+            Exact::new(self.exec.bounds(), self.exec.storage()),
         )
         .check(body.root())?;
         self.formed_units.append(typer.into_formed_units());
@@ -1302,25 +1418,31 @@ impl Pass<'_, '_> {
 
     /// FR-253: a `delay` declaration, admitted on an operation of a `time
     /// dense` model only, with an exact distribution in the model's unit.
-    fn delay(&mut self, index: usize, form: &DelayForm) {
-        let (operation, _) =
-            match self
-                .input
-                .operation(&form.operation, None, self.input.seen_by(index))
-            {
-                Ok(resolved) => resolved,
-                Err(fault) => return self.refuse(unresolved(fault, &form.operation)),
-            };
+    fn delay(&mut self, index: usize, form: &DelayForm) -> Result<(), Stop> {
+        let exact = Exact::new(self.exec.bounds(), self.exec.storage());
+        let (operation, _) = match self.input.operation(
+            &form.operation,
+            None,
+            self.input.seen_by(index),
+            exact,
+        )? {
+            Ok(resolved) => resolved,
+            Err(fault) => {
+                self.refuse(unresolved(fault, &form.operation));
+                return Ok(());
+            }
+        };
         let name = form.operation.name.as_str();
         let Some(source) = self
             .input
-            .time_source(operation.model(), &operation.key().package)
+            .time_source(operation.model(), &operation.key().package, exact)?
             .filter(|source| matches!(source.source, TimeSourceKind::Dense))
         else {
-            return self.refuse(ProbabilisticCause::DelayOnUntimedModel {
+            self.refuse(ProbabilisticCause::DelayOnUntimedModel {
                 operation: name.to_owned(),
                 span: form.span,
             });
+            return Ok(());
         };
         let malformed = |fault: DelayFault, span: Span| {
             refusal(ProbabilisticCause::InvalidDelay {
@@ -1330,9 +1452,9 @@ impl Pass<'_, '_> {
             })
         };
         if self.delays.contains(operation.key()) {
-            return self
-                .refusals
+            self.refusals
                 .push(malformed(DelayFault::RepeatedDeclaration, form.span));
+            return Ok(());
         }
         self.delays.push(operation.key().clone());
         match self.distribution(index, form, source, &malformed) {
@@ -1343,6 +1465,7 @@ impl Pass<'_, '_> {
             }
             Err(refused) => self.refusals.push(refused),
         }
+        Ok(())
     }
 
     /// The exact distribution `form` writes, in `source`'s unit.
@@ -1355,21 +1478,30 @@ impl Pass<'_, '_> {
     ) -> Result<DelayDistribution, SemanticCheckRefusal> {
         let ceiling = self.input.limits.rational_bits();
         let location = site_location(index, Site::Declaration);
+        let arithmetic = self.exact();
+        let stopped = |stop: Stop| stop_refusal(&location, &stop);
         let exact = |value: &fsl_forms::ExactValueForm| {
-            exact::value(value, ceiling)
+            exact::value(value, ceiling, arithmetic)
                 .map_err(|fault| super::exact_refusal(fault, ceiling, value.span, location.clone()))
         };
         let units = self.input.time_units;
-        let target = units
-            .target(&source.unit)
-            .ok()
-            .flatten()
-            .ok_or_else(|| fault(location.clone(), "delay-time-source-unit-is-a-time-unit"))?;
+        let target = match units.target(&source.unit, arithmetic) {
+            Ok(Some(target)) => target,
+            Err(super::super::refusal::TimeUnitCause::Stopped(stop)) => return Err(stopped(stop)),
+            Ok(None) | Err(_) => {
+                return Err(fault(
+                    location.clone(),
+                    "delay-time-source-unit-is-a-time-unit",
+                ));
+            }
+        };
         let quantity = |written: &QuantityForm| -> Result<Rational, SemanticCheckRefusal> {
             let magnitude = exact(&written.magnitude)?;
             units
-                .convert(&magnitude, &written.unit.name, &target)
-                .map_err(|cause| SemanticCheckRefusal {
+                .convert(&magnitude, &written.unit.name, &target, arithmetic)
+                .map_err(|cause| match cause {
+                    super::super::refusal::TimeUnitCause::Stopped(stop) => stopped(stop),
+                    cause => SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::Temporal(Edge::new(
                         super::super::TemporalCause::TimeQuantity {
@@ -1377,6 +1509,7 @@ impl Pass<'_, '_> {
                             span: written.unit.span,
                         },
                     ))),
+                    },
                 })
         };
         let positive = |value: &Rational| !value.is_zero() && !value.numerator().is_negative();
@@ -1384,7 +1517,7 @@ impl Pass<'_, '_> {
             DelayDistributionForm::Uniform { range: None } => Ok(DelayDistribution::Uniform),
             DelayDistributionForm::Uniform { range: Some(range) } => {
                 let (a, b) = (quantity(&range.0)?, quantity(&range.1)?);
-                if a.numerator().is_negative() || b.sub(&a).numerator().is_negative() {
+                if a.numerator().is_negative() || arithmetic.rational_less(&b, &a).map_err(stopped)? {
                     return Err(malformed(DelayFault::UniformRange, form.distribution_span));
                 }
                 Ok(DelayDistribution::UniformRange { lower: a, upper: b })
@@ -1426,7 +1559,8 @@ impl Pass<'_, '_> {
         }
     }
 
-    fn workload(&mut self, index: usize, form: &WorkloadForm) {
+    fn workload(&mut self, index: usize, form: &WorkloadForm) -> Result<(), Stop> {
+        let exact = Exact::new(self.exec.bounds(), self.exec.storage());
         let workload = form.name.name.as_str();
         let model = form.model.name.as_str();
         // A claim names a workload by its name alone (FR-186), so a name
@@ -1437,25 +1571,32 @@ impl Pass<'_, '_> {
             .find(|(earlier, _)| earlier.as_str() == workload)
         {
             let first = *first;
-            return self.refuse(ProbabilisticCause::DuplicateWorkload {
+            self.refuse(ProbabilisticCause::DuplicateWorkload {
                 workload: workload.to_owned(),
                 span: form.name.span,
                 related: [first, form.name.span],
             });
+            return Ok(());
         }
         self.workloads.push((workload.to_owned(), form.name.span));
-        let Some((alias, only)) = self.input.workload_target(model, index) else {
-            return self.refuse(ProbabilisticCause::UnresolvedModel {
+        let Some((alias, only)) = self.input.workload_target(model, index, exact)? else {
+            self.refuse(ProbabilisticCause::UnresolvedModel {
                 workload: workload.to_owned(),
                 model: model.to_owned(),
                 span: form.model.span,
             });
+            return Ok(());
         };
         let model = alias.as_str();
-        let weighable = only.as_ref().map(|only| {
-            self.input
-                .model_operations(model, Some(only), self.input.seen_by(index))
-        });
+        let weighable = match only.as_ref() {
+            Some(only) => Some(self.input.model_operations(
+                model,
+                Some(only),
+                self.input.seen_by(index),
+                exact,
+            )?),
+            None => None,
+        };
         let mut refusals: Vec<SemanticCheckRefusal> = Vec::new();
         let mut weighted: Vec<DeclarationKey> = Vec::new();
         let mut weights: Vec<(ProbabilisticOperation, Rational)> = Vec::new();
@@ -1469,12 +1610,14 @@ impl Pass<'_, '_> {
                     workload: workload.to_owned(),
                     operation: written.operation.name.clone(),
                 },
+                exact,
             );
             let operation = match self.input.operation(
                 &written.operation,
                 Some(model),
                 self.input.seen_by(index),
-            ) {
+                exact,
+            )? {
                 Ok((operation, _))
                     if weighable.as_ref().is_none_or(|weighable| {
                         weighable.iter().any(|(declaring, name, _)| {
@@ -1516,15 +1659,22 @@ impl Pass<'_, '_> {
         }
         for (declaring, name, spelled) in
             self.input
-                .model_operations(model, only.as_ref(), self.input.seen_by(index))
+                .model_operations(model, only.as_ref(), self.input.seen_by(index), exact)?
         {
-            let covered = form.weights.iter().any(|written| {
-                self.input
-                    .operation(&written.operation, Some(model), self.input.seen_by(index))
-                    .is_ok_and(|(operation, _)| {
-                        *operation.declaring() == declaring && operation.name() == name
-                    })
-            });
+            let mut covered = false;
+            for written in &form.weights {
+                if let Ok((operation, _)) = self.input.operation(
+                    &written.operation,
+                    Some(model),
+                    self.input.seen_by(index),
+                    exact,
+                )? {
+                    if *operation.declaring() == declaring && operation.name() == name {
+                        covered = true;
+                        break;
+                    }
+                }
+            }
             if !covered {
                 refusals.push(refusal(ProbabilisticCause::IncompleteWorkload {
                     workload: workload.to_owned(),
@@ -1535,18 +1685,21 @@ impl Pass<'_, '_> {
         }
         if !refusals.is_empty() {
             self.refusals.extend(refusals);
-            return;
+            return Ok(());
         }
+        let workload_model =
+            self.input
+                .workload_model(model, only.as_ref(), self.input.seen_by(index), exact)?;
         self.model.workloads.push(construct::workload(
             index,
             workload.to_owned(),
             model.to_owned(),
             self.input
                 .package_identity(model, self.input.seen_by(index)),
-            self.input
-                .workload_model(model, only.as_ref(), self.input.seen_by(index)),
+            workload_model,
             weights,
         ));
+        Ok(())
     }
 
     /// Every precondition read of a random parameter refuses at the read,
