@@ -158,7 +158,7 @@ impl SourceEnumJson {
 /// Pay the owned iterator consumed by IR before cloning its producer rows.
 pub(super) fn copy_rows(
     rows: &[SelectedSourceEnumRow],
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    budget: &mut crate::native_row::NativeLedger<'_>,
 ) -> Result<Vec<SelectedSourceEnumRow>, crate::NativeRowError> {
     use crate::native_row as charge;
     let locus = charge::start(budget, "identity_source_enum_input")?;

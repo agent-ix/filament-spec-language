@@ -217,6 +217,22 @@ pub enum UnitDefinitionRefusal {
     Disagreement,
 }
 
+/// Why no unit table was read: a refusal of the rows, or the caller's stop.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[doc(hidden)]
+pub enum UnitTableReadFailure {
+    /// The rows are no unit table.
+    Refused(UnitDefinitionRefusal),
+    /// The caller's bounds or storage owner stopped the read.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<UnitDefinitionRefusal> for UnitTableReadFailure {
+    fn from(refusal: UnitDefinitionRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
 /// A checked rational as `Rational`, only when its spelling is the reduced one:
 /// a preimage carries canonical spellings, so an unreduced spelling is refused
 /// rather than silently normalised.
@@ -268,7 +284,7 @@ pub fn read_unit_table(
     package: &CheckedPackageV2,
     rows: &[SelectedSourceUnitRow],
     budget: &mut NativeJoinBudget,
-) -> Result<UnitDefinitions, UnitDefinitionRefusal> {
+) -> Result<UnitDefinitions, UnitTableReadFailure> {
     use UnitDefinitionRefusal::{Graph, Read, Unjoined};
     if rows.is_empty() {
         return Ok(UnitDefinitions::default());
@@ -287,7 +303,7 @@ pub fn read_unit_table(
             .ok_or(Unjoined)?;
         let (Some(owner), Some(declaration)) = (node.owner.as_ref(), node.declaration.as_ref())
         else {
-            return Err(Unjoined);
+            return Err(Unjoined.into());
         };
         declared.push(NominalDeclarationRow {
             node: &row.structural_node,
@@ -299,7 +315,10 @@ pub fn read_unit_table(
     let requested: Vec<_> = rows.iter().map(|row| row.structural_node.clone()).collect();
     let read = package
         .read_unit_definition(&requested, &declared, budget)
-        .map_err(|refusal| Read(refusal.code))?;
+        .map_err(|refusal| match refusal.stop {
+            Some(stop) => UnitTableReadFailure::Stopped(stop),
+            None => Read(refusal.code).into(),
+        })?;
     let mut dimensions = Vec::new();
     for dimension in &read.dimensions {
         let mut terms = Vec::new();
@@ -339,7 +358,7 @@ pub fn read_unit_table(
         // resolve.
         let unit_key = key(&unit.node.node_id)?;
         if *unit.identity != filament_exact::UnitId::Declared(unit_key.clone()) {
-            return Err(Graph);
+            return Err(Graph.into());
         }
         units.push((preimage, unit_key));
     }
@@ -495,4 +514,3 @@ pub fn admit(
         admit_unit_graph(dimensions, units, owners).map_err(|_| UnitDefinitionRefusal::Graph)?;
     Ok(UnitTable::declared(&graph))
 }
-

@@ -185,6 +185,8 @@ mod plan_candidate;
 #[cfg(feature = "std")]
 mod read;
 #[cfg(feature = "std")]
+mod row_ledger;
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod source_enum_catalog;
 #[cfg(feature = "std")]

@@ -14,7 +14,7 @@ use crate::equality_file::{OriginalNodeKey, OriginalValueType};
 impl crate::SourceEnumCatalog {
     pub(crate) fn model_runtime_members(
         rows: &[SelectedModelEnumShapeRow],
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        budget: &mut crate::native_row::NativeLedger<'_>,
     ) -> Result<filament_semantic_value::enumeration::EnumMemberIndex, crate::NativeRowError> {
         build_runtime_members(
             rows,
@@ -29,7 +29,7 @@ impl crate::SourceEnumCatalog {
 
 fn build_runtime_members(
     rows: &[SelectedModelEnumShapeRow],
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    budget: &mut crate::native_row::NativeLedger<'_>,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<filament_semantic_value::enumeration::EnumMemberIndex, crate::NativeRowError> {
     use crate::native_row as charge;
