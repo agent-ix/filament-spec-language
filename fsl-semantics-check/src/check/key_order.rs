@@ -1498,9 +1498,8 @@ mod tests {
         let mut chain = vec![node_key_of("p", vec![text("leaf")], 0).unwrap()];
         for _ in 0..50_000 {
             let inner = chain.last().cloned().unwrap();
-            chain.push(
-                node_key_of("p", vec![text("option"), PathSegment::Node(inner)], 0).unwrap(),
-            );
+            chain
+                .push(node_key_of("p", vec![text("option"), PathSegment::Node(inner)], 0).unwrap());
         }
         let positions: Vec<usize> = (0..chain.len()).collect();
         let reversed: Vec<(NodeKey, usize)> = chain.iter().cloned().zip(positions).rev().collect();

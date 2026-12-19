@@ -4312,8 +4312,7 @@ pub(crate) fn not_emitted(name: String, span: Span) -> SemanticCheckRefusal {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{
-        CollectionKind, CollectionType, Identifier, NodeKey, OriginalDeclarationKey, PathSegment,
-        Presence,
+        CollectionKind, CollectionType, NodeKey, PathSegment, Presence,
     };
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration,
@@ -4321,17 +4320,43 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::check::test_exact::{self as fixture};
 
     fn node(index: u8) -> NodeKey {
-        NodeKey::new("test", vec![PathSegment::Text(format!("Node{index}"))], 0)
+        fixture::node_key_of("test", vec![PathSegment::Text(format!("Node{index}"))], 0)
             .expect("a valid structural key")
     }
 
     fn effective(index: u8) -> EffectiveId {
-        EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("test", format!("Node{index}")),
-        )
+        fixture::effective_id(None, "test", &format!("Node{index}"))
+    }
+
+    fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
+        super::conforms(types, actual, required, fixture::exact()).expect("within the fixture limits")
+    }
+
+    fn conforms_lifted(
+        types: &TypeEnvironment,
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        actual: &ValueType,
+        required: &ValueType,
+    ) -> bool {
+        super::conforms_lifted(types, lifting, actual, required, fixture::exact())
+            .expect("within the fixture limits")
+    }
+
+    fn lifted_mismatch(
+        types: &TypeEnvironment,
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        actual: &ValueType,
+        required: &ValueType,
+    ) -> Option<String> {
+        super::lifted_mismatch(types, lifting, actual, required, fixture::exact())
+            .expect("within the fixture limits")
+    }
+
+    fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
+        super::lift(lifting, value_type, fixture::exact()).expect("within the fixture limits")
     }
 
     /// A refinement has no V2 identity where a row term has no V2 spelling:
@@ -4344,7 +4369,7 @@ mod tests {
     fn only_a_row_term_with_a_v2_spelling_gives_an_identity() {
         use crate::check::node_key::{LeafTerm, LiteralValue, NodeRef, PlaceholderId};
         let pending = NodeRef::Pending(PlaceholderId::new(0));
-        let nested = NodeKey::new("test", vec![PathSegment::Node(node(7))], 0)
+        let nested = fixture::node_key_of("test", vec![PathSegment::Node(node(7))], 0)
             .expect("a valid structural key");
         for refused in [
             LeafTerm::reference_node(pending.clone()),
@@ -4392,22 +4417,21 @@ mod tests {
             )
             .with_supertypes(supertypes)
         };
-        let types = TypeEnvironment::new(
+        let types = fixture::type_environment(
             [
                 record(money.clone(), "Money", vec![]),
                 record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
                 record(fee.clone(), "Fee", vec![]),
             ],
             [],
-        )
-        .expect("the records admit");
+        );
         let record = |key: &NodeKey| ValueType::Composite(key.clone());
         assert!(conforms(&types, &record(&taxed), &record(&money)));
         assert!(conforms(&types, &record(&money), &record(&money)));
         assert!(!conforms(&types, &record(&money), &record(&taxed)));
         assert!(!conforms(&types, &record(&fee), &record(&money)));
         let sequence_of = |element| {
-            ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None))
+            fixture::collection_of(CollectionType::new(CollectionKind::Sequence, element, None))
         };
         assert!(!conforms(
             &types,
@@ -4416,13 +4440,13 @@ mod tests {
         ));
         assert!(!conforms(
             &types,
-            &ValueType::option(record(&taxed)),
-            &ValueType::option(record(&money))
+            &fixture::option_of(record(&taxed)),
+            &fixture::option_of(record(&money))
         ));
         assert!(conforms(
             &types,
-            &ValueType::option(record(&money)),
-            &ValueType::option(record(&money))
+            &fixture::option_of(record(&money)),
+            &fixture::option_of(record(&money))
         ));
     }
     fn reference(byte: u8) -> ValueType {
@@ -4430,9 +4454,7 @@ mod tests {
     }
 
     fn map_of(values: ValueType, bound: Option<filament_exact::CardinalityBound>) -> ValueType {
-        ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(ValueType::String, values, bound).expect("a leaf key"),
-        ))
+        fixture::map_of(filament_exact::MapType::new(ValueType::String, values, bound).expect("a leaf key"))
     }
 
     /// ADR-020 RM-3: the object map lifts a reference at any depth in a map's
@@ -4457,9 +4479,7 @@ mod tests {
             map_of(ValueType::Boolean, None)
         );
         let keyed = |key, values| {
-            ValueType::Map(std::sync::Arc::new(
-                filament_exact::MapType::new(key, values, None).expect("a leaf key"),
-            ))
+            fixture::map_of(filament_exact::MapType::new(key, values, None).expect("a leaf key"))
         };
         assert_eq!(
             lift(&lifting, &keyed(reference(1), reference(1))),
@@ -4511,16 +4531,16 @@ mod tests {
                 "Holder",
                 CompositeShape::Union(vec![
                     filament_semantic_value::declaration::UnionMemberDeclaration::resolved(
-                        Identifier::new(tag).expect("a union tag"),
+                        fixture::identifier(tag),
                         vec![reference(target)],
                     ),
                 ]),
             )
         };
         let parcel = |key, target| {
-            let owners = ValueType::collection(CollectionType::new(
+            let owners = fixture::collection_of(CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::option(reference(target)),
+                fixture::option_of(reference(target)),
                 None,
             ));
             CompositeDeclaration::new(
@@ -4533,7 +4553,7 @@ mod tests {
                 )]),
             )
         };
-        let types = TypeEnvironment::new(
+        let types = fixture::type_environment(
             [
                 record(record_actual.clone(), "target", effective(2)),
                 record(record_required.clone(), "target", effective(1)),
@@ -4564,8 +4584,7 @@ mod tests {
                 ObjectTypeDeclaration::new(effective(1), "Queue", vec![]),
                 ObjectTypeDeclaration::new(effective(2), "Ring", vec![]),
             ],
-        )
-        .expect("the composite declarations admit");
+        );
         let composite = |key| ValueType::Composite(key);
 
         assert!(conforms_lifted(
@@ -4636,7 +4655,7 @@ mod tests {
                 ]),
             )
         };
-        let types = TypeEnvironment::new(
+        let types = fixture::type_environment(
             [
                 chain(&actual, 2, ValueType::Boolean),
                 chain(&required, 1, ValueType::Boolean),
@@ -4648,8 +4667,7 @@ mod tests {
                 ObjectTypeDeclaration::new(effective(2), "Ring", vec![]),
                 ObjectTypeDeclaration::new(effective(3), "Ghost", vec![]),
             ],
-        )
-        .expect("the recursive records admit");
+        );
         let lifting = BTreeMap::from([(effective(1), effective(2))]);
         let mismatch = |actual: &NodeKey, required: &NodeKey| {
             lifted_mismatch(
@@ -4672,8 +4690,8 @@ mod tests {
 #[cfg(test)]
 mod stack_safe {
     use filament_exact::{
-        CardinalityBound, CollectionKind, CollectionType, EffectiveId, Identifier, MapType,
-        NodeKey, OriginalDeclarationKey, PathSegment, Presence,
+        CardinalityBound, CollectionKind, CollectionType, EffectiveId, MapType,
+        NodeKey, PathSegment, Presence,
     };
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -4684,19 +4702,25 @@ mod stack_safe {
 
     use super::*;
     use crate::small_stack::on_small_stack;
+    use crate::check::test_exact::{self as fixture, copied};
 
     const DEPTH: usize = 100_000;
 
+    fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
+        super::conforms(types, actual, required, fixture::exact()).expect("within the fixture limits")
+    }
+
+    fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
+        super::lift(lifting, value_type, fixture::exact()).expect("within the fixture limits")
+    }
+
     fn node(index: u8) -> NodeKey {
-        NodeKey::new("test", vec![PathSegment::Text(format!("Node{index}"))], 0)
+        fixture::node_key_of("test", vec![PathSegment::Text(format!("Node{index}"))], 0)
             .expect("a valid structural key")
     }
 
     fn object(index: u8) -> EffectiveId {
-        EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("test", format!("Object{index}")),
-        )
+        fixture::effective_id(None, "test", &format!("Object{index}"))
     }
 
     fn reference(index: u8) -> ValueType {
@@ -4712,13 +4736,11 @@ mod stack_safe {
     }
 
     fn sequence(element: ValueType) -> ValueType {
-        ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None))
+        fixture::collection_of(CollectionType::new(CollectionKind::Sequence, element, None))
     }
 
     fn map(key: ValueType, values: ValueType) -> ValueType {
-        ValueType::Map(std::sync::Arc::new(
-            MapType::new(key, values, None).expect("a leaf key"),
-        ))
+        fixture::map_of(MapType::new(key, values, None).expect("a leaf key"))
     }
 
     /// `wrapper` around `inner`: an option, a sequence, a set, a bounded
@@ -4727,16 +4749,14 @@ mod stack_safe {
     fn wrap(wrapper: usize, inner: ValueType) -> ValueType {
         let bound = Some(CardinalityBound::new(1, 3).expect("a bound"));
         match wrapper {
-            0 => ValueType::option(inner),
+            0 => fixture::option_of(inner),
             1 => sequence(inner),
-            2 => ValueType::collection(CollectionType::new(CollectionKind::Set, inner, None)),
-            3 => ValueType::collection(CollectionType::new(CollectionKind::Sequence, inner, bound)),
+            2 => fixture::collection_of(CollectionType::new(CollectionKind::Set, inner, None)),
+            3 => fixture::collection_of(CollectionType::new(CollectionKind::Sequence, inner, bound)),
             4 => map(ValueType::String, inner),
             5 => map(reference(1), inner),
             6 => map(composite(1), inner),
-            _ => ValueType::Map(std::sync::Arc::new(
-                MapType::new(ValueType::String, inner, bound).expect("a leaf key"),
-            )),
+            _ => fixture::map_of(MapType::new(ValueType::String, inner, bound).expect("a leaf key")),
         }
     }
 
@@ -4763,7 +4783,7 @@ mod stack_safe {
                         .into_iter()
                         .map(|(tag, positions)| {
                             UnionMemberDeclaration::resolved(
-                                Identifier::new(tag).expect("a tag"),
+                                fixture::identifier(tag),
                                 positions,
                             )
                         })
@@ -4772,7 +4792,7 @@ mod stack_safe {
             )
         };
         let required = Presence::Required;
-        TypeEnvironment::new(
+        fixture::type_environment(
             [
                 record(
                     1,
@@ -4838,14 +4858,14 @@ mod stack_safe {
                 record(
                     16,
                     vec![
-                        field("next", ValueType::option(composite(16)), required),
+                        field("next", fixture::option_of(composite(16)), required),
                         field("y", reference(2), required),
                     ],
                 ),
                 record(
                     17,
                     vec![
-                        field("next", ValueType::option(composite(17)), required),
+                        field("next", fixture::option_of(composite(17)), required),
                         field("y", reference(1), required),
                     ],
                 ),
@@ -4863,7 +4883,6 @@ mod stack_safe {
                 ),
             ],
         )
-        .expect("the declarations admit")
     }
 
     fn lifting() -> BTreeMap<EffectiveId, EffectiveId> {
@@ -4882,7 +4901,7 @@ mod stack_safe {
         leaves.extend((1..=17).map(composite));
         let wrapped: Vec<ValueType> = leaves
             .iter()
-            .flat_map(|leaf| (0..8).map(move |wrapper| wrap(wrapper, leaf.clone())))
+            .flat_map(|leaf| (0..8).map(move |wrapper| wrap(wrapper, copied(leaf))))
             .collect();
         leaves.extend(wrapped);
         leaves
@@ -4893,7 +4912,7 @@ mod stack_safe {
         let base = types();
         let more: Vec<ValueType> = base
             .iter()
-            .flat_map(|inner| (0..8).map(move |wrapper| wrap(wrapper, inner.clone())))
+            .flat_map(|inner| (0..8).map(move |wrapper| wrap(wrapper, copied(inner))))
             .collect();
         let mut all = base;
         all.extend(more);
@@ -4926,7 +4945,11 @@ mod stack_safe {
                 (ValueType::Reference(actual), ValueType::Reference(required)) => (!self
                     .lifting
                     .get(required)
-                    .is_some_and(|mapped| self.types.conforms(actual.clone(), mapped.clone())))
+                    .is_some_and(|mapped| {
+                        self.types
+                            .conforms(actual, mapped, fixture::bounds(), fixture::storage())
+                            .expect("within the fixture limits")
+                    }))
                 .then(String::new),
                 (ValueType::Option(actual), ValueType::Option(required)) => {
                     self.mismatch_recursive(actual, required)
@@ -4968,8 +4991,12 @@ mod stack_safe {
             }
             let types = self.types;
             let (Some(actual), Some(required)) = (
-                types.composite(actual.clone()),
-                types.composite(required.clone()),
+                types
+                    .composite(actual, fixture::bounds(), fixture::storage())
+                    .expect("within the fixture limits"),
+                types
+                    .composite(required, fixture::bounds(), fixture::storage())
+                    .expect("within the fixture limits"),
             ) else {
                 return Some(String::new());
             };
@@ -5097,22 +5124,22 @@ mod stack_safe {
             ValueType::Reference(object) => {
                 ValueType::Reference(lifting.get(object).unwrap_or(object).clone())
             }
-            ValueType::Option(payload) => ValueType::option(lift_recursive(lifting, payload)),
+            ValueType::Option(payload) => fixture::option_of(lift_recursive(lifting, payload)),
             ValueType::Collection(collection) => {
-                ValueType::collection(filament_exact::CollectionType::new(
+                fixture::collection_of(filament_exact::CollectionType::new(
                     collection.kind(),
                     lift_recursive(lifting, collection.element()),
                     collection.bound(),
                 ))
             }
-            ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
+            ValueType::Map(map) => fixture::map_of(
                 filament_exact::MapType::new(
                     lift_recursive(lifting, map.key()),
                     lift_recursive(lifting, map.values()),
                     map.bound(),
                 )
                 .expect("a built map key is a leaf"),
-            )),
+            ),
             other @ (ValueType::Boolean
             | ValueType::Integer
             | ValueType::Int(_)
@@ -5131,7 +5158,7 @@ mod stack_safe {
             | ValueType::Enum(_)
             | ValueType::Composite(_)
             | ValueType::ClockReference
-            | ValueType::Population(_)) => other.clone(),
+            | ValueType::Population(_)) => copied(other),
         }
     }
 
@@ -5169,14 +5196,18 @@ mod stack_safe {
                 let mut new = LiftedPairing {
                     types: &types,
                     lifting: &lifting,
+                    exact: fixture::exact(),
                     paired: BTreeSet::new(),
                 };
                 let mut old = LiftedPairing {
                     types: &types,
                     lifting: &lifting,
+                    exact: fixture::exact(),
                     paired: BTreeSet::new(),
                 };
-                let found = new.mismatch(actual, required);
+                let found = new
+                    .mismatch(actual, required)
+                    .expect("within the fixture limits");
                 assert_eq!(
                     found,
                     old.mismatch_recursive(actual, required),
@@ -5194,9 +5225,11 @@ mod stack_safe {
             LiftedPairing {
                 types: &types,
                 lifting: &lifting,
+                exact: fixture::exact(),
                 paired: BTreeSet::new(),
             }
             .mismatch(&composite(actual), &composite(required))
+            .expect("within the fixture limits")
         };
         // The lifted nested record pairs down to its tuple, whose first
         // position differs; its own reference never lifts.
@@ -5221,11 +5254,12 @@ mod stack_safe {
             let mut pairing = LiftedPairing {
                 types: &types,
                 lifting: &lifting,
+                exact: fixture::exact(),
                 paired: BTreeSet::new(),
             };
-            assert_eq!(pairing.mismatch(&actual, &required), Some(path));
+            assert_eq!(pairing.mismatch(&actual, &required).expect("within the fixture limits"), Some(path));
             let (same, _) = chain(ValueType::Integer, DEPTH);
-            assert_eq!(pairing.mismatch(&actual, &same), None);
+            assert_eq!(pairing.mismatch(&actual, &same).expect("within the fixture limits"), None);
         });
     }
 
@@ -5321,7 +5355,8 @@ mod stack_safe {
         let mut agreed = 0;
         for actual in &ranges {
             for required in &ranges {
-                let found = relaxed_conforms(&types, actual, required);
+                let found = relaxed_conforms(&types, actual, required, fixture::exact())
+                    .expect("within the fixture limits");
                 assert_eq!(
                     found,
                     relaxed_conforms_recursive(&types, actual, required),
@@ -5337,18 +5372,18 @@ mod stack_safe {
     /// kinds, where the relaxed pairing differs from plain conformance.
     fn types_for_relaxed() -> Vec<ValueType> {
         let bounded = ValueType::Int(
-            filament_exact::IntegerInterval::new(
+            fixture::exact().interval(
                 filament_exact::Integer::from(0_i64),
                 filament_exact::Integer::from(9_i64),
-            )
+                )
             .expect("an interval"),
         );
         let leaves = [ValueType::Integer, bounded, ValueType::String];
-        let mut all: Vec<ValueType> = leaves.to_vec();
+        let mut all: Vec<ValueType> = leaves.iter().map(copied).collect();
         for _ in 0..2 {
             let more: Vec<ValueType> = all
                 .iter()
-                .flat_map(|inner| (0..4).map(move |wrapper| wrap(wrapper, inner.clone())))
+                .flat_map(|inner| (0..4).map(move |wrapper| wrap(wrapper, copied(inner))))
                 .collect();
             all.extend(more);
         }
@@ -5368,22 +5403,26 @@ mod stack_safe {
                 deep
             };
             let bounded = ValueType::Int(
-                filament_exact::IntegerInterval::new(
+                fixture::exact().interval(
                     filament_exact::Integer::from(0_i64),
                     filament_exact::Integer::from(9_i64),
-                )
+                    )
                 .expect("an interval"),
             );
             assert!(relaxed_conforms(
                 &types,
                 &nest(ValueType::Integer),
-                &nest(bounded)
-            ));
+                &nest(bounded),
+                fixture::exact()
+            )
+            .expect("within the fixture limits"));
             assert!(!relaxed_conforms(
                 &types,
                 &nest(ValueType::Integer),
-                &nest(ValueType::String)
-            ));
+                &nest(ValueType::String),
+                fixture::exact()
+            )
+            .expect("within the fixture limits"));
         });
     }
 }

@@ -1363,14 +1363,27 @@ mod stack_safe_tests {
                             .source_span()
                             .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
                     };
+                    let exact = crate::check::test_exact::exact();
                     let order = ClockConstraintOrder::new(
-                        field.path().iter().map(place_step_order).collect(),
+                        field
+                            .path()
+                            .iter()
+                            .map(|step| place_step_order(step, exact))
+                            .collect::<Result<_, _>>()
+                            .expect("within the fixture limits"),
                         clock_comparison_rank(constraint.op()),
-                        constraint.bound().clone(),
+                        exact
+                            .copy_rational(constraint.bound())
+                            .expect("within the fixture limits"),
                     );
                     constraints.push((order, self.claim_constraint(&input, cx.at)?));
                 }
-                constraints.sort();
+                sort_clock_constraints(
+                    &mut constraints,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                )
+                .expect("within the fixture limits");
                 constraints.dedup_by(|left, right| left.1 == right.1);
                 lowered.push((data, constraints.into_iter().map(|(_, key)| key).collect()));
             }
@@ -1431,7 +1444,10 @@ mod stack_safe_tests {
     }
 
     fn occurrence() -> OccurrenceKey {
-        OccurrenceKey::new(fixture_key("claim"), Origin::new(Role::new("claim"), 0))
+        OccurrenceKey::new(
+            fixture_key("claim"),
+            crate::check::test_exact::origin("claim", 0),
+        )
     }
 
     fn constraint(
@@ -1443,47 +1459,22 @@ mod stack_safe_tests {
             Vec::new(),
             None,
             op,
-            Rational::from_integer(filament_exact::Integer::from(bound)),
+            crate::check::test_exact::exact()
+                .of_integer(&filament_exact::Integer::from(bound))
+                .expect("within the fixture limits"),
             None,
         )
     }
 
-    /// The checked body of a closed Boolean function, the body of every
-    /// data predicate (built once for each test thread).
+    /// The checked body of a closed Boolean expression, the body of every
+    /// data predicate. The provider's body no longer clones, so each
+    /// predicate gets a fixture body of its own.
     fn data_body() -> filament_checked::CheckedBody {
-        thread_local! {
-            static BODY: filament_checked::CheckedBody = {
-                let parser = fsl_cst::ParserContext::new();
-                let text = "language \"ix:native\" edition \"1-draft\";\n\
-                     profile v = \"filament.value.complete/v1\";\n\
-                     function f using v(): Boolean pure { true and false }";
-                let parsed = fsl_cst::parse(
-                    &parser,
-                    fsl_foundation::SourceIdentity::new("predicate", "unit"),
-                    "unit.native",
-                    text.as_bytes(),
-                    fsl_cst::SyntaxLimits::default(),
-                )
-                .expect("the source parses");
-                let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-                let graph = crate::check::PackageDeclarations::assemble(
-                    parsed.source().reference().clone(),
-                    "fixture".to_owned(),
-                    unit,
-                    crate::model::intake::SelectedModels::default(),
-                    Vec::new(),
-                )
-                .expect("the source assembles")
-                .check(
-                    filament_semantic_value::checking::CheckMode::Linked,
-                    filament_semantic_value::checking::CheckingLimits::default(),
-                    &crate::check::test_support::ZeroRewardEvaluator,
-                )
-                .expect("the source checks");
-                graph.checked().functions().function_state(0).expect("f").body().body().clone()
-            };
-        }
-        BODY.with(Clone::clone)
+        filament_checked::CheckedBody::fixture(
+            vec![ValueType::Boolean],
+            |ids| filament_checked::node::NodeKind::Not(ids[0]),
+            ValueType::Boolean,
+        )
     }
 
     fn predicate(shape: &Shape) -> PredicateDraft {
@@ -1630,14 +1621,22 @@ mod stack_safe_tests {
             },
             records,
         );
-        let NormalizeOutcome::Completed(view) =
-            normalize(&package, ModelNormalizationLimits::UNLIMITED)
-        else {
+        let NormalizeOutcome::Completed(view) = normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        ) else {
             panic!("the package normalizes");
         };
-        AdmittedModel::new(&package, &view)
-            .expect("the view is the package's own")
-            .with_alias("m")
+        AdmittedModel::new(
+            &package,
+            &view,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("the view is the package's own")
+        .with_alias("m")
     }
 
     fn claim(context: Context) -> ClaimDraft {
@@ -1664,7 +1663,11 @@ mod stack_safe_tests {
             form: PackageProbabilityClaimBody::MeanTime {
                 until: fixture_key("until"),
                 slots: 0,
-                bound: Bound::AtLeast(Rational::from_integer(filament_exact::Integer::from(1_i64))),
+                bound: Bound::AtLeast(
+                    crate::check::test_exact::exact()
+                        .of_integer(&filament_exact::Integer::from(1_i64))
+                        .expect("within the fixture limits"),
+                ),
             },
         });
         if context.over {
@@ -1704,7 +1707,11 @@ mod stack_safe_tests {
             &std::collections::BTreeMap::new(),
             &models,
             &[],
-            scope.types().units().clone(),
+            scope
+                .types()
+                .units()
+                .checked_copy(exec.bounds(), exec.storage())
+                .expect("within the fixture limits"),
             None,
             0,
             &mut occurrences,

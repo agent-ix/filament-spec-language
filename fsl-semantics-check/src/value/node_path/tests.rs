@@ -6,13 +6,13 @@
 use filament_exact::{NodeKey, PathSegment};
 use ix_trace_rs::trace;
 
-use crate::value::identity::NodeTag;
+use crate::check::test_exact::{bounds, node_key_of, storage};
 use crate::check::{
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_string_type_key, builtin_text_type_key, clock_place_node_key, derived_node_key,
     mint_union_member_key,
 };
-use crate::check::test_exact::{bounds, node_key_of, storage};
+use crate::value::identity::NodeTag;
 use crate::value::node_path::*;
 
 fn text(value: &str) -> PathSegment {
@@ -74,7 +74,11 @@ fn a_protocol_clause_ends_in_its_owner_operand() {
             0
         )
     );
-    let ownerless = node("p", owner_clause_path(["a", "c"], None, bounds()).unwrap(), 0);
+    let ownerless = node(
+        "p",
+        owner_clause_path(["a", "c"], None, bounds()).unwrap(),
+        0,
+    );
     assert_eq!(ownerless, texts("p", &["a", "c"], 0));
 }
 
@@ -240,19 +244,19 @@ fn the_remaining_forms_keep_their_producer_paths() {
         texts("p", &["clock-binding", "f", "c", "u"], 0)
     );
     assert_eq!(
-        node("p", clock_binding_path("f", "c", None, bounds()).unwrap(), 0),
+        node(
+            "p",
+            clock_binding_path("f", "c", None, bounds()).unwrap(),
+            0
+        ),
         texts("p", &["clock-binding", "f", "c"], 0)
     );
     let operand = texts("p", &["T"], 0);
     assert_eq!(
         node(
             "p",
-            probabilistic_path(
-                "weight",
-                vec![PathSegment::Node(operand.clone())],
-                bounds()
-            )
-            .unwrap(),
+            probabilistic_path("weight", vec![PathSegment::Node(operand.clone())], bounds())
+                .unwrap(),
             0
         ),
         key(

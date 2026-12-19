@@ -951,7 +951,10 @@ impl Lowering<'_> {
         location: &Location,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let rational = self.scalar("rational", location)?;
-        let value = self.exact().retain(value).map_err(super::stopped(location))?;
+        let value = self
+            .exact()
+            .retain(value)
+            .map_err(super::stopped(location))?;
         Ok(LeafTerm::literal(rational, LiteralValue::Rational(value)))
     }
 }
@@ -1087,8 +1090,15 @@ mod tick_interval_tests {
 
     fn timed(lower: Rational, upper: Rational, upper_closed: bool) -> CheckedInterval {
         CheckedInterval::Timed(
-            filament_semantic_value::bound::TimedInterval::new(lower, true, upper, upper_closed, bounds(), storage())
-                .expect("a valid interval"),
+            filament_semantic_value::bound::TimedInterval::new(
+                lower,
+                true,
+                upper,
+                upper_closed,
+                bounds(),
+                storage(),
+            )
+            .expect("a valid interval"),
         )
     }
 

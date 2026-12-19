@@ -775,13 +775,11 @@ mod tests {
             node_key(3),
             CompositeForm::Record,
         );
-        assert_eq!(
-            kernel_type(&composite),
-            ValueType::Composite(node_key(3))
-        );
+        assert_eq!(kernel_type(&composite), ValueType::Composite(node_key(3)));
 
-        let bound = IntegerInterval::construct(Integer::zero(), Integer::from(10_i64), bounds(), storage())
-            .unwrap();
+        let bound =
+            IntegerInterval::construct(Integer::zero(), Integer::from(10_i64), bounds(), storage())
+                .unwrap();
         let bounded = filament_checked::construct::checked_type_node_bounded_domain(
             node_key(3),
             bound.checked_copy(bounds(), storage()).unwrap(),
@@ -881,8 +879,14 @@ mod tests {
         let closed_id = variant_of(sum_node, "Closed");
 
         // Identity never depends on declared order.
-        assert!(rank_of(declared_shape, &active_id).is_some() && rank_of(reversed_shape, &active_id).is_some());
-        assert!(rank_of(declared_shape, &closed_id).is_some() && rank_of(reversed_shape, &closed_id).is_some());
+        assert!(
+            rank_of(declared_shape, &active_id).is_some()
+                && rank_of(reversed_shape, &active_id).is_some()
+        );
+        assert!(
+            rank_of(declared_shape, &closed_id).is_some()
+                && rank_of(reversed_shape, &closed_id).is_some()
+        );
 
         // Rank does, for an ordered sum.
         assert_eq!(rank_of(declared_shape, &active_id), Some(0));

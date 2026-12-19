@@ -2503,8 +2503,8 @@ mod tests;
 pub(super) mod fixtures {
     #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn fill_key(fill: u8) -> filament_exact::NodeKey {
-        filament_exact::NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text(format!("node-{fill}"))],
             0,
         )
@@ -2525,7 +2525,6 @@ pub(super) mod fixtures {
             C::ValueKindMismatch,
             C::UnknownCheckedFunction,
             C::ForeignCheckedExpression,
-            C::MeterBorrowConflict,
             C::EqualityScheduleMismatch,
             C::EqualityOperandSourceNotAdmitted,
             C::EqualityOperandNonIntegralDecimal,
@@ -2627,7 +2626,12 @@ pub(super) mod fixtures {
         declaration: &FunctionDeclaration,
     ) -> DeclarationMetrics {
         let location = root_location();
-        let (parameters, result) = crate::check::resolve_signature(scope, declaration, &location)
+        let (parameters, result) = crate::check::resolve_signature(
+            scope,
+            declaration,
+            &location,
+            crate::check::test_exact::exact(),
+        )
             .expect("the fixture's signature resolves");
         let signature = Signature {
             name: declaration.name.clone(),
@@ -2635,7 +2639,11 @@ pub(super) mod fixtures {
             result,
             callable_by_name: true,
         };
-        measure_declaration(declaration, &signature, &TargetTypes::new(scope, &location))
+        measure_declaration(
+            declaration,
+            &signature,
+            &TargetTypes::new(scope, &location, crate::check::test_exact::exact()),
+        )
             .expect("the fixture's targets resolve")
     }
     /// PR #303 review, finding N7b: shared, not private -- this is
@@ -2919,10 +2927,12 @@ pub(crate) mod checking_tests {
     /// and one-parameter helpers over `Integer`, `Int[0, 2000]`,
     /// `Int[0, 1000]` and `Int[0, 10]`.
     fn widening_signatures() -> Signatures {
-        use filament_exact::{Integer, IntegerInterval};
+        use filament_exact::Integer;
         let bounded = |upper: i64| {
             ValueType::Int(
-                IntegerInterval::new(Integer::from(0_i64), Integer::from(upper)).unwrap(),
+                crate::check::test_exact::exact()
+                    .interval(Integer::from(0_i64), Integer::from(upper))
+                    .unwrap(),
             )
         };
         let helper = |name: &str, parameter: ValueType| Signature {
@@ -2967,7 +2977,7 @@ pub(crate) mod checking_tests {
         (
             matches!(argument.kind(), super::NodeKind::ConvertScalar(..)),
             matches!(argument.kind(), super::NodeKind::Coerce(..)),
-            argument.value_type().clone(),
+            crate::check::test_exact::copied(argument.value_type()),
         )
     }
 
@@ -3112,7 +3122,10 @@ pub(crate) mod checking_tests {
         let signatures = Signatures::default();
         let own_signature = Signature {
             name: "v".to_owned(),
-            parameters: vec![("o".to_owned(), ValueType::option(ValueType::Integer))],
+            parameters: vec![(
+                "o".to_owned(),
+                crate::check::test_exact::option_of(ValueType::Integer),
+            )],
             result: ValueType::Integer,
             callable_by_name: true,
         };
@@ -4008,9 +4021,16 @@ pub(crate) mod checking_tests {
         let mut map = DeclarationOccurrences::default();
         let a = fill_key(1);
         let b = fill_key(2);
-        let first = map.record(a.clone(), OccurrenceRole::Expression, (0, 3));
-        let second = map.record(a.clone(), OccurrenceRole::Expression, (4, 7));
-        let other = map.record(b.clone(), OccurrenceRole::Expression, (8, 11));
+        let exact = crate::check::test_exact::exact();
+        let first = map
+            .record(a.clone(), OccurrenceRole::Expression, (0, 3), exact)
+            .expect("an occurrence records");
+        let second = map
+            .record(a.clone(), OccurrenceRole::Expression, (4, 7), exact)
+            .expect("an occurrence records");
+        let other = map
+            .record(b.clone(), OccurrenceRole::Expression, (8, 11), exact)
+            .expect("an occurrence records");
         assert_eq!(first.ordinal(), 0);
         assert_eq!(second.ordinal(), 1);
         assert_eq!(other.ordinal(), 0);
@@ -4048,7 +4068,9 @@ pub(crate) mod checking_tests {
                 .iter()
                 .filter(|(other, other_role, _)| *other == key && *other_role == role)
                 .count();
-            let origin = map.record(key.clone(), role, span);
+            let origin = map
+                .record(key.clone(), role, span, crate::check::test_exact::exact())
+                .expect("an occurrence records");
             assert_eq!(origin.ordinal(), u64::try_from(expected).unwrap());
             assert_eq!(OccurrenceRole::of(origin.role()), Some(role));
             recorded.push((key, role, origin));
@@ -4060,10 +4082,10 @@ pub(crate) mod checking_tests {
         let unrecorded = fill_key(9);
         assert!(!map.has(unrecorded.clone()));
         assert_eq!(
-            map.resolve(unrecorded, &Origin::new(Role::new("expression"), 0)),
+            map.resolve(unrecorded, &crate::check::test_exact::origin("expression", 0)),
             None
         );
-        let past_the_end = Origin::new(Role::new("expression"), u64::MAX);
+        let past_the_end = crate::check::test_exact::origin("expression", u64::MAX);
         assert_eq!(map.resolve(keys[0].clone(), &past_the_end), None);
     }
 
@@ -4166,6 +4188,9 @@ pub(crate) mod checking_tests {
 /// source text.
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod locus_tests {
+    use crate::check::test_exact::{
+        bounds, carried_quantity_of, collection_of, exact, map_of, rational_text, storage,
+    };
     use super::fixtures::{
         declaration, declaration_signature, declarations_for, empty_scope, fill_key, limits,
         measure_resolved, root_location,
@@ -4212,6 +4237,8 @@ mod locus_tests {
             forms,
             Vec::new(),
             Vec::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("the unit assembles")
     }
@@ -4349,6 +4376,8 @@ mod locus_tests {
             forms,
             Vec::new(),
             Vec::new(),
+            bounds(),
+            storage(),
         )
         .expect("the unit assembles");
         (unit, text)
@@ -4559,7 +4588,7 @@ mod locus_tests {
 
     fn measured(value_type: &ValueType) -> (u64, u64) {
         let mut meter = DeclarationMeter::new();
-        encode_value_type(&mut meter, value_type);
+        encode_value_type(&mut meter, value_type, exact()).expect("the type encodes");
         (meter.writes, meter.input_bytes)
     }
 

@@ -701,20 +701,22 @@ mod tests {
                 crate::check::test_exact::exact(),
             )
             .expect("within the fixture limits");
-        let first = occurrences.record(
-            application.clone(),
-            OccurrenceRole::Expression,
-            Location::at(ExpressionOwner::Expression, &[9]),
-            crate::check::test_exact::exact(),
-        )
-        .expect("within the fixture limits");
-        let second = occurrences.record(
-            application.clone(),
-            OccurrenceRole::Expression,
-            Location::at(ExpressionOwner::Expression, &[1]),
-            crate::check::test_exact::exact(),
-        )
-        .expect("within the fixture limits");
+        let first = occurrences
+            .record(
+                application.clone(),
+                OccurrenceRole::Expression,
+                Location::at(ExpressionOwner::Expression, &[9]),
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
+        let second = occurrences
+            .record(
+                application.clone(),
+                OccurrenceRole::Expression,
+                Location::at(ExpressionOwner::Expression, &[1]),
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
         let records = vec![
             Record {
                 node: claim.into(),
@@ -854,13 +856,14 @@ mod tests {
         let root_key = key("formula");
         let atom_key = key("holds");
         for node in [root_key, atom_key] {
-            let origin = occurrences.record(
-                node.clone(),
-                OccurrenceRole::Expression,
-                Location::root(ExpressionOwner::Expression),
-                crate::check::test_exact::exact(),
-            )
-            .expect("within the fixture limits");
+            let origin = occurrences
+                .record(
+                    node.clone(),
+                    OccurrenceRole::Expression,
+                    Location::root(ExpressionOwner::Expression),
+                    crate::check::test_exact::exact(),
+                )
+                .expect("within the fixture limits");
             captures.records.push(Record {
                 node: node.into(),
                 origin: Some(origin),

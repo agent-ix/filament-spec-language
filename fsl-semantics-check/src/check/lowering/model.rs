@@ -5040,7 +5040,11 @@ mod stack_safe {
                         break Some(format!("ix://filament/native/{}", native.as_str()));
                     }
                     ValueTypeRef::Unit(name) => break Some(name.clone()),
-                    ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
+                    ValueTypeRef::Resolved(value_type) => {
+                        break self
+                            .resolved_identity(value_type, crate::check::test_exact::exact())
+                            .expect("within the fixture limits");
+                    }
                     ValueTypeRef::Package(key) => match self.declarations.records.get(key) {
                         Some(DomainPackageRecord::AliasType(alias))
                             if steps <= self.declarations.records.len() =>
@@ -5191,7 +5195,8 @@ mod stack_safe {
                 }
                 ValueTypeRef::Package(key) => key,
                 ValueTypeRef::Resolved(value_type) => {
-                    self.resolved_places(value_type, at, places);
+                    self.resolved_places(value_type, at, places, crate::check::test_exact::exact())
+                        .expect("within the fixture limits");
                     return;
                 }
                 ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return,
@@ -5501,7 +5506,12 @@ mod stack_safe {
 
     /// The model of `records` as the package's own view admits it.
     fn model_of(package: &DomainPackage) -> crate::model::normalize::EffectiveView {
-        match normalize(package, ModelNormalizationLimits::UNLIMITED) {
+        match normalize(
+            package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("the package normalizes: {other:?}"),
         }
@@ -5638,7 +5648,13 @@ mod stack_safe {
 
     fn admitted(package: &DomainPackage) -> AdmittedModel {
         let view = model_of(package);
-        AdmittedModel::new(package, &view).expect("the view is the package's own")
+        AdmittedModel::new(
+            package,
+            &view,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("the view is the package's own")
     }
 
     /// Every type reference the walks are asked about.
@@ -5674,7 +5690,9 @@ mod stack_safe {
         let model = admitted(&package);
         let mut rendered = 0;
         for reference in references(&package) {
-            let new = model.rendered(&reference);
+            let new = model
+                .rendered(&reference, crate::check::test_exact::exact())
+                .expect("within the fixture limits");
             assert_eq!(new, model.rendered_recursive(&reference), "{reference:?}");
             rendered += usize::from(new.is_some());
         }
@@ -5747,7 +5765,13 @@ mod stack_safe {
         let package = chain_package(DEPTH);
         let view = model_of(&package);
         on_small_stack(move || {
-            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let model = AdmittedModel::new(
+                &package,
+                &view,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .expect("the view is the package's own");
             let places = model.clock_places();
             assert_eq!(places.len(), 1);
             assert_eq!(places[0].path.len(), DEPTH + 2);
@@ -5765,7 +5789,13 @@ mod stack_safe {
         let package = chain_package(DEPTH);
         let view = model_of(&package);
         on_small_stack(move || {
-            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let model = AdmittedModel::new(
+                &package,
+                &view,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .expect("the view is the package's own");
             let top = key(&format!("R{DEPTH}"));
             assert!(model.type_bears_clock(&top, &mut Vec::new()));
             assert!(!model.type_bears_clock(&key("Call"), &mut Vec::new()));
@@ -5794,9 +5824,19 @@ mod stack_safe {
         let package = package(records);
         let view = model_of(&package);
         on_small_stack(move || {
-            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let model = AdmittedModel::new(
+                &package,
+                &view,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .expect("the view is the package's own");
             let text = model
-                .rendered(&package_ref(&format!("M{DEPTH}")))
+                .rendered(
+                    &package_ref(&format!("M{DEPTH}")),
+                    crate::check::test_exact::exact(),
+                )
+                .expect("within the fixture limits")
                 .expect("the maps render");
             let expected = format!(
                 "{}ix://filament/native/Clock{}",
