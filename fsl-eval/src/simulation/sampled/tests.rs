@@ -29,6 +29,8 @@ fn sample(
 ) -> (Result<SampledBehaviour, SampleStop>, u64) {
     let system = world.system();
     let start = initial(&system);
+    let bounds = filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     sample_counted(
         &system,
         &Sampling {
@@ -38,8 +40,8 @@ fn sample(
             seed,
             trace,
             positions,
-            cancel,
         },
+        &mut ctx,
     )
 }
 
@@ -143,10 +145,11 @@ fn follow(
     state: &ModelSimState,
     step: &super::SampledStep,
 ) -> ModelSimState {
-    let weighted = system
-        .weighted_steps(state, world.workload("Steady"))
-        .expect("expands")
-        .expect("Markov");
+    let weighted = crate::simulation::test_route::with_ctx(|ctx| {
+        system.weighted_steps(state, world.workload("Steady"), ctx)
+    })
+    .expect("expands")
+    .expect("Markov");
     let matched = weighted
         .into_iter()
         .find(|candidate| {
@@ -321,10 +324,11 @@ fn assert_drawn_identity(world: &World, not_markov: &crate::simulation::model::N
         &[format!(r#"{{"type":"boolean","value":{random}}}"#)]
     );
     let system = world.system();
-    let actions = system
-        .enabled_actions(&initial(&system))
-        .expect("expands")
-        .expect("decided");
+    let actions = crate::simulation::test_route::with_ctx(|ctx| {
+        system.enabled_actions(&initial(&system), ctx)
+    })
+    .expect("expands")
+    .expect("decided");
     let action = actions
         .iter()
         .find(|action| action.identity == not_markov.transition)

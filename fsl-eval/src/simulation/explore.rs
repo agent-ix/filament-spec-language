@@ -13,6 +13,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::exit_category_of;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
@@ -25,6 +26,25 @@ use crate::simulation::reduction::{
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::{Setting, SettingLimits};
+
+/// The initial states of a transition system, pulled one at a time.
+///
+/// Building an initial state can evaluate (a protocol runs its `start`
+/// block), so each pull takes the route's context rather than the stream
+/// holding it: a caller can expand between pulls.
+pub trait InitialStream<S, E> {
+    /// The next initial state, or its construction failure.
+    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> Option<Result<S, E>>;
+}
+
+/// An [`InitialStream`] over states that need no evaluation to build.
+pub struct Plain<I>(pub I);
+
+impl<S, E, I: Iterator<Item = Result<S, E>>> InitialStream<S, E> for Plain<I> {
+    fn next_with(&mut self, _: &mut EvalContext<'_>) -> Option<Result<S, E>> {
+        self.0.next()
+    }
+}
 
 /// A finite-branching transition system the engine explores.
 ///
@@ -54,25 +74,36 @@ pub trait TransitionSystem {
     /// The initial states in declaration order, together with any construction
     /// failure at its position. A budgeted caller can stop pulling before the
     /// remaining states are built.
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_;
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_;
 
     /// Collect all initial states and report the first construction failure.
     ///
     /// # Errors
     ///
     /// The first error yielded by [`Self::initial_iter`].
-    fn try_initial(&self) -> Result<Vec<Self::State>, Self::InitialError> {
-        self.initial_iter().collect()
+    fn try_initial(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::State>, Self::InitialError> {
+        let mut stream = self.initial_iter();
+        let mut states = Vec::new();
+        while let Some(state) = stream.next_with(ctx) {
+            states.push(state?);
+        }
+        Ok(states)
     }
 
     /// Collect all initial states of an infallible system in declaration order.
-    fn initial(&self) -> Vec<Self::State>
+    fn initial(&self, ctx: &mut EvalContext<'_>) -> Vec<Self::State>
     where
         Self: TransitionSystem<InitialError = std::convert::Infallible>,
     {
-        self.initial_iter()
-            .map(|state| state.unwrap_or_else(|never| match never {}))
-            .collect()
+        let mut stream = self.initial_iter();
+        let mut states = Vec::new();
+        while let Some(state) = stream.next_with(ctx) {
+            states.push(state.unwrap_or_else(|never| match never {}));
+        }
+        states
     }
 
     /// The typed canonical view of `state`'s full state key. Two states are
@@ -157,6 +188,7 @@ pub trait TransitionSystem {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> ExpansionResult<Self::TransitionId, Self::State, Self::Finding>;
 
     /// The reductions this system offers a model checker (ADR-021 EI-4,
@@ -196,6 +228,7 @@ pub trait TransitionSystem {
         &self,
         _state: &Self::State,
         _constraint: &str,
+        _ctx: &mut EvalContext<'_>,
     ) -> Option<Result<ConstraintValue, ExpansionStop>> {
         None
     }
@@ -217,6 +250,7 @@ pub trait TransitionSystem {
     fn state_findings(
         &self,
         _state: &Self::State,
+        _ctx: &mut EvalContext<'_>,
     ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
         None
     }
@@ -233,8 +267,12 @@ pub trait TransitionSystem {
     /// The findings a state whose expansion stopped carries: its findings
     /// evaluated alone, or [`Self::stopped_findings`] when that evaluation
     /// itself stopped. Empty for a system that offers no such evaluation.
-    fn findings_at_stop(&self, state: &Self::State) -> Vec<Self::Finding> {
-        self.state_findings(state)
+    fn findings_at_stop(
+        &self,
+        state: &Self::State,
+        ctx: &mut EvalContext<'_>,
+    ) -> Vec<Self::Finding> {
+        self.state_findings(state, ctx)
             .map(|evaluated| evaluated.unwrap_or_else(|stop| self.stopped_findings(state, stop)))
             .unwrap_or_default()
     }
@@ -532,10 +570,11 @@ pub(crate) fn explore<S: TransitionSystem>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     mut poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
     let states = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|error| NotSimulated::initial(error.into()))?;
     let initial = sort_initial(system, identity, states)?;
     if initial.len() > limits.max_states {
@@ -618,7 +657,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 };
             }
         };
-        let (successors, state_findings) = match expand(system, &state, identity)? {
+        let (successors, state_findings) = match expand(system, &state, identity, ctx)? {
             Expanded::Successors {
                 successors,
                 findings,
@@ -724,9 +763,10 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(system, limits, identity, max_depth, poll)
+    explore(system, limits, identity, max_depth, poll, ctx)
 }
 
 #[cfg(test)]
@@ -801,8 +841,8 @@ mod packed_queue_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        ) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -825,6 +865,7 @@ mod packed_queue_tests {
         fn successors(
             &self,
             state: &Self::State,
+            _: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -850,8 +891,8 @@ mod packed_queue_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        ) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -865,6 +906,7 @@ mod packed_queue_tests {
         fn successors(
             &self,
             state: &Self::State,
+            _: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -881,6 +923,7 @@ mod packed_queue_tests {
     #[trace("FR-101-AC-12", "FSpec-FR-181-AC-16")]
     #[test]
     fn duplicate_successors_with_disagreeing_payloads_stop_as_a_broken_invariant() {
+        let bounds = crate::simulation::test_route::bounds();
         let run = |conflict| {
             explore(
                 &Repeated { conflict },
@@ -888,6 +931,7 @@ mod packed_queue_tests {
                 IdentityLimits::default(),
                 None,
                 || false,
+                &mut crate::simulation::test_route::root(&bounds),
             )
             .expect("the system is encodable")
             .outcome
@@ -920,12 +964,15 @@ mod packed_queue_tests {
             max_transitions: 8,
         };
         RESTORES.store(0, Ordering::Relaxed);
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         let packed = explore(
             &Chain { packed: true },
             limits,
             IdentityLimits::default(),
             None,
             || false,
+            &mut ctx,
         )
         .expect("packed run explores");
         assert_eq!(RESTORES.load(Ordering::Relaxed), 3);
@@ -935,6 +982,7 @@ mod packed_queue_tests {
             IdentityLimits::default(),
             None,
             || false,
+            &mut ctx,
         )
         .expect("ordinary run explores");
         assert_eq!(

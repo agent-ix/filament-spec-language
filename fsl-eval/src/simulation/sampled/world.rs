@@ -13,7 +13,6 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::Workload;
-use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -218,21 +217,6 @@ pub(crate) struct World {
     universe: PopulationUniverse,
 }
 
-/// The evaluation budget: ample for every fixture.
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
 impl World {
     /// `model`, checked.
     pub(crate) fn new(model: &Model) -> Self {
@@ -387,7 +371,9 @@ impl World {
         input: crate::simulation::model::ModelCheckInput<'a>,
         max_candidates: u64,
     ) -> Result<ModelSystem<'a>, AdmissionFailure> {
-        ModelSystem::new(self.request_input(input, max_candidates))
+        crate::simulation::test_route::with_ctx(|ctx| {
+            ModelSystem::new(self.request_input(input, max_candidates), ctx)
+        })
     }
 
     /// The real source or package request, before constructor admission.
@@ -406,7 +392,6 @@ impl World {
                 normalization: ModelNormalizationLimits::default(),
                 observation: ObservationLimits::default(),
                 expansion: ExpansionLimits { max_candidates },
-                meter: UNLIMITED,
                 emit: fsl_package_base::EmitLimits::fixture(),
             },
         }

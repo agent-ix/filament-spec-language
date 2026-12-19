@@ -3,6 +3,7 @@
 //! successor order. `explore`, `sample` and `replay` walk the same ordered lists,
 //! so this module is the one place that computes them.
 
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
@@ -27,9 +28,10 @@ pub(crate) struct InitialState<S> {
 pub(crate) fn sorted_initial<S: TransitionSystem>(
     system: &S,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<InitialState<S::State>>, super::NotSimulated> {
     let states = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|refusal| super::NotSimulated::initial(refusal.into()))?;
     sort_initial(system, identity, states).map_err(Into::into)
 }
@@ -98,8 +100,9 @@ pub(crate) fn expand<S: TransitionSystem>(
     system: &S,
     state: &S::State,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    let expansion = match system.successors(state) {
+    let expansion = match system.successors(state, ctx) {
         Ok(expansion) => expansion,
         Err(stop) => return Ok(Expanded::Stopped(stop)),
     };
