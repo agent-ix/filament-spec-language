@@ -1071,12 +1071,12 @@ mod tests {
             ClockSlotRef::Held(0),
         );
         fixture.with_clocks(&[], vec![place], |clocks| {
-            let mut exec = crate::check::stage_exec::StageExec::roomy();
+            let exec = crate::check::stage_exec::StageExec::roomy();
             let locate = |_: Span| None;
             let mut budget = PartBudget {
                 limit,
                 used: 0,
-                exec: &mut exec,
+                exact: crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
                 locate: &locate,
             };
             body(&located, &quantifier, &binding, clocks, &mut budget)

@@ -2184,6 +2184,10 @@ pub enum TemporalCause {
         /// The second declaration's span.
         span: Span,
     },
+    /// The kernel stopped the clause's check: a cancellation, a limit,
+    /// storage or a semantic stop, reported as the stop it is. It has no
+    /// source span of its own.
+    Stopped(filament_exact::Stop),
 }
 
 /// A time member of a task, for a refusal to name (FSL FR-246).
@@ -2458,6 +2462,7 @@ impl TemporalCause {
             | Self::UnresolvedModeSwitchOperation { span, .. }
             | Self::AmbiguousModeSwitchOperation { span, .. }
             | Self::DuplicateModeSwitch { span, .. } => *span,
+            Self::Stopped(_) => Span { start: 0, end: 0 },
         }
     }
 
@@ -2556,6 +2561,7 @@ impl TemporalCause {
                 Code::ConflictingDeclaration
             }
             Self::ParameterType { fault, .. } => type_fault_class(fault).0,
+            Self::Stopped(stop) => stop_code(stop),
         }
     }
 
@@ -2651,6 +2657,7 @@ impl TemporalCause {
             | Self::NotAPlaceExpression { .. } => "type-mismatch",
             Self::ZeroDenominator { .. } => "unproved-nonzero",
             Self::TimeQuantity { cause, .. } => cause.tag(),
+            Self::Stopped(stop) => stop_cause(stop),
         }
     }
 }
@@ -4264,6 +4271,30 @@ impl Hollow for super::protocol_obligation::ObligationCause {
     }
 }
 
+/// The catalog code of a check the kernel stopped with `stop`.
+fn stop_code(stop: &filament_exact::Stop) -> Code {
+    match stop {
+        filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+        filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+        filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+        filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+    }
+}
+
+/// The closed cause tag of a check the kernel stopped with `stop`.
+fn stop_cause(stop: &filament_exact::Stop) -> &'static str {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Physical(PhysicalStop::Allocation { .. }) => "allocation-failed",
+        Stop::Physical(PhysicalStop::Capacity { .. }) => "reservation-size-overflow",
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            "insufficient-next-charge"
+        }
+        Stop::Cancelled { .. } => "cancelled",
+        Stop::Semantic(_) => "established-invariant-broken",
+    }
+}
+
 impl Hollow for TemporalCause {
     /// A `Multiple` nests `TemporalCause`s without passing through a
     /// `CheckCause`: its members are taken from an explicit stack here, and
@@ -4386,12 +4417,10 @@ impl CheckCause {
             Self::TypeCheckStorage(PhysicalStop::Allocation { requested_bytes })
             | Self::Stopped(filament_exact::Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes,
-            })) => {
-                Some(std::collections::BTreeMap::from([(
-                    "requested",
-                    format!("bytes:{requested_bytes}"),
-                )]))
-            }
+            })) => Some(std::collections::BTreeMap::from([(
+                "requested",
+                format!("bytes:{requested_bytes}"),
+            )])),
             Self::TypeCheckStorage(PhysicalStop::Capacity { requested })
             | Self::Stopped(filament_exact::Stop::Physical(PhysicalStop::Capacity { requested })) => {
                 Some(std::collections::BTreeMap::from([(
@@ -4564,10 +4593,7 @@ impl CheckCause {
             Self::TypeAdmission { code, .. } => *code,
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
             Self::TypeCheckStorage(_) => Code::ResourceExhausted,
-            Self::Stopped(filament_exact::Stop::Cancelled { .. }) => Code::Cancelled,
-            Self::Stopped(filament_exact::Stop::ValueLimit { .. }) => Code::StageLimitExceeded,
-            Self::Stopped(filament_exact::Stop::Physical(_)) => Code::ResourceExhausted,
-            Self::Stopped(filament_exact::Stop::Semantic(_)) => Code::RuntimeInvariant,
+            Self::Stopped(stop) => stop_code(stop),
             Self::IllTyped(_)
             | Self::StepReadTargetKind { .. }
             | Self::DuplicateMapKey
@@ -4684,22 +4710,7 @@ impl CheckCause {
             Self::TypeCheckStorage(filament_exact::PhysicalStop::WorkspaceLimit { .. }) => {
                 Some("insufficient-next-charge")
             }
-            Self::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::Allocation { .. },
-            )) => Some("allocation-failed"),
-            Self::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::Capacity { .. },
-            )) => Some("reservation-size-overflow"),
-            Self::Stopped(
-                filament_exact::Stop::ValueLimit { .. }
-                | filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::WorkspaceLimit { .. },
-                ),
-            ) => Some("insufficient-next-charge"),
-            Self::Stopped(filament_exact::Stop::Cancelled { .. }) => Some("cancelled"),
-            Self::Stopped(filament_exact::Stop::Semantic(_)) => {
-                Some("established-invariant-broken")
-            }
+            Self::Stopped(stop) => Some(stop_cause(stop)),
             Self::IllTyped(cause) => cause.tag(),
             Self::StepReadTargetKind { .. } => Some("operator-ineligible"),
             Self::DuplicateMapKey => Some("duplicate-member"),

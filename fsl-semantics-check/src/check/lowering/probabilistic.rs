@@ -45,7 +45,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 /// What lowering wrote for one reward: the node of the object type that
 /// declares its operation, its clause function, and the operand that names the
 /// function's content.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct LoweredReward {
     pub(crate) declaring: NodeKey,
     pub(crate) function: NodeKey,
@@ -72,7 +72,7 @@ impl Lowering<'_> {
                 self.rooted_model_node(declaring, &at)?;
             }
             if let NodeRef::Admitted(key) = self.type_ref(random.value_type(), &at)? {
-                self.record_generated(key, &at);
+                self.record_generated(key, &at)?;
             }
         }
         for workload in model.workloads() {
@@ -104,7 +104,9 @@ impl Lowering<'_> {
             (rewards[left].operation().key(), rewards[left].name())
                 .cmp(&(rewards[right].operation().key(), rewards[right].name()))
         });
-        let mut keys: Vec<Option<LoweredReward>> = vec![None; rewards.len()];
+        let mut keys: Vec<Option<LoweredReward>> = std::iter::repeat_with(|| None)
+            .take(rewards.len())
+            .collect();
         for at in order {
             keys[at] = self.reward_function(&rewards[at])?;
         }
@@ -119,16 +121,21 @@ impl Lowering<'_> {
         at: &crate::check::Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let key = self.model_node(declaration, at)?;
-        self.record_generated(key, at);
+        self.record_generated(key, at)?;
         Ok(())
     }
 
     /// Give `key` a `generated` occurrence at `at` when nothing else recorded
     /// one, which places the nodes it brings with it at the declaration.
-    fn record_generated(&mut self, key: NodeKey, at: &Location) {
+    fn record_generated(
+        &mut self,
+        key: NodeKey,
+        at: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
         if !self.occurrences.has(key.clone()) {
-            self.record(key, OccurrenceRole::Generated, at.clone());
+            self.record(key, OccurrenceRole::Generated, at.clone())?;
         }
+        Ok(())
     }
 
     /// Key and add the node of each of `claims`, recording its one `claim`
@@ -195,10 +202,10 @@ impl Lowering<'_> {
                 .cmp(&(&right.name, &paths[*right_at]))
                 .then_with(|| left.content.cmp(&right.content))
         });
-        let mut keys = Vec::with_capacity(claims.len());
+        let mut ordinals = Vec::with_capacity(ranked.len());
         let mut ordinal = 0_u64;
         let mut previous: Option<(&str, &[PathSegment])> = None;
-        for (index, claim) in ranked {
+        for &(index, claim) in &ranked {
             let path = (claim.name.as_str(), paths[index].as_slice());
             if previous == Some(path) {
                 ordinal += 1;
@@ -206,7 +213,12 @@ impl Lowering<'_> {
                 ordinal = 0;
             }
             previous = Some(path);
-            let (key, claim_record) = self.probabilistic_claim(claim, &paths[index], ordinal)?;
+            ordinals.push(ordinal);
+        }
+        let mut keys = Vec::with_capacity(claims.len());
+        for ((index, claim), ordinal) in ranked.into_iter().zip(ordinals) {
+            let operands = std::mem::take(&mut paths[index]);
+            let (key, claim_record) = self.probabilistic_claim(claim, operands, ordinal)?;
             let (over, statement, uses) = lowered[index].clone();
             self.capture_owner(
                 claim_record,
@@ -227,17 +239,25 @@ impl Lowering<'_> {
     fn probabilistic_claim(
         &mut self,
         claim: &ClaimDraft,
-        operands: &[PathSegment],
+        operands: Vec<PathSegment>,
         ordinal: u64,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let at = claim.declaration_location();
         self.poll(&at)?;
         let mut path = Vec::with_capacity(operands.len() + 1);
         path.push(PathSegment::Text(claim.name.clone()));
-        path.extend(operands.iter().cloned());
-        let key =
-            super::super::derived_node_key(&self.package_name, NodeTag::Claim, FORM, path, ordinal)
-                .map_err(|_| stage_fault(&at, "probabilistic-claim-key-is-well-formed"))?;
+        path.extend(operands);
+        let exact = self.exact();
+        let key = super::super::derived_node_key(
+            &self.package_name,
+            NodeTag::Claim,
+            FORM,
+            path,
+            ordinal,
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(super::stopped(&at))?;
         match self.graph.nodes.entry(key.clone()) {
             hash_map::Entry::Vacant(slot) => {
                 slot.insert(SemanticNode {
@@ -288,7 +308,7 @@ impl Lowering<'_> {
             return Ok(None);
         };
         let declaring_node = self.model_node(declaring, &at)?;
-        self.record_generated(declaring_node.clone(), &at);
+        self.record_generated(declaring_node.clone(), &at)?;
         let source_declaration = if operation.model().is_empty() {
             let type_name =
                 crate::model::intake::type_identity_segment(&declaring.package, &declaring.node)
@@ -412,7 +432,7 @@ impl Lowering<'_> {
         at: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let key = self.scalar(form, at)?;
-        self.record_generated(key.clone(), at);
+        self.record_generated(key.clone(), at)?;
         Ok(key)
     }
 
@@ -429,7 +449,7 @@ impl Lowering<'_> {
                 let at = claim.over_location();
                 let semantic_type = self.binder_type(&over.value_type, None, &at)?;
                 let parameter = self.parameter(&over.name, 0, semantic_type.clone(), &at)?;
-                self.record(semantic_type.clone(), OccurrenceRole::Type, at);
+                self.record(semantic_type.clone(), OccurrenceRole::Type, at)?;
                 scope.push(Binder {
                     slot: 0,
                     parameter: parameter.clone().into(),
@@ -498,7 +518,7 @@ impl Lowering<'_> {
                 let level = scope.len();
                 let parameter =
                     self.parameter(binder, level, semantic_type.clone(), &trigger_at)?;
-                self.record(semantic_type.clone(), OccurrenceRole::Type, trigger_at);
+                self.record(semantic_type.clone(), OccurrenceRole::Type, trigger_at)?;
                 scope.push(Binder {
                     slot: level,
                     parameter: parameter.clone().into(),
@@ -590,7 +610,7 @@ impl Lowering<'_> {
             None,
             BodyTerm::literal(cx.boolean.clone(), LiteralValue::Boolean(true)),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
         Ok(Statement::Ref(key))
     }
 
@@ -616,7 +636,7 @@ impl Lowering<'_> {
             None,
             BodyTerm::Leaf(term),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
         Ok(Statement::Ref(key))
     }
 
@@ -663,7 +683,10 @@ impl Lowering<'_> {
             Threshold::Integer => Statement::Exact {
                 kind: "integer",
                 ty: self.claim_scalar("integer", cx.at)?,
-                text: value.numerator().to_string(),
+                text: self
+                    .exact()
+                    .text(value.numerator())
+                    .map_err(super::stopped(cx.at))?,
             },
             Threshold::Quantity(unit) => Statement::quantity(unit.clone(), value),
         };
@@ -995,22 +1018,26 @@ const fn clock_comparison_rank(op: ClockOp) -> u64 {
 
 /// A place step as the constraint order key reads it: a field named by a
 /// position is a tuple step, as the `clock_place` node writes it.
-fn place_step_order(step: &ClockPlaceStep) -> ClockStepOrder {
-    let count = |value: u64| Rational::from_integer(filament_exact::Integer::from(value));
-    match step {
+fn place_step_order(
+    step: &ClockPlaceStep,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<ClockStepOrder, filament_exact::Stop> {
+    let count = |value: u64| exact.of_integer(&filament_exact::Integer::from(value));
+    Ok(match step {
         ClockPlaceStep::Field(name) => match name.parse::<u64>() {
-            Ok(position) => ClockStepOrder::Tuple(count(position)),
+            Ok(position) => ClockStepOrder::Tuple(count(position)?),
             Err(_) => ClockStepOrder::Field(name.as_str().into()),
         },
         ClockPlaceStep::Union(case) => ClockStepOrder::Union(case.as_str().into()),
         ClockPlaceStep::Slot(shape) => ClockStepOrder::Slot {
             collection: collection_kind(*shape).into(),
-            minimum: count((*shape).min()),
-            maximum: (*shape).max().map_or(SlotMaximum::Unbounded, |maximum| {
-                SlotMaximum::Bounded(count(maximum))
-            }),
+            minimum: count((*shape).min())?,
+            maximum: match (*shape).max() {
+                None => SlotMaximum::Unbounded,
+                Some(maximum) => SlotMaximum::Bounded(count(maximum)?),
+            },
         },
-    }
+    })
 }
 
 /// A node of the walk of [`Lowering::predicate_statement`]: a claim
@@ -1139,10 +1166,17 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
                     .source_span()
                     .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
             };
+            let exact = self.lowering.exact();
+            let stopped = super::stopped(cx.at);
             let order = ClockConstraintOrder::new(
-                field.path().iter().map(place_step_order).collect(),
+                field
+                    .path()
+                    .iter()
+                    .map(|step| place_step_order(step, exact))
+                    .collect::<Result<_, _>>()
+                    .map_err(&stopped)?,
                 clock_comparison_rank(constraint.op()),
-                constraint.bound().clone(),
+                exact.copy_rational(constraint.bound()).map_err(&stopped)?,
             );
             constraints.push((order, self.lowering.claim_constraint(&input, cx.at)?));
         }
@@ -1197,7 +1231,7 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
             )]),
         )?;
         self.lowering
-            .record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+            .record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
         Ok(Statement::Ref(key))
     }
 }
@@ -1347,7 +1381,7 @@ mod stack_safe_tests {
                     BindingValue::Tuple(TupleTerm::new(members)),
                 )]),
             )?;
-            self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+            self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
             Ok(Statement::Ref(key))
         }
     }

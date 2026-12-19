@@ -260,6 +260,7 @@ TemporalCause::AmbiguousModeSwitchOperation{name name_left name_right (leaf),spa
 TemporalCause::DuplicateModeSwitch{task_set task_set_left task_set_right (leaf),operation operation_left operation_right (leaf),first first_left first_right (leaf),span span_left span_right (leaf),},
 }
 tuples {
+TemporalCause::Stopped(f0 f0_left f0_right (leaf),),
 }
 units {
 }

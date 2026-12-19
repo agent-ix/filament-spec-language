@@ -30,7 +30,7 @@
 
 use crate::model::carried::ClockFact;
 use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
-use filament_exact::{Integer, Rational, ValueType};
+use filament_exact::{Integer, Rational, Stop, ValueType};
 use filament_semantic_value::bound::TimedInterval;
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
@@ -41,6 +41,7 @@ use fsl_foundation::{Setting, Span};
 use ix_trace_rs::implements;
 
 use super::{located, TemporalDeclarations};
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::AdmittedModel;
 use crate::check::probabilistic::{exact_value, ExactFault};
 use crate::check::refusal::{
@@ -150,21 +151,71 @@ impl ModelTimeSource {
     /// whose state object is its model node. Two units may bind one alias to
     /// two packages (FR-480 "Selections and imports"), so the alias alone
     /// does not name the model.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of keying `model`'s object types under `exact`.
     #[implements("FR-230-AC-73")]
-    pub(crate) fn times(&self, model: &AdmittedModel) -> bool {
-        (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
-            && self.covers_clocks_of(model)
+    pub(crate) fn times(&self, model: &AdmittedModel, exact: Exact<'_>) -> Result<bool, Stop> {
+        Ok(
+            (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
+                && self.covers_clocks_of(model, exact)?,
+        )
     }
 
     /// Multiple aliases of one selected package share its clocks. Membership
     /// uses the authenticated object node, while `times` retains the alias
     /// written on the one timed root.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of keying `model`'s object types under `exact`.
     #[implements("FR-230-AC-73", "FR-230-AC-76")]
-    pub(crate) fn covers_clocks_of(&self, model: &AdmittedModel) -> bool {
-        model
-            .object_type_model_node_keys()
-            .contains(&self.model_node)
+    pub(crate) fn covers_clocks_of(
+        &self,
+        model: &AdmittedModel,
+        exact: Exact<'_>,
+    ) -> Result<bool, Stop> {
+        Ok(model
+            .object_type_model_node_keys(exact)?
+            .contains(&self.model_node))
     }
+}
+
+/// The first of `sources` that times `model` ([`ModelTimeSource::times`]).
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of keying `model`'s object types under `exact`.
+pub(crate) fn time_source_of<'s>(
+    sources: impl IntoIterator<Item = &'s ModelTimeSource>,
+    model: &AdmittedModel,
+    exact: Exact<'_>,
+) -> Result<Option<&'s ModelTimeSource>, Stop> {
+    for source in sources {
+        if source.times(model, exact)? {
+            return Ok(Some(source));
+        }
+    }
+    Ok(None)
+}
+
+/// The first of `models` that `source` times ([`ModelTimeSource::times`]).
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of keying a model's object types under `exact`.
+pub(crate) fn timed_model_of<'m>(
+    source: &ModelTimeSource,
+    models: impl IntoIterator<Item = &'m AdmittedModel>,
+    exact: Exact<'_>,
+) -> Result<Option<&'m AdmittedModel>, Stop> {
+    for model in models {
+        if source.times(model, exact)? {
+            return Ok(Some(model));
+        }
+    }
+    Ok(None)
 }
 
 impl std::fmt::Debug for ModelTimeSource {
@@ -309,35 +360,47 @@ pub(crate) struct TimedReader<'a> {
 
 /// The model a clause over the object type `object` binds, and its time
 /// source when the model is timed.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of matching the model's time source under `exact`.
 fn model_of<'a>(
     declarations: &'a TemporalDeclarations<'_>,
     object: filament_exact::EffectiveId,
-) -> Option<(String, Option<&'a ModelTimeSource>)> {
-    let model = declarations
+    exact: Exact<'_>,
+) -> Result<Option<(String, Option<&'a ModelTimeSource>)>, Stop> {
+    let Some(model) = declarations
         .models
         .iter()
-        .find(|model| model.declaration_key(object.clone()).is_some())?;
+        .find(|model| model.declaration_key(object.clone()).is_some())
+    else {
+        return Ok(None);
+    };
     let name = model
         .alias()
         .map_or_else(|| model.selection().identity.clone(), str::to_owned);
-    let source = declarations
-        .timed
-        .time_sources
-        .iter()
-        .find(|source| source.times(model));
-    Some((name, source))
+    let source = time_source_of(declarations.timed.time_sources, model, exact)?;
+    Ok(Some((name, source)))
 }
 
 /// Whether a clause whose `over` parameter has type `over` is over a timed
 /// model, one with a `time` member of either source, `dense` or `tick`
 /// (FR-243): its item is EN-6's, under any profile.
-pub(crate) fn over_timed(over: &ValueType, declarations: &TemporalDeclarations<'_>) -> bool {
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of matching the model's time source under `exact`.
+pub(crate) fn over_timed(
+    over: &ValueType,
+    declarations: &TemporalDeclarations<'_>,
+    exact: Exact<'_>,
+) -> Result<bool, Stop> {
     let ValueType::Reference(object) = over else {
-        return false;
+        return Ok(false);
     };
-    model_of(declarations, object.clone())
+    Ok(model_of(declarations, object.clone(), exact)?
         .and_then(|(_, source)| source)
-        .is_some()
+        .is_some())
 }
 
 /// How a clause under the timed profile binds its clock (FR-233, FR-642):
@@ -374,11 +437,14 @@ pub(crate) fn binding(
     declarations: &TemporalDeclarations<'_>,
     name: &str,
     clause: Span,
+    exact: Exact<'_>,
 ) -> Result<TimedBinding, TemporalCause> {
     let ValueType::Reference(object) = over else {
         return role_binding(clock, over, declarations, name, clause);
     };
-    let Some((model, source)) = model_of(declarations, object.clone()) else {
+    let Some((model, source)) =
+        model_of(declarations, object.clone(), exact).map_err(TemporalCause::Stopped)?
+    else {
         return Err(TemporalCause::TimedTraceSubject { span: clause });
     };
     match (clock.text.as_str(), source) {

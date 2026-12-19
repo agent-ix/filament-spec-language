@@ -1437,17 +1437,15 @@ pub(crate) fn admitted_step_relation_key(
     package_name: &str,
     content: &NodeContent,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<NodeKey, SemanticCheckRefusal> {
     let names = content
         .declaration
         .as_ref()
         .ok_or_else(|| fault(location, KeyFault::InvalidGroup))?;
-    super::declared_node_key(
-        package_name.to_owned(),
-        names.iter().map(|name| name.as_str().to_owned()).collect(),
-        0,
-    )
-    .map_err(|refusal| fault(location, KeyFault::ModelRootKey(refusal.to_string())))
+    let names: Vec<String> = names.iter().map(|name| name.as_str().to_owned()).collect();
+    super::declared_node_key(package_name, &names, 0, exact.bounds(), exact.storage())
+        .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
 }
 
 /// The rounding mode of a carried quantity: its carrier's, `exact` for a
@@ -2587,11 +2585,13 @@ impl<'a> Lowering<'a> {
             .rank(self.exec.bounds(), self.exec.storage())
             .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?;
         let enclosing = enclosing_declarations(&self.graph, self.occurrences);
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
                 let at = enclosing.get(key).unwrap_or(root);
                 self.occurrences
-                    .record(key.clone(), OccurrenceRole::Generated, at.clone());
+                    .record(key.clone(), OccurrenceRole::Generated, at.clone(), exact)
+                    .map_err(|stop| super::stage_exec::stop_refusal(at, &stop))?;
             }
         }
         let mut parameter_sites: BTreeMap<(NodeKey, Location), fsl_foundation::Span> = self
@@ -2867,8 +2867,18 @@ impl<'a> Lowering<'a> {
     }
 
     /// Record an occurrence of `key`: a draft's waits until it is keyed.
-    fn record(&mut self, key: impl Into<NodeRef>, role: OccurrenceRole, location: Location) {
-        let _ = self.record_capture(key.into(), role, location, None);
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of minting the occurrence's origin, at `location`.
+    fn record(
+        &mut self,
+        key: impl Into<NodeRef>,
+        role: OccurrenceRole,
+        location: Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        self.record_capture(key.into(), role, location, None)
+            .map(|_| ())
     }
 
     fn record_capture(
@@ -2877,13 +2887,20 @@ impl<'a> Lowering<'a> {
         role: OccurrenceRole,
         location: Location,
         selected: Option<usize>,
-    ) -> Option<OccurrenceOrigin> {
+    ) -> Result<Option<OccurrenceOrigin>, SemanticCheckRefusal> {
         match key {
-            NodeRef::Admitted(key) => Some(self.occurrences.record(key, role, location)),
+            NodeRef::Admitted(key) => {
+                let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
+                let at = location.clone();
+                self.occurrences
+                    .record(key, role, location, exact)
+                    .map(Some)
+                    .map_err(|stop| super::stage_exec::stop_refusal(&at, &stop))
+            }
             pending @ NodeRef::Pending(_) => {
                 self.draft_occurrences
                     .push((pending, role, location, selected));
-                None
+                Ok(None)
             }
         }
     }
@@ -2897,7 +2914,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<usize, SemanticCheckRefusal> {
         self.poll(location)?;
         let at = self.use_captures.records.len();
-        let origin = self.record_capture(node.clone(), role, location.clone(), Some(at));
+        let origin = self.record_capture(node.clone(), role, location.clone(), Some(at))?;
         self.use_captures
             .records
             .push(use_capture::Record { node, origin });
@@ -2967,8 +2984,10 @@ impl<'a> Lowering<'a> {
         location: Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let at = location.clone();
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         self.occurrences
-            .record_at(key.clone(), role, ordinal, location)
+            .record_at(key.clone(), role, ordinal, location, exact)
+            .map_err(|stop| super::stage_exec::stop_refusal(&at, &stop))?
             .map(|_| ())
             .map_err(|_| fault(&at, KeyFault::OccurrenceOrdinalTaken(key)))
     }
@@ -3001,9 +3020,11 @@ impl<'a> Lowering<'a> {
         let NodeRef::Admitted(frame) = frame.into() else {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         let origin = self
             .occurrences
-            .record(frame, OccurrenceRole::Generated, location.clone());
+            .record(frame, OccurrenceRole::Generated, location.clone(), exact)
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
         self.frame_origins.insert(key, origin.clone());
         Ok(origin)
     }
@@ -3483,7 +3504,7 @@ impl<'a> Lowering<'a> {
         // Generated type metadata can be the only use of the builtin Text
         // scalar in an expression-only unit; root it at that source use.
         if !self.occurrences.has(text.clone()) {
-            self.record(text.clone(), OccurrenceRole::Generated, location.clone());
+            self.record(text.clone(), OccurrenceRole::Generated, location.clone())?;
         }
         Ok(LeafTerm::literal(
             text,
@@ -3540,7 +3561,7 @@ impl<'a> Lowering<'a> {
         if matches!(value_type, ValueType::Float(_)) {
             if let Some(key) = node.admitted() {
                 if !self.occurrences.has(key.clone()) {
-                    self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+                    self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
                 }
             }
         }
@@ -3960,7 +3981,7 @@ impl<'a> Lowering<'a> {
                 key.clone(),
                 OccurrenceRole::Generated,
                 type_declaration(&alias),
-            );
+            )?;
             let model_node_key = key.clone();
             let key = NodeRef::Admitted(key);
             self.composites.insert(declaration.clone(), key.clone());
@@ -4140,7 +4161,7 @@ impl<'a> Lowering<'a> {
         )?;
         // FR-322: a node carrying `declaration` has a `declaration`
         // occurrence.
-        self.record(key.clone(), OccurrenceRole::Declaration, site);
+        self.record(key.clone(), OccurrenceRole::Declaration, site)?;
         if let Some(NodeRef::Pending(placeholder)) =
             self.composite_placeholders.remove(&declaration)
         {
@@ -4247,7 +4268,7 @@ impl<'a> Lowering<'a> {
                 declaration.clone(),
                 OccurrenceRole::Declaration,
                 site.clone(),
-            );
+            )?;
             self.graph.source_enum_declarations.insert(
                 declaration.clone(),
                 SourceEnumDeclaration {
@@ -4534,7 +4555,7 @@ impl<'a> Lowering<'a> {
                     require_admitted(semantic_type, location)?,
                 ));
         }
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(key)
     }
 
@@ -4860,7 +4881,7 @@ impl<'a> Lowering<'a> {
         }
         for (node, role, location, selected) in occurrences {
             let node = resolve(&node).map_err(|()| unresolved(&location))?;
-            let origin = self.record_capture(node.clone(), role, location.clone(), None);
+            let origin = self.record_capture(node.clone(), role, location.clone(), None)?;
             if let Some(at) = selected {
                 let record = self
                     .use_captures
@@ -4986,7 +5007,7 @@ impl<'a> Lowering<'a> {
                 type_key.clone(),
                 OccurrenceRole::Type,
                 function.location.clone(),
-            );
+            )?;
             self.record_binder(
                 BinderSite {
                     binder: function.location.clone(),
@@ -5009,7 +5030,7 @@ impl<'a> Lowering<'a> {
             result.clone(),
             OccurrenceRole::Type,
             function.location.clone(),
-        );
+        )?;
         let mut members = vec![MemberTerm::binding(
             FUNCTION_PARAMETERS,
             BindingValue::Group(GroupTerm::references_nodes(
@@ -5107,7 +5128,7 @@ impl<'a> Lowering<'a> {
                         OccurrenceRole::Generated
                     },
                     function.location.clone(),
-                );
+                )?;
                 key
             }
             None => {
@@ -5124,7 +5145,7 @@ impl<'a> Lowering<'a> {
                     key.clone(),
                     OccurrenceRole::Declaration,
                     function.location.clone(),
-                );
+                )?;
                 key
             }
         };
@@ -5133,12 +5154,12 @@ impl<'a> Lowering<'a> {
                 clause.clone(),
                 OccurrenceRole::Claim,
                 function.location.clone(),
-            );
+            )?;
             self.record(
                 clause,
                 OccurrenceRole::Declaration,
                 function.location.clone(),
-            );
+            )?;
         }
         let placeholder = self.functions.get(index).cloned().flatten();
         if let Some(slot) = self.functions.get_mut(index) {
@@ -5227,7 +5248,7 @@ impl<'a> Lowering<'a> {
                     key.clone(),
                     OccurrenceRole::Generated,
                     node.location().clone(),
-                );
+                )?;
             }
         }
         self.scalar(scalar, node.location()).map(NodeRef::from)
@@ -5350,7 +5371,7 @@ impl<'a> Lowering<'a> {
                             key.clone(),
                             OccurrenceRole::Generated,
                             node.location().clone(),
-                        );
+                        )?;
                     }
                 }
             }
@@ -5539,7 +5560,7 @@ impl<'a> Lowering<'a> {
             None,
             body,
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(LeafTerm::reference_node(key))
     }
 
@@ -6696,7 +6717,7 @@ impl<'a> Lowering<'a> {
             key.clone(),
             OccurrenceRole::Expression,
             node.location().clone(),
-        );
+        )?;
         if matches!(node.value_type(), ValueType::Reference(_)) {
             let target = self.type_node(node.value_type(), node.location())?;
             if binder_type != NodeRef::from(target.clone()) {
@@ -8666,7 +8687,7 @@ impl<'a> Lowering<'a> {
                 self.exec.storage(),
             )
             .map_err(stopped(location))?;
-            self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+            self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
             return Ok(LeafTerm::reference_node(key.into()));
         }
         let literal = Self::literal_value(self.exact(), location, value, scalar)?;
@@ -8790,7 +8811,8 @@ impl<'a> Lowering<'a> {
         let Some(draft) = self.drafts.get(&handle) else {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
-        let key = admitted_step_relation_key(&self.package_name, &draft.content, location)?;
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
+        let key = admitted_step_relation_key(&self.package_name, &draft.content, location, exact)?;
         self.peeked_declarations.insert(handle, key.clone());
         Ok(key)
     }

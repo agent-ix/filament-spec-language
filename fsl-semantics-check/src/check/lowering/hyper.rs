@@ -132,7 +132,7 @@ impl Lowering<'_> {
             &domain_at,
         )?;
         let domain = super::require_admitted(domain, &domain_at)?;
-        self.record(domain.clone(), OccurrenceRole::Type, domain_at);
+        self.record(domain.clone(), OccurrenceRole::Type, domain_at)?;
 
         let body_slot_names: Vec<_> = clause
             .body_parameters()
@@ -147,7 +147,7 @@ impl Lowering<'_> {
             // the parameter node carries the collision-free escape of it.
             let node_name = format!("finite_s{}", esc(name));
             let parameter = self.parameter(&node_name, level, semantic_type.clone(), &site)?;
-            self.record(semantic_type.clone(), OccurrenceRole::Type, site);
+            self.record(semantic_type.clone(), OccurrenceRole::Type, site)?;
             scope.push(Binder {
                 slot: level,
                 parameter: parameter.into(),
@@ -264,7 +264,7 @@ impl Lowering<'_> {
                 return Err(stage_fault(&at, "execution-anchor-names-operation"));
             }
             let binding = self.operation_anchor(anchor, None, &at)?;
-            self.record(binding.anchor.clone(), OccurrenceRole::Anchor, at.clone());
+            self.record(binding.anchor.clone(), OccurrenceRole::Anchor, at.clone())?;
             let mut parameters = Vec::new();
             let receiver_type = ValueType::Reference(anchor.declaring.clone());
             let mut parameter_specs: Vec<(&str, &ValueType)> = vec![("self", &receiver_type)];
@@ -283,7 +283,7 @@ impl Lowering<'_> {
                 let parameter_at = claim.clone();
                 let semantic_type = self.binder_type(value_type, None, &parameter_at)?;
                 let key = self.parameter(name, next_level, semantic_type.clone(), &parameter_at)?;
-                self.record(semantic_type, OccurrenceRole::Type, parameter_at.clone());
+                self.record(semantic_type, OccurrenceRole::Type, parameter_at.clone())?;
                 self.record_binder(
                     super::BinderSite {
                         binder: parameter_at.clone(),
@@ -444,7 +444,7 @@ impl Lowering<'_> {
                     expression.clone(),
                     OccurrenceRole::Expression,
                     location.clone(),
-                );
+                )?;
                 LeafTerm::reference(expression)
             }
             _ => body,
@@ -464,11 +464,8 @@ impl Lowering<'_> {
                 )))
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-        let declaration = self.stage_identifier(
-            &relation.name,
-            &claim,
-            "step-relation-name-is-identifier",
-        )?;
+        let declaration =
+            self.stage_identifier(&relation.name, &claim, "step-relation-name-is-identifier")?;
         let body = BodyTerm::aggregate(vec![
             MemberTerm::binding("subjects", BindingValue::Group(GroupTerm::new(subjects))),
             MemberTerm::binding(
@@ -543,7 +540,7 @@ impl Lowering<'_> {
             let semantic_type =
                 self.binder_type(&ValueType::Reference(object.clone()), None, &site)?;
             let node = self.parameter(&name, level, semantic_type.clone(), &site)?;
-            self.record(semantic_type.clone(), OccurrenceRole::Type, site);
+            self.record(semantic_type.clone(), OccurrenceRole::Type, site)?;
             scope.push(Binder {
                 slot: slot_index,
                 parameter: node.into(),
@@ -615,7 +612,7 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(wrapper.clone(), OccurrenceRole::Claim, wrapper_at);
+        self.record(wrapper.clone(), OccurrenceRole::Claim, wrapper_at)?;
 
         // The seven bindings of FSpec FR-402, in order.
         let domain = self.text_literal("behaviours", &claim)?;
@@ -797,7 +794,7 @@ impl Lowering<'_> {
                     step_slot_type(read).ok_or_else(|| stage_fault(&slot_at, "slot-has-a-type"))?;
                 let semantic_type = self.binder_type(&slot_type, None, &slot_at)?;
                 let parameter = self.parameter(&name, level, semantic_type.clone(), &slot_at)?;
-                self.record(semantic_type.clone(), OccurrenceRole::Type, slot_at);
+                self.record(semantic_type.clone(), OccurrenceRole::Type, slot_at)?;
                 scope.push(Binder {
                     slot: level,
                     parameter: parameter.into(),
@@ -820,7 +817,7 @@ impl Lowering<'_> {
 
     /// `text` as an identifier admitted under the stage bounds; a `text`
     /// that is not one is the stage fault `invariant`.
-    fn stage_identifier(
+    pub(super) fn stage_identifier(
         &self,
         text: &str,
         location: &Location,
@@ -847,6 +844,7 @@ pub(crate) fn finish_step_relation(
     abstraction: Option<&CheckedAbstractionRelation>,
     abstraction_node: Option<NodeKey>,
     package_name: &str,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(super::SemanticNode, Vec<NodeKey>), SemanticCheckRefusal> {
     let code_roots = lowered.code_roots.clone();
     lowered.bound_implementations = relation
@@ -941,7 +939,7 @@ pub(crate) fn finish_step_relation(
         owner: Some(super::Owner::Source(lowered.owner)),
         body: lowered.body,
     };
-    let key = super::admitted_step_relation_key(package_name, &content, &lowered.location)?;
+    let key = super::admitted_step_relation_key(package_name, &content, &lowered.location, exact)?;
     Ok((
         super::SemanticNode {
             key,

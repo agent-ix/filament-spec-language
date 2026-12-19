@@ -178,7 +178,6 @@ impl RewardDraft {
     pub(crate) fn expression(&self) -> CheckedNode<'_> {
         self.body.root()
     }
-
 }
 
 /// Every checked `random`, `reward` and `workload` declaration of a package,
@@ -609,12 +608,25 @@ impl<'a> ProbabilisticInput<'a> {
     /// The time source of the model of `alias` on the package `package`:
     /// two units may bind one alias to two packages (FR-480 "Selections and
     /// imports"), so the alias alone does not name the model.
-    pub(crate) fn time_source(&self, alias: &str, package: &str) -> Option<&'a ModelTimeSource> {
-        let model = self
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`](filament_exact::Stop) of matching the model's
+    /// time source under `exact`.
+    pub(crate) fn time_source(
+        &self,
+        alias: &str,
+        package: &str,
+        exact: crate::check::exact_ops::Exact<'_>,
+    ) -> Result<Option<&'a ModelTimeSource>, filament_exact::Stop> {
+        let Some(model) = self
             .models
             .iter()
-            .find(|model| model.alias() == Some(alias) && model.selection().identity == package)?;
-        self.time_sources.iter().find(|source| source.times(model))
+            .find(|model| model.alias() == Some(alias) && model.selection().identity == package)
+        else {
+            return Ok(None);
+        };
+        crate::check::temporal_clause::timed::time_source_of(self.time_sources, model, exact)
     }
 
     /// The object types of the model `alias` as the unit `seen` reads them:

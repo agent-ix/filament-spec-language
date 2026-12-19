@@ -2847,6 +2847,7 @@ fn finish_step_relations(
             abstraction,
             abstraction_node,
             graph.checked().package_name(),
+            exact,
         )
         .map_err(|refusal| vec![refusal])?;
         let key = node.key();

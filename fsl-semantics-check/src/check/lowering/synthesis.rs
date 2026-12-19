@@ -53,7 +53,7 @@ impl<'a> Lowering<'a> {
                     key,
                     crate::check::family::OccurrenceRole::Generated,
                     claim_at.clone(),
-                );
+                )?;
             }
         }
         let candidate_type = match checked.plan() {
@@ -132,7 +132,7 @@ impl<'a> Lowering<'a> {
             key.clone(),
             crate::check::family::OccurrenceRole::Declaration,
             claim_at,
-        );
+        )?;
         Ok(key)
     }
 

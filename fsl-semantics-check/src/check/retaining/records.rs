@@ -209,6 +209,7 @@ pub(in crate::check) fn check(
         lowered_terminals,
         refinement_booleans,
     } = inputs;
+    let exec = run.stage_exec();
     let reading = Reading {
         unit,
         environment,
@@ -318,6 +319,7 @@ pub(in crate::check) fn check(
         &state_clauses,
         &mut refinements,
         &mut requirements,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
     )?;
     bind_attempts(
         &reading,
@@ -1115,6 +1117,7 @@ fn record_hybrid_claims(
     Ok(hybrid_claim_sites)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_refinements(
     reading: &Reading<'_>,
     time_sources: &[ModelTimeSource],
@@ -1123,6 +1126,7 @@ fn record_refinements(
     state_clauses: &[CheckedStateClause],
     refinements: &mut [RefinementDraft],
     requirements: &mut Requirements,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let Reading {
         environment,
@@ -1171,10 +1175,18 @@ fn record_refinements(
             model.alias() == Some(checked.concrete_model())
                 && model.selection() == checked.concrete_model_selection()
         });
-        let dense = time_sources.iter().any(|source| {
-            concrete.is_some_and(|model| source.times(model))
-                && source.source == TimeSourceKind::Dense
-        });
+        let concrete_source = match concrete {
+            Some(model) => crate::check::temporal_clause::timed::time_source_of(
+                time_sources
+                    .iter()
+                    .filter(|source| source.source == TimeSourceKind::Dense),
+                model,
+                exact,
+            )
+            .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?,
+            None => None,
+        };
+        let dense = concrete_source.is_some();
         let wanted = checked.requirements(node);
         let record = claims::RequirementRecord::unguarded(
             if dense { wanted.over_timed() } else { wanted },
