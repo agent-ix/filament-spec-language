@@ -3775,6 +3775,19 @@ impl<'a> Typer<'a> {
         super::stage_exec::stop_refusal(location, stop, "typer-stop")
     }
 
+    /// The value of a kernel operation this pass ran, or its stop refused
+    /// at `location`.
+    pub(crate) fn completed<T>(
+        &self,
+        outcome: filament_exact::Outcome<T>,
+        location: &Location,
+    ) -> Result<T, SemanticCheckRefusal> {
+        match outcome {
+            filament_exact::Outcome::Completed(value) => Ok(value),
+            filament_exact::Outcome::Stopped(stop) => Err(self.stopped(location, &stop)),
+        }
+    }
+
     pub(crate) fn with_complete_value(mut self, complete_value: bool) -> Self {
         self.complete_value = complete_value;
         self
@@ -4460,7 +4473,9 @@ impl<'a> Typer<'a> {
 
     fn element_type(&self, collection: &NodeDraft) -> Result<ValueType, SemanticCheckRefusal> {
         match &collection.value_type {
-            ValueType::Collection(collection_type) => Ok(collection_type.element().clone()),
+            ValueType::Collection(collection_type) => {
+                self.copy_type(collection_type.element(), &collection.location)
+            }
             _ => Err(mismatch(&collection.location)),
         }
     }
@@ -6847,6 +6862,7 @@ impl<'a> Typer<'a> {
     /// The collection type a `kind` literal takes: its unique expected
     /// collection type.
     fn collection_type(
+        &self,
         kind: CollectionKind,
         hint: Option<&ValueType>,
         location: &Location,
@@ -6857,7 +6873,9 @@ impl<'a> Typer<'a> {
                 IllTypedCause::AmbiguousLiteral,
             )),
             Some(ValueType::Collection(collection_type)) if collection_type.kind() == kind => {
-                Ok((**collection_type).clone())
+                collection_type
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))
             }
             Some(_) => Err(mismatch(location)),
         }
@@ -6866,6 +6884,7 @@ impl<'a> Typer<'a> {
     /// The map type a literal takes: its unique expected map type.
     #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     fn map_type(
+        &self,
         hint: Option<&ValueType>,
         location: &Location,
     ) -> Result<MapType, SemanticCheckRefusal> {
@@ -6874,7 +6893,9 @@ impl<'a> Typer<'a> {
                 location,
                 IllTypedCause::AmbiguousLiteral,
             )),
-            Some(ValueType::Map(map_type)) => Ok((**map_type).clone()),
+            Some(ValueType::Map(map_type)) => map_type
+                .checked_copy(self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop)),
             Some(_) => Err(mismatch(location)),
         }
     }

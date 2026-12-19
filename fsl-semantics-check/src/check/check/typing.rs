@@ -21,6 +21,7 @@ use filament_checked::node::{
     CheckedLiteral, Connective, ConnectiveOrigin, IndexedKind, IntegerDivisionOperator, NodeKind,
     RecordSlot, Visit,
 };
+use filament_exact::StorageBox;
 use std::sync::Arc;
 
 use super::native_literal::NativeConstructor;
@@ -63,16 +64,26 @@ use fsl_foundation::Span;
 use ix_trace_rs::{implements, string_edge};
 
 /// An operand's expected type or hint: borrowed from the declarations or
-/// the caller, or owned when an operand typed before it formed it.
+/// the caller, or retained when an operand typed before it formed it. A
+/// retained type's bytes are reserved from the pass's storage and released
+/// when its last holder drops it.
 #[derive(Clone, Debug)]
 enum Want<'r> {
     Borrowed(&'r ValueType),
-    Shared(std::sync::Arc<ValueType>),
+    Shared(StorageBox<ValueType>),
 }
 
 impl Want<'_> {
-    fn owned(value_type: ValueType) -> Self {
-        Self::Shared(std::sync::Arc::new(value_type))
+    /// `value_type` retained under `typer`'s bounds and storage, a stop
+    /// refused at `location`.
+    fn owned(
+        value_type: ValueType,
+        typer: &Typer<'_>,
+        location: &Location,
+    ) -> Result<Self, SemanticCheckRefusal> {
+        StorageBox::admitted(value_type, typer.bounds(), typer.storage())
+            .map(Self::Shared)
+            .map_err(|stop| typer.stopped(location, &stop))
     }
 }
 
@@ -90,6 +101,7 @@ impl std::ops::Deref for Want<'_> {
 /// The type a condition, a connective's operand, a filter, a quantifier or
 /// a count predicate is checked against.
 static BOOLEAN: ValueType = ValueType::Boolean;
+static INTEGER: ValueType = ValueType::Integer;
 
 fn boolean<'r>() -> Want<'r> {
     Want::Borrowed(&BOOLEAN)
@@ -101,21 +113,44 @@ fn boolean<'r>() -> Want<'r> {
 /// maximum is `max(0, hi_max - lo_min + 1)`. An operand with no static bound
 /// leaves `i` an `Integer` and the sequence with no maximum.
 fn seq_binder(
+    typer: &Typer<'_>,
     (low, high): (Option<IntegerRange>, Option<IntegerRange>),
     location: &Location,
 ) -> Result<(ValueType, Option<u64>), SemanticCheckRefusal> {
+    use filament_exact::{evaluate_integer_arithmetic, IntegerArithmetic};
     let (Some((lower, _)), Some((_, high_upper))) = (low, high) else {
         return Ok((ValueType::Integer, None));
     };
-    // An empty range never binds `i`; keep its interval well formed.
-    let upper = if high_upper < lower {
-        lower.clone()
+    let (bounds, storage) = (typer.bounds(), typer.storage());
+    let span = typer.completed(
+        evaluate_integer_arithmetic(
+            IntegerArithmetic::Subtract(&high_upper, &lower),
+            None,
+            bounds,
+            storage,
+        ),
+        location,
+    )?;
+    let length = typer.completed(
+        evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&span, &Integer::one()),
+            None,
+            bounds,
+            storage,
+        ),
+        location,
+    )?;
+    // An empty range (`high_upper < lower`, a length of at most zero) never
+    // binds `i`; keep its interval well formed.
+    let upper = if length.is_negative() || length.is_zero() {
+        lower
+            .checked_copy(bounds, storage)
+            .map_err(|stop| typer.stopped(location, &stop))?
     } else {
-        high_upper.clone()
+        high_upper
     };
-    let interval = IntegerInterval::new(lower.clone(), upper)
-        .map_err(|_| refuse(location, CheckCause::UnrepresentableBound))?;
-    let length = high_upper.sub(&lower).add(&Integer::one());
+    let interval = IntegerInterval::construct(lower, upper, bounds, storage)
+        .map_err(|stop| typer.stopped(location, &stop))?;
     let maximum = if length.is_negative() {
         0
     } else {
@@ -227,14 +262,8 @@ impl Expected<'_> {
         location: &Location,
     ) -> Result<ValueType, SemanticCheckRefusal> {
         match self {
-            Self::Checked(Want::Shared(required)) | Self::Argument(Want::Shared(required)) => {
-                match std::sync::Arc::try_unwrap(required) {
-                    Ok(value_type) => Ok(value_type),
-                    Err(shared) => typer.copy_type(&shared, location),
-                }
-            }
-            Self::Checked(Want::Borrowed(required)) | Self::Argument(Want::Borrowed(required)) => {
-                typer.copy_type(required, location)
+            Self::Checked(required) | Self::Argument(required) => {
+                typer.copy_type(&required, location)
             }
         }
     }
@@ -1848,7 +1877,11 @@ impl<'a> Typer<'a> {
         let value_goal = match &annotation {
             Some(annotation) => Goal::Expect(
                 value,
-                Expected::Checked(Want::owned(annotation.clone())),
+                Expected::Checked(Want::owned(
+                    self.copy_type(annotation, &value_location)?,
+                    self,
+                    &value_location,
+                )?),
                 value_location,
             ),
             None => Goal::Infer(value, None, value_location),
@@ -1904,9 +1937,11 @@ impl<'a> Typer<'a> {
             });
             frames.push(Frame::ClockRef(frame));
             return Ok(Step::Descend(match expected {
-                Some(expected) => {
-                    Goal::Expect(selector, Expected::Checked(Want::owned(expected)), at)
-                }
+                Some(expected) => Goal::Expect(
+                    selector,
+                    Expected::Checked(Want::owned(expected, self, &at)?),
+                    at,
+                ),
                 None => Goal::Infer(selector, None, at),
             }));
         }
@@ -2465,8 +2500,8 @@ impl<'a> Typer<'a> {
                 );
             }
             ExprNode::Collection { kind, elements } => {
-                let collection_type = Self::collection_type(*kind, hint.as_deref(), &location)?;
-                return Ok(Self::collection(
+                let collection_type = self.collection_type(*kind, hint.as_deref(), &location)?;
+                return self.collection(
                     Box::new(CollectionFrame {
                         collection_type,
                         elements: elements.iter().map(|id| expression.at(*id)).collect(),
@@ -2474,15 +2509,15 @@ impl<'a> Typer<'a> {
                         typed: Vec::with_capacity(elements.len()),
                     }),
                     frames,
-                ));
+                );
             }
             ExprNode::Map { entries } => {
-                let map_type = Self::map_type(hint.as_deref(), &location)?;
+                let map_type = self.map_type(hint.as_deref(), &location)?;
                 let operands = entries
                     .iter()
                     .flat_map(|(key, value)| [expression.at(*key), expression.at(*value)])
                     .collect::<Vec<_>>();
-                return Ok(Self::map(
+                return self.map(
                     Box::new(MapFrame {
                         map_type,
                         operands,
@@ -2490,7 +2525,7 @@ impl<'a> Typer<'a> {
                         typed: Vec::with_capacity(entries.len() * 2),
                     }),
                     frames,
-                ));
+                );
             }
             ExprNode::Convert { target, operand } => {
                 return self.infer_convert(expression, location, frames, target, operand)
@@ -3061,13 +3096,14 @@ impl<'a> Typer<'a> {
                 let [argument] = arguments else {
                     return Err(mismatch(&location));
                 };
-                let payload_hint = hint.as_deref().and_then(|value_type| {
-                    if let ValueType::Option(payload) = value_type {
-                        Some(Want::owned((**payload).clone()))
-                    } else {
-                        None
-                    }
-                });
+                let payload_hint = match hint.as_deref() {
+                    Some(ValueType::Option(payload)) => Some(Want::owned(
+                        self.copy_type(payload, &location)?,
+                        self,
+                        &location,
+                    )?),
+                    _ => None,
+                };
                 let argument_location = location.child(0);
                 return Ok(Self::unary(
                     Unary::OptionSome(payload_hint.clone()),
@@ -3229,7 +3265,11 @@ impl<'a> Typer<'a> {
             ExprNode::__SeamProbe => false,
         };
         let operand_hint = match &target {
-            ValueType::Decimal(_) if decimal_literal => Some(Want::owned(target.clone())),
+            ValueType::Decimal(_) if decimal_literal => Some(Want::owned(
+                self.copy_type(&target, &location)?,
+                self,
+                &location,
+            )?),
             ValueType::Boolean
             | ValueType::Integer
             | ValueType::Int(_)
@@ -3456,7 +3496,8 @@ impl<'a> Typer<'a> {
                     && matches!(second.node(), ExprNode::Rational(..)))
                 .then(|| integer_slash_result_type(first))
                 .flatten()
-                .map(Want::owned);
+                .map(|value_type| Want::owned(value_type, self, &first_location))
+                .transpose()?;
                 let goal =
                     self.equality_operand(&mut converted, first, slash_peer, first_location)?;
                 (
@@ -3709,7 +3750,8 @@ impl<'a> Typer<'a> {
                     frames.push(Frame::Application(frame));
                     return Ok(Step::Descend(Goal::Infer(
                         argument,
-                        hint.map(Want::owned),
+                        hint.map(|hint| Want::owned(hint, self, &location))
+                            .transpose()?,
                         location,
                     )));
                 }
@@ -3718,7 +3760,7 @@ impl<'a> Typer<'a> {
                 match expected {
                     Some(parameter) => Ok(Step::Descend(Goal::Expect(
                         argument,
-                        Expected::Checked(Want::owned(parameter)),
+                        Expected::Checked(Want::owned(parameter, self, &location)?),
                         location,
                     ))),
                     None => Ok(Step::Descend(Goal::Infer(argument, None, location))),
@@ -3814,20 +3856,22 @@ impl<'a> Typer<'a> {
     /// Check a collection literal's next element, or build the literal once
     /// every element is checked.
     fn collection<'e, 'r>(
+        &self,
         frame: Box<CollectionFrame<'e>>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Step<'e, 'r> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let index = frame.typed.len();
         match frame.elements.get(index).copied() {
             Some(element) => {
                 let location = frame.location.child(index);
-                let element_type = frame.collection_type.element().clone();
+                let element_type = self.copy_type(frame.collection_type.element(), &location)?;
+                let expected = Want::owned(element_type, self, &location)?;
                 frames.push(Frame::Collection(frame));
-                Step::Descend(Goal::Expect(
+                Ok(Step::Descend(Goal::Expect(
                     element,
-                    Expected::Checked(Want::owned(element_type)),
+                    Expected::Checked(expected),
                     location,
-                ))
+                )))
             }
             None => {
                 let CollectionFrame {
@@ -3836,15 +3880,18 @@ impl<'a> Typer<'a> {
                     typed,
                     ..
                 } = *frame;
-                let value_type = ValueType::collection(collection_type.clone());
-                Step::Typed(node(
+                let value_type = collection_type
+                    .checked_copy(self.bounds(), self.storage())
+                    .and_then(|copy| ValueType::collection(copy, self.bounds(), self.storage()))
+                    .map_err(|stop| self.stopped(&location, &stop))?;
+                Ok(Step::Typed(node(
                     NodeKind::Collection {
                         collection_type,
                         elements: typed,
                     },
                     value_type,
                     &location,
-                ))
+                )))
             }
         }
     }
@@ -3852,22 +3899,27 @@ impl<'a> Typer<'a> {
     /// Check the next key or value, then build the checked map once every
     /// operand has the contextual map key or value type.
     #[implements("FSpec-FR-144-AC-35")]
-    fn map<'e, 'r>(frame: Box<MapFrame<'e>>, frames: &mut Vec<Frame<'e, 'r>>) -> Step<'e, 'r> {
+    fn map<'e, 'r>(
+        &self,
+        frame: Box<MapFrame<'e>>,
+        frames: &mut Vec<Frame<'e, 'r>>,
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let index = frame.typed.len();
         match frame.operands.get(index).copied() {
             Some(operand) => {
-                let expected = if index.is_multiple_of(2) {
-                    frame.map_type.key().clone()
-                } else {
-                    frame.map_type.values().clone()
-                };
                 let location = frame.location.child(index);
+                let expected = if index.is_multiple_of(2) {
+                    frame.map_type.key()
+                } else {
+                    frame.map_type.values()
+                };
+                let expected = Want::owned(self.copy_type(expected, &location)?, self, &location)?;
                 frames.push(Frame::Map(frame));
-                Step::Descend(Goal::Expect(
+                Ok(Step::Descend(Goal::Expect(
                     operand,
-                    Expected::Checked(Want::owned(expected)),
+                    Expected::Checked(expected),
                     location,
-                ))
+                )))
             }
             None => {
                 let MapFrame {
@@ -3882,12 +3934,15 @@ impl<'a> Typer<'a> {
                     .iter()
                     .map(|[key, value]| (*key, *value))
                     .collect();
-                let value_type = ValueType::Map(Arc::new(map_type.clone()));
-                Step::Typed(node(
+                let value_type = map_type
+                    .checked_copy(self.bounds(), self.storage())
+                    .and_then(|copy| ValueType::map(copy, self.bounds(), self.storage()))
+                    .map_err(|stop| self.stopped(&location, &stop))?;
+                Ok(Step::Typed(node(
                     NodeKind::Map { map_type, entries },
                     value_type,
                     &location,
-                ))
+                )))
             }
         }
     }
@@ -4077,11 +4132,11 @@ impl<'a> Typer<'a> {
             }
             ValueType::Map(map_type) => {
                 let key_location = location.child(1);
-                let key = map_type.key().clone();
+                let key = self.copy_type(map_type.key(), &key_location)?;
                 frames.push(Frame::IndexKey(Box::new((source, location))));
                 Ok(Step::Descend(Goal::Expect(
                     index,
-                    Expected::Checked(Want::owned(key)),
+                    Expected::Checked(Want::owned(key, self, &key_location)?),
                     key_location,
                 )))
             }
@@ -4113,7 +4168,7 @@ impl<'a> Typer<'a> {
                 ));
                 Ok(Step::Descend(Goal::Expect(
                     index,
-                    Expected::Checked(Want::owned(ValueType::Integer)),
+                    Expected::Checked(Want::Borrowed(&INTEGER)),
                     index_location,
                 )))
             }
@@ -4307,7 +4362,7 @@ impl<'a> Typer<'a> {
             }
             Frame::Collection(mut frame) => {
                 frame.typed.push(self.push(typed));
-                Ok(Self::collection(frame, frames))
+                self.collection(frame, frames)
             }
             Frame::Map(mut frame) => {
                 let index = frame.typed.len();
@@ -4333,7 +4388,7 @@ impl<'a> Typer<'a> {
                     }
                 }
                 frame.typed.push(self.push(typed));
-                Ok(Self::map(frame, frames))
+                self.map(frame, frames)
             }
             Frame::Query(frame) => self.accept_query(frame, typed, frames),
             Frame::Accumulate(frame) => self.accept_accumulate(frame, typed, frames),
@@ -4746,7 +4801,7 @@ impl<'a> Typer<'a> {
                     })));
                     Ok(Step::Descend(Goal::Infer(
                         second,
-                        Some(Want::owned(peer)),
+                        Some(Want::owned(peer, self, &second_location)?),
                         second_location,
                     )))
                 }
@@ -4893,12 +4948,15 @@ impl<'a> Typer<'a> {
                         ArithmeticOperator::Multiply | ArithmeticOperator::Divide
                     ) && matches!(&peer, ValueType::Quantity(_))
                     {
-                        exact_rational_literal_type(second)
-                            .or_else(|| exact_decimal_literal_type(second))
-                            .map(Want::owned)
-                            .or_else(|| Some(Want::owned(peer)))
+                        let literal = exact_rational_literal_type(second)
+                            .or_else(|| exact_decimal_literal_type(second));
+                        Some(Want::owned(
+                            literal.unwrap_or(peer),
+                            self,
+                            &second_location,
+                        )?)
                     } else {
-                        Some(Want::owned(peer))
+                        Some(Want::owned(peer, self, &second_location)?)
                     };
                     frames.push(Frame::Peer(Box::new(PeerFrame {
                         form: PeerForm::Arithmetic {
@@ -4934,7 +4992,7 @@ impl<'a> Typer<'a> {
                     })));
                     Ok(Step::Descend(Goal::Infer(
                         second,
-                        Some(Want::owned(peer)),
+                        Some(Want::owned(peer, self, &second_location)?),
                         second_location,
                     )))
                 }
@@ -4956,7 +5014,7 @@ impl<'a> Typer<'a> {
                         let goal = self.equality_operand(
                             &mut converted,
                             second,
-                            Some(Want::owned(peer)),
+                            Some(Want::owned(peer, self, &second_location)?),
                             second_location,
                         )?;
                         frames.push(Frame::Peer(Box::new(PeerFrame {
@@ -5226,7 +5284,11 @@ impl<'a> Typer<'a> {
                 self.min_max_fold_step = !source_type.kind().is_ordered();
                 let goal = Goal::Infer(
                     frame.step,
-                    Some(Want::owned(frame.value_type.clone())),
+                    Some(Want::owned(
+                        self.copy_type(&frame.value_type, &frame.location)?,
+                        self,
+                        &frame.location,
+                    )?),
                     frame.location.child(1),
                 );
                 frame.stage = AccumulateStage::Step {
@@ -5263,7 +5325,11 @@ impl<'a> Typer<'a> {
                     Some(identity) => {
                         let goal = Goal::Expect(
                             identity,
-                            Expected::Checked(Want::owned(frame.value_type.clone())),
+                            Expected::Checked(Want::owned(
+                                self.copy_type(&frame.value_type, &frame.location)?,
+                                self,
+                                &frame.location,
+                            )?),
                             frame.location.child(2),
                         );
                         frame.stage = AccumulateStage::Identity(fold);
@@ -5812,6 +5878,7 @@ impl<'a> Typer<'a> {
                     return Err(mismatch(&typed.location));
                 }
                 let (binder_type, maximum) = seq_binder(
+                    self,
                     (self.static_range(&low), self.static_range(&typed)),
                     &frame.location,
                 )?;
@@ -5881,12 +5948,18 @@ impl<'a> Typer<'a> {
                 // `contains(m, k)` on a map tests keys only (FSpec FR-144 "Map
                 // values"): its probe type is the key type.
                 let element = match (&typed.value_type, frame.form) {
-                    (ValueType::Map(map_type), ProbeForm::Contains) => map_type.key().clone(),
+                    (ValueType::Map(map_type), ProbeForm::Contains) => {
+                        self.copy_type(map_type.key(), &frame.location)?
+                    }
                     _ => self.element_type(&typed)?,
                 };
                 let goal = Goal::Expect(
                     frame.item,
-                    Expected::Checked(Want::owned(element.clone())),
+                    Expected::Checked(Want::owned(
+                        self.copy_type(&element, &frame.location)?,
+                        self,
+                        &frame.location,
+                    )?),
                     frame.location.child(1),
                 );
                 frame.collection = Some((typed, element));
