@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked argument identity for source and package match conjuncts.
 
-use super::{ArgumentRead, EffectiveId, Identifier, OperationKey, StateModel, StepRead, ValueType};
+use super::{
+    identifier, ArgumentRead, EffectiveId, Exact, OperationKey, StateModel, StepRead, Stop,
+    ValueType,
+};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
+use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 
@@ -14,21 +18,25 @@ type Candidate<'a> = (&'a EffectiveId, &'a OperationDeclaration);
 mod tests;
 
 /// The caller selects the unique parameter on the resolved declaration.
-/// Its index and payload come from that same declaration on both routes.
+/// Its index and payload come from that same declaration on both routes;
+/// the payload type is copied under `exact`.
 #[implements("FR-172-AC-7", "FR-940-AC-84")]
 pub(super) fn read(
     trace: String,
     operation: OperationKey,
     index: usize,
     declaration: &OperationDeclaration,
-) -> StepRead {
+    exact: Exact<'_>,
+) -> Result<StepRead, Stop> {
     let (parameter, payload) = &declaration.parameters()[index];
-    StepRead::Argument(Box::new(filament_checked::construct::argument_read(
-        trace,
-        operation,
-        parameter.clone(),
-        index,
-        payload.clone(),
+    Ok(StepRead::Argument(Box::new(
+        filament_checked::construct::argument_read(
+            trace,
+            operation,
+            parameter.clone(),
+            index,
+            payload.checked_copy(exact.bounds(), exact.storage())?,
+        ),
     )))
 }
 
@@ -36,9 +44,11 @@ pub(super) fn read(
 /// table. A missing, ambiguous or inconsistent join returns `None`.
 ///
 /// # Errors
-/// Preserves the reader's first denied reservation.
+/// Preserves the reader's first denied reservation, and the kernel's stop of
+/// a conformance decision or copy under `bounds` and `storage`.
 #[implements("FR-940-AC-84")]
-pub fn package_argument_read<E>(
+#[allow(clippy::too_many_arguments)]
+pub fn package_argument_read<E: From<Stop>>(
     (model, types, operations): (&StateModel, &TypeEnvironment, &OperationTable),
     (written, owner): (&DeclarationKey, &EffectiveId),
     trace: String,
@@ -46,7 +56,9 @@ pub fn package_argument_read<E>(
     parameter: &str,
     payload: &ValueType,
     charge: &mut Charge<'_, E>,
+    (bounds, storage): (&Bounds, &StorageBudget),
 ) -> Result<Option<StepRead>, E> {
+    let exact = Exact::new(bounds, storage);
     let mut work = |units: u64| charge(usize::try_from(units).unwrap_or(usize::MAX), 0);
     let Some(actual) = model.type_identity_with_work(written, &mut work)? else {
         return Ok(None);
@@ -54,7 +66,8 @@ pub fn package_argument_read<E>(
     if !StateModel::reference_identity_equal_with_work(owner, actual, &mut work)? {
         return Ok(None);
     }
-    let Some((declaring, declaration)) = resolve(types, operations, actual, operation, charge)?
+    let Some((declaring, declaration)) =
+        resolve(types, operations, actual, operation, charge, exact)?
     else {
         return Ok(None);
     };
@@ -84,7 +97,7 @@ pub fn package_argument_read<E>(
         .saturating_add(operation.len())
         .saturating_add(parameter.len());
     charge(bytes, bytes.saturating_add(size_of::<ArgumentRead>()))?;
-    let Ok(operation) = Identifier::new(operation) else {
+    let Some(operation) = identifier(operation, exact)? else {
         return Ok(None);
     };
     Ok(Some(read(
@@ -95,30 +108,34 @@ pub fn package_argument_read<E>(
         },
         index,
         declaration,
-    )))
+        exact,
+    )?))
 }
 
 /// The provider's `OperationTable::resolve` does not accept a work hook.
 /// Enumerate the same candidates via declared_by on each admitted object.
 /// A candidate is hidden exactly when another declaring type conforms to it.
 /// Two unhidden declarations, even on the same type, are ambiguous.
+/// Each conformance is charged one unit and decided under `exact`.
 #[implements("FR-940-AC-84")]
-fn resolve<'a, E>(
+fn resolve<'a, E: From<Stop>>(
     types: &'a TypeEnvironment,
     operations: &'a OperationTable,
     owner: &EffectiveId,
     name: &str,
     charge: &mut Charge<'_, E>,
+    exact: Exact<'_>,
 ) -> Result<Option<Candidate<'a>>, E> {
     let mut candidates = Vec::new();
     fund_identity(owner, charge)?;
-    if types.object_type(owner.clone()).is_none() {
+    if types.object_type_ref(owner).is_none() {
         return Ok(None);
     }
     for object in types.object_types() {
         charge(1, 0)?;
         let key = object.key_ref();
-        if !types.conforms_with_work_ref(owner, key, &mut || charge(1, 0))? {
+        charge(1, 0)?;
+        if !types.conforms(owner, key, exact.bounds(), exact.storage())? {
             continue;
         }
         fund_identity(key, charge)?;
@@ -143,8 +160,10 @@ fn resolve<'a, E>(
             charge(1, 0)?;
             if !StateModel::reference_identity_equal_with_work(other, declaring, &mut |units| {
                 charge(usize::try_from(units).unwrap_or(usize::MAX), 0)
-            })? && types.conforms_with_work_ref(other, declaring, &mut || charge(1, 0))?
-            {
+            })? && {
+                charge(1, 0)?;
+                types.conforms(other, declaring, exact.bounds(), exact.storage())?
+            } {
                 continue 'candidate;
             }
         }

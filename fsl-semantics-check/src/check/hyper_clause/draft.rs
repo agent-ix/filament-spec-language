@@ -32,7 +32,7 @@ use crate::check::source_facts::{HyperClauseFacts, RelationFacts};
 /// What lowering reads of one `holds` atom's condition beside the provider's
 /// record: the name each slot was bound under, the compound units typing
 /// formed and the span of each model read.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct AtomData {
     pub(crate) slot_names: Vec<String>,
     pub(crate) formed_units: UnitTable,
@@ -40,7 +40,7 @@ pub(crate) struct AtomData {
 }
 
 /// What lowering reads of one `match` conjunct beside the provider's record.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ConjunctData {
     /// The name each slot of the condition was bound under.
     pub(crate) slot_names: Vec<String>,
@@ -96,7 +96,7 @@ fn fairness_preserving_copy_group(
 }
 
 /// A hyper clause over `behaviours` while checking and lowering.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct HyperClauseDraft {
     pub(crate) name: String,
     pub(crate) profile: TemporalProfile,
@@ -251,7 +251,7 @@ impl HyperClauseDraft {
 }
 
 /// A step relation while checking and lowering.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct RelationDraft {
     pub(crate) name: String,
     pub(crate) executions: Vec<RelationExecution>,
