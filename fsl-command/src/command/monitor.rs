@@ -868,7 +868,8 @@ struct DriveRequest<'a> {
     caller: &'a CommandLimits,
     /// FR-640: the batch run's caller overrides, for the clock selections.
     overrides: &'a RequestOverrides<'a>,
-    /// Only a streaming route closes its open window before the first record.
+    /// A standalone stream closes this open window before the first record.
+    /// A finite record-file batch keeps its route deadline active instead.
     opening: Option<&'a RouteDeadline<'a>>,
 }
 
@@ -1534,14 +1535,17 @@ where
 /// FR-644 batch form: a `native-monitor/1` request whose `records` file is the
 /// whole stream, run to its end as one `filament.monitor-run/1` document. Its
 /// `items` settle through the run's registry and negotiator (`settle`).
-#[implements("FR-350-AC-86")]
+#[implements("FR-350-AC-86", "FR-644-AC-37")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     settle: &Settle<'_>,
+    deadline: &RouteDeadline<'_>,
 ) -> Result<RunResult> {
+    deadline.poll();
+    super::poll_cancel(settle.cancel)?;
     let caller = super::overrides::command_limits(
         super::overrides::RunRoute::Monitor,
         CommandLimits::monitor(MonitorPreparationLimits {

@@ -44,6 +44,78 @@ pub(super) fn write_new_file_cancellable(
     )
 }
 
+/// A complete package output staged alongside its target before the joint
+/// handoff/package publication decision.
+pub(super) struct StagedFile {
+    file: tempfile::NamedTempFile,
+    path: std::path::PathBuf,
+}
+
+impl StagedFile {
+    pub(super) fn publish(&self) -> Result<()> {
+        rename_noreplace(self.file.path(), &self.path).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                RunCause::OutputExists {
+                    path: self.path.clone(),
+                }
+            } else {
+                RunCause::Io {
+                    path: self.path.clone(),
+                    error,
+                }
+            }
+        })
+    }
+
+    /// The handoff could not be published. Remove only the output this
+    /// invocation created and never an unrelated replacement at that path.
+    pub(super) fn rollback(&self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(held), Ok(target)) =
+                (self.file.as_file().metadata(), self.path.symlink_metadata())
+            {
+                if held.dev() == target.dev() && held.ino() == target.ino() {
+                    let _ = std::fs::remove_file(&self.path);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn stage_new_file(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &filament_exact::Cancel,
+) -> Result<StagedFile> {
+    super::poll_cancel(cancel)?;
+    if path.symlink_metadata().is_ok() {
+        return Err(RunCause::OutputExists {
+            path: path.to_owned(),
+        });
+    }
+    let io = |error| RunCause::Io {
+        path: path.to_owned(),
+        error,
+    };
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
+    for block in bytes.chunks(64 * 1024) {
+        super::poll_cancel(cancel)?;
+        file.write_all(block).map_err(io)?;
+    }
+    file.as_file().sync_all().map_err(io)?;
+    super::poll_cancel(cancel)?;
+    Ok(StagedFile {
+        file,
+        path: path.to_owned(),
+    })
+}
+
 /// Replace a checkpoint atomically once the complete staged state has been
 /// written. Cancellation leaves any previous checkpoint intact.
 pub(super) fn replace_checkpoint(
@@ -170,7 +242,7 @@ fn create_temporary(
 /// Fallback on a filesystem where hard links are unavailable. Platforms
 /// without an atomic no-replace move refuse publication.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn rename_noreplace(stage: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn rename_noreplace(stage: &Path, target: &Path) -> io::Result<()> {
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         stage,
@@ -182,7 +254,7 @@ pub(super) fn rename_noreplace(stage: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(super) fn rename_noreplace(_: &Path, _: &Path) -> io::Result<()> {
+pub(crate) fn rename_noreplace(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 

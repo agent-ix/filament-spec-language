@@ -264,6 +264,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                     filament_eval::ExecutionBackendChoice::Jit,
                     path,
                     request.limits,
+                    &cancel,
                 )
                 .unwrap();
                 command::run(&command::RunRequest {

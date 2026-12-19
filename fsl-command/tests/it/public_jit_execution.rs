@@ -52,9 +52,11 @@ fn add(directory: &Path, requirements: bool) -> PathBuf {
 }
 
 fn linked(request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
-    let selection = command::preflight_execution(choice, request.path, request.limits)?;
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let selection = command::preflight_execution(choice, request.path, request.limits, &cancel)?;
     command::run(&RunRequest {
         execution: Some(selection.execution()),
+        cancel: Some(&cancel),
         ..request
     })
 }
@@ -243,9 +245,14 @@ fn unavailable(error: &RunError, backend: Choice, name: &str) {
 fn engine_preflight_order() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("missing.json");
-    let failure = command::preflight_execution(Choice::Aot, &path, command::RunLimits::default())
-        .err()
-        .expect("AOT is not linked");
+    let failure = command::preflight_execution(
+        Choice::Aot,
+        &path,
+        command::RunLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .err()
+    .expect("AOT is not linked");
     unavailable(&failure, Choice::Aot, "aot");
     for supplies in [
         SuppliedBackends::default(),
@@ -328,9 +335,14 @@ fn linked_jit_rejects_non_calls() {
     for job in non_calls() {
         let path = write(directory.path(), &job);
         let mut request = with_duplicate_provider(&path);
-        let error = command::preflight_execution(Choice::Jit, &path, request.limits)
-            .err()
-            .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
+        let error = command::preflight_execution(
+            Choice::Jit,
+            &path,
+            request.limits,
+            &filament_exact::Cancel::new(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
         unavailable(&error, Choice::Jit, "jit");
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
         unavailable(&command::run(&request).unwrap_err(), Choice::Jit, "jit");
@@ -368,7 +380,10 @@ fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
     let directory = tempfile::tempdir().unwrap();
     let path = add(directory.path(), false);
     let mut request = RunRequest::new(&path, &Fr290);
-    let selection = command::preflight_execution(Choice::Jit, &path, request.limits).unwrap();
+    let cancel = filament_exact::Cancel::new();
+    let selection =
+        command::preflight_execution(Choice::Jit, &path, request.limits, &cancel).unwrap();
+    request.cancel = Some(&cancel);
     request.execution = Some(selection.execution());
     // Provider startup may change the request file after preflight.
     write(directory.path(), &json!({"argv":["check","unit.native"]}));
@@ -761,9 +776,14 @@ fn assert_jit_request_error(path: &Path) -> Value {
         aot: None,
     };
     let mut request = with_duplicate_provider(path);
-    let preflight = command::preflight_execution(Choice::Jit, path, request.limits)
-        .err()
-        .expect("a malformed call must refuse before provider startup");
+    let preflight = command::preflight_execution(
+        Choice::Jit,
+        path,
+        request.limits,
+        &filament_exact::Cancel::new(),
+    )
+    .err()
+    .expect("a malformed call must refuse before provider startup");
     request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
     let supplied = command::run(&request).unwrap_err();
     for error in [preflight, supplied] {

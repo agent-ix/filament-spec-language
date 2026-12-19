@@ -133,9 +133,65 @@ pub(in crate::command) struct RouteDeadline<'a> {
     cancel: &'a Cancel,
     timer: Sender<TimerMessage>,
     state: Arc<AtomicU8>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
-impl RouteDeadline<'_> {
+impl<'a> RouteDeadline<'a> {
+    /// Arm at intake and retain the timer across a split command entry.
+    pub(in crate::command) fn start(cancel: &'a Cancel, limit: Duration) -> Self {
+        Self::start_at(cancel, MonotonicClock::start(), limit)
+    }
+
+    fn start_at(cancel: &'a Cancel, clock: MonotonicClock, limit: Duration) -> Self {
+        let (timer, messages) = channel();
+        let state = Arc::new(AtomicU8::new(ACTIVE));
+        let worker_state = state.clone();
+        let handle = cancel.clone();
+        let worker = std::thread::spawn(move || {
+            let mut limit = limit;
+            loop {
+                let wait = limit.saturating_sub(clock.elapsed());
+                if wait.is_zero() {
+                    expire(&worker_state, &handle);
+                    break;
+                }
+                match messages.recv_timeout(wait) {
+                    Ok(TimerMessage::Shorten(earlier)) => limit = limit.min(earlier),
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Ok(TimerMessage::Finished) | Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+        let deadline = Self {
+            clock,
+            limit: Cell::new(limit),
+            cancel,
+            timer,
+            state,
+            worker: Some(worker),
+        };
+        deadline.poll();
+        deadline
+    }
+
+    pub(in crate::command) fn cancel(&self) -> &Cancel {
+        self.cancel
+    }
+
+    /// Execute using the retained timer. If a retained selection is used for
+    /// another invocation, the new timer still has the original intake epoch.
+    pub(in crate::command) fn run<T>(&self, work: impl FnOnce(&RouteDeadline<'_>) -> T) -> T {
+        if self.state.load(Ordering::Acquire) == FINISHED {
+            let deadline = Self::start_at(self.cancel, self.clock, self.limit.get());
+            let value = work(&deadline);
+            deadline.finish();
+            return value;
+        }
+        self.poll();
+        let value = work(self);
+        self.finish();
+        value
+    }
     /// A request can only shorten its inherited deadline. A deadline already
     /// reached at this boundary is observed synchronously.
     pub(in crate::command) fn shorten(&self, milliseconds: Option<u64>) {
@@ -188,6 +244,15 @@ impl RouteDeadline<'_> {
     }
 }
 
+impl Drop for RouteDeadline<'_> {
+    fn drop(&mut self) {
+        self.finish();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 /// Arm the command's sole timer before intake. The clock measures the same
 /// start throughout decoding, including the time spent before a request can
 /// supply a shorter deadline.
@@ -196,40 +261,7 @@ pub(in crate::command) fn with_route_deadline<T>(
     limit: Duration,
     work: impl FnOnce(&RouteDeadline<'_>) -> T,
 ) -> T {
-    let clock = MonotonicClock::start();
-    std::thread::scope(|scope| {
-        let (timer, messages) = channel();
-        let state = Arc::new(AtomicU8::new(ACTIVE));
-        let deadline = RouteDeadline {
-            clock,
-            limit: Cell::new(limit),
-            cancel,
-            timer,
-            state: state.clone(),
-        };
-        let handle = cancel.clone();
-        scope.spawn(move || {
-            let mut limit = limit;
-            loop {
-                let wait = limit.saturating_sub(clock.elapsed());
-                if wait.is_zero() {
-                    expire(&state, &handle);
-                    break;
-                }
-                match messages.recv_timeout(wait) {
-                    Ok(TimerMessage::Shorten(earlier)) => limit = limit.min(earlier),
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Ok(TimerMessage::Finished) | Err(RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        });
-        deadline.poll();
-        let value = work(&deadline);
-        // Once work has published its outcome, a late cancellation cannot
-        // replace it. A dropped deadline also disconnects the timer on panic.
-        deadline.finish();
-        value
-    })
+    RouteDeadline::start(cancel, limit).run(work)
 }
 
 #[cfg(test)]
@@ -282,6 +314,7 @@ mod tests {
             cancel: &cancel,
             timer,
             state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(super::ACTIVE)),
+            worker: None,
         };
         deadline.shorten(Some(20_000));
         assert_eq!(deadline.limit.get(), Duration::from_secs(10));
@@ -690,7 +723,7 @@ mod tests {
         let mut found = Vec::new();
         crate_timers(&source, &mut found);
         let timer = source.join("command/analyze/deadline.rs");
-        assert_eq!(found, [(timer, "with_route_deadline".to_owned())]);
+        assert_eq!(found, [(timer, "start_at".to_owned())]);
     }
 
     #[test]

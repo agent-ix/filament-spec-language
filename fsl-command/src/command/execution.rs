@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Resolve the command's linked engines before any provider is started.
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use filament_exact::Cancel;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_replay::ExecutionBackendChoice;
 use ix_trace_rs::implements;
 
+use super::analyze::deadline::{self, RouteDeadline};
 use super::{request_shape, IntakeLimitKind, Result, RunCause, RunError, RunLimits};
 
 struct AdmittedInput {
@@ -15,13 +18,14 @@ struct AdmittedInput {
 
 /// The linked implementation and, for a compiled call, the exact input
 /// admitted before starting providers.
-pub struct LinkedExecution {
+pub struct LinkedExecution<'a> {
     backend: ExecutionBackendChoice,
     implementations: SuppliedBackends<'static>,
     input: Option<AdmittedInput>,
+    deadline: RouteDeadline<'a>,
 }
 
-impl LinkedExecution {
+impl LinkedExecution<'_> {
     /// Borrow this selection for [`super::RunRequest::execution`].
     #[implements("FR-296-AC-7", "FR-296-AC-8")]
     pub fn execution(&self) -> RunExecution<'_> {
@@ -29,6 +33,7 @@ impl LinkedExecution {
             backend: self.backend,
             implementations: &self.implementations,
             input: self.input.as_ref(),
+            deadline: Some(&self.deadline),
         }
     }
 }
@@ -39,6 +44,7 @@ pub struct RunExecution<'a> {
     pub(super) backend: ExecutionBackendChoice,
     pub(super) implementations: &'a SuppliedBackends<'a>,
     input: Option<&'a AdmittedInput>,
+    pub(super) deadline: Option<&'a RouteDeadline<'a>>,
 }
 
 impl<'a> RunExecution<'a> {
@@ -52,6 +58,7 @@ impl<'a> RunExecution<'a> {
             backend,
             implementations,
             input: None,
+            deadline: None,
         }
     }
 
@@ -93,11 +100,12 @@ fn read_run_input(
 /// An unavailable selection, an unsupported route, or a request intake error.
 #[implements("FR-296-AC-7", "FR-296-AC-8")]
 #[implements("FR-287-AC-15")]
-pub fn preflight_execution(
+pub fn preflight_execution<'a>(
     backend: ExecutionBackendChoice,
     path: &Path,
     limits: RunLimits,
-) -> std::result::Result<LinkedExecution, Box<RunError>> {
+    cancel: &'a Cancel,
+) -> std::result::Result<LinkedExecution<'a>, Box<RunError>> {
     let mut linked = LinkedExecution {
         backend,
         implementations: SuppliedBackends {
@@ -105,34 +113,36 @@ pub fn preflight_execution(
             jit: Some(&fsl_jit::Jit),
         },
         input: None,
+        deadline: RouteDeadline::start(
+            cancel,
+            Duration::from_millis(limits.deadline_ms(deadline::DEFAULT_DEADLINE_MS)),
+        ),
     };
     linked
         .execution()
         .check_supply()
         .map_err(before_admission)?;
     if backend != ExecutionBackendChoice::Interpreter {
-        let cancel = filament_exact::Cancel::new();
-        let (bytes, operation) = super::analyze::deadline::with_route_deadline(
-            &cancel,
-            std::time::Duration::from_millis(
-                limits.deadline_ms(super::analyze::deadline::DEFAULT_DEADLINE_MS),
-            ),
-            |_| {
-                read_run_input(
-                    path,
-                    limits.request_bytes,
-                    request_shape::Family::Run,
-                    &cancel,
-                )
-            },
+        let (bytes, operation) = read_run_input(
+            path,
+            limits.request_bytes,
+            request_shape::Family::Run,
+            cancel,
         )?;
         request_shape::require_source_call(backend, &bytes)
+            .map_err(|cause| RunError::unlocated(operation, cause))?;
+        linked.deadline.shorten(
+            deadline::request_milliseconds(&bytes)
+                .map_err(|cause| RunError::unlocated(operation, cause))?,
+        );
+        super::poll_input_cancel(cancel, path)
             .map_err(|cause| RunError::unlocated(operation, cause))?;
         linked.input = Some(AdmittedInput {
             path: path.to_owned(),
             bytes,
         });
     }
+    super::poll_input_cancel(cancel, path).map_err(before_admission)?;
     Ok(linked)
 }
 

@@ -17,6 +17,7 @@ mod model_based_test;
 pub mod monitor;
 mod output;
 mod output_file;
+pub(crate) use output_file::rename_noreplace;
 mod overrides;
 mod package_run;
 pub mod plan;
@@ -3110,13 +3111,10 @@ pub fn run_trusted_local(
     match deadline {
         fsl_analyze::analyze::DeadlineSupply::Unbounded => run_with_caller_deadline(request, true),
         fsl_analyze::analyze::DeadlineSupply::Milliseconds(milliseconds) => {
-            let cancel = request.cancel.cloned().unwrap_or_default();
-            analyze::deadline::with_route_deadline(
-                &cancel,
-                std::time::Duration::from_millis(
-                    milliseconds.min(request.limits.deadline_ms(request.overrides.deadline_ms())),
-                ),
-                |deadline| run_with_deadline(request, &cancel, deadline, false),
+            run_with_inherited_deadline(
+                request,
+                milliseconds.min(request.limits.deadline_ms(request.overrides.deadline_ms())),
+                false,
             )
         }
     }
@@ -3126,17 +3124,43 @@ fn run_with_caller_deadline(
     request: &RunRequest<'_>,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    let cancel = request.cancel.cloned().unwrap_or_default();
     let trusted_unbounded = trusted_unbounded
         && request.limits.deadline_ms.is_none()
         && request.overrides.limits.is_none_or(|limits| {
             !limits.contains_key(&fsl_foundation::Setting::EvaluationDeadlineMs)
         });
+    run_with_inherited_deadline(
+        request,
+        request.limits.deadline_ms(request.overrides.deadline_ms()),
+        trusted_unbounded,
+    )
+}
+
+fn run_with_inherited_deadline(
+    request: &RunRequest<'_>,
+    milliseconds: u64,
+    trusted_unbounded: bool,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    if let Some(deadline) = request.execution.and_then(|execution| execution.deadline) {
+        let cancel = deadline.cancel();
+        if request.cancel.is_some_and(|provided| provided != cancel) {
+            return Err(RunError::unlocated(
+                fsl_replay::Operation::Execute,
+                RunCause::ClauseRequest {
+                    member: "cancel".to_owned(),
+                    reason: "the run must inherit the preflight cancellation handle".to_owned(),
+                },
+            ));
+        }
+        return deadline.run(|deadline| {
+            deadline.shorten(Some(milliseconds));
+            run_with_deadline(request, cancel, deadline, trusted_unbounded)
+        });
+    }
+    let cancel = request.cancel.cloned().unwrap_or_default();
     analyze::deadline::with_route_deadline(
         &cancel,
-        std::time::Duration::from_millis(
-            request.limits.deadline_ms(request.overrides.deadline_ms()),
-        ),
+        std::time::Duration::from_millis(milliseconds),
         |deadline| run_with_deadline(request, &cancel, deadline, trusted_unbounded),
     )
 }
@@ -3318,7 +3342,14 @@ fn run_configured(
                 return execute_prepared(prepared, &settle, execution);
             }
             if monitor::is_monitor_request(bytes) {
-                monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
+                monitor::run_bytes(
+                    directory,
+                    bytes,
+                    limits.dependent_bytes,
+                    overrides,
+                    &settle,
+                    deadline,
+                )
             } else if replay::is_replay_request(bytes) {
                 // FR-862: a `native-replay/1` request replays its FR-336 request.
                 let caller = overrides::command_limits(
@@ -4769,7 +4800,7 @@ fn compile_outcome_inner(
         )?;
         outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         poll_cancel(cancel)?;
-        if let Some(handoff) = &request.handoff {
+        let staged_handoff = if let Some(handoff) = &request.handoff {
             let compiled =
                 outcome
                     .handoff_compiled
@@ -4778,20 +4809,43 @@ fn compile_outcome_inner(
                         member: "handoff".to_owned(),
                         reason: "requires a single program object".to_owned(),
                     })?;
-            write_compile_handoff(
-                directory,
-                &request,
-                handoff,
-                outcome.artifact.bytes(),
-                compiled,
-                std::mem::take(&mut outcome.handoff_temporal_selections),
-            )?;
-        }
+            Some((
+                directory.join(&handoff.directory),
+                stage_compile_handoff(
+                    directory,
+                    &request,
+                    handoff,
+                    outcome.artifact.bytes(),
+                    compiled,
+                    std::mem::take(&mut outcome.handoff_temporal_selections),
+                    cancel,
+                )?,
+            ))
+        } else {
+            None
+        };
         let written = output
             .as_deref()
             .map(|output| output.to_string_lossy().into_owned());
-        if let Some(output) = &output {
-            output_file::write_new_file_cancellable(output, outcome.artifact.bytes(), cancel)?;
+        let staged_package = output
+            .as_deref()
+            .map(|output| output_file::stage_new_file(output, outcome.artifact.bytes(), cancel))
+            .transpose()?;
+        // The entire package and handoff are staged before this publication
+        // decision. A late cancellation cannot turn a committed pair into
+        // a stopped outcome or publish only one of the requested artifacts.
+        deadline.poll();
+        poll_cancel(cancel)?;
+        if let Some(package) = &staged_package {
+            package.publish()?;
+        }
+        if let Some((directory, handoff)) = staged_handoff {
+            if let Err(error) = handoff.publish(&directory) {
+                if let Some(package) = &staged_package {
+                    package.rollback();
+                }
+                return Err(handoff_write_cause(error));
+            }
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
             directory
@@ -4913,14 +4967,15 @@ fn decode_handoff_execution_points(
 }
 
 /// Write FR-665's checked-package handoff from the exact compilation result.
-fn write_compile_handoff(
+fn stage_compile_handoff(
     directory: &Path,
     request: &wire::CompileRequest,
     handoff: &wire::Handoff,
     package_bytes: &[u8],
     compiled: crate::package_inputs::EmittedPackageInputs,
     temporal_selections: Vec<crate::package_inputs::ClockSelection>,
-) -> Result<()> {
+    cancel: &filament_exact::Cancel,
+) -> Result<crate::checked_handoff::StagedTree> {
     let Some(native_join) = handoff.native_join.as_ref() else {
         return Err(RunCause::ClauseRequest {
             member: "handoff.native_join".to_owned(),
@@ -4968,18 +5023,27 @@ fn write_compile_handoff(
             native_join.storage,
         ),
     };
-    crate::checked_handoff::write_compiled_from_command(
+    crate::checked_handoff::stage_compiled_from_command(
         &writer_request,
         &directory.join(&handoff.directory),
         compiled,
         package_bytes,
         &request.program.sources[0].file,
+        cancel,
     )
-    .map_err(|error| RunCause::ClauseRequest {
-        member: "handoff".to_owned(),
-        reason: error.to_string(),
-    })?;
-    Ok(())
+    .map_err(handoff_write_cause)
+}
+
+fn handoff_write_cause(error: crate::checked_handoff::Error) -> RunCause {
+    match error {
+        crate::checked_handoff::Error::Cancelled(cause) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+        }
+        error => RunCause::ClauseRequest {
+            member: "handoff".to_owned(),
+            reason: error.to_string(),
+        },
+    }
 }
 
 /// Whether a request's selected model uses a supported source or package format.
@@ -6070,6 +6134,7 @@ impl RequestOverrides<'_> {
             .and_then(|limits| limits.get(&fsl_foundation::Setting::EvaluationDeadlineMs))
             .copied()
             .unwrap_or(analyze::deadline::DEFAULT_DEADLINE_MS)
+            .min(analyze::deadline::DEFAULT_DEADLINE_MS)
     }
     /// The published stage limits with each stage setting the caller names.
     fn spine_limits(&self) -> fsl_replay::spine::SpineLimits {
