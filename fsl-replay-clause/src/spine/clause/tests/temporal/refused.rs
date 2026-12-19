@@ -147,7 +147,7 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
         observed.result,
         compiled.package.checker_record(),
         std::slice::from_ref(&compiled.source),
-        &mut meter,
+        &exec,
     );
     assert_eq!(refused_at, Some(1));
     let ClauseDisposition::EvaluateFault(fault) = &disposition else {

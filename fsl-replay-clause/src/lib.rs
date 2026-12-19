@@ -62,6 +62,8 @@ mod observed_temporal_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/fixture_ids.rs"]
 mod fixture_ids;
+#[cfg(test)]
+mod kernel_fixture;
 
 #[cfg(test)]
 mod fixed_input_tests {

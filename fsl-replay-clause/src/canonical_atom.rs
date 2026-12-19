@@ -1698,7 +1698,7 @@ mod tests {
     /// A two-member union `U` (`A`, `B`) with its declaration rows.
     fn union_rows() -> (NodeKey, CanonicalRows) {
         let key =
-            NodeKey::new("p", vec![filament_exact::PathSegment::Text("U".into())], 0).unwrap();
+            crate::kernel_fixture::node_key("p", vec![filament_exact::PathSegment::Text("U".into())], 0);
         let mut rows = CanonicalRows::default();
         rows.declarations.insert(key.clone(), "ix://p/U".to_owned());
         rows.union_members

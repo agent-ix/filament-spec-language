@@ -32,8 +32,17 @@ fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
+    replay_state_clause_under(wire, envelope, limits, &filament_exact::Cancel::new())
+}
+
+fn replay_state_clause_under(
+    wire: ReplayRequestWire,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    limits: fsl_replay_base::bounds::ReplayLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_state_clause(wire, &packages, envelope, limits)
+    crate::replay_state_clause(wire, &packages, envelope, limits, cancel)
 }
 
 fn derive_state_clause_witness(
@@ -42,11 +51,17 @@ fn derive_state_clause_witness(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
+    crate::derive_state_clause_witness(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
 }
 
 fn name(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    crate::kernel_fixture::identifier(text)
 }
 
 /// The `state_clause` replay target naming `clause`.
@@ -74,7 +89,7 @@ fn next_ordinal(occurrence: &OccurrenceKey) -> OccurrenceKey {
     let origin = occurrence.origin();
     OccurrenceKey::new(
         occurrence.node().clone(),
-        filament_exact::Origin::new(origin.role().clone(), origin.ordinal() + 1),
+        crate::kernel_fixture::next_origin(&origin),
     )
 }
 

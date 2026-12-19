@@ -163,7 +163,7 @@ fn clause_nodes_of(graph: &fsl_semantics::check::SourceCheckedGraph, kind: &str)
 }
 
 fn claim(node: NodeKey) -> OccurrenceKey {
-    OccurrenceKey::new(node, Origin::new(Role::new("claim"), 0))
+    OccurrenceKey::new(node, crate::kernel_fixture::origin("claim", 0))
 }
 
 /// FR-121-AC-3: `attemptUpdate`'s selection returns the compiled package's
@@ -193,7 +193,7 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
     );
     assert_eq!(
         operation.frame_occurrence,
-        OccurrenceKey::new(frame, Origin::new(Role::new("generated"), 0))
+        OccurrenceKey::new(frame, crate::kernel_fixture::origin("generated", 0))
     );
     assert_eq!(operation.obligation_identity().node(), &operation.frame);
     assert_eq!(operation.obligation_identity().ordinal(), 0);
@@ -223,7 +223,7 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
     assert_eq!(clause.node, post.clone());
     assert_eq!(
         clause.occurrence,
-        OccurrenceKey::new(post.clone(), Origin::new(Role::new("claim"), 0))
+        OccurrenceKey::new(post.clone(), crate::kernel_fixture::origin("claim", 0))
     );
 }
 
@@ -465,14 +465,14 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
     );
     assert_eq!(
         p.declaration,
-        OccurrenceKey::new(p.function.clone(), Origin::new(Role::new("declaration"), 0))
+        OccurrenceKey::new(p.function.clone(), crate::kernel_fixture::origin("declaration", 0))
     );
     assert_eq!(p.obligation_identity().node(), &p.function);
     assert_eq!(p.obligation_identity().model(), None);
     assert_eq!(p.obligation_identity().ordinal(), 0);
     assert_eq!(
         q.declaration,
-        OccurrenceKey::new(q.function.clone(), Origin::new(Role::new("declaration"), 0))
+        OccurrenceKey::new(q.function.clone(), crate::kernel_fixture::origin("declaration", 0))
     );
     assert_eq!(p.parameters, q.parameters, "one shared parameter node");
     assert_ne!(p.function, q.function);
@@ -592,7 +592,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
         &[],
         fsl_replay_base::target::ReplayTarget::function(
             fsl_foundation::QualifiedName::new(vec![
-                filament_exact::Identifier::new("attemptUpdate").unwrap()
+                crate::kernel_fixture::identifier("attemptUpdate")
             ])
             .unwrap(),
             Some(fsl_replay_base::target::test_key()),

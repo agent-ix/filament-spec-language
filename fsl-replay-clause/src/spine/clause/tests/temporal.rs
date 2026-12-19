@@ -499,7 +499,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     );
     wrong_target.replay_target.members.state_clause = None;
     wrong_target.replay_target.members.function = Some(
-        fsl_foundation::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![crate::kernel_fixture::identifier("Reaches")]).unwrap(),
     );
     wrong_target.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
     wrong_target.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
@@ -4423,7 +4423,7 @@ fn event_path_forwards_clock_in(library: &str) {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_replay_spine::route::test_limits(),
         clocks: Default::default(),
     };
     let with = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {

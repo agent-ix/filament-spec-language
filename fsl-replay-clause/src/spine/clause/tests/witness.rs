@@ -209,8 +209,17 @@ fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
+    replay_state_clause_under(wire, envelope, limits, &filament_exact::Cancel::new())
+}
+
+fn replay_state_clause_under(
+    wire: fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    limits: fsl_replay_base::bounds::ReplayLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_state_clause(wire, &packages, envelope, limits)
+    crate::replay_state_clause(wire, &packages, envelope, limits, cancel)
 }
 
 fn derive_state_clause_witness(
@@ -219,7 +228,13 @@ fn derive_state_clause_witness(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
+    crate::derive_state_clause_witness(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
 }
 
 
@@ -1577,14 +1592,15 @@ fn evaluate(
         ObservationLimits::default(),
     )
     .expect("the snapshot admits");
-    let mut meter = Meter::new(default_accounting(work_units));
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let evaluation = unit
         .compiled
         .package
         .evaluate_clause(
             &QualifiedName::unqualified(clause).unwrap(),
             &observations,
-            &mut meter,
+            &exec,
         )
         .expect("the clause evaluates");
     (observations, evaluation, meter)
@@ -2557,7 +2573,7 @@ fn replay_case_with_observation(
     Result<WitnessEnvelope<StateClauseCounterexample>, fsl_replay_base::witness::WitnessRefusal>,
 ) {
     let target = fsl_replay_base::target::ReplayTarget::state_clause(
-        fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new(clause).unwrap()]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![crate::kernel_fixture::identifier(clause)]).unwrap(),
     );
     let wire = super::frame_replay::request_from_package(
         unit.compiled.emitted.bytes(),
@@ -3479,14 +3495,15 @@ fn check(
         },
     );
     let (observations, _, _) = evaluate(unit, clause, Snapshot::High, "mid", 1_000_000);
-    let mut meter = Meter::new(default_accounting(work_units));
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     separate(
         &unit.compiled.package,
         clause,
         &observations,
         record,
         std::slice::from_ref(&unit.compiled.source),
-        &mut meter,
+        &exec,
         &mut comparison_owner,
     )
     .expect("the check settles")
@@ -3954,8 +3971,9 @@ fn record_key(unit: &Unit, fields: usize) -> filament_exact::NodeKey {
 fn text(payload: &str) -> Value {
     let text_type = filament_exact::TextType::new(0, 64, filament_exact::TextProfile::Nfc).unwrap();
     let payload = filament_exact::TextPayload::from_utf8(payload.as_bytes()).unwrap();
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    match filament_exact::admit_text(&payload, &text_type, &mut meter) {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    match filament_exact::admit_text(&payload, &text_type, &exec) {
         Outcome::Completed(text) => Value::Text(text),
         other => panic!("the text admits: {other:?}"),
     }
@@ -4212,12 +4230,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         Value::Quantity(Quantity::new(
             rational(5, 2),
             UnitId::declared(
-                filament_exact::NodeKey::new(
-                    "fixture",
-                    vec![filament_exact::PathSegment::Text("node".into())],
-                    6,
-                )
-                .expect("a fixture key"),
+                crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("node".into())], 6),
             ),
         )),
     )
@@ -4503,8 +4516,9 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         )
         .unwrap();
         let payload = filament_exact::TextPayload::from_utf8(long.as_bytes()).unwrap();
-        let mut meter = Meter::new(default_accounting(u64::MAX));
-        match filament_exact::admit_text(&payload, &text_type, &mut meter) {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        match filament_exact::admit_text(&payload, &text_type, &exec) {
             Outcome::Completed(text) => Value::Text(text),
             other => panic!("the text admits: {other:?}"),
         }
@@ -4849,7 +4863,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &record,
             &[],
-            &mut meter,
+            &exec,
             &mut comparison_owner
         )
         .unwrap(),
@@ -4864,7 +4878,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &missing_path,
             &[],
-            &mut meter,
+            &exec,
             &mut comparison_owner
         )
         .unwrap(),
@@ -4880,7 +4894,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &outside_comparison,
             &[],
-            &mut meter,
+            &exec,
             &mut comparison_owner
         )
         .unwrap(),
@@ -4895,7 +4909,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &wrong_operands,
             &[],
-            &mut meter,
+            &exec,
             &mut comparison_owner
         )
         .unwrap(),
@@ -4910,7 +4924,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &wrong_result,
             &[],
-            &mut meter,
+            &exec,
             &mut comparison_owner
         )
         .unwrap(),

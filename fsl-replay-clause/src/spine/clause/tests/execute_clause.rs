@@ -103,7 +103,7 @@ fn reference(
     let mut meter = Meter::new(accounting());
     compiled
         .package
-        .evaluate_clause(&name(clause), input, &mut meter)
+        .evaluate_clause(&name(clause), input, &exec)
         .map(|clause| clause.evaluation)
 }
 
@@ -165,14 +165,14 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     for root in [1, 3] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
         let mut meter = Meter::new(accounting());
-        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut meter, &Cancel::new());
+        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &exec, &Cancel::new());
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);
     let mut meter = Meter::new(accounting());
     let mismatch = prepared
-        .evaluate(&name("ParentOrder"), &other, &mut meter, &Cancel::new())
+        .evaluate(&name("ParentOrder"), &other, &exec, &Cancel::new())
         .expect_err("observations admitted for another clause");
     assert!(
         matches!(
@@ -211,7 +211,7 @@ fn a_cancelled_handle_stops_evaluate() {
     let mut meter = Meter::new(accounting());
     assert_eq!(
         prepared
-            .evaluate(&name("ParentOrder"), &input, &mut meter, &cancel)
+            .evaluate(&name("ParentOrder"), &input, &exec, &cancel)
             .expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)
     );

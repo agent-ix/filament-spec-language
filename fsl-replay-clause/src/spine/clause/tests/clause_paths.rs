@@ -231,7 +231,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(
-                    filament_exact::Identifier::new("target").unwrap(),
+                    crate::kernel_fixture::identifier("target"),
                     fsl_semantics::model::observation::SnapshotValue::reference(SelectedObject {
                         population: fsl_semantics::model::key::PopulationKey::decode(
                             config_version_population_identity(),

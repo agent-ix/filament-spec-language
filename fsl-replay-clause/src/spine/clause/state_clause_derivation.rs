@@ -246,15 +246,12 @@ mod tests {
     fn range_violation_precedes_an_in_crate_fault() {
         let fault = InternalFault::new("S6a", "checked-program-invariant");
         let observed = filament_exact::Integer::from(-1_i64);
-        let object_type = filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("agent-ix/config-version", "ConfigVersion"),
-        );
+        let object_type = crate::kernel_fixture::effective_id("agent-ix/config-version", "ConfigVersion");
         let range_violation = OutOfRange {
             object: filament_exact::ObjectReference::new(
                 filament_exact::UniverseId::new(fsl_replay_base::test_support::fixture_node(1)),
                 object_type.clone(),
-                filament_exact::ObjectId::new("child").unwrap(),
+                crate::kernel_fixture::object_id("child"),
             ),
             field: filament_semantic_value::declaration::FieldRef::new(
                 object_type,

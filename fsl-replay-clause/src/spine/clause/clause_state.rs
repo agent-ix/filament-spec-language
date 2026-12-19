@@ -603,9 +603,38 @@ fn cancelled(cancel: &Cancel) -> Result<(), ClauseRefusal> {
     }
 }
 
-fn timed_value(value: ExactRational) -> filament_exact::Rational {
-    filament_exact::Rational::new(value.numerator().into(), value.denominator().into())
-        .expect("an ExactRational has a positive denominator")
+/// The refusal of a kernel stop met while building a value outside an
+/// evaluation: a cancel is the caller's, any other stop carries its record.
+fn stop_refusal(exec: &Exec<'_>, stop: filament_exact::Stop) -> ClauseRefusal {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => ClauseRefusal::Cancelled(cause),
+        stop => exec.stop_record(stop).map_or_else(
+            |_| refusal::fault("kernel-construction-stops-at-a-bound"),
+            ClauseRefusal::Stopped,
+        ),
+    }
+}
+
+/// The kernel rational of `value`, built under the context's limits.
+fn timed_value(
+    value: ExactRational,
+    exec: &Exec<'_>,
+) -> Result<filament_exact::Rational, ClauseRefusal> {
+    let numerator: filament_exact::Integer = value.numerator().into();
+    let denominator: filament_exact::Integer = value.denominator().into();
+    filament_exact::Rational::from_parts(
+        &numerator,
+        &denominator,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|stop| stop_refusal(exec, stop))
+}
+
+/// The order of two exact stamps.
+fn timed_order(left: ExactRational, right: ExactRational) -> std::cmp::Ordering {
+    let cross = |numerator: i64, denominator: i64| i128::from(numerator) * i128::from(denominator);
+    cross(left.numerator(), right.denominator()).cmp(&cross(right.numerator(), left.denominator()))
 }
 
 /// Whether the finite-window report of `report` has a decisive basis.
@@ -1497,6 +1526,7 @@ impl<'a> ClauseState<'a> {
         cell: &'c RefCell<Option<TraceInput>>,
         seen: usize,
         mut shape: TraceInput,
+        exec: &Exec<'_>,
     ) -> Result<std::cell::Ref<'c, TraceInput>, ClauseRefusal> {
         let positions = self.seen.get(..seen).unwrap_or(&self.seen);
         {
@@ -1582,11 +1612,13 @@ impl<'a> ClauseState<'a> {
                     *prefix = positions
                         .iter()
                         .zip(&self.timed_stamps)
-                        .map(|(position, stamp)| TimedObservation {
-                            document: position.reference.clone(),
-                            stamp: timed_value(*stamp),
+                        .map(|(position, stamp)| {
+                            Ok(TimedObservation {
+                                document: position.reference.clone(),
+                                stamp: timed_value(*stamp, exec)?,
+                            })
                         })
-                        .collect();
+                        .collect::<Result<_, ClauseRefusal>>()?;
                 }
                 TraceInput::Lasso { .. } | TraceInput::Model { .. } => {}
             }
@@ -1602,20 +1634,28 @@ impl<'a> ClauseState<'a> {
         &self,
         seen: usize,
         assertion: ProgressAssertion,
+        exec: &Exec<'_>,
     ) -> Result<std::cell::Ref<'_, TraceInput>, ClauseRefusal> {
-        self.carried_trace(&self.trace, seen, self.trace_shape(assertion))
+        self.carried_trace(&self.trace, seen, self.trace_shape(assertion, exec)?, exec)
     }
 
     /// The trace under `assertion`, listing no position.
     #[implements("FR-643-AC-10")]
-    fn trace_shape(&self, assertion: ProgressAssertion) -> TraceInput {
+    fn trace_shape(
+        &self,
+        assertion: ProgressAssertion,
+        exec: &Exec<'_>,
+    ) -> Result<TraceInput, ClauseRefusal> {
         let refs = Vec::new;
-        match (self.open.kind, self.open.binding.as_ref()) {
+        Ok(match (self.open.kind, self.open.binding.as_ref()) {
             (ClauseTraceKind::Timed, binding) => TraceInput::Timed {
                 prefix: Vec::new(),
                 repeat: Vec::new(),
                 period: None,
-                through: self.through.map(timed_value),
+                through: self
+                    .through
+                    .map(|through| timed_value(through, exec))
+                    .transpose()?,
                 binding: binding.cloned(),
             },
             (ClauseTraceKind::Progressed, Some(binding)) => TraceInput::Progressed {
@@ -1639,7 +1679,7 @@ impl<'a> ClauseState<'a> {
                 }),
             },
             _ => TraceInput::Finite(refs()),
-        }
+        })
     }
 
     fn open_assertion() -> ProgressAssertion {
@@ -1782,6 +1822,7 @@ impl<'a> ClauseState<'a> {
                 let trace = self.trace_of(
                     self.seen.len(),
                     assertion.unwrap_or_else(Self::open_assertion),
+                    exec,
                 )?;
                 let mut report = self.run(&trace, self.seen.len(), false, cancel, exec);
                 if assertion.is_none() && ledger.is_some() {
@@ -1836,7 +1877,7 @@ impl<'a> ClauseState<'a> {
             }
             Reading::Refused => self.refused_report(cancel, exec)?,
             Reading::Observed | Reading::Streamed | Reading::Values | Reading::Snapshot => {
-                let trace = self.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion))?;
+                let trace = self.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), exec)?;
                 self.run(&trace, seen, false, cancel, exec)
             }
         };
@@ -1921,6 +1962,7 @@ impl<'a> ClauseState<'a> {
         exec: &Exec<'_>,
     ) -> Result<Vec<(usize, TapeEntry)>, StreamStop> {
         use filament_exact::{Integer, Rational};
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
         // A stopped reading already names its first cause. Its values remain
         // held; speculative cache work must not replace that cause.
         if !matches!(report.disposition, ClauseDisposition::Temporal(_))
@@ -1976,14 +2018,24 @@ impl<'a> ClauseState<'a> {
         // samples below `samples` are read as window members by no later
         // anchor (the newest closed anchor is one tick below `anchors`, and its
         // window reaches `reach` further back).
-        let anchors = Rational::from_integer(Integer::from(covered)).sub(&Rational::from_integer(
-            Integer::from(horizon.saturating_add(widening)),
-        ));
-        let samples = anchors
-            .sub(&reach)
-            .sub(&Rational::from_integer(Integer::from(1_u64)));
+        let anchors = i128::from(covered) - i128::from(horizon.saturating_add(widening));
+        // `stamp < anchors - reach - 1` is `reach < anchors - stamp - 1`, an
+        // order between `reach` and a whole number.
+        let below_samples = |stamp: u64| -> Result<bool, StreamStop> {
+            let room = (anchors - i128::from(stamp) - 1).to_string();
+            let built = Integer::parse_canonical(&room, bounds, storage).and_then(|room| {
+                Rational::from_parts(&room, &Integer::from(1_u64), bounds, storage)
+            });
+            match built {
+                Ok(room) => Ok(reach < room),
+                // A bound stop ends the reading; a sample stays held when the
+                // refusal is not one.
+                Err(stop) => exec
+                    .stop_record(stop)
+                    .map_or(Ok(false), |record| Err(StreamStop::Incomplete(record))),
+            }
+        };
         let evaluated = evaluated.min(self.seen.len());
-        let stamp = |position: &Seen| Rational::from_integer(Integer::from(position.stamp));
         let admission = self.admission.borrow();
         let Some(trace) = admission.trace_ref() else {
             return Ok(Vec::new());
@@ -2006,7 +2058,7 @@ impl<'a> ClauseState<'a> {
             match self.tape.entries().get(index) {
                 // The atoms of an anchor no activation reads again are read
                 // now, while its window's samples are held.
-                Some(TapeEntry::Held(sample)) if stamp(position) < anchors => {
+                Some(TapeEntry::Held(sample)) if i128::from(position.stamp) < anchors => {
                     if let Some(letter) = fsl_eval::temporal::read_anchor_letter(
                         self.package,
                         self.node,
@@ -2024,7 +2076,7 @@ impl<'a> ClauseState<'a> {
                         replacements.push((index, TapeEntry::Anchored(sample.clone(), letter)));
                     }
                 }
-                Some(TapeEntry::Anchored(_, letter)) if stamp(position) < samples => {
+                Some(TapeEntry::Anchored(_, letter)) if below_samples(position.stamp)? => {
                     let letter = letter.clone();
                     replacements.push((index, TapeEntry::Read(letter)));
                 }
@@ -2315,6 +2367,7 @@ impl<'a> ClauseState<'a> {
                 lower_boundary: self.open.lower_boundary,
                 binding,
             },
+            exec,
         )?;
         let report = self.run(&trace, self.seen.len(), true, cancel, exec);
         let report = construction_result(report)?;
@@ -2539,13 +2592,13 @@ impl<'a> ClauseState<'a> {
                 || !state
                     .timed_stamps
                     .windows(2)
-                    .all(|pair| timed_value(pair[0]) <= timed_value(pair[1]))
+                    .all(|pair| timed_order(pair[0], pair[1]).is_le())
                 || state.through.is_some_and(|through| {
                     through.numerator() < 0
                         || state
                             .timed_stamps
                             .last()
-                            .is_some_and(|stamp| timed_value(through) < timed_value(*stamp))
+                            .is_some_and(|stamp| timed_order(through, *stamp).is_lt())
                 })
             {
                 return Err(mismatch());
@@ -2809,7 +2862,7 @@ impl<'a> ClauseState<'a> {
             } else if state.reading == Reading::Refused {
                 state.refused_report(cancel, exec)?
             } else {
-                let trace = state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion))?;
+                let trace = state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), exec)?;
                 state.run(&trace, seen, false, cancel, exec)
             };
             if matches!(state.reading, Reading::Observed | Reading::Snapshot) {

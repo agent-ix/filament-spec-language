@@ -32,8 +32,17 @@ fn replay_frame(
     envelope: &WitnessEnvelope<FrameCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
+    replay_frame_under(wire, envelope, limits, &filament_exact::Cancel::new())
+}
+
+fn replay_frame_under(
+    wire: ReplayRequestWire,
+    envelope: &WitnessEnvelope<FrameCounterexample>,
+    limits: fsl_replay_base::bounds::ReplayLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<FrameReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_frame(wire, &packages, envelope, limits)
+    crate::replay_frame(wire, &packages, envelope, limits, cancel)
 }
 
 
@@ -180,11 +189,11 @@ pub(super) fn frame_target() -> ReplayTarget {
 fn operation(name: &str) -> FrameOperation {
     FrameOperation {
         object: fsl_foundation::QualifiedName::new(vec![
-            Identifier::new("Config").unwrap(),
-            Identifier::new("ConfigVersion").unwrap(),
+            crate::kernel_fixture::identifier("Config"),
+            crate::kernel_fixture::identifier("ConfigVersion"),
         ])
         .unwrap(),
-        operation: Identifier::new(name).unwrap(),
+        operation: crate::kernel_fixture::identifier(name),
     }
 }
 
@@ -646,12 +655,7 @@ fn a_disagreeing_declared_delta_is_inconclusive_with_no_value() {
 fn a_stale_frame_identity_refuses_before_admission() {
     let other = parent_modifying_unit();
     let (other_anchor, _, other_occurrence) = identities(&other);
-    let other_frame = filament_exact::NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text("other-frame".into())],
-        0,
-    )
-    .expect("a fixture key");
+    let other_frame = crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("other-frame".into())], 0);
     let mut recompiled = None;
     let input = forbidden_parent_change();
     let pre = input.pre.clone();
@@ -685,12 +689,7 @@ fn a_stale_frame_identity_refuses_before_admission() {
 #[trace("TC-515", "FR-116-AC-3")]
 #[test]
 fn a_stale_anchor_or_occurrence_refuses_content_mismatch() {
-    let stale_anchor = filament_exact::NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text("node".into())],
-        0xAA,
-    )
-    .expect("a fixture key");
+    let stale_anchor = crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("node".into())], 0xAA);
     let refusal = replay(case_with(
         forbidden_parent_change(),
         child_change("parent"),
@@ -715,7 +714,7 @@ fn a_stale_anchor_or_occurrence_refuses_content_mismatch() {
             let origin = payload.occurrence.origin();
             let other = OccurrenceKey::new(
                 payload.occurrence.node().clone(),
-                filament_exact::Origin::new(origin.role().clone(), origin.ordinal() + 1),
+                crate::kernel_fixture::next_origin(&origin),
             );
             stale_occurrence = Some(other.clone());
             payload.occurrence = other;
@@ -782,12 +781,7 @@ fn an_envelope_clause_node_other_than_the_frame_refuses_before_recompiling() {
         "{refusal:?}"
     );
 
-    let other_frame = filament_exact::NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text("other-frame".into())],
-        0,
-    )
-    .expect("a fixture key");
+    let other_frame = crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("other-frame".into())], 0);
     let frame = payload.frame.clone();
     let stale = envelope_with(&unit.bytes, witness_source(), payload, |packet| {
         packet.clause_node = Some(other_frame.clone());
@@ -819,7 +813,7 @@ fn an_envelope_occurrence_other_than_the_frame_occurrence_refuses_before_recompi
     let origin = payload.occurrence.origin();
     let other = OccurrenceKey::new(
         payload.occurrence.node().clone(),
-        filament_exact::Origin::new(origin.role().clone(), origin.ordinal() + 1),
+        crate::kernel_fixture::next_origin(&origin),
     );
     let occurrence = payload.occurrence.clone();
     let stale = envelope_with(&unit.bytes, witness_source(), payload, |packet| {
@@ -893,11 +887,11 @@ fn an_inherited_operation_is_selected_by_its_declaring_object() {
     let target = |object: &str| {
         ReplayTarget::FrameOperation(FrameOperation {
             object: fsl_foundation::QualifiedName::new(vec![
-                Identifier::new("Config").unwrap(),
-                Identifier::new(object).unwrap(),
+                crate::kernel_fixture::identifier("Config"),
+                crate::kernel_fixture::identifier(object),
             ])
             .unwrap(),
-            operation: Identifier::new("attemptUpdate").unwrap(),
+            operation: crate::kernel_fixture::identifier("attemptUpdate"),
         })
     };
     let declaring = target("ConfigVersion");
@@ -942,11 +936,11 @@ fn an_inherited_operation_is_selected_by_its_declaring_object() {
 fn refuse_target(unit: Unit, object: &str, operation_name: &str) -> ReplayRefusal {
     let target = ReplayTarget::FrameOperation(FrameOperation {
         object: fsl_foundation::QualifiedName::new(vec![
-            Identifier::new("Config").unwrap(),
-            Identifier::new(object).unwrap(),
+            crate::kernel_fixture::identifier("Config"),
+            crate::kernel_fixture::identifier(object),
         ])
         .unwrap(),
-        operation: Identifier::new(operation_name).unwrap(),
+        operation: crate::kernel_fixture::identifier(operation_name),
     });
     replay(case_in(
         unit,
@@ -1027,7 +1021,7 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
     }
     let probe = ReplayTarget::FrameOperation(operation("probe"));
     let function = ReplayTarget::function(
-        fsl_foundation::QualifiedName::new(vec![Identifier::new("sameIdentity").unwrap()]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![crate::kernel_fixture::identifier("sameIdentity")]).unwrap(),
         Some(fsl_replay_base::target::test_key()),
     );
     for (request_target, envelope_target, replace_node) in [
@@ -1059,12 +1053,7 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
             if replace_node {
                 let mut packet = case.envelope.to_packet().expect("external target packet");
                 packet.clause_node = Some(
-                    filament_exact::NodeKey::new(
-                        "fixture",
-                        vec![filament_exact::PathSegment::Text("node".into())],
-                        9,
-                    )
-                    .expect("a fixture key"),
+                    crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("node".into())], 9),
                 );
                 case.envelope =
                     WitnessEnvelope::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();

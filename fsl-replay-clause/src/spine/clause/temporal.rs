@@ -4116,12 +4116,7 @@ mod package_admission_tests {
     #[ix_trace_rs::trace("TC-3019", "FR-1039")]
     #[test]
     fn package_call_admission_retains_typed_locus_without_wire_locus() {
-        let node = filament_exact::NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("Low".into())],
-            1,
-        )
-        .expect("a clause node key");
+        let node = crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("Low".into())], 1);
         for locus in [
             CallAdmissionLocus::Package,
             CallAdmissionLocus::Node(node),
