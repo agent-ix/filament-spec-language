@@ -22,7 +22,7 @@ use std::convert::Infallible;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use filament_exact::{
-    NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, RankError, RankRequest,
+    Bounds, NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, PhysicalStop, Stop, StorageBudget,
 };
 use ix_trace_rs::implements;
 
@@ -199,35 +199,50 @@ impl<B: SourceUseBudget> Payment<'_, B> {
 
 /// `items` ascending by `key` in `NodeKey` order; items with equal keys keep
 /// their relative order.
+///
+/// # Errors
+/// The kernel [`Stop`] when ranking reaches a limit, cannot reserve its
+/// storage or is cancelled.
 #[implements("FR-356-AC-5")]
-pub(crate) fn sorted_by_key<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
+pub(crate) fn sorted_by_key<T>(
+    items: Vec<T>,
+    key: impl Fn(&T) -> &NodeKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<T>, Stop> {
     if items.len() < 2 {
-        return items;
+        return Ok(items);
     }
-    let (ranks, _) = batch_ranks(items.iter().map(&key));
+    let (ranks, _) = batch_ranks(items.iter().map(&key), bounds, storage)?;
     let mut keyed: Vec<(usize, T)> = ranks.into_iter().zip(items).collect();
     keyed.sort_by_key(|(rank, _)| *rank);
-    keyed.into_iter().map(|(_, item)| item).collect()
+    Ok(keyed.into_iter().map(|(_, item)| item).collect())
 }
 
 /// Whether every key of `subset` equals some key of `superset`, in time
 /// independent of how deep the keys nest: both are ranked in one batch table,
 /// equal keys sharing a rank, so no comparison of two keys walks a shared
 /// chain (FR-356-AC-5).
+///
+/// # Errors
+/// The kernel [`Stop`] when ranking reaches a limit, cannot reserve its
+/// storage or is cancelled.
 #[implements("FR-356-AC-5")]
 pub fn node_keys_within<'a>(
     subset: impl IntoIterator<Item = &'a NodeKey>,
     superset: impl IntoIterator<Item = &'a NodeKey>,
-) -> bool {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let subset: Vec<&NodeKey> = subset.into_iter().collect();
     let superset: Vec<&NodeKey> = superset.into_iter().collect();
-    let (ranks, distinct) = batch_ranks(subset.iter().chain(&superset).copied());
+    let (ranks, distinct) = batch_ranks(subset.iter().chain(&superset).copied(), bounds, storage)?;
     let (wanted, held) = ranks.split_at(subset.len());
     let mut present = vec![false; distinct];
     for &rank in held {
         present[rank] = true;
     }
-    wanted.iter().all(|&rank| present[rank])
+    Ok(wanted.iter().all(|&rank| present[rank]))
 }
 
 /// The dense rank of each of `keys` in `NodeKey` order, in input order; equal
@@ -235,14 +250,15 @@ pub fn node_keys_within<'a>(
 /// ranks, which bounds every rank. If Exact's u32 node-index capacity is
 /// exceeded, the original usize-based `Ranking` handles the batch instead.
 ///
-/// Both paths admit every logical reservation. A physical allocation failure
-/// remains the same abort as the infallible vectors and maps these helpers
-/// replace, so callers such as `FromIterator` and iterator getters stay
-/// infallible.
+/// # Errors
+/// The kernel [`Stop`] of the rank table's reservations or cancellation.
 #[implements("FR-356-AC-5")]
-fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
-    let mut admit = |_: RankRequest| Ok::<(), Infallible>(());
-    let built = NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit);
+fn batch_ranks<'k>(
+    keys: impl Iterator<Item = &'k NodeKey> + Clone,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(Vec<usize>, usize), Stop> {
+    let built = NodeRankTable::build_bounded(keys.clone(), keys.size_hint().0, bounds, storage);
     batch_ranks_from_build(keys, built)
 }
 
@@ -251,8 +267,8 @@ fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usiz
 #[implements("FR-356-AC-5")]
 fn batch_ranks_from_build<'k>(
     keys: impl Iterator<Item = &'k NodeKey> + Clone,
-    built: Result<NodeRankTable<'k, NodeKey>, RankError<Infallible>>,
-) -> (Vec<usize>, usize) {
+    built: Result<NodeRankTable<'k, NodeKey>, Stop>,
+) -> Result<(Vec<usize>, usize), Stop> {
     match built {
         Ok(table) => {
             let ranks = keys
@@ -265,11 +281,10 @@ fn batch_ranks_from_build<'k>(
                         .expect("every key the table was built from has a rank")
                 })
                 .collect();
-            (ranks, table.len())
+            Ok((ranks, table.len()))
         }
-        Err(RankError::Capacity { .. }) => fallback_ranks(keys),
-        Err(RankError::Allocation { requested }) => storage_allocation_failed(requested as u128),
-        Err(RankError::Policy(never)) => match never {},
+        Err(Stop::Physical(PhysicalStop::Capacity { .. })) => Ok(fallback_ranks(keys)),
+        Err(stop) => Err(stop),
     }
 }
 
@@ -858,6 +873,37 @@ mod tests {
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
+    fn limits() -> (Bounds, StorageBudget) {
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        (
+            Bounds::new(values, filament_exact::Cancel::new()),
+            StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+        )
+    }
+
+    fn sorted<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
+        let (bounds, storage) = limits();
+        sorted_by_key(items, key, &bounds, &storage).expect("ranking within the test limits")
+    }
+
+    fn within<'a>(
+        subset: impl IntoIterator<Item = &'a NodeKey>,
+        superset: impl IntoIterator<Item = &'a NodeKey>,
+    ) -> bool {
+        let (bounds, storage) = limits();
+        node_keys_within(subset, superset, &bounds, &storage)
+            .expect("ranking within the test limits")
+    }
+
     #[derive(Clone)]
     struct Allowance {
         limit: u128,
@@ -1255,10 +1301,10 @@ mod tests {
     fn keys_built_apart_are_within_when_equal_and_not_when_package_or_depth_differs() {
         let (one, two) = (chain(1_000, "p"), chain(1_000, "p"));
         let other = chain(1_000, "q");
-        assert!(node_keys_within([&one], [&two]));
-        assert!(!node_keys_within([&one, &other], [&two]));
-        assert!(node_keys_within([&two], [&two, &other]));
-        assert!(!node_keys_within([&chain(999, "p")], [&two]));
+        assert!(within([&one], [&two]));
+        assert!(!within([&one, &other], [&two]));
+        assert!(within([&two], [&two, &other]));
+        assert!(!within([&chain(999, "p")], [&two]));
     }
 
     /// FR-356-AC-5: the memo is by allocation, so clones of one key share a
@@ -1273,6 +1319,7 @@ mod tests {
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
+        let (bounds, storage) = limits();
         let (ranks, _) = batch_ranks(
             [
                 &shared,
@@ -1283,14 +1330,17 @@ mod tests {
                 &parent_clone,
             ]
             .into_iter(),
-        );
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert_eq!(ranks[0], ranks[1], "a clone has its key's rank");
         assert_eq!(ranks[2], ranks[5], "a parent's clone has its rank");
         let mut distinct = ranks.clone();
         distinct.sort_unstable();
         distinct.dedup();
         assert_eq!(distinct.len(), 4, "shared child once, three parents");
-        let sorted = sorted_by_key(parents.clone(), |key| key);
+        let sorted = sorted(parents.clone(), |key| key);
         let mut expected = parents;
         expected.sort();
         assert_eq!(sorted, expected);
@@ -1311,12 +1361,13 @@ mod tests {
             leaf("p", "a", 0),
             nested,
         ];
-        let capacity = RankError::Capacity {
-            requested: u32::MAX as usize,
-        };
+        let capacity = Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::from_size(u128::from(u32::MAX)),
+        });
 
         let (ranks, distinct) =
-            batch_ranks_from_build(keys.iter(), Err::<NodeRankTable<'_, NodeKey>, _>(capacity));
+            batch_ranks_from_build(keys.iter(), Err::<NodeRankTable<'_, NodeKey>, _>(capacity))
+                .unwrap();
 
         for (left, a) in keys.iter().enumerate() {
             for (right, b) in keys.iter().enumerate() {
@@ -1362,7 +1413,7 @@ mod tests {
             (wrap("a", 0), 8),
             (leaf("p", "a", 0), 9),
         ];
-        let owners: Vec<i32> = sorted_by_key(table.to_vec(), |(key, _)| key)
+        let owners: Vec<i32> = sorted(table.to_vec(), |(key, _)| key)
             .into_iter()
             .map(|(_, owner)| owner)
             .collect();
@@ -1414,7 +1465,7 @@ mod tests {
         input.reverse();
         let mut expected = input.clone();
         expected.sort();
-        let actual = sorted_by_key(input, |key| key);
+        let actual = sorted(input, |key| key);
         assert_eq!(actual, expected);
         for pair in actual.windows(2) {
             assert!(pair[0] <= pair[1]);
@@ -1432,7 +1483,7 @@ mod tests {
             (b.clone(), 2),
             (a.clone(), 3),
         ];
-        let order: Vec<i32> = sorted_by_key(items, |(key, _)| key)
+        let order: Vec<i32> = sorted(items, |(key, _)| key)
             .into_iter()
             .map(|(_, index)| index)
             .collect();
@@ -1452,7 +1503,7 @@ mod tests {
         }
         let positions: Vec<usize> = (0..chain.len()).collect();
         let reversed: Vec<(NodeKey, usize)> = chain.iter().cloned().zip(positions).rev().collect();
-        let sorted = sorted_by_key(reversed, |(key, _)| key);
+        let sorted = sorted(reversed, |(key, _)| key);
         // `leaf` sorts before `option`, so each wrapper follows its operand.
         assert!(sorted.iter().map(|(_, at)| *at).eq(0..chain.len()));
         assert!(chain[0] < chain[1] && chain[1] < chain[2]);

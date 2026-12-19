@@ -6,13 +6,15 @@ use crate::model::clock_reference::{encode_identity, identity::PlaceIdentity};
 use crate::model::key::PopulationKey;
 use crate::model::observation::{
     admit_leaf_for_test as admit_leaf, model_views_for_test, ModelSelections, RawObject,
-    RawPopulation, RawTypeIdentity, References, SelectedObject, SnapshotValue,
+    RawPopulation, RawTypeIdentity, RecordFailure, References, SelectedObject, SnapshotValue,
 };
-use filament_exact::ValueType;
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass, ValueType};
+use ix_trace_rs::trace;
 
 #[cfg(not(feature = "allocation-counter-tests"))]
+#[trace("FR-1040-AC-13")]
 #[test]
-fn ordinary_references_clock_admits_the_genuine_native_reference_repeatably() {
+fn ordinary_references_clock_preserves_storage_denial_and_retry() {
     let checked = crate::test_native_clock::checked();
     let graph = &checked.graph;
     let table = graph.clock_declaration_table();
@@ -83,8 +85,21 @@ fn ordinary_references_clock_admits_the_genuine_native_reference_repeatably() {
     let expected = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
         .expect("the genuine native Clock DATA admits");
 
+    // A storage owner with no room denies the Clock value's reservation and
+    // no Clock value is returned.
+    let tiny = StorageBudget::new(StorageClass::Workspace, 0);
+    let ample = references.storage;
+    references.storage = &tiny;
+    let failed = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
+        .expect_err("no Clock value is returned after the storage denial");
+    assert!(matches!(
+        failed,
+        RecordFailure::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+    ));
+    assert_eq!(tiny.live(), 0, "a denied reservation is not taken");
+    references.storage = ample;
     let retry = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
-        .expect("a repeated admission returns the same authenticated native value");
+        .expect("the retry returns the same authenticated native value");
     assert_eq!(
         filament_exact::compare_keys(&retry, &expected),
         Some(std::cmp::Ordering::Equal)
