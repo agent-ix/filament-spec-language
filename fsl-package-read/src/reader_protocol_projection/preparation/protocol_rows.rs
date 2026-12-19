@@ -77,7 +77,7 @@ impl Admission<'_> {
     ) -> Result<filament_exact::NodeKey, BuildError> {
         match self.0 {
             Some(caller) => caller.key(&index.graph, id).map_err(BuildError::from),
-            None => index.key(id).map_err(BuildError::Fault),
+            None => index.key(id),
         }
     }
     #[implements("FR-226-AC-13")]

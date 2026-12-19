@@ -1865,8 +1865,8 @@ impl<'p> BarePackage<'p> {
             "bare-walker-indexes-the-package",
         ))?;
         walker
-            .function_body(function, bounds, storage)
-            .map_err(|failure| SlotSelectionFailure::Fault(failure).into())
+            .function_body(function)
+            .map_err(walk_selection_failure)
     }
 
     /// The projection of the clause function at `node`, such as the function a
