@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, Stop,
+    StorageBudget, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
@@ -59,30 +60,49 @@ fn refused(catalog: CatalogCode, fields: BTreeMap<&'static str, String>) -> Admi
     }
 }
 
+/// The observation result of a failure that admits nothing; the caller's
+/// stop stays a stop.
+fn not_admitted<T>(failure: AdmissionFailure) -> Result<ObservationAdmission<T>, Stop> {
+    match failure {
+        AdmissionFailure::Refused(record) => Ok(ObservationAdmission::Refused(*record)),
+        AdmissionFailure::Incomplete(record) => Ok(ObservationAdmission::Incomplete(*record)),
+        AdmissionFailure::Fault(fault) => Ok(ObservationAdmission::Fault(fault)),
+        AdmissionFailure::Stopped(stop) => Err(stop),
+    }
+}
+
 impl BarePackage<'_> {
     /// Retain the selected model's `Call` declaration so snapshot admission
     /// and later Bare calls use the same narrow model type projection.
     ///
     /// Other model declarations are not projected. Packages without exactly
     /// one selected `Call` keep the package-only environment.
+    ///
+    /// # Errors
+    /// The caller's stop while reading or normalizing the selected models.
     #[implements("FR-106-AC-72")]
     pub fn with_call_model(
         mut self,
         packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
-    ) -> Self {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         self.call_model = self
-            .selected_model_call(packages, model_limits)
+            .selected_model_call(packages, model_limits, bounds, storage)?
             .map(|(_, declaration)| declaration);
-        self
+        Ok(self)
     }
 
     /// The atomic original Clock declaration context read from this package.
     ///
     /// Selection failures retain the existing unsupported representation
     /// boundary; competing authenticated origins retain both declarations.
+    /// The caller's stop is [`AdmissionFailure::Stopped`].
     pub fn clock_declaration_table(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         AdmissionFailure,
@@ -94,15 +114,32 @@ impl BarePackage<'_> {
                 BTreeMap::from([("reason", "missing-type-representation".to_owned())]),
             )))
         };
-        let declarations = self.clock_declarations().map_err(|_| unsupported())?;
-        let models =
-            crate::TimedModelNodes::from_admitted(self.package()).map_err(|_| unsupported())?;
-        declarations.table(&models).map_err(|failure| {
+        let declarations = self
+            .clock_declarations(bounds, storage)
+            .map_err(|failure| match failure.stop() {
+                Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+                None => unsupported(),
+            })?;
+        let models = crate::TimedModelNodes::from_admitted(self.package(), bounds, storage)
+            .map_err(|failure| match failure {
+                crate::TimedModelReadFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
+                crate::TimedModelReadFailure::Preparation(failure) => match failure.stop() {
+                    Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+                    None => unsupported(),
+                },
+                crate::TimedModelReadFailure::Shape(_) => unsupported(),
+            })?;
+        declarations.table(&models, bounds, storage).map_err(|failure| {
             let (catalog, first, second) = match failure {
                 crate::ClockDeclarationTableError::Resolution(
                     ClockDeclarationResolutionError::Fault(fault),
                 ) => {
                     return AdmissionFailure::Fault(fault);
+                }
+                crate::ClockDeclarationTableError::Resolution(
+                    ClockDeclarationResolutionError::Stopped(stop),
+                ) => {
+                    return AdmissionFailure::Stopped(stop);
                 }
                 crate::ClockDeclarationTableError::Resolution(
                     ClockDeclarationResolutionError::Ambiguous(origins),
@@ -141,15 +178,24 @@ impl BarePackage<'_> {
         selected: fsl_semantics::model::observation::ModelSelections<'_>,
         packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PreparedProtocolModel, AdmissionFailure> {
-        self.prepare_protocol_model_using(original_world, selected, |selected, table| {
-            fsl_semantics::model::state::StateModel::new(
-                selected.with_clock_declaration_table(table),
-                original_world.types(),
-                packages,
-                model_limits,
-            )
-        })
+        self.prepare_protocol_model_using(
+            original_world,
+            selected,
+            (bounds, storage),
+            |selected, table| {
+                fsl_semantics::model::state::StateModel::new(
+                    selected.with_clock_declaration_table(table),
+                    original_world.types().checked_copy(bounds, storage)?,
+                    packages,
+                    model_limits,
+                    bounds,
+                    storage,
+                )
+            },
+        )
     }
 
     /// Prepare this exact world's model over the original already-normalized
@@ -163,14 +209,21 @@ impl BarePackage<'_> {
         original_world: &crate::BareWorld,
         selected: fsl_semantics::model::observation::ModelSelections<'_>,
         owners: &std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PreparedProtocolModel, AdmissionFailure> {
-        self.prepare_protocol_model_using(original_world, selected, |selected, table| {
-            fsl_semantics::model::state::StateModel::from_prepared_models(
-                selected.with_clock_declaration_table(table),
-                original_world.types(),
-                owners,
-            )
-        })
+        self.prepare_protocol_model_using(
+            original_world,
+            selected,
+            (bounds, storage),
+            |selected, table| {
+                fsl_semantics::model::state::StateModel::from_prepared_models(
+                    selected.with_clock_declaration_table(table),
+                    original_world.types().checked_copy(bounds, storage)?,
+                    owners,
+                )
+            },
+        )
     }
 
     /// Prepare over this exact immutable world and the original normalized
@@ -184,14 +237,22 @@ impl BarePackage<'_> {
         original_world: &std::sync::Arc<crate::BareWorld>,
         selected: fsl_semantics::model::observation::ModelSelections<'_>,
         owners: &std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PreparedProtocolModel, AdmissionFailure> {
-        self.prepare_protocol_model_using(original_world, selected, |selected, table| {
-            fsl_semantics::model::state::StateModel::from_prepared_models_with_type_environment_owner(
-                selected.with_clock_declaration_table(table),
-                original_world.clone(),
-                owners,
-            )
-        })
+        use fsl_semantics::model::state::StateModel;
+        self.prepare_protocol_model_using(
+            original_world,
+            selected,
+            (bounds, storage),
+            |selected, table| {
+                StateModel::from_prepared_models_with_type_environment_owner(
+                    selected.with_clock_declaration_table(table),
+                    original_world.clone(),
+                    owners,
+                )
+            },
+        )
     }
 
     #[implements("FR-226-AC-13", "FR-533-AC-6", "FR-940-AC-61")]
@@ -199,6 +260,7 @@ impl BarePackage<'_> {
         &self,
         original_world: &crate::BareWorld,
         selected: fsl_semantics::model::observation::ModelSelections<'_>,
+        (bounds, storage): (&Bounds, &StorageBudget),
         build: impl FnOnce(
             fsl_semantics::model::observation::ModelSelections<'_>,
             &ClockDeclarationTable,
@@ -215,7 +277,10 @@ impl BarePackage<'_> {
                 crate::BareSelectionFailure::Identity(refusal) => {
                     crate::reader_protocol_projection::UnsupportedReason::from(refusal).name()
                 }
-                _ => "missing-type-representation".to_owned(),
+                other => match other.stop() {
+                    Some(stop) => return AdmissionFailure::Stopped(stop.clone()),
+                    None => "missing-type-representation".to_owned(),
+                },
             };
             AdmissionFailure::Refused(Box::new(refused(
                 CatalogCode::new("unknown_required_feature", "unsupported-feature"),
@@ -226,11 +291,14 @@ impl BarePackage<'_> {
             )))
         })?;
         let admitted = self.model_selections();
-        let sources = self.source_units().map_err(|_| {
-            AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+        let sources = self.source_units().map_err(|failure| match failure {
+            crate::source_model_read::SourceModelFault::Stopped(stop) => {
+                AdmissionFailure::Stopped(stop)
+            }
+            _ => AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "FR-533",
                 "prepared-world-retains-authenticated-source-unit-identities",
-            ))
+            )),
         })?;
         if selected.selections().iter().any(|model| {
             !admitted.contains(model)
@@ -243,7 +311,7 @@ impl BarePackage<'_> {
                 BTreeMap::new(),
             ))));
         }
-        let table = self.clock_declaration_table()?;
+        let table = self.clock_declaration_table(bounds, storage)?;
         let model = super::state_model::with_population_domains(build(selected, &table)?);
         Ok(PreparedProtocolModel {
             owner: self.owner(),
@@ -260,6 +328,9 @@ impl BarePackage<'_> {
     /// `state` was produced or admitted within this prepared model's current
     /// run. As with `StateModel::protocol_observation`, raw transport values and
     /// handcrafted Clock references must instead use document admission.
+    ///
+    /// # Errors
+    /// The caller's stop; it is never an admission outcome.
     #[implements("FR-533-AC-5", "FR-533-AC-6", "FR-226-AC-9")]
     pub fn admit_prepared_protocol_state(
         &self,
@@ -267,34 +338,40 @@ impl BarePackage<'_> {
         model: &DomainPackageRef,
         state: &fsl_semantics::model::state::ModelState,
         identity: DocumentRef,
-    ) -> ObservationAdmission<AdmittedProtocolObservation<'static>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
         if !std::sync::Arc::ptr_eq(&prepared.owner, &self.owner())
             || !prepared.model.selects_model(model)
         {
-            return ObservationAdmission::Refused(refused(
+            return Ok(ObservationAdmission::Refused(refused(
                 CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
                 BTreeMap::new(),
-            ));
+            )));
         }
-        match prepared.model.protocol_observation(state, identity.clone()) {
-            Ok(observation) => {
-                ObservationAdmission::Admitted(AdmittedProtocolObservation::admitted_by_bare(
+        match prepared
+            .model
+            .protocol_observation(state, identity.clone(), bounds, storage)
+        {
+            Ok(observation) => Ok(ObservationAdmission::Admitted(
+                AdmittedProtocolObservation::admitted_by_bare(
                     self.owner(),
                     model.clone(),
                     identity,
                     observation,
                     fsl_semantics::model::observation::AdmissionUsage::default(),
-                ))
-            }
-            Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
-            Err(AdmissionFailure::Incomplete(record)) => ObservationAdmission::Incomplete(*record),
-            Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
+                ),
+            )),
+            Err(failure) => not_admitted(failure),
         }
     }
 
     /// Admit a simulated current state against this package's selected models
     /// and type environment. The resulting authority belongs to this exact
     /// bare package, as an admitted snapshot's authority does.
+    ///
+    /// # Errors
+    /// The caller's stop; it is never an admission outcome.
     pub fn admit_protocol_state(
         &self,
         model: &DomainPackageRef,
@@ -302,12 +379,14 @@ impl BarePackage<'_> {
         model_limits: ModelNormalizationLimits,
         state: &fsl_semantics::model::state::ModelState,
         identity: DocumentRef,
-    ) -> ObservationAdmission<AdmittedProtocolObservation<'static>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
         if !self.model_selections().contains(model) {
-            return ObservationAdmission::Refused(refused(
+            return Ok(ObservationAdmission::Refused(refused(
                 CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
                 BTreeMap::new(),
-            ));
+            )));
         }
         let unsupported = |reason: &str| {
             ObservationAdmission::Refused(refused(
@@ -320,50 +399,64 @@ impl BarePackage<'_> {
         };
         if let Err(failure) = self.witness() {
             return match failure {
-                crate::BareSelectionFailure::Identity(refusal) => unsupported(
+                crate::BareSelectionFailure::Identity(refusal) => Ok(unsupported(
                     &crate::reader_protocol_projection::UnsupportedReason::from(refusal).name(),
-                ),
-                _ => unsupported("missing-type-representation"),
+                )),
+                other => match other.stop() {
+                    Some(stop) => Err(stop.clone()),
+                    None => Ok(unsupported("missing-type-representation")),
+                },
             };
         }
         if self.object_declarations().is_err() {
-            return unsupported("missing-type-representation");
+            return Ok(unsupported("missing-type-representation"));
         }
-        let Ok(world) = self.world() else {
-            return unsupported("missing-type-representation");
+        let world = match self.world(bounds, storage) {
+            Ok(world) => world,
+            Err(failure) => {
+                return match failure.stop() {
+                    Some(stop) => Err(stop.clone()),
+                    None => Ok(unsupported("missing-type-representation")),
+                };
+            }
         };
-        let table = match self.clock_declaration_table() {
+        let table = match self.clock_declaration_table(bounds, storage) {
             Ok(table) => table,
-            Err(AdmissionFailure::Refused(record)) => {
-                return ObservationAdmission::Refused(*record);
-            }
-            Err(AdmissionFailure::Incomplete(record)) => {
-                return ObservationAdmission::Incomplete(*record);
-            }
-            Err(AdmissionFailure::Fault(fault)) => return ObservationAdmission::Fault(fault),
+            Err(failure) => return not_admitted(failure),
         };
         let selections = self.model_selections();
-        let observed = fsl_semantics::model::state::StateModel::new(
-            fsl_semantics::model::observation::ModelSelections::new(selections.as_slice(), &[])
-                .with_clock_declaration_table(&table),
-            world.types(),
-            packages,
-            model_limits,
-        )
-        .and_then(|model| model.protocol_observation(state, identity.clone()));
+        let observed = world
+            .types()
+            .checked_copy(bounds, storage)
+            .map_err(AdmissionFailure::from)
+            .and_then(|types| {
+                fsl_semantics::model::state::StateModel::new(
+                    fsl_semantics::model::observation::ModelSelections::new(
+                        selections.as_slice(),
+                        &[],
+                    )
+                    .with_clock_declaration_table(&table),
+                    types,
+                    packages,
+                    model_limits,
+                    bounds,
+                    storage,
+                )
+            })
+            .and_then(|model| {
+                model.protocol_observation(state, identity.clone(), bounds, storage)
+            });
         match observed {
-            Ok(observation) => {
-                ObservationAdmission::Admitted(AdmittedProtocolObservation::admitted_by_bare(
+            Ok(observation) => Ok(ObservationAdmission::Admitted(
+                AdmittedProtocolObservation::admitted_by_bare(
                     self.owner(),
                     model.clone(),
                     identity,
                     observation,
                     fsl_semantics::model::observation::AdmissionUsage::default(),
-                ))
-            }
-            Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
-            Err(AdmissionFailure::Incomplete(record)) => ObservationAdmission::Incomplete(*record),
-            Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
+                ),
+            )),
+            Err(failure) => not_admitted(failure),
         }
     }
 
@@ -378,6 +471,8 @@ impl BarePackage<'_> {
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             fsl_semantics::model::object_environment::ObjectEnvironment,
@@ -385,11 +480,12 @@ impl BarePackage<'_> {
         ),
         AdmissionFailure,
     > {
-        let (world, model_selections) = self.call_snapshot_world(packages, model_limits)?;
+        let (world, model_selections) =
+            self.call_snapshot_world(packages, model_limits, bounds, storage)?;
         let model_selections = model_selections
             .map(|selection| vec![selection])
             .unwrap_or_else(|| self.model_selections());
-        let table = self.clock_declaration_table()?;
+        let table = self.clock_declaration_table(bounds, storage)?;
         fsl_semantics::model::observation::admit_current_snapshot(
             fsl_semantics::model::observation::ModelSelections::new(
                 model_selections.as_slice(),
@@ -402,6 +498,8 @@ impl BarePackage<'_> {
             snapshots,
             selected,
             limits,
+            bounds,
+            storage,
         )
     }
 
@@ -415,6 +513,8 @@ impl BarePackage<'_> {
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             fsl_semantics::model::object_environment::ObjectEnvironment,
@@ -423,11 +523,12 @@ impl BarePackage<'_> {
         ),
         AdmissionFailure,
     > {
-        let (world, model_selections) = self.call_snapshot_world(packages, model_limits)?;
+        let (world, model_selections) =
+            self.call_snapshot_world(packages, model_limits, bounds, storage)?;
         let model_selections = model_selections
             .map(|selection| vec![selection])
             .unwrap_or_else(|| self.model_selections());
-        let table = self.clock_declaration_table()?;
+        let table = self.clock_declaration_table(bounds, storage)?;
         fsl_semantics::model::observation::admit_current_snapshot_with_views(
             fsl_semantics::model::observation::ModelSelections::new(
                 model_selections.as_slice(),
@@ -440,6 +541,8 @@ impl BarePackage<'_> {
             snapshots,
             selected,
             limits,
+            bounds,
+            storage,
         )
     }
 
@@ -453,6 +556,8 @@ impl BarePackage<'_> {
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             fsl_semantics::model::object_environment::ObjectEnvironment,
@@ -461,7 +566,8 @@ impl BarePackage<'_> {
         ),
         AdmissionFailure,
     > {
-        let (world, model_selections) = self.call_snapshot_world(packages, model_limits)?;
+        let (world, model_selections) =
+            self.call_snapshot_world(packages, model_limits, bounds, storage)?;
         let model_selections = model_selections
             .map(|selection| vec![selection])
             .unwrap_or_else(|| self.model_selections());
@@ -473,6 +579,8 @@ impl BarePackage<'_> {
             snapshots,
             selected,
             limits,
+            bounds,
+            storage,
         )
     }
 
@@ -481,6 +589,8 @@ impl BarePackage<'_> {
         &self,
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(crate::BareWorld, Option<DomainPackageRef>), AdmissionFailure> {
         let unsupported = |reason: &str| {
             AdmissionFailure::Refused(Box::new(refused(
@@ -491,19 +601,20 @@ impl BarePackage<'_> {
                 ]),
             )))
         };
+        let unrepresented = |failure: crate::BareSelectionFailure| match failure.stop() {
+            Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+            None => unsupported("missing-type-representation"),
+        };
         if let Err(failure) = self.witness() {
-            let reason = match failure {
-                crate::BareSelectionFailure::Identity(refusal) => {
-                    crate::reader_protocol_projection::UnsupportedReason::from(refusal).name()
-                }
-                _ => "missing-type-representation".to_owned(),
-            };
-            return Err(unsupported(&reason));
+            return Err(match failure {
+                crate::BareSelectionFailure::Identity(refusal) => unsupported(
+                    &crate::reader_protocol_projection::UnsupportedReason::from(refusal).name(),
+                ),
+                other => unrepresented(other),
+            });
         }
-        let mut world = self
-            .world()
-            .map_err(|_| unsupported("missing-type-representation"))?;
-        let selected_call = self.selected_model_call(packages, limits);
+        let mut world = self.world(bounds, storage).map_err(unrepresented)?;
+        let selected_call = self.selected_model_call(packages, limits, bounds, storage)?;
         let model_selection = selected_call
             .as_ref()
             .map(|(selection, _)| selection.clone());
@@ -514,8 +625,8 @@ impl BarePackage<'_> {
                 .any(|declaration| declaration == &call);
             if call_is_unrepresented {
                 world = world
-                    .with_model_object(call)
-                    .map_err(|_| unsupported("missing-type-representation"))?;
+                    .with_model_object(call, bounds, storage)
+                    .map_err(unrepresented)?;
             }
         } else if self.object_declarations().is_err() {
             return Err(unsupported("missing-type-representation"));
@@ -526,24 +637,36 @@ impl BarePackage<'_> {
     /// Reconstruct only the model-owned `Call` in this package's selected
     /// model inputs. Other model declarations remain outside this
     /// raw-v2 snapshot projection.
+    ///
+    /// # Errors
+    /// The caller's stop while reading, normalizing or copying the models.
     #[implements("FR-106-AC-72")]
     fn selected_model_call(
         &self,
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
-    ) -> Option<(DomainPackageRef, ObjectTypeDeclaration)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(DomainPackageRef, ObjectTypeDeclaration)>, Stop> {
+        use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
         let selections = self.model_selections();
         let offered: Vec<_> = selections
             .iter()
             .map(|selection| selection.identity.clone())
             .collect();
-        let admitted =
+        let Ok(admitted) =
             fsl_semantics::model::intake::admit_selections(&offered, packages, limits.intake)
-                .ok()?;
+        else {
+            return Ok(None);
+        };
         let mut found = None;
         for (selection, document) in admitted {
-            let domain =
-                fsl_semantics::model::intake::read_domain_package(selection, &document).ok()?;
+            let Ok(domain) = fsl_semantics::model::intake::read_domain_package(
+                selection, &document, bounds, storage,
+            )?
+            else {
+                return Ok(None);
+            };
             let Some(call) = domain.records.iter().find_map(|record| match record {
                 DomainPackageRecord::ObjectType(object)
                     if object.key.package == domain.model_selection.identity
@@ -556,26 +679,35 @@ impl BarePackage<'_> {
                 continue;
             };
             if found.is_some() {
-                return None;
+                return Ok(None);
             }
-            let fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) =
-                fsl_semantics::model::normalize::normalize(&domain, limits)
-            else {
-                return None;
+            let view = match normalize(&domain, limits, bounds, storage) {
+                NormalizeOutcome::Completed(view) => view,
+                NormalizeOutcome::Stopped(stop) => return Err(stop),
+                NormalizeOutcome::Refused(_) | NormalizeOutcome::Incomplete(_) => {
+                    return Ok(None);
+                }
             };
-            let effective_id = view.type_identities().get(&call.key)?.clone();
-            found = Some((
-                domain.model_selection.clone(),
-                call_object_declaration(&domain, effective_id)?,
-            ));
+            let Some(effective_id) = view.type_identities().get(&call.key) else {
+                return Ok(None);
+            };
+            let Some(declaration) =
+                call_object_declaration(&domain, effective_id.clone(), bounds, storage)?
+            else {
+                return Ok(None);
+            };
+            found = Some((domain.model_selection.clone(), declaration));
         }
-        found
+        Ok(found)
     }
 
     /// Admit one current snapshot for a model this package selects, over the
     /// package's own reads, its supply and the caller's domain package
     /// documents (FR-533 "Observation admission"). The returned authority
     /// belongs to this `BarePackage` value alone.
+    ///
+    /// # Errors
+    /// The caller's stop; it is never an admission outcome.
     #[implements("FR-106-AC-72")]
     pub fn admit_protocol_observation(
         &self,
@@ -585,12 +717,14 @@ impl BarePackage<'_> {
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
-    ) -> ObservationAdmission<AdmittedProtocolObservation<'static>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
         if !self.model_selections().contains(model) {
-            return ObservationAdmission::Refused(refused(
+            return Ok(ObservationAdmission::Refused(refused(
                 CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
                 BTreeMap::new(),
-            ));
+            )));
         }
         let unsupported = |reason: &str| {
             ObservationAdmission::Refused(refused(
@@ -601,51 +735,41 @@ impl BarePackage<'_> {
                 ]),
             ))
         };
+        let unrepresented = |failure: crate::BareSelectionFailure| match failure.stop() {
+            Some(stop) => Err(stop.clone()),
+            None => Ok(unsupported("missing-type-representation")),
+        };
         if let Err(failure) = self.witness() {
             return match failure {
-                crate::BareSelectionFailure::Identity(refusal) => unsupported(
+                crate::BareSelectionFailure::Identity(refusal) => Ok(unsupported(
                     &crate::reader_protocol_projection::UnsupportedReason::from(refusal).name(),
-                ),
-                _ => unsupported("missing-type-representation"),
+                )),
+                other => unrepresented(other),
             };
         }
         let world = if self.call_model.is_some() {
-            match self.call_snapshot_world(packages, model_limits) {
+            match self.call_snapshot_world(packages, model_limits, bounds, storage) {
                 Ok((world, Some(selected))) if &selected == model => world,
                 Ok(_) => {
-                    return ObservationAdmission::Refused(refused(
+                    return Ok(ObservationAdmission::Refused(refused(
                         CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
                         BTreeMap::new(),
-                    ));
+                    )));
                 }
-                Err(AdmissionFailure::Refused(record)) => {
-                    return ObservationAdmission::Refused(*record);
-                }
-                Err(AdmissionFailure::Incomplete(record)) => {
-                    return ObservationAdmission::Incomplete(*record);
-                }
-                Err(AdmissionFailure::Fault(fault)) => {
-                    return ObservationAdmission::Fault(fault);
-                }
+                Err(failure) => return not_admitted(failure),
             }
         } else {
-            let Ok(world) = self.world() else {
-                return unsupported("missing-type-representation");
-            };
-            world
+            match self.world(bounds, storage) {
+                Ok(world) => world,
+                Err(failure) => return unrepresented(failure),
+            }
         };
         if self.call_model.is_none() && self.object_declarations().is_err() {
-            return unsupported("missing-type-representation");
+            return Ok(unsupported("missing-type-representation"));
         }
-        let table = match self.clock_declaration_table() {
+        let table = match self.clock_declaration_table(bounds, storage) {
             Ok(table) => table,
-            Err(AdmissionFailure::Refused(record)) => {
-                return ObservationAdmission::Refused(*record);
-            }
-            Err(AdmissionFailure::Incomplete(record)) => {
-                return ObservationAdmission::Incomplete(*record);
-            }
-            Err(AdmissionFailure::Fault(fault)) => return ObservationAdmission::Fault(fault),
+            Err(failure) => return not_admitted(failure),
         };
         match admit_current_snapshot(
             fsl_semantics::model::observation::ModelSelections::new(
@@ -659,25 +783,27 @@ impl BarePackage<'_> {
             snapshots,
             selected,
             limits,
+            bounds,
+            storage,
         ) {
             Ok((environment, usage)) => {
                 let populations = environment.population_completeness().clone();
-                ObservationAdmission::Admitted(AdmittedProtocolObservation::admitted_by_bare(
-                    self.owner(),
-                    model.clone(),
-                    selected.clone(),
-                    Observation {
-                        identity: selected.clone(),
-                        populations,
-                        environment,
-                        out_of_range: Vec::new(),
-                    },
-                    usage,
+                Ok(ObservationAdmission::Admitted(
+                    AdmittedProtocolObservation::admitted_by_bare(
+                        self.owner(),
+                        model.clone(),
+                        selected.clone(),
+                        Observation {
+                            identity: selected.clone(),
+                            populations,
+                            environment,
+                            out_of_range: Vec::new(),
+                        },
+                        usage,
+                    ),
                 ))
             }
-            Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
-            Err(AdmissionFailure::Incomplete(record)) => ObservationAdmission::Incomplete(*record),
-            Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
+            Err(failure) => not_admitted(failure),
         }
     }
 }
@@ -686,8 +812,10 @@ impl BarePackage<'_> {
 fn call_object_declaration(
     domain: &DomainPackage,
     effective_id: filament_exact::EffectiveId,
-) -> Option<ObjectTypeDeclaration> {
-    let call = domain.records.iter().find_map(|record| match record {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ObjectTypeDeclaration>, Stop> {
+    let Some(call) = domain.records.iter().find_map(|record| match record {
         DomainPackageRecord::ObjectType(object)
             if object.key.package == domain.model_selection.identity
                 && object.key.node.rsplit('/').next() == Some("Call") =>
@@ -695,35 +823,40 @@ fn call_object_declaration(
             Some(object)
         }
         _ => None,
-    })?;
+    }) else {
+        return Ok(None);
+    };
     if !call.supertypes.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let mut fields: Vec<_> = domain
-        .records
-        .iter()
-        .filter_map(|record| match record {
-            DomainPackageRecord::FieldMember(field) if field.owner == call.key => {
-                // A raw Clock field is a declared place, not an ordinary
-                // snapshot member. Snapshot data can carry a ClockReference
-                // through a reference-valued model field, but place fields
-                // such as Call.x/y and collections such as Call.q are
-                // described by the clock declaration table instead.
-                if matches!(&field.value_type, ValueTypeRef::Clock) {
-                    return None;
-                }
-                let name = field.key.node.rsplit('/').next()?;
-                let value_type = model_field_type(domain, &field.value_type, field.multiplicity)?;
-                Some(FieldDeclaration::new(name, value_type, field.presence))
-            }
-            _ => None,
-        })
-        .collect();
+    let mut fields = Vec::new();
+    for record in &domain.records {
+        let DomainPackageRecord::FieldMember(field) = record else {
+            continue;
+        };
+        // A raw Clock field is a declared place, not an ordinary snapshot
+        // member. Snapshot data can carry a ClockReference through a
+        // reference-valued model field, but place fields such as Call.x/y
+        // and collections such as Call.q are described by the clock
+        // declaration table instead.
+        if field.owner != call.key || matches!(&field.value_type, ValueTypeRef::Clock) {
+            continue;
+        }
+        let Some(name) = field.key.node.rsplit('/').next() else {
+            continue;
+        };
+        let Some(value_type) =
+            model_field_type(domain, &field.value_type, field.multiplicity, bounds, storage)?
+        else {
+            continue;
+        };
+        fields.push(FieldDeclaration::new(name, value_type, field.presence));
+    }
     if fields.is_empty() {
-        return None;
+        return Ok(None);
     }
     fields.sort_by(|left, right| left.name().cmp(right.name()));
-    Some(ObjectTypeDeclaration::new(effective_id, "Call", fields))
+    Ok(Some(ObjectTypeDeclaration::new(effective_id, "Call", fields)))
 }
 
 fn native_value_type(
@@ -745,48 +878,62 @@ fn native_value_type(
 /// The value type `value_type` names with its alias chain followed, without
 /// recursion, so a chain of any length uses constant native stack. A chain
 /// longer than the package has records revisits a record, which is a cycle
-/// and resolves to nothing, as any other unresolved reference does.
-fn alias_free_type(domain: &DomainPackage, value_type: &ValueTypeRef) -> Option<ValueType> {
+/// and resolves to nothing, as any other unresolved reference does. Values
+/// the domain package retains are copied under the caller's bounds.
+fn alias_free_type(
+    domain: &DomainPackage,
+    value_type: &ValueTypeRef,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ValueType>, Stop> {
+    use fsl_semantics::model::domain_package::ScalarValueDomain;
     let mut current = value_type;
     for _ in 0..=domain.records.len() {
         match current {
             ValueTypeRef::Clock => {
-                return Some(fsl_semantics::model::clock_reference::reference_type())
+                return Ok(Some(fsl_semantics::model::clock_reference::reference_type()))
             }
-            ValueTypeRef::Resolved(resolved) => return Some((**resolved).clone()),
-            ValueTypeRef::Native(native) => return native_value_type(*native),
+            ValueTypeRef::Resolved(resolved) => {
+                return resolved.checked_copy(bounds, storage).map(Some)
+            }
+            ValueTypeRef::Native(native) => return Ok(native_value_type(*native)),
             ValueTypeRef::Package(key) => {
-                let record = domain.records.iter().find(|record| record.key() == key)?;
+                let Some(record) = domain.records.iter().find(|record| record.key() == key)
+                else {
+                    return Ok(None);
+                };
                 match record {
                     DomainPackageRecord::AliasType(alias) => current = &alias.target,
                     DomainPackageRecord::ScalarType(scalar) => {
                         return match &scalar.domain {
-                            fsl_semantics::model::domain_package::ScalarValueDomain::Integer {
-                                lower,
-                                upper,
-                            } => Some(ValueType::Int(
-                                IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
-                                    .ok()?,
-                            )),
-                            fsl_semantics::model::domain_package::ScalarValueDomain::Text(
-                                value,
-                            ) => Some(ValueType::Text(*value)),
-                            fsl_semantics::model::domain_package::ScalarValueDomain::Decimal(
-                                value,
-                            ) => Some(ValueType::Decimal(value.clone())),
-                            fsl_semantics::model::domain_package::ScalarValueDomain::Native(
-                                native,
-                            ) => native_value_type(*native),
-                            _ => None,
+                            // An empty interval names no type.
+                            ScalarValueDomain::Integer { lower, upper } if lower > upper => {
+                                Ok(None)
+                            }
+                            ScalarValueDomain::Integer { lower, upper } => {
+                                IntegerInterval::construct(
+                                    Integer::from(*lower),
+                                    Integer::from(*upper),
+                                    bounds,
+                                    storage,
+                                )
+                                .map(|interval| Some(ValueType::Int(interval)))
+                            }
+                            ScalarValueDomain::Text(value) => Ok(Some(ValueType::Text(*value))),
+                            ScalarValueDomain::Decimal(value) => value
+                                .checked_copy(bounds, storage)
+                                .map(|decimal| Some(ValueType::Decimal(decimal))),
+                            ScalarValueDomain::Native(native) => Ok(native_value_type(*native)),
+                            _ => Ok(None),
                         };
                     }
-                    _ => return None,
+                    _ => return Ok(None),
                 }
             }
-            ValueTypeRef::Unit(_) => return None,
+            ValueTypeRef::Unit(_) => return Ok(None),
         }
     }
-    None
+    Ok(None)
 }
 
 #[implements("FR-106-AC-72")]
@@ -794,10 +941,14 @@ fn model_field_type(
     domain: &DomainPackage,
     value_type: &ValueTypeRef,
     multiplicity: Multiplicity,
-) -> Option<ValueType> {
-    let value_type = alias_free_type(domain, value_type)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ValueType>, Stop> {
+    let Some(value_type) = alias_free_type(domain, value_type, bounds, storage)? else {
+        return Ok(None);
+    };
     if multiplicity.lower == 1 && multiplicity.upper == Some(1) {
-        return Some(value_type);
+        return Ok(Some(value_type));
     }
     let kind = match (multiplicity.ordered, multiplicity.unique) {
         (true, true) => CollectionKind::OrderedSet,
@@ -806,13 +957,14 @@ fn model_field_type(
         (false, false) => CollectionKind::Bag,
     };
     let bound = match multiplicity.upper {
-        Some(upper) => Some(CardinalityBound::new(multiplicity.lower, upper).ok()?),
+        Some(upper) => match CardinalityBound::new(multiplicity.lower, upper) {
+            Ok(bound) => Some(bound),
+            Err(_) => return Ok(None),
+        },
         None if multiplicity.lower == 0 => None,
-        None => return None,
+        None => return Ok(None),
     };
-    Some(ValueType::collection(CollectionType::new(
-        kind, value_type, bound,
-    )))
+    ValueType::collection(CollectionType::new(kind, value_type, bound), bounds, storage).map(Some)
 }
 
 #[cfg(test)]

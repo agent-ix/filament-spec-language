@@ -244,6 +244,20 @@ impl BareSelectionFailure {
         }
     }
 
+    /// The caller's stop this failure carries, if the read stopped.
+    pub(crate) fn stop(&self) -> Option<&filament_exact::Stop> {
+        match self {
+            Self::NativeJoin(failure) => failure.stop(),
+            Self::Slot(SlotSelectionFailure::Stopped(stop)) => Some(stop),
+            Self::Identity(_)
+            | Self::Equality(_)
+            | Self::Slot(_)
+            | Self::Unsupported(_)
+            | Self::FunctionParameterType { .. }
+            | Self::FunctionResultType { .. } => None,
+        }
+    }
+
     /// A structural-key failure at `form`: a stop is carried as
     /// [`Self::stopped`], any other key failure is the fault `form`.
     pub(crate) fn wire(
