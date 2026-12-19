@@ -563,7 +563,9 @@ impl Lowering<'_> {
                 self.models,
                 object.clone(),
                 self.scope.types(),
-            ),
+                self.exact(),
+            )
+            .map_err(super::stopped(&at(TemporalSite::Over)))?,
             _ => Vec::new(),
         };
         self.clause_population_domains(&claim, claim_record, true, populations, None)?;
