@@ -15,7 +15,7 @@ pub fn decide_general_delay_long_run_mdp(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<LongRunResult, UnboundedError> {
     if predicate.len() != product.states.len() || product.kind != ProductKind::Mdp {
         return Err(UnboundedError::InvalidState);
@@ -24,7 +24,7 @@ pub fn decide_general_delay_long_run_mdp(
     let parents = maximal_end_components_from_with_work(
         &graph,
         (0..product.states.len()).collect(),
-        &mut || charge_refinement_work(meter, cancel),
+        &mut || charge_refinement_work(item),
     )?;
     let mut seen = vec![false; product.states.len()];
     // This entry accepts independently maximal accepting components. Their
@@ -34,7 +34,7 @@ pub fn decide_general_delay_long_run_mdp(
             return Err(UnboundedError::InvalidState);
         }
         for state in child {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             let entry = seen.get_mut(*state).ok_or(UnboundedError::InvalidState)?;
             if *entry {
                 return Err(UnboundedError::InvalidState);
@@ -44,7 +44,7 @@ pub fn decide_general_delay_long_run_mdp(
         let rebuilt = maximal_end_components_from_with_work(
             &graph,
             child.iter().copied().collect(),
-            &mut || charge_refinement_work(meter, cancel),
+            &mut || charge_refinement_work(item),
         )?;
         if rebuilt.len() != 1
             || rebuilt[0].len() != child.len()
@@ -55,13 +55,13 @@ pub fn decide_general_delay_long_run_mdp(
     }
     let mut target = seen.clone();
     for (state, _) in &product.decided {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         *target
             .get_mut(state.index())
             .ok_or(UnboundedError::InvalidState)? = true;
     }
     let winning = graph
-        .almost_sure_reach_with_work(&target, &mut || charge_refinement_work(meter, cancel))?;
+        .almost_sure_reach_with_work(&target, &mut || charge_refinement_work(item))?;
     // No value is assigned to a source with no admissible covered
     // continuation. In particular it is neither a physical lock nor a
     // vacuous activation. A caller must resolve that original domain before
@@ -83,7 +83,7 @@ pub fn decide_general_delay_long_run_mdp(
             .collect::<std::collections::BTreeSet<_>>();
         let mut best: Option<(Rational, Vec<usize>, Vec<Option<usize>>)> = None;
         for child in accepting {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             if !child.iter().all(|state| members.contains(state)) {
                 continue;
             }
@@ -99,11 +99,11 @@ pub fn decide_general_delay_long_run_mdp(
                     objective,
                 },
                 SolveControl { limits, cancel },
-                meter,
+                item,
                 None,
             )?;
             for state in child {
-                charge_refinement_work(meter, cancel)?;
+                charge_refinement_work(item)?;
                 core_policy[*state] = selected[*state];
             }
             components.push(ComponentValue {
@@ -142,7 +142,7 @@ pub fn decide_general_delay_long_run_mdp(
             &parent,
             &target,
             &mut parent_policy,
-            &mut || charge_refinement_work(meter, cancel),
+            &mut || charge_refinement_work(item),
         )?;
         parent_values.push(ComponentValue {
             states: parent.into_iter().map(ProbStateId).collect(),
@@ -159,7 +159,7 @@ pub fn decide_general_delay_long_run_mdp(
         &parent_policy,
         objective,
         PolicyBudget::new(limits, cancel),
-        meter,
+        item,
     )?;
     Ok(LongRunResult {
         components,

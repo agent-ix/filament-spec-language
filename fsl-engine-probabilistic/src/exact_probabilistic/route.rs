@@ -36,36 +36,51 @@ use super::digital;
 
 /// The caller's native operations on each existing probability accounting view.
 ///
-/// A view borrows the supplied meter, cumulative storage and cancellation. The
-/// caller never substitutes a new work allowance or resets the storage prefix.
+/// A view borrows the item's execution context and cumulative storage. The
+/// caller never substitutes a new visit count or resets the storage prefix.
 pub trait ProbabilityOperations: Copy {
-    /// A native view borrowing one original caller scope.
+    /// A native view borrowing one original item scope.
     type Admission<'a>: FundedProbability<'a>;
 
-    /// Borrow the original scope for one or more native operations.
+    /// Borrow the original item for one or more native operations.
     fn admission<'a>(
         &self,
-        meter: &'a mut filament_exact::Meter,
+        item: &'a super::item::ItemExec<'a>,
         storage: &'a mut u64,
         storage_bound: u64,
-        cancel: &'a Cancel,
     ) -> Self::Admission<'a>;
 }
 
-/// Native identity operations funded by the caller's original probability scope.
+/// A native funding operation was denied. The view retains the first cause;
+/// [`ProbabilityFunding::refusal`] recovers it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FundingDenied;
+
+/// Native identity operations funded by the caller's original item scope.
 ///
-/// Implementations retain the original meter, cumulative storage, cancellation
-/// handle and first refusal. The producer supplies geometry and physical sums;
-/// the caller supplies their native encoding and copying operations.
+/// Implementations retain the original item, cumulative storage and first
+/// refusal. The producer supplies geometry and physical sums; the caller
+/// supplies their native encoding and copying operations.
 pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudget {
-    /// The original cancellation handle, independent of this mutable borrow.
-    fn cancel(&self) -> &'a Cancel;
+    /// The item this view borrows, independent of this mutable borrow.
+    fn item(&self) -> &'a super::item::ItemExec<'a>;
+
+    /// The original cancellation handle.
+    fn cancel(&self) -> &'a Cancel {
+        self.item().cancel()
+    }
+
+    /// Admit one state or edge visit against the item-wide count.
+    fn visit(&mut self) -> Result<(), FundingDenied>;
+
+    /// Poll cancellation and the deadline; no count is taken.
+    fn poll(&mut self) -> Result<(), FundingDenied>;
 
     /// Check storage against the cumulative prefix without reserving it.
-    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+    fn check_storage(&mut self, bytes: u64) -> Result<(), FundingDenied>;
 
     /// Reserve storage against the cumulative prefix.
-    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied>;
 
     /// Read canonical identity bytes under the same caller admission.
     fn read_identity(
@@ -267,14 +282,14 @@ fn delay_class_in(
     mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
-        admission.work(1).map_err(|_| {
+        admission.poll().map_err(|_| {
             super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
         })?;
     }
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         if let Some(admission) = admission.as_deref_mut() {
-            admission.work(1).map_err(|_| {
+            admission.poll().map_err(|_| {
                 super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
             })?;
         }
@@ -307,15 +322,7 @@ fn delay_class_in(
         };
         if let Some(text) = text {
             if let Some(admission) = admission.as_deref_mut() {
-                let work = u64::try_from(given.len().saturating_add(1))
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(
-                        u64::try_from(text.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(17),
-                    )
-                    .saturating_mul(2);
-                admission.work(work).map_err(|_| {
+                admission.poll().map_err(|_| {
                     super::digital::source_admission_refusal(
                         admission.refusal(ModelKeyError::Denied),
                     )
@@ -355,14 +362,7 @@ fn delay_class_in(
     };
     for (_, _, text) in operations {
         if let Some(admission) = admission.as_deref_mut() {
-            let work = u64::try_from(given.len().saturating_add(1))
-                .unwrap_or(u64::MAX)
-                .saturating_mul(
-                    u64::try_from(text.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
-                );
-            admission.work(work).map_err(|_| {
+            admission.poll().map_err(|_| {
                 super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
             })?;
         }

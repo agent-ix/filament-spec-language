@@ -10,15 +10,15 @@ pub(super) fn route_positive_attainer(
     selected: &mut [Option<usize>],
     weight: FractionWeight<'_>,
     control: SolveControl<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<(), UnboundedError> {
-    let classes = policy_bottom_components(graph, component, proof, meter, control.cancel)?;
+    let classes = policy_bottom_components(graph, component, proof, item, control.cancel)?;
     for class in classes {
         let mut positive = false;
         for state in &class {
             let action = proof[*state].ok_or(UnboundedError::MissingAction)?;
             for edge in &graph.choices[*state][action].edges {
-                charge_refinement_work(meter, control.cancel)?;
+                charge_refinement_work(item)?;
                 positive |= !weight.at(edge)?.is_zero();
             }
         }
@@ -30,7 +30,7 @@ pub(super) fn route_positive_attainer(
                 component,
                 &class,
                 selected,
-                &mut || charge_refinement_work(meter, control.cancel),
+                &mut || charge_refinement_work(item),
             );
         }
     }
@@ -46,7 +46,7 @@ pub(super) fn zero_weight_graph<'a>(
     weight: FractionWeight<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<Graph<'a>, UnboundedError> {
     let inline = graph
         .product
@@ -61,11 +61,11 @@ pub(super) fn zero_weight_graph<'a>(
     let mut retained = inline.unwrap_or(0);
     for (local, state) in component.iter().copied().enumerate() {
         for action in &internal[local] {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             let choice = &graph.choices[state][*action];
             let mut all_zero = true;
             for edge in &choice.edges {
-                charge_refinement_work(meter, cancel)?;
+                charge_refinement_work(item)?;
                 all_zero &= weight.at(edge)?.is_zero();
             }
             if all_zero {
@@ -100,7 +100,7 @@ pub(super) fn zero_pair(
     weight: FractionWeight<'_>,
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared: Option<&Budget>,
 ) -> Result<Option<ZeroWeightResult>, UnboundedError> {
     let evidence_bytes = component
@@ -123,12 +123,12 @@ pub(super) fn zero_pair(
     let mut internal = Vec::with_capacity(component.len());
     let mut retained = evidence_bytes;
     for state in component {
-        charge_refinement_work(meter, control.cancel)?;
+        charge_refinement_work(item)?;
         let mut staying = Vec::new();
         for (index, action) in graph.choices[*state].iter().enumerate() {
             let mut closed = true;
             for edge in &action.edges {
-                charge_refinement_work(meter, control.cancel)?;
+                charge_refinement_work(item)?;
                 closed &= members.contains(&edge.to.index());
             }
             if closed {
@@ -147,7 +147,7 @@ pub(super) fn zero_pair(
     for (local, state) in component.iter().enumerate() {
         for action in &internal[local] {
             for edge in &graph.choices[*state][*action].edges {
-                charge_refinement_work(meter, control.cancel)?;
+                charge_refinement_work(item)?;
                 positive |= !weight.at(edge)?.is_zero();
             }
         }
@@ -162,10 +162,10 @@ pub(super) fn zero_pair(
         weight,
         control.limits,
         control.cancel,
-        meter,
+        item,
     )?;
     let parts = maximal_end_components_from_with_work(&zero, members, &mut || {
-        charge_refinement_work(meter, control.cancel)
+        charge_refinement_work(item)
     })?;
     let mut bias_union = Vec::new();
     let mut extremum: Option<Rational> = None;
@@ -180,7 +180,7 @@ pub(super) fn zero_pair(
                 objective,
             },
             control,
-            meter,
+            item,
             shared,
         )?;
         let better = extremum.as_ref().is_none_or(|current| match objective {
@@ -197,7 +197,7 @@ pub(super) fn zero_pair(
                     .ok_or(UnboundedError::MissingAction)?;
                 let mut original = None;
                 for (index, choice) in graph.choices[*state].iter().enumerate() {
-                    charge_refinement_work(meter, control.cancel)?;
+                    charge_refinement_work(item)?;
                     if choice
                         .edges
                         .first()
@@ -239,7 +239,7 @@ pub(super) fn enumerate_fraction_policies(
     fraction: FractionObjective<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
     internal: &[Vec<usize>],
     unweighted_component: bool,
@@ -252,7 +252,7 @@ pub(super) fn enumerate_fraction_policies(
     let mut candidate_bytes = 0_u64;
     let mut examined = 0_u64;
     'policies: loop {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         examined = examined.saturating_add(1);
         if examined > limit {
             return Err(UnboundedError::MaxPolicyIterations);
@@ -289,7 +289,7 @@ pub(super) fn enumerate_fraction_policies(
         // values, so it is not itself a candidate scalar; the enumeration
         // also considers the policies that route all states to either
         // extremal class.
-        let bottom_components = policy_bottom_components(graph, component, &policy, meter, cancel)?;
+        let bottom_components = policy_bottom_components(graph, component, &policy, item, cancel)?;
         if bottom_components.len() == 1 {
             let recurrent = &bottom_components[0];
             let stationary = stationary_distribution_with_policy(
@@ -309,7 +309,7 @@ pub(super) fn enumerate_fraction_policies(
             let mut rewards = vec![zero(); component.len()];
             let mut weights = vec![zero(); component.len()];
             for (component_local, state) in component.iter().copied().enumerate() {
-                charge_refinement_work(meter, cancel)?;
+                charge_refinement_work(item)?;
                 let action = policy[state].ok_or(UnboundedError::MissingAction)?;
                 let choice = graph.choices[state]
                     .get(action)

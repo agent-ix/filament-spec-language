@@ -309,7 +309,7 @@ impl Source {
     #[implements("FR-924-AC-10", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
     pub fn accepting_components(
         &self,
-        meter: &mut filament_exact::Meter,
+        item: &crate::exact_probabilistic::item::ItemExec<'_>,
         cancel: &Cancel,
     ) -> Result<Vec<Vec<usize>>, crate::exact_probabilistic::FairProductError> {
         use crate::exact_probabilistic::fair::{
@@ -324,11 +324,11 @@ impl Source {
             ) || matches!(edge.choice, ProductAction::IdleObserve)
         };
         for (index, edge) in self.product.edges.iter().enumerate() {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             if self
                 .observations
                 .get_by(&index, &mut |left, right| {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     Ok::<_, crate::exact_probabilistic::unbounded::UnboundedError>(left.cmp(right))
                 })?
                 .is_some()
@@ -339,7 +339,7 @@ impl Source {
         }
         let mut obligations = Vec::new();
         for constraint in &self.product.fairness {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             let operation = self
                 .product
                 .fairness_operations
@@ -352,7 +352,7 @@ impl Source {
             if !whole {
                 for enabled in &self.enabled {
                     for identity in enabled {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         if identity.operation() == operation.text {
                             identities.insert(identity);
                         }
@@ -372,10 +372,10 @@ impl Source {
                 let mut enabled = Vec::new();
                 let mut fired = Vec::new();
                 for state in self.product.ids() {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     let mut active = false;
                     for identity in &self.enabled[state.index()] {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         active |= matches(identity);
                     }
                     enabled.push(Some(active));
@@ -387,7 +387,7 @@ impl Source {
                     for choice in &graph.choices[state.index()] {
                         let mut observed = false;
                         for edge in &choice.edges {
-                            charge_refinement_work(meter, cancel)?;
+                            charge_refinement_work(item)?;
                             observed |= actual_observation(edge);
                         }
                         actions.push(selected && observed);
@@ -402,7 +402,7 @@ impl Source {
             }
         }
         let components =
-            source_fair_components_with_meter(&self.product, &obligations, meter, cancel)?;
+            source_fair_components_with_meter(&self.product, &obligations, item, cancel)?;
         let mut accepting = Vec::new();
         for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
@@ -412,14 +412,14 @@ impl Source {
                 for choice in &graph.choices[*state] {
                     let mut internal = true;
                     for edge in &choice.edges {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         internal &= members.contains(&edge.to.index());
                     }
                     if !internal {
                         continue;
                     }
                     for edge in &choice.edges {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         elapsed |= edge.elapsed > zero();
                         observed |= actual_observation(edge);
                     }
