@@ -2343,6 +2343,11 @@ impl<'w> LeafWalk<'w> {
 }
 
 impl<'a> Lowering<'a> {
+    /// The execution context this lowering builds and retains values under.
+    pub(crate) fn exec(&self) -> &StageExec {
+        self.exec
+    }
+
     /// The catalogued all-instances operation over a population. Both the
     /// refinement population read and `allInstances` use this same operation
     /// and member construction.

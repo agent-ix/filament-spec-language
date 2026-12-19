@@ -2453,8 +2453,21 @@ fn lower_declarations(
     }
     // FR-094: selected model type references root their named units even
     // when no expression reaches a unit-typed member.
+    let declared_units = check::declared_unit_ids(
+        self_units,
+        package_unit_ids,
+        lowering.exec().bounds(),
+        lowering.exec().storage(),
+    )
+    .map_err(|stop| {
+        crate::check::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+            "declared-units",
+        )
+    });
     if let Err(refusal) =
-        lowering.model_type_unit_nodes(&check::declared_unit_ids(self_units, package_unit_ids))
+        declared_units.and_then(|units| lowering.model_type_unit_nodes(&units))
     {
         refusals.push(refusal);
         if cancel.tripped().is_some() {

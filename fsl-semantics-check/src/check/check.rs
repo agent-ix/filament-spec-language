@@ -104,7 +104,7 @@ use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     admits_equality_conversion, CompositeShape, EqualityOperand, EqualityOperator,
-    FieldDeclaration, StorageRequest, StorageUnit, TypeEnvironment,
+    FieldDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 use filament_semantic_value::location::{
@@ -133,17 +133,43 @@ pub struct EnumBinding {
     /// for an ordered enum, case-identifier byte order otherwise --
     /// `AdmittedEnumDeclaration::admit` already refuses any other order).
     pub members: Vec<EnumValue>,
+    /// The kernel shape of `members`, admitted once when the binding is made.
+    shape: EnumShape,
 }
 
 impl EnumBinding {
+    /// Bind `declaration` to `name` with its admitted `members`, admitting
+    /// its kernel shape under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel's stop when the shape cannot be admitted.
+    pub fn new(
+        name: String,
+        declaration: AdmittedEnumDeclaration,
+        members: Vec<EnumValue>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let shape = EnumShape::construct(
+            declaration.declaration().is_ordered(),
+            members.iter().map(EnumValue::variant).collect(),
+            bounds,
+            storage,
+        )?;
+        Ok(Self {
+            name,
+            declaration,
+            members,
+            shape,
+        })
+    }
+
     /// This binding's kernel `ValueType::Enum` shape (ADR-013 O-14): the
     /// FR-141 canonical, ranked member list. `self.members` is already in
-    /// that order, so each member's rank is exactly its index here.
+    /// that order, so each member's rank is exactly its index here. The
+    /// returned shape shares the binding's admitted storage.
     pub fn shape(&self) -> EnumShape {
-        EnumShape::new(
-            self.declaration.declaration().is_ordered(),
-            self.members.iter().map(EnumValue::variant),
-        )
+        self.shape.clone()
     }
 }
 
@@ -158,7 +184,7 @@ pub(crate) type ResolvedSignature = (Vec<(String, ValueType)>, ValueType);
 /// already-resolved model signature, and the FR-091 assembler records the
 /// check-owned signature it resolved from each source function's type
 /// forms. Every other caller holds the empty default.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ResolvedSignatures(std::collections::BTreeMap<usize, ResolvedSignature>);
 
 impl ResolvedSignatures {
@@ -218,11 +244,19 @@ impl StagedTypes {
 /// lifetime the reader does not name.
 pub trait StagedReads {
     /// Run `read` over the pending admission.
-    fn read(&self, read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>));
+    fn read(
+        &self,
+        read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>),
+    );
 }
 
-impl StagedReads for std::cell::RefCell<filament_semantic_value::declaration::PendingTypeEnvironment<'_>> {
-    fn read(&self, read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>)) {
+impl StagedReads
+    for std::cell::RefCell<filament_semantic_value::declaration::PendingTypeEnvironment<'_>>
+{
+    fn read(
+        &self,
+        read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>),
+    ) {
         read(&mut self.borrow_mut());
     }
 }
@@ -934,7 +968,6 @@ impl Default for DecimalLiteralLimits {
 }
 
 /// Everything names resolve against, apart from function bodies.
-#[derive(Clone)]
 pub struct Scope {
     pub(crate) authoring: Option<super::AuthoringObservation>,
     /// The limits on decimal literal scale, and the total counted so far.
@@ -1182,7 +1215,7 @@ impl Drop for Scope {
 
 /// `Scope`'s by-name lookups, keyed by the parsed parts of a name,
 /// so resolving a name is a map lookup, not a scan of every declaration.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct ScopeIndex {
     /// Every type a declared name binds, in resolution order: aliases,
     /// composites, enums, then object types. More than one is ambiguous.
@@ -1255,7 +1288,7 @@ pub(crate) fn model_unit_ids(
         .iter()
         .filter_map(|unit| {
             let key = crate::check::assemble::package_unit_key(model, unit)?;
-            Some((unit.name.clone(), filament_exact::UnitId::declared(key)))
+            Some((unit.name.clone(), filament_exact::UnitId::Declared(key)))
         })
         .collect()
 }
@@ -1279,12 +1312,11 @@ pub(crate) fn package_unit_ids(
 pub(crate) fn declared_unit_ids(
     graph: &filament_semantic_value::unit::UnitGraph,
     packages: &[filament_exact::UnitId],
-) -> BTreeMap<String, filament_exact::UnitId> {
-    unit_ids_by_name(
-        graph,
-        &filament_semantic_value::quantity::UnitTable::declared(graph),
-        packages,
-    )
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BTreeMap<String, filament_exact::UnitId>, filament_exact::Stop> {
+    let declared = filament_semantic_value::quantity::UnitTable::declared(graph, bounds, storage)?;
+    Ok(unit_ids_by_name(graph, &declared, packages))
 }
 
 /// Whether an untyped member is a field or an operation.
@@ -1319,12 +1351,14 @@ impl ScopeIndex {
     fn new(
         types: &TypeEnvironment,
         enums: &[EnumBinding],
-        aliases: &[(String, ValueType)],
+        aliases: Vec<(String, ValueType)>,
         model_operations: &[String],
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let mut index = Self::default();
         for (alias, value_type) in aliases {
-            index.named_type(alias, value_type.clone());
+            index.named_type(&alias, value_type);
         }
         for declaration in types.composites() {
             index.named_type(declaration.name(), ValueType::Composite(declaration.key()));
@@ -1332,7 +1366,9 @@ impl ScopeIndex {
         for (position, binding) in enums.iter().enumerate() {
             index.named_type(&binding.name, ValueType::Enum(binding.shape()));
             for member in &binding.members {
-                index.enum_member_index.record(member.clone());
+                index
+                    .enum_member_index
+                    .record(member.clone(), bounds, storage)?;
             }
             let cases = index.enum_members.entry(binding.name.clone()).or_default();
             for (member, value) in binding.members.iter().enumerate() {
@@ -1354,17 +1390,25 @@ impl ScopeIndex {
         for (position, binding) in enums.iter().enumerate() {
             let shape = binding.shape();
             if !index.enum_shapes.contains_key(&shape) {
-                let members = index.enum_member_index.filtered(shape.variants().cloned());
+                let members =
+                    index
+                        .enum_member_index
+                        .filtered(shape.variants().cloned(), bounds, storage)?;
                 index.enum_shapes.insert(shape, (position, members));
             }
         }
         index.model_operations = model_operations.iter().cloned().collect();
-        index
+        Ok(index)
     }
 
     /// Index `variant_types`: each type's name resolves to its enum shape
     /// and each `T::Case` to its runtime member (FR-360 item 4).
-    fn variant_types(&mut self, variant_types: &[VariantTypeDeclaration]) {
+    fn variant_types(
+        &mut self,
+        variant_types: &[VariantTypeDeclaration],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), filament_exact::Stop> {
         for (position, declared) in variant_types.iter().enumerate() {
             let shape = declared.shape();
             self.named_type(declared.name(), ValueType::Enum(shape.clone()));
@@ -1376,9 +1420,11 @@ impl ScopeIndex {
             for (member, value) in declared.members().iter().enumerate() {
                 cases.insert(value.case().to_owned(), (position, member));
                 self.bare_cases.insert(value.case().to_owned());
-                self.enum_member_index.record(value.clone());
+                self.enum_member_index
+                    .record(value.clone(), bounds, storage)?;
             }
         }
+        Ok(())
     }
 
     fn named_type(&mut self, name: &str, value_type: ValueType) {
@@ -1390,7 +1436,15 @@ impl ScopeIndex {
 }
 
 impl Scope {
-    /// A scope over these declarations, with its by-name lookups built once.
+    /// A scope over these declarations, with its by-name lookups built once
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel's stop when the lookups cannot be admitted.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the scope's declaration parts and the context its lookups are admitted under"
+    )]
     pub(crate) fn new(
         types: TypeEnvironment,
         operations: OperationTable,
@@ -1399,9 +1453,11 @@ impl Scope {
         model_operations: Vec<String>,
         ieee_profile: Option<AdmittedIeeeProfile>,
         dispatch_operations: Vec<DispatchOperation>,
-    ) -> Self {
-        let index = ScopeIndex::new(&types, &enums, &aliases, &model_operations);
-        Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let index = ScopeIndex::new(&types, &enums, aliases, &model_operations, bounds, storage)?;
+        Ok(Self {
             decimal_literal_limits: DecimalLiteralLimits::default(),
             decimal_literal_total: fsl_foundation::tally::Tally::default(),
             types,
@@ -1435,7 +1491,7 @@ impl Scope {
             symmetric_objects: BTreeMap::new(),
             index,
             imports: BTreeMap::new(),
-        }
+        })
     }
 
     /// The admitted operation declaration of `name` on its declaring type.
@@ -1517,24 +1573,42 @@ impl Scope {
         Some(scope)
     }
 
-    /// Seal one generated plan union with the actual lowered declaration id.
-    pub(crate) fn seal_plan_union(&mut self, handle: NodeKey, settled: NodeKey) -> Option<()> {
-        let CompositeShape::Union(members) = self.types.composite(handle.clone())?.shape() else {
-            return None;
+    /// Seal one generated plan union with the actual lowered declaration id
+    /// under `bounds` and `storage`: `Ok(None)` when `handle` names no
+    /// union the environment admits sealed this way.
+    ///
+    /// # Errors
+    /// The kernel's stop.
+    pub(crate) fn seal_plan_union(
+        &mut self,
+        handle: NodeKey,
+        settled: NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<()>, filament_exact::Stop> {
+        let Some(declaration) = self.types.composite(&handle, bounds, storage)? else {
+            return Ok(None);
         };
-        let bindings = members
-            .iter()
-            .map(|member| {
-                filament_exact::UnionMember::from_admitted(
-                    settled.clone(),
-                    member.identifier().to_owned(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        self.types
-            .seal_union_verified(handle, settled, bindings)
-            .ok()
+        let CompositeShape::Union(members) = declaration.shape() else {
+            return Ok(None);
+        };
+        let mut bindings = Vec::new();
+        for member in members {
+            bindings.push(filament_exact::UnionMember::construct(
+                settled.clone(),
+                member.identifier().to_owned(),
+                bounds,
+                storage,
+            )?);
+        }
+        match self
+            .types
+            .seal_union_verified(handle, settled, bindings, bounds, storage)
+        {
+            Ok(()) => Ok(Some(())),
+            Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => Err(stop),
+            Err(filament_semantic_value::declaration::EnvironmentError::Failure(_)) => Ok(None),
+        }
     }
 
     /// This scope with the object types the admitted models' `symmetric`
@@ -1554,17 +1628,20 @@ impl Scope {
     pub(crate) fn symmetric_population_in(
         &self,
         value_type: &ValueType,
-    ) -> Option<&DeclarationKey> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&DeclarationKey>, filament_exact::Stop> {
         if self.symmetric_objects.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut pending = vec![value_type];
         let mut seen = BTreeSet::new();
         while let Some(current) = pending.pop() {
+            bounds.poll()?;
             match current {
                 ValueType::Reference(object) => {
                     if let Some(population) = self.symmetric_objects.get(object) {
-                        return Some(population);
+                        return Ok(Some(population));
                     }
                 }
                 ValueType::Option(payload) => pending.push(payload),
@@ -1573,13 +1650,13 @@ impl Scope {
                 ValueType::Composite(key) if seen.insert(key.clone()) => {
                     match self
                         .types
-                        .composite(key.clone())
+                        .composite(key, bounds, storage)?
                         .map(|declaration| declaration.shape())
                     {
                         Some(CompositeShape::Record(fields)) => {
                             pending.extend(fields.iter().map(|field| field.value_type()));
                         }
-                        Some(CompositeShape::Tuple(positions)) => pending.extend(positions),
+                        Some(CompositeShape::Tuple(positions)) => pending.extend(positions.iter()),
                         Some(CompositeShape::Union(members)) => {
                             pending.extend(members.iter().flat_map(|member| member.positions()))
                         }
@@ -1589,7 +1666,7 @@ impl Scope {
                 _ => {}
             }
         }
-        None
+        Ok(None)
     }
 
     /// This scope with `imports`, each admitted import by its qualifier.
@@ -1692,13 +1769,19 @@ impl Scope {
 
     /// This scope with the unit bounds on the slots of `models`' records and
     /// tuples.
-    pub(crate) fn with_unit_bounds(mut self, models: &[AdmittedModel]) -> Self {
+    pub(crate) fn with_unit_bounds(
+        mut self,
+        models: &[AdmittedModel],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let packages: Vec<_> = models
             .iter()
             .filter_map(AdmittedModel::records_with_unit_bounds)
             .collect();
-        self.unit_bounds = CompositeBounds::of_records(packages.iter().map(Vec::as_slice));
-        self
+        self.unit_bounds =
+            CompositeBounds::of_records(packages.iter().map(Vec::as_slice), bounds, storage)?;
+        Ok(self)
     }
 
     /// The unit bounds a source position typed `form` holds: those of the
@@ -1821,10 +1904,20 @@ impl Scope {
             .find(|member| member.kind == kind && &member.owner == owner && member.name == name)
     }
 
-    pub(crate) fn with_variant_types(mut self, variant_types: Vec<VariantTypeDeclaration>) -> Self {
-        self.index.variant_types(&variant_types);
+    /// This scope with the admitted models' variant types indexed under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel's stop when the index cannot be admitted.
+    pub(crate) fn with_variant_types(
+        mut self,
+        variant_types: Vec<VariantTypeDeclaration>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        self.index.variant_types(&variant_types, bounds, storage)?;
         self.variant_types = variant_types;
-        self
+        Ok(self)
     }
 
     /// This scope with each unit's model aliases, through which a
@@ -2143,13 +2236,19 @@ impl Scope {
 
     /// The member index holding exactly `shape`'s members (SR-511 M2),
     /// shared, not copied, when `shape` is a declared enum's.
-    pub(crate) fn enum_members_of(&self, shape: &EnumShape) -> EnumMemberIndex {
+    pub(crate) fn enum_members_of(
+        &self,
+        shape: &EnumShape,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<EnumMemberIndex, filament_exact::Stop> {
         match self.index.enum_shapes.get(shape) {
-            Some((_, members)) => members.clone(),
-            None => self
-                .index
-                .enum_member_index
-                .filtered(shape.variants().cloned()),
+            Some((_, members)) => Ok(members.clone()),
+            None => {
+                self.index
+                    .enum_member_index
+                    .filtered(shape.variants().cloned(), bounds, storage)
+            }
         }
     }
 
@@ -3030,91 +3129,21 @@ pub(crate) fn cancelled_refusal(location: &Location) -> SemanticCheckRefusal {
     )
 }
 
-/// `value_type` with every `Reference<Clock>` replaced by `Boolean`, a leaf
-/// the type environment admits wherever a reference is; `None` when a map
-/// built from the result would have a key that is no leaf.
-///
-/// The walk keeps its own stack, so a type nested to any depth the parser
-/// admits does not consume the thread's stack (FR-356-AC-7).
-#[cfg(all(test, feature = "test-heavy"))]
-fn clock_reference_as_leaf(
-    value_type: &ValueType,
+/// Grow a declared-type walk's worklist by `additional` entries, refusing a
+/// denied allocation as the storage failure it is (FR-534-AC-2).
+fn reserve_pending<T>(
+    pending: &mut Vec<T>,
+    additional: usize,
     location: &Location,
-) -> Result<ValueType, SemanticCheckRefusal> {
-    fn reserve<T>(values: &mut Vec<T>, location: &Location) -> Result<(), SemanticCheckRefusal> {
-        let request = StorageRequest::new(1, StorageUnit::AdditionalElements);
-        values
-            .try_reserve(1)
-            .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))
-    }
-
-    enum Step<'a> {
-        Visit(&'a ValueType),
-        Option,
-        Collection(&'a CollectionType),
-        Map(&'a filament_exact::MapType),
-    }
-    let mut steps = Vec::new();
-    reserve(&mut steps, location)?;
-    steps.push(Step::Visit(value_type));
-    let mut built: Vec<ValueType> = Vec::new();
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::Visit(visited) => match visited {
-                ValueType::ClockReference => {
-                    reserve(&mut built, location)?;
-                    built.push(ValueType::Boolean);
-                }
-                ValueType::Option(payload) => {
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Option);
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(payload));
-                }
-                ValueType::Collection(collection) => {
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Collection(collection));
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(collection.element()));
-                }
-                ValueType::Map(map) => {
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Map(map));
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(map.values()));
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(map.key()));
-                }
-                other => {
-                    reserve(&mut built, location)?;
-                    built.push(other.clone());
-                }
-            },
-            Step::Option => {
-                let payload = built.pop().ok_or_else(|| mismatch(location))?;
-                reserve(&mut built, location)?;
-                built.push(ValueType::Option(Arc::new(payload)));
-            }
-            Step::Collection(collection) => {
-                let element = built.pop().ok_or_else(|| mismatch(location))?;
-                reserve(&mut built, location)?;
-                built.push(ValueType::collection(CollectionType::new(
-                    collection.kind(),
-                    element,
-                    collection.bound(),
-                )));
-            }
-            Step::Map(map) => {
-                let values = built.pop().ok_or_else(|| mismatch(location))?;
-                let key = built.pop().ok_or_else(|| mismatch(location))?;
-                let map_type = filament_exact::MapType::new(key, values, map.bound())
-                    .map_err(|_| mismatch(location))?;
-                reserve(&mut built, location)?;
-                built.push(ValueType::Map(Arc::new(map_type)));
-            }
-        }
-    }
-    built.pop().ok_or_else(|| mismatch(location))
+) -> Result<(), SemanticCheckRefusal> {
+    pending.try_reserve(additional).map_err(|_| {
+        refuse(
+            location,
+            CheckCause::TypeCheckStorage(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: additional.saturating_mul(std::mem::size_of::<T>()),
+            }),
+        )
+    })
 }
 
 fn mismatch(location: &Location) -> SemanticCheckRefusal {
@@ -3726,6 +3755,26 @@ impl<'a> Typer<'a> {
             .map_err(|stop| super::stage_exec::stop_refusal(location, &stop, "typer-copy"))
     }
 
+    /// The value limits and cancellation this pass's kernel operations run under.
+    pub(crate) const fn bounds(&self) -> &filament_exact::Bounds {
+        self.exec.bounds()
+    }
+
+    /// The live byte owner of the values this pass builds and retains.
+    pub(crate) const fn storage(&self) -> &filament_exact::StorageBudget {
+        self.exec.storage()
+    }
+
+    /// The refusal of a kernel operation this pass ran and the kernel
+    /// stopped, at `location`.
+    pub(crate) fn stopped(
+        &self,
+        location: &Location,
+        stop: &filament_exact::Stop,
+    ) -> SemanticCheckRefusal {
+        super::stage_exec::stop_refusal(location, stop, "typer-stop")
+    }
+
     pub(crate) fn with_complete_value(mut self, complete_value: bool) -> Self {
         self.complete_value = complete_value;
         self
@@ -4209,26 +4258,21 @@ impl<'a> Typer<'a> {
         // Ask the owner to check the original borrowed type first. This keeps
         // its fallible traversal reservation ahead of the local conversion
         // worklist and preserves the owner's native allocation request.
-        let original_check = self.scope.types.try_check_type(value_type);
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let original_check = self.scope.types.try_check_type(value_type, bounds, storage);
         if matches!(
             &original_check,
-            Err(
-                filament_semantic_value::declaration::TypeCheckError::Allocation(_)
-                    | filament_semantic_value::declaration::TypeCheckError::Capacity(_)
-            )
+            Err(filament_semantic_value::declaration::TypeCheckError::Stopped(_))
         ) {
             return original_check
                 .map_err(|failure| SemanticCheckRefusal::from_type_check(location, failure));
         }
         // Validate leaves directly instead of rebuilding an equivalent
-        // ValueType with Arc allocations. Arc::new and the collection/map
-        // constructors abort on allocation failure, so they cannot preserve
-        // the owner's typed allocation refusal (FR-534-AC-2).
+        // ValueType, whose construction would admit storage the walk does
+        // not retain; the worklist's own growth is a fallible reservation
+        // (FR-534-AC-2).
         let mut pending = Vec::new();
-        let request = StorageRequest::new(1, StorageUnit::AdditionalElements);
-        pending
-            .try_reserve(1)
-            .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+        reserve_pending(&mut pending, 1, location)?;
         pending.push(value_type);
         if matches!(
             &original_check,
@@ -4242,13 +4286,25 @@ impl<'a> Typer<'a> {
             while let Some(value_type) = pending.pop() {
                 match value_type {
                     ValueType::Composite(key)
-                        if crate::check::step_read::identity_of_key(key).is_none()
-                            && self.scope.types.composite(key.clone()).is_none() =>
+                        if crate::check::step_read::identity_of_key(key).is_none() =>
                     {
-                        return Err(refuse(location, CheckCause::MissingName(key.to_string())));
+                        let declared = self
+                            .scope
+                            .types
+                            .composite(key, bounds, storage)
+                            .map_err(|stop| self.stopped(location, &stop))?;
+                        if declared.is_none() {
+                            let name = key
+                                .to_identity_text(bounds, storage)
+                                .map_err(|stop| self.stopped(location, &stop))?;
+                            return Err(refuse(
+                                location,
+                                CheckCause::MissingName(name.as_str().to_owned()),
+                            ));
+                        }
                     }
                     ValueType::Reference(key)
-                        if self.scope.types.object_type(key.clone()).is_none() =>
+                        if self.scope.types.object_type_ref(key).is_none() =>
                     {
                         return Err(refuse(
                             location,
@@ -4256,30 +4312,22 @@ impl<'a> Typer<'a> {
                         ));
                     }
                     ValueType::Option(payload) => {
-                        pending.try_reserve(1).map_err(|_| {
-                            refuse(location, CheckCause::TypeCheckAllocation(request))
-                        })?;
+                        reserve_pending(&mut pending, 1, location)?;
                         pending.push(payload);
                     }
                     ValueType::Collection(collection) => {
-                        pending.try_reserve(1).map_err(|_| {
-                            refuse(location, CheckCause::TypeCheckAllocation(request))
-                        })?;
+                        reserve_pending(&mut pending, 1, location)?;
                         pending.push(collection.element());
                     }
                     ValueType::Map(map) => {
-                        pending.try_reserve(2).map_err(|_| {
-                            refuse(location, CheckCause::TypeCheckAllocation(request))
-                        })?;
+                        reserve_pending(&mut pending, 2, location)?;
                         pending.push(map.key());
                         pending.push(map.values());
                     }
                     _ => {}
                 }
             }
-            pending
-                .try_reserve(1)
-                .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+            reserve_pending(&mut pending, 1, location)?;
             pending.push(value_type);
         }
         while let Some(value_type) = pending.pop() {
@@ -4305,9 +4353,7 @@ impl<'a> Typer<'a> {
                     // admit (FR-230-AC-71).
                 }
                 ValueType::Option(payload) => {
-                    pending
-                        .try_reserve(1)
-                        .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+                    reserve_pending(&mut pending, 1, location)?;
                     pending.push(payload);
                 }
                 ValueType::Collection(collection) => {
@@ -4318,20 +4364,16 @@ impl<'a> Typer<'a> {
                     if original_check.is_err() {
                         self.scope
                             .types
-                            .try_check_type(value_type)
+                            .try_check_type(value_type, bounds, storage)
                             .map_err(|refusal| {
                                 SemanticCheckRefusal::from_type_check(location, refusal)
                             })?;
                     }
-                    pending
-                        .try_reserve(1)
-                        .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+                    reserve_pending(&mut pending, 1, location)?;
                     pending.push(collection.element());
                 }
                 ValueType::Map(map) => {
-                    pending
-                        .try_reserve(2)
-                        .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+                    reserve_pending(&mut pending, 2, location)?;
                     pending.push(map.key());
                     pending.push(map.values());
                 }
@@ -4347,7 +4389,7 @@ impl<'a> Typer<'a> {
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
                     self.scope
                         .types
-                        .try_check_type(value_type)
+                        .try_check_type(value_type, bounds, storage)
                         .map_err(|refusal| {
                             SemanticCheckRefusal::from_type_check(location, refusal)
                         })?
@@ -4371,7 +4413,7 @@ impl<'a> Typer<'a> {
                 ValueType::Population(_) if original_check.is_err() => self
                     .scope
                     .types
-                    .try_check_type(value_type)
+                    .try_check_type(value_type, bounds, storage)
                     .map_err(|refusal| SemanticCheckRefusal::from_type_check(location, refusal))?,
                 ValueType::Population(_) => {}
             }
@@ -6864,7 +6906,15 @@ impl<'a> Typer<'a> {
         if self.clause_kind == ClauseKind::Body {
             return None;
         }
-        let population = self.scope.symmetric_population_in(operand)?.clone();
+        let population =
+            match self
+                .scope
+                .symmetric_population_in(operand, self.bounds(), self.storage())
+            {
+                Ok(Some(population)) => population.clone(),
+                Ok(None) => return None,
+                Err(stop) => return Some(self.stopped(location, &stop)),
+            };
         Some(refuse(
             location,
             CheckCause::IdentityObservingForm(Box::new(IdentityObserving {
@@ -7669,39 +7719,20 @@ mod holds_float_tests {
     /// behind an option, a collection or a map's values (filament-exact
     /// FR-386); a bounded quantity is not a float. No FSL criterion pins the
     /// map arm itself.
-    /// FR-356-AC-7: the model-receiver reference test and the clock-leaf
-    /// rewrite walk a 100,000-deep `Option` type on a 512 KiB stack.
+    /// FR-356-AC-7: the model-receiver reference walk reads a 100,000-deep
+    /// `Option` type on a 512 KiB stack.
     #[test]
     fn a_100000_deep_option_type_is_walked_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let nest = |leaf: ValueType| {
-                    let mut value_type = leaf;
-                    for _ in 0..100_000 {
-                        value_type = ValueType::option(value_type);
-                    }
-                    value_type
-                };
-                let clock = ValueType::ClockReference;
-                let held = nest(clock);
-                let plain = nest(ValueType::Integer);
-                assert!(!Typer::holds_references(&plain));
-                let location = Location::at(Origin::Expression, &[]);
-                // A clock reference is the checker's own `ClockReference` type; the
-                // rewrite turns it into its Boolean leaf at the bottom of the nest.
-                let leafed = clock_reference_as_leaf(&held, &location).expect("a leaf rewrite");
-                let (mut depth, mut at) = (0_usize, &leafed);
-                while let ValueType::Option(payload) = at {
-                    depth += 1;
-                    at = payload;
+                let exec = crate::check::stage_exec::StageExec::roomy();
+                let mut plain = ValueType::Integer;
+                for _ in 0..100_000 {
+                    plain = ValueType::option(plain, exec.bounds(), exec.storage())
+                        .expect("a roomy context admits the nest");
                 }
-                assert_eq!((depth, at), (100_000, &ValueType::Boolean));
-                assert_eq!(
-                    clock_reference_as_leaf(&plain, &location)
-                        .expect("a plain type passes through the rewrite"),
-                    plain
-                );
+                assert!(!Typer::holds_references(&plain));
             })
             .expect("the thread spawns")
             .join()
