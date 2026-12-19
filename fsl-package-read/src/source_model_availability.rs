@@ -8,7 +8,7 @@ use crate::BarePackage;
 use filament_contract_model::{
     CheckedNodeId, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::source::PackageProbabilistic;
 use ix_trace_rs::implements;
@@ -37,9 +37,7 @@ mod key_index;
 mod timed;
 
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
-use filament_contract_model::{
-    CheckedTraversalBudget, CheckedTraversalCharge, CheckedTraversalFootprint,
-};
+use crate::native_row::NativeChargeKind;
 use fsl_package_base::internal::native_row;
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -57,22 +55,12 @@ fn charge(
     kind: NativeChargeKind,
     amount: u128,
 ) -> Result<(), SourceModelInputReadError> {
-    let event = match kind {
-        NativeChargeKind::Work => CheckedTraversalCharge::Work {
-            units: amount,
-            locus: locus(row),
-        },
-        NativeChargeKind::Storage => CheckedTraversalCharge::Storage {
-            footprint: CheckedTraversalFootprint {
-                logical_units: amount,
-                owned_bytes: 0,
-            },
-            locus: locus(row),
-        },
-    };
-    preparation
-        .charge(event)
-        .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
+    let _ = row;
+    match kind {
+        NativeChargeKind::Work => preparation.work(amount),
+        NativeChargeKind::Storage => preparation.storage(amount, 0),
+    }
+    .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -101,10 +89,7 @@ fn room<T>(
             values.len() as u128,
         )?;
         preparation
-            .charge(CheckedTraversalCharge::AllocationReservation {
-                bytes: requested,
-                locus: locus(row),
-            })
+            .storage(0, requested as u128)
             .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
         values.try_reserve_exact(additional).map_err(|error| {
             SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
@@ -125,10 +110,7 @@ fn copy_text(
         .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
     let mut output = String::new();
     preparation
-        .charge(CheckedTraversalCharge::AllocationReservation {
-            bytes: value.len(),
-            locus: locus(row),
-        })
+        .storage(0, value.len() as u128)
         .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
     output.try_reserve_exact(value.len()).map_err(|error| {
         SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
@@ -179,8 +161,7 @@ impl<'p> UnavailableSourceModels<'p> {
         package: &'p BarePackage<'p>,
         source_objects: bool,
         retain_unavailable: bool,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &mut NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<(SourceModel, Self), SourceModelInputReadError> {
         let mut available = SourceModel::default();
@@ -196,10 +177,8 @@ impl<'p> UnavailableSourceModels<'p> {
         if !source_objects {
             return Ok((available, unavailable));
         }
-        let mut budget = budget;
-        let groups =
-            package.source_model_inputs_with_native_budget(budget.as_deref_mut(), cancel, keys)?;
-        let mut preparation = InputPreparation::new(budget, cancel, locus(0));
+        let groups = package.source_model_inputs_with_native_budget(budget, keys)?;
+        let mut preparation = InputPreparation::of(budget, locus(0));
         let mut units = Vec::new();
         for (row, group) in groups.into_iter().enumerate() {
             charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
@@ -361,10 +340,9 @@ impl<'p> UnavailableSourceModels<'p> {
     pub fn retain_available(
         &self,
         nodes: &mut PackageProbabilistic,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<(), SourceModelInputReadError> {
-        let mut preparation = InputPreparation::new(budget, cancel, locus(0));
+        let mut preparation = InputPreparation::of(budget, locus(0));
         charge(&mut preparation, 0, NativeChargeKind::Work, 1)?;
         if self.models.is_empty() {
             return Ok(());

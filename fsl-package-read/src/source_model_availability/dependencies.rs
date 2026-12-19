@@ -9,11 +9,11 @@ use std::collections::HashMap;
 struct Traversal<'a, 'b>(&'a mut InputPreparation<'b>);
 impl CheckedTraversalBudget for Traversal<'_, '_> {
     type Error = SourceModelInputReadError;
-    #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        self.0
-            .charge(event)
-            .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
+    fn bounds(&self) -> &filament_exact::Bounds {
+        CheckedTraversalBudget::bounds(&*self.0)
+    }
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        CheckedTraversalBudget::storage(&*self.0)
     }
 }
 
@@ -87,10 +87,7 @@ fn indices<'a, 'package>(
         };
         charge(preparation, row, NativeChargeKind::Storage, 1)?;
         preparation
-            .charge(CheckedTraversalCharge::AllocationReservation {
-                bytes: std::mem::size_of::<(*const CheckedNodeId, usize)>(),
-                locus: locus(row),
-            })
+            .storage(0, std::mem::size_of::<(*const CheckedNodeId, usize)>() as u128)
             .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
         rows.try_reserve(1).map_err(|error| {
             SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(

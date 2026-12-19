@@ -3,8 +3,8 @@
 
 use super::{normal, pending, BareClauseRefusal, CheckedNodeId};
 use filament_contract_model::{
-    CheckedReferenceTraversalError, CheckedTerm, CheckedTraversalBudget, CheckedTraversalCharge,
-    NativeJoinLocus, NativeJoinLocusSource,
+    CheckedReferenceTraversalError, CheckedTerm, CheckedTraversalBudget, NativeJoinLocus,
+    NativeJoinLocusSource,
 };
 use ix_trace_rs::implements;
 
@@ -13,18 +13,12 @@ struct Traversal<'a, 'b>(&'a mut normal::Budget<'b>);
 impl CheckedTraversalBudget for Traversal<'_, '_> {
     type Error = BareClauseRefusal;
 
-    #[implements("FR-940-AC-84")]
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        match event {
-            CheckedTraversalCharge::Work { units, .. } => self
-                .0
-                .charge(usize::try_from(units).unwrap_or(usize::MAX), 0),
-            CheckedTraversalCharge::Storage { footprint, .. } => self.0.charge(
-                0,
-                usize::try_from(footprint.owned_bytes).unwrap_or(usize::MAX),
-            ),
-            CheckedTraversalCharge::AllocationReservation { bytes, .. } => self.0.charge(0, bytes),
-        }
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.0.bounds
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.0.owner
     }
 }
 

@@ -41,7 +41,6 @@ use crate::reader_protocol_projection::preparation::native_type::{
 use crate::reader_protocol_projection::{declared_value_type, TypeError, TypeReader};
 use crate::BarePackage;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::Cancel;
 
 mod funding;
 
@@ -228,6 +227,12 @@ pub enum SourceModelInputReadError {
     /// The original native allowance, cancellation or codec stopped the pass.
     #[error(transparent)]
     Preparation(#[from] InputPreparationFailure),
+}
+
+impl From<filament_exact::Stop> for SourceModelInputReadError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Preparation(stop.into())
+    }
 }
 
 enum SourceReadFailure {
@@ -616,7 +621,7 @@ impl BarePackage<'_> {
     }
 
     /// Construct the same carried source rows under the invocation's original
-    /// cumulative allowance and observing cancellation handle.
+    /// bounds, cancellation handle and live storage owner.
     ///
     /// # Errors
     /// Shared fact faults and the original first preparation stop remain
@@ -625,34 +630,30 @@ impl BarePackage<'_> {
     #[cfg(feature = "test-support")]
     pub fn source_model_inputs_with_native_budget(
         &self,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &mut NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
-        self.source_model_inputs_native(budget, cancel, keys)
+        self.source_model_inputs_native(budget, keys)
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     #[cfg(not(feature = "test-support"))]
     pub(crate) fn source_model_inputs_with_native_budget(
         &self,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &mut NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
-        self.source_model_inputs_native(budget, cancel, keys)
+        self.source_model_inputs_native(budget, keys)
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn source_model_inputs_native(
         &self,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &mut NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
-        let native = NativeTypePreparation::new(InputPreparation::new(
+        let native = NativeTypePreparation::new(InputPreparation::of(
             budget,
-            cancel,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "source-model-input",
