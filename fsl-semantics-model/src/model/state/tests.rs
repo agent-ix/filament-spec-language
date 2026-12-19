@@ -109,8 +109,17 @@ mod stack_safe_tests {
     };
     use crate::small_stack::on_small_stack;
     use filament_exact::{Integer, Presence, Quantity, Rational, StorageBox, UnitId};
-    use fsl_semantics_value::test_context::context;
     use ix_trace_rs::trace;
+
+    /// The test bounds with a builder owner large enough for the 100,000-level
+    /// values the deep cases build.
+    fn context() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let (bounds, _) = fsl_semantics_value::test_context::context();
+        (
+            bounds,
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+        )
+    }
 
     fn declared(label: &str) -> DeclarationKey {
         DeclarationKey::fixture(label)
@@ -189,14 +198,15 @@ mod stack_safe_tests {
 
     fn option_of(value: Value) -> Value {
         let (bounds, storage) = context();
-        filament_exact::OptionValue::construct_admitted(
+        match filament_exact::OptionValue::construct_admitted(
             ValueType::Boolean,
             Some(value),
             &bounds,
             &storage,
-        )
-        .completed()
-        .expect("a test option")
+        ) {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => panic!("a test option: {stop:?}"),
+        }
     }
 
     fn absent_option() -> Value {
@@ -206,12 +216,21 @@ mod stack_safe_tests {
             .expect("a test option")
     }
 
+    /// The type every element of a test collection has: an option, since an
+    /// option holds any payload the walk is to meet.
+    fn element_type() -> ValueType {
+        let (bounds, storage) = context();
+        ValueType::option(ValueType::Boolean, &bounds, &storage).expect("an option type")
+    }
+
+    /// A sequence of the options of `elements`.
     fn sequence_of(elements: Vec<Value>) -> Value {
         let (bounds, storage) = context();
+        let elements = elements.into_iter().map(option_of).collect();
         filament_exact::form_collection(
             &filament_exact::CollectionType::new(
                 filament_exact::CollectionKind::Sequence,
-                ValueType::Boolean,
+                element_type(),
                 None,
             ),
             elements,
@@ -226,11 +245,11 @@ mod stack_safe_tests {
     fn map_of(first: Value, second: Value) -> Value {
         let (bounds, storage) = context();
         filament_exact::from_admitted_map(
-            filament_exact::MapType::new(ValueType::Boolean, ValueType::Boolean, None)
+            filament_exact::MapType::new(ValueType::Boolean, element_type(), None)
                 .expect("a Boolean key does not nest"),
             vec![
-                (Value::Boolean(false), first),
-                (Value::Boolean(true), second),
+                (Value::Boolean(false), option_of(first)),
+                (Value::Boolean(true), option_of(second)),
             ],
             &bounds,
             &storage,
@@ -329,7 +348,7 @@ mod stack_safe_tests {
         let map = map_of(quantity(1), quantity(9));
         assert_eq!(
             violation_at(&bound, &map, &[], &types, &bounds, &storage).expect("the walk completes"),
-            Some(vec![PathStep::Index(1)])
+            Some(vec![PathStep::Index(1), PathStep::OptionValue])
         );
     }
 
@@ -341,11 +360,7 @@ mod stack_safe_tests {
     fn stack_safe_violation_at_deep() {
         const DEPTH: usize = 100_000;
         on_small_stack(|| {
-            let (bounds, _) = context();
-            let storage = filament_exact::StorageBudget::new(
-                filament_exact::StorageClass::Builder,
-                1 << 30,
-            );
+            let (bounds, storage) = context();
             let mut value = quantity(9);
             for level in 0..DEPTH {
                 value = if level % 2 == 0 {
@@ -364,9 +379,10 @@ mod stack_safe_tests {
             )
             .expect("the walk completes")
             .expect("the quantity violates the bound");
-            assert_eq!(path.len(), DEPTH);
+            // Each sequence level also holds its element in an option.
+            assert_eq!(path.len(), DEPTH + DEPTH / 2);
             assert_eq!(path[0], PathStep::Index(0));
-            assert_eq!(path[DEPTH - 1], PathStep::OptionValue);
+            assert_eq!(path[path.len() - 1], PathStep::OptionValue);
         });
     }
 

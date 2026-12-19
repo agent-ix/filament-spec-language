@@ -968,14 +968,12 @@ mod tests {
             ],
         };
         match binding_attempt(&view, vec![member], 2) {
-            AdmissionOutcome::Fault(fault) => assert_eq!(
-                fault,
-                filament_semantic_value::catalog::InternalFault::new(
-                    "observation-admission",
-                    "subset-element-comparison"
-                )
-            ),
-            other => panic!("expected original comparison fault: {other:?}"),
+            AdmissionOutcome::Stopped(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::Refused(
+                    filament_exact::Refusal::CheckedInvariant { .. },
+                ),
+            )) => {}
+            other => panic!("expected the kernel's comparison stop: {other:?}"),
         }
         assert_subset_refusal(
             binding_attempt(&view, vec![binding_member("a", integer(1), integer(2))], 2),
