@@ -6,7 +6,6 @@ use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -395,7 +394,7 @@ pub(super) fn run_into<'program>(
         let mut known = None;
         for (index, previous) in visited.iter().enumerate() {
             candidates
-                .charge()
+                .charge(&mut super::admission::diagnostic_context(owner))
                 .map_err(super::native::Stop::Expansion)?;
             if super::key::equivalent(
                 &previous.configuration,
@@ -520,7 +519,7 @@ pub(super) fn run_into<'program>(
                                 };
                                 for production in alternatives {
                                     candidates
-                                        .charge()
+                                        .charge(&mut super::admission::diagnostic_context(owner))
                                         .map_err(super::native::Stop::Expansion)?;
                                     let mut next = current.copy(owner)?;
                                     install(
@@ -574,7 +573,7 @@ pub(super) fn run_into<'program>(
                                 // Native timeout is independently enabled; it does
                                 // not fabricate a matched event's record or effect.
                                 candidates
-                                    .charge()
+                                    .charge(&mut super::admission::diagnostic_context(owner))
                                     .map_err(super::native::Stop::Expansion)?;
                                 let mut timeout = current.copy(owner)?;
                                 timeout.threads[index].control.enter(awaited.timeout);
@@ -595,7 +594,9 @@ pub(super) fn run_into<'program>(
                                         }
                                         for production in alternatives {
                                             candidates
-                                                .charge()
+                                                .charge(&mut super::admission::diagnostic_context(
+                                                    owner,
+                                                ))
                                                 .map_err(super::native::Stop::Expansion)?;
                                             let mut next = current.copy(owner)?;
                                             install(
@@ -1062,7 +1063,7 @@ fn continue_blocked(
             continue;
         }
         candidates
-            .charge()
+            .charge(&mut super::admission::diagnostic_context(owner))
             .map_err(super::native::Stop::Expansion)?;
         let mut next = configuration.copy(owner)?;
         match next.threads[thread.0].control.next(native.program, owner)? {
@@ -1113,7 +1114,7 @@ fn queue_steps(
         let mut kind = EntryKind::Ordinary;
         for previous in context.iter() {
             candidates
-                .charge()
+                .charge(&mut super::admission::diagnostic_context(owner))
                 .map_err(super::native::Stop::Expansion)?;
             if previous.same_delivery_projection(
                 &next.queues,
@@ -1297,10 +1298,9 @@ pub(super) fn allocation<T>(entries: usize) -> ProjectionStop {
 }
 pub(super) fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
     owner
-        .charge(
-            Charge::new(ChargePoint::GraphEdge)
-                .work(Integer::from(u64::try_from(units).map_err(|_| overflow())?)),
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 pub(super) fn overflow() -> ProjectionStop {

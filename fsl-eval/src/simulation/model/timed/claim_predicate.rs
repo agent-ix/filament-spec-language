@@ -17,6 +17,7 @@ use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
 
+use crate::context::EvalContext;
 use ix_trace_rs::implements;
 
 use super::super::state_predicate::PredicateReading;
@@ -305,12 +306,13 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &TimedState,
         predicates: &[(&CheckedPredicate, Option<&ObjectReference>)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<TimedReading>, ExpansionStop> {
         let predicates = predicates
             .iter()
             .map(|(predicate, over)| (*predicate, *over, Vec::new()))
             .collect::<Vec<_>>();
-        self.claim_readings_bound_with_cancel(state, &predicates, &filament_exact::Cancel::new())
+        self.claim_readings_bound(state, &predicates, ctx)
     }
 
     /// Read each original timed predicate with its additional declared bound
@@ -320,7 +322,7 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     /// As [`Self::claim_readings`] and the original bound predicate reader.
     #[implements("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33", "FR-230-AC-78")]
-    pub fn claim_readings_bound_with_cancel(
+    pub fn claim_readings_bound(
         &self,
         state: &TimedState,
         predicates: &[(
@@ -328,25 +330,18 @@ impl TimedSystem<'_, '_> {
             Option<&ObjectReference>,
             Vec<filament_exact::Value>,
         )],
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<TimedReading>, ExpansionStop> {
         let mut readings = Vec::with_capacity(predicates.len());
         for (predicate, over, arguments) in predicates {
-            cancel.poll();
-            if cancel.tripped().is_some() {
-                return Err(super::super::walk::exhausted(
-                    crate::simulation::ExpansionLimit::EvaluationMeter(
-                        filament_exact::LimitKind::WorkUnits,
-                    ),
-                ));
-            }
+            ctx.bounds().poll().map_err(super::super::walk::stopped)?;
             let Some(parts) = predicate.clock_parts() else {
                 let reading = self
                     .system
-                    .state_predicates_bound_with_cancel(
+                    .state_predicates_bound(
                         state.discrete(),
                         &[(*predicate, *over, arguments.clone())],
-                        cancel,
+                        ctx,
                     )?
                     .pop()
                     .ok_or_else(|| stop(BROKEN))?;
@@ -361,10 +356,10 @@ impl TimedSystem<'_, '_> {
                     None => PredicateReading::True,
                     Some(data) => self
                         .system
-                        .state_predicates_bound_with_cancel(
+                        .state_predicates_bound(
                             state.discrete(),
                             &[(data, Some(object), arguments.clone())],
-                            cancel,
+                            ctx,
                         )?
                         .pop()
                         .ok_or_else(|| stop(BROKEN))?,

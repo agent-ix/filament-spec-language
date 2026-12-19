@@ -7,9 +7,7 @@ use super::{
 };
 use crate::simulation::model::clock_size::{collection_kind, collection_tag};
 use filament_checked::model::timed::ClockCollectionShape;
-use filament_exact::{
-    CardinalityBound, Integer, IntegerInterval, ValueFundingError, ValueFundingRequest,
-};
+use filament_exact::{CardinalityBound, Integer, IntegerInterval, Outcome, PhysicalStop, Stop};
 use fsl_semantics::model::domain_package::{
     DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
@@ -48,11 +46,8 @@ impl<'s> Restore<'s, '_, '_> {
             .max()
             .and_then(|max| CardinalityBound::new(shape.min(), max).ok());
         let map = MapType::new(key_type, ValueType::Boolean, bound).map_err(|_| bad())?;
-        filament_exact::from_admitted_map_with_funding(map, entries, &mut |request| {
-            self.clock_shape_funding(request)
-        })
-        .map_err(value_failure)?
-        .map_err(|_| bad())
+        filament_exact::from_admitted_map(map, entries, self.budget.bounds(), self.budget.storage())
+            .map_err(stopped)
     }
 
     fn clock_declaration(
@@ -101,45 +96,6 @@ impl<'s> Restore<'s, '_, '_> {
             }
         }
     }
-
-    #[implements("FR-226-AC-13")]
-    pub(super) fn clock_shape_funding(
-        &mut self,
-        request: ValueFundingRequest,
-    ) -> Result<(), ModelRestoreError> {
-        match request {
-            ValueFundingRequest::Work { units } => {
-                self.tick(usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?)
-            }
-            ValueFundingRequest::Reserve { bytes } => self.retain(bytes),
-            ValueFundingRequest::InitializePayload {
-                retention,
-                initialized_bytes,
-            } => match retention {
-                filament_exact::ValueRetention::Temporary => self.tick(
-                    usize::try_from(initialized_bytes).map_err(|_| ModelKeyError::SizeOverflow)?,
-                ),
-                filament_exact::ValueRetention::Kept => self
-                    .budget
-                    .initialize_key_storage(initialized_bytes)
-                    .map_err(|_| ModelKeyError::Denied.into()),
-            },
-            ValueFundingRequest::InitializeInteger {
-                previous_limbs32,
-                initialized_limbs32,
-            } => {
-                let bytes = previous_limbs32
-                    .checked_add(initialized_limbs32)
-                    .and_then(|limbs| {
-                        (limbs.div_ceil(2) - previous_limbs32.div_ceil(2)).checked_mul(8)
-                    })
-                    .ok_or(ModelKeyError::SizeOverflow)?;
-                self.budget
-                    .initialize_key_storage(bytes)
-                    .map_err(|_| ModelKeyError::Denied.into())
-            }
-        }
-    }
 }
 
 enum Kind<'a> {
@@ -177,16 +133,28 @@ fn scalar_type(domain: &ScalarValueDomain) -> Option<ValueType> {
     }
 }
 
-fn value_failure(error: ValueFundingError<ModelRestoreError>) -> ModelRestoreError {
-    match error {
-        ValueFundingError::Policy(error) => error,
-        ValueFundingError::Allocation { requested } => {
+/// A kernel stop as the restoration's refusal: a construction refusal is a
+/// malformed key, cancellation keeps its observed cause, and every other stop
+/// is carried unchanged.
+fn stopped(stop: Stop) -> ModelRestoreError {
+    match stop {
+        Stop::Semantic(_) => bad(),
+        Stop::Cancelled { cause } => ModelKeyError::Cancelled(cause).into(),
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
             ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested,
+                requested: requested_bytes,
             })
             .into()
         }
-        ValueFundingError::Capacity { .. } => ModelKeyError::SizeOverflow.into(),
+        other => ModelRestoreError::Stopped(Box::new(other)),
+    }
+}
+
+/// The value of a completed kernel construction.
+fn finished<T>(outcome: Outcome<T>) -> Result<T, ModelRestoreError> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stopped(stop)),
     }
 }
 
@@ -199,7 +167,7 @@ impl Restore<'_, '_, '_> {
         raw: NodeRef<'_>,
         cells: &mut std::collections::BTreeMap<DeclarationKey, Value>,
     ) -> Result<Option<Value>, ModelRestoreError> {
-        use super::{completed, member, tagged, text, CompositeShape, FieldValue, Node, Presence};
+        use super::{member, tagged, text, CompositeShape, FieldValue, Node, Presence};
         use filament_checked::model::timed::ClockPlaceStep;
         use filament_exact::{CollectionKind, CollectionType};
         let system = self.system;
@@ -288,32 +256,38 @@ impl Restore<'_, '_, '_> {
                 };
                 self.push(values, value)?;
             }
-            let record = filament_exact::from_admitted_slots_with_funding(
+            let record = finished(filament_exact::from_admitted_slots(
                 own.key(),
                 values.into_boxed_slice(),
-                &mut |request| self.clock_shape_funding(request),
-            )
-            .map_err(value_failure)?;
+                self.budget.bounds(),
+                self.budget.storage(),
+            ))?;
             self.push(&mut data, record)?;
         }
         let mut original = Vec::new();
         if !collection.kind().is_ordered() {
             for record in &data {
                 self.tick(1)?;
-                self.push(&mut original, record.clone())?;
+                let copy = record
+                    .checked_copy(self.budget.bounds(), self.budget.storage())
+                    .map_err(stopped)?;
+                self.push(&mut original, copy)?;
             }
         }
         let formed = if collection.kind() == CollectionKind::Bag {
-            completed(filament_exact::form_grouped(
+            finished(filament_exact::form_grouped(
                 collection,
                 data,
-                self.budget.meter(),
-            ), self.cancel)?
+                self.budget.bounds(),
+                self.budget.storage(),
+            ))?
         } else {
-            completed(
-                filament_exact::form(collection, data, self.budget.meter()),
-                self.cancel,
-            )?
+            finished(filament_exact::form(
+                collection,
+                data,
+                self.budget.bounds(),
+                self.budget.storage(),
+            ))?
         };
         let Value::Collection(records) = &formed else {
             return Err(bad());
@@ -380,10 +354,12 @@ impl Restore<'_, '_, '_> {
         values: Vec<Value>,
     ) -> Result<Value, ModelRestoreError> {
         let ty = filament_exact::CollectionType::new(kind, element, None);
-        filament_exact::from_admitted_with_funding(ty, values, &mut |request| {
-            self.clock_shape_funding(request)
-        })
-        .map_err(value_failure)
+        finished(filament_exact::form_collection(
+            &ty,
+            values,
+            self.budget.bounds(),
+            self.budget.storage(),
+        ))
     }
 }
 

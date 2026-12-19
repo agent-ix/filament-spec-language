@@ -6,6 +6,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
@@ -168,13 +169,18 @@ pub fn replay<S: TransitionSystem>(
     system: &S,
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayError<S::TransitionId>>
 where
     S::Finding: PartialEq,
 {
-    match replay_with(system, trace, identity, |actual, recorded| {
-        Ok::<_, Infallible>(actual == recorded)
-    }) {
+    match replay_with(
+        system,
+        trace,
+        identity,
+        |actual, recorded| Ok::<_, Infallible>(actual == recorded),
+        ctx,
+    ) {
         Ok(()) => Ok(()),
         Err(ReplayWithError::Replay(error)) => Err(error),
         Err(ReplayWithError::FindingComparison(never)) => match never {},
@@ -191,6 +197,7 @@ pub fn replay_with<S, E>(
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
     compare: impl FnMut(&[S::Finding], &[S::Finding]) -> Result<bool, E>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayWithError<S::TransitionId, E>>
 where
     S: TransitionSystem,
@@ -225,7 +232,7 @@ where
             break;
         }
         let recorded = if index == last { recorded_stop } else { None };
-        let (successors, findings) = match expand(system, &current, identity)
+        let (successors, findings) = match expand(system, &current, identity, ctx)
             .map_err(ReplayError::KeyEncoding)?
         {
             Expanded::Successors {
@@ -241,7 +248,7 @@ where
                 );
             }
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
-                check.expanded(index, system.findings_at_stop(&current))?;
+                check.expanded(index, system.findings_at_stop(&current, ctx))?;
                 break;
             }
             Expanded::Stopped(stop) => {

@@ -67,7 +67,7 @@ fn request_delta(
                     if late_cancel {
                         owner.cancel(CancelCause::Requested);
                     }
-                    Err(crate::simulation::model::ModelKeyError::Denied.into())
+                    Err(crate::simulation::model::crate::simulation::protocol::history::admission::unwound().into())
                 }
             },
             super::super::source_tests::SESSION,
@@ -138,7 +138,11 @@ fn request_origin_loan_refuses_missing_and_foreign_owners_before_origin_build() 
             let result = admission.construct_origin_delta(&original, Vec::new());
             assert!(result.is_err());
             owner.cancel(CancelCause::Requested);
-            Err(crate::simulation::model::ModelKeyError::Denied.into())
+            Err(
+                crate::simulation::model::crate::simulation::protocol::history::admission::unwound(
+                )
+                .into(),
+            )
         },
         super::super::source_tests::SESSION,
     );

@@ -3,9 +3,16 @@
 
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 use filament_checked::CheckedBody;
-use filament_exact::{NodeKey, Value, ValueType};
+use filament_exact::{
+    evaluate_rational_arithmetic, NodeKey, Rational, RationalArithmetic, Value, ValueType,
+};
 
 use super::plan_nodes::PlanNode;
+use crate::automaton::{
+    copy_policy_delay, copy_policy_integer, grow_policy_storage, PolicyStateError,
+};
+use crate::context::EvalContext;
+use crate::value::stop::into_stop;
 use ix_trace_rs::implements;
 
 /// Whether an original checked body reads a field of this exact plan record.
@@ -42,16 +49,12 @@ pub fn is_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, name: &str) -> b
         if field.name() == name && &field.declaration() == record)
 }
 
-
 /// Whether increasing elapsed time strictly increases this original objective.
 /// A literal quantity offset and a nonzero fixed scale preserve strict
 /// monotonicity. Subtracting the elapsed term or a negative scale reverses it.
 /// The ordinary evaluator will read the exact objective at the zone endpoint.
 #[implements("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
-pub fn elapsed_objective_increases<'a, N: PlanNode<'a>>(
-    mut node: N,
-    plan: &NodeKey,
-) -> bool {
+pub fn elapsed_objective_increases<'a, N: PlanNode<'a>>(mut node: N, plan: &NodeKey) -> bool {
     use filament_exact::ArithmeticOperator::{Add, Subtract};
 
     let mut increases = true;
@@ -121,67 +124,92 @@ fn literal_nonzero_sign<'a, N: PlanNode<'a>>(mut node: N) -> Option<bool> {
     }
 }
 
+/// The exact result of one rational operation under the context's limits.
+fn exact(
+    ctx: &EvalContext<'_>,
+    operation: RationalArithmetic<'_>,
+) -> Result<Rational, PolicyStateError> {
+    Ok(into_stop(evaluate_rational_arithmetic(
+        operation,
+        None,
+        ctx.bounds(),
+        ctx.builder(),
+    ))?)
+}
+
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 fn affine_comparison_boundary<'a, N: PlanNode<'a>>(
     mut expression: N,
     other: N,
     plan: &NodeKey,
     step: &NodeKey,
-    system: &crate::simulation::model::ModelSystem<'_>,
-) -> Result<Option<(bool, filament_exact::Rational)>, crate::automaton::PolicyStateError> {
-    use crate::automaton::{policy_number, PolicyStateError};
-    use filament_exact::{ArithmeticOperator, Charge, ChargePoint, Integer};
-    use std::borrow::Cow;
+    ctx: &EvalContext<'_>,
+) -> Result<Option<(bool, Rational)>, PolicyStateError> {
+    use filament_exact::ArithmeticOperator;
 
     let Some(literal) = quantity_literal(other) else {
         return Ok(None);
     };
     let unit = literal.unit();
-    let mut point = Cow::Borrowed(literal.magnitude());
+    // The running boundary: the literal itself until an operation rewrites it.
+    let mut rewritten: Option<Rational> = None;
     loop {
-        system.evaluation_meter().charge(
-            Charge::new(ChargePoint::ModelCandidate).work(Integer::one()),
-        ).map_err(PolicyStateError::Accounting)?;
+        ctx.bounds().poll()?;
+        let point = rewritten.as_ref().unwrap_or(literal.magnitude());
         if !matches!(expression.value_type(), ValueType::Quantity(actual) if actual == unit) {
             return Ok(None);
         }
         if is_field(expression, plan, "elapsed") {
-            return comparison_bound(system, false, point).map(Some);
+            return comparison_bound(ctx, false, rewritten, literal.magnitude()).map(Some);
         }
         if is_field(expression, step, "delay") {
-            return comparison_bound(system, true, point).map(Some);
+            return comparison_bound(ctx, true, rewritten, literal.magnitude()).map(Some);
         }
         match expression.kind() {
             NodeKind::QuantityScale { quantity, factor }
             | NodeKind::QuantityScaleDiv { quantity, factor } => {
-                let Some(factor) = original_factor(expression.at(*factor), system)? else {
+                let Some(factor) = original_factor(expression.at(*factor), ctx)? else {
                     return Ok(None);
                 };
                 if factor.is_zero() {
                     return Ok(None);
                 }
-                point = Cow::Owned(if matches!(expression.kind(), NodeKind::QuantityScale { .. }) {
-                    policy_number(system, |mut fund| point.div_with_funding(&factor, &mut fund))?
-                        .ok_or(PolicyStateError::Invalid)?
-                } else {
-                    policy_number(system, |mut fund| point.mul_with_funding(&factor, &mut fund))?
-                });
+                rewritten = Some(
+                    if matches!(expression.kind(), NodeKind::QuantityScale { .. }) {
+                        exact(ctx, RationalArithmetic::Divide(point, &factor))?
+                    } else {
+                        exact(ctx, RationalArithmetic::Multiply(point, &factor))?
+                    },
+                );
                 expression = expression.at(*quantity);
             }
-            NodeKind::Quantity(op @ (ArithmeticOperator::Add | ArithmeticOperator::Subtract), left, right) => {
+            NodeKind::Quantity(
+                op @ (ArithmeticOperator::Add | ArithmeticOperator::Subtract),
+                left,
+                right,
+            ) => {
                 let (left, right) = (expression.at(*left), expression.at(*right));
                 if let Some(constant) = quantity_literal(right).filter(|q| q.unit() == unit) {
-                    point = Cow::Owned(if *op == ArithmeticOperator::Add {
-                        policy_number(system, |mut fund| point.sub_with_funding(constant.magnitude(), &mut fund))?
+                    rewritten = Some(if *op == ArithmeticOperator::Add {
+                        exact(
+                            ctx,
+                            RationalArithmetic::Subtract(point, constant.magnitude()),
+                        )?
                     } else {
-                        policy_number(system, |mut fund| point.add_with_funding(constant.magnitude(), &mut fund))?
+                        exact(ctx, RationalArithmetic::Add(point, constant.magnitude()))?
                     });
                     expression = left;
                 } else if let Some(constant) = quantity_literal(left).filter(|q| q.unit() == unit) {
-                    point = Cow::Owned(if *op == ArithmeticOperator::Add {
-                        policy_number(system, |mut fund| point.sub_with_funding(constant.magnitude(), &mut fund))?
+                    rewritten = Some(if *op == ArithmeticOperator::Add {
+                        exact(
+                            ctx,
+                            RationalArithmetic::Subtract(point, constant.magnitude()),
+                        )?
                     } else {
-                        policy_number(system, |mut fund| constant.magnitude().sub_with_funding(&point, &mut fund))?
+                        exact(
+                            ctx,
+                            RationalArithmetic::Subtract(constant.magnitude(), point),
+                        )?
                     });
                     expression = right;
                 } else {
@@ -195,15 +223,14 @@ fn affine_comparison_boundary<'a, N: PlanNode<'a>>(
 
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 fn comparison_bound(
-    system: &crate::simulation::model::ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     delay: bool,
-    point: std::borrow::Cow<'_, filament_exact::Rational>,
-) -> Result<(bool, filament_exact::Rational), crate::automaton::PolicyStateError> {
-    let point = match point {
-        std::borrow::Cow::Owned(point) => point,
-        std::borrow::Cow::Borrowed(point) => {
-            crate::automaton::copy_policy_delay(system, point, &mut system.evaluation_meter())?
-        }
+    rewritten: Option<Rational>,
+    literal: &Rational,
+) -> Result<(bool, Rational), PolicyStateError> {
+    let point = match rewritten {
+        Some(point) => point,
+        None => copy_policy_delay(literal, ctx)?,
     };
     Ok((delay, point))
 }
@@ -221,10 +248,8 @@ fn quantity_literal<'a, N: PlanNode<'a>>(node: N) -> Option<&'a filament_exact::
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 fn original_factor<'a, N: PlanNode<'a>>(
     mut node: N,
-    system: &crate::simulation::model::ModelSystem<'_>,
-) -> Result<Option<filament_exact::Rational>, crate::automaton::PolicyStateError> {
-    use crate::automaton::{copy_policy_delay, copy_policy_integer, policy_number};
-
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Rational>, PolicyStateError> {
     let mut negate = false;
     loop {
         match node.kind() {
@@ -238,20 +263,22 @@ fn original_factor<'a, N: PlanNode<'a>>(
             NodeKind::Literal(literal) => {
                 let value = N::literal(literal);
                 let factor = match value {
-                    Value::Integer(integer) => Some(copy_policy_integer(system, integer)?),
-                    Value::Rational(rational) => Some(copy_policy_delay(
-                        system, rational, &mut system.evaluation_meter(),
-                    )?),
-                    Value::Decimal(decimal) => Some(policy_number(system, |mut fund| {
-                        decimal.normalized().to_rational_with_funding(&mut fund)
-                    })?),
+                    Value::Integer(integer) => Some(copy_policy_integer(ctx, integer)?),
+                    Value::Rational(rational) => Some(copy_policy_delay(rational, ctx)?),
+                    Value::Decimal(decimal) => {
+                        Some(decimal.to_rational(ctx.bounds(), ctx.builder())?)
+                    }
                     _ => None,
                 };
-                return factor.map(|factor| if negate {
-                    policy_number(system, |mut fund| factor.neg_with_funding(&mut fund))
-                } else {
-                    Ok(factor)
-                }).transpose();
+                return factor
+                    .map(|factor| {
+                        if negate {
+                            exact(ctx, RationalArithmetic::Negate(&factor))
+                        } else {
+                            Ok(factor)
+                        }
+                    })
+                    .transpose();
             }
             _ => return Ok(None),
         }
@@ -263,25 +290,20 @@ fn original_factor<'a, N: PlanNode<'a>>(
 /// An original read outside those comparisons has no proof from these bounds.
 ///
 /// # Errors
-/// The original evaluation session refused retaining or scanning the bounds.
+/// The kernel stop that prevented retaining or scanning the bounds.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub fn plan_time_boundaries<'a, N: PlanNode<'a>>(
     root: N,
     plan: &NodeKey,
     step: &NodeKey,
-    system: &crate::simulation::model::ModelSystem<'_>,
-) -> Result<Option<Vec<(bool, filament_exact::Rational)>>, crate::automaton::PolicyStateError> {
-    use crate::automaton::grow_policy_storage;
-    use filament_exact::{Charge, ChargePoint};
-
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Vec<(bool, Rational)>>, PolicyStateError> {
     let mut output = Vec::new();
     let mut pending = Vec::new();
-    grow_policy_storage(&mut pending, 1, &mut system.evaluation_meter())?;
+    grow_policy_storage(&mut pending, 1, ctx)?;
     pending.push(root);
     while let Some(node) = pending.pop() {
-        system.evaluation_meter()
-            .charge(Charge::new(ChargePoint::ModelCandidate).work(filament_exact::Integer::one()))
-            .map_err(crate::automaton::PolicyStateError::Accounting)?;
+        ctx.bounds().poll()?;
         let operands = match node.kind() {
             NodeKind::Order(_, _, left, right) | NodeKind::Equality(_, _, left, right) => {
                 Some((node.at(*left), node.at(*right)))
@@ -289,12 +311,12 @@ pub fn plan_time_boundaries<'a, N: PlanNode<'a>>(
             _ => None,
         };
         if let Some((left, right)) = operands {
-            let bound = match affine_comparison_boundary(left, right, plan, step, system)? {
-                None => affine_comparison_boundary(right, left, plan, step, system)?,
+            let bound = match affine_comparison_boundary(left, right, plan, step, ctx)? {
+                None => affine_comparison_boundary(right, left, plan, step, ctx)?,
                 some => some,
             };
             if let Some(bound) = bound {
-                grow_policy_storage(&mut output, 1, &mut system.evaluation_meter())?;
+                grow_policy_storage(&mut output, 1, ctx)?;
                 output.push(bound);
                 continue;
             }
@@ -303,7 +325,7 @@ pub fn plan_time_boundaries<'a, N: PlanNode<'a>>(
             return Ok(None);
         }
         let children = node.children();
-        grow_policy_storage(&mut pending, children.len(), &mut system.evaluation_meter())?;
+        grow_policy_storage(&mut pending, children.len(), ctx)?;
         pending.extend(children.rev());
     }
     Ok(Some(output))

@@ -7,6 +7,7 @@ use ix_trace_rs::implements;
 
 use super::walk::{absent_rows, rows_of, Row};
 use super::{ModelSimState, ModelSystem};
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
 use filament_checked::key::DeclarationKey;
@@ -66,8 +67,9 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         operation: &OperationRef<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
-        let mut walk = walk_of(self, state, None)?;
+        let mut walk = walk_of(self, state, None, ctx)?;
         walk.rows.extend(absent_rows(self, state));
         let mut budget = CandidateCount::new(self.limits.max_candidates);
         let mut found = Vec::new();
@@ -93,11 +95,12 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         location: &Location,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Cell>, ExpansionStop> {
         let Location::Field { object, field } = location else {
             return Ok(None);
         };
-        let mut rows: Vec<Row> = rows_of(self, state.state())?;
+        let mut rows: Vec<Row> = rows_of(self, state.state(), ctx)?;
         rows.extend(absent_rows(self, state));
         let Some(row) = rows.into_iter().find(|row| row.reference == *object) else {
             return Ok(None);
@@ -140,7 +143,7 @@ impl ModelSystem<'_> {
             let mut selected = None;
             for row in rows {
                 values
-                    .work(1)
+                    .poll()
                     .ok_or_else(|| super::walk::row_failure(values))?;
                 if super::walk::row_references_equal(values, &row.reference, object)? {
                     selected = Some(row);
@@ -152,21 +155,12 @@ impl ModelSystem<'_> {
             };
             for declared in self.fields.values().flat_map(|fields| fields.iter()) {
                 values
-                    .work(1)
+                    .poll()
                     .ok_or_else(|| super::walk::row_failure(values))?;
                 // Use original DeclarationKey equality after admitting both
                 // actual UTF-8 component scans; no native identity is copied.
-                let bytes = declared
-                    .key
-                    .package
-                    .len()
-                    .checked_add(declared.key.node.len())
-                    .and_then(|n| n.checked_add(field.package.len()))
-                    .and_then(|n| n.checked_add(field.node.len()))
-                    .and_then(|n| n.checked_add(2))
-                    .ok_or(super::ModelKeyError::SizeOverflow)?;
                 values
-                    .work(u64::try_from(bytes).map_err(|_| super::ModelKeyError::SizeOverflow)?)
+                    .poll()
                     .ok_or_else(|| super::walk::row_failure(values))?;
                 if declared.key != *field {
                     continue;

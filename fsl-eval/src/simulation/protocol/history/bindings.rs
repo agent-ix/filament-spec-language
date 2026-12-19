@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -51,7 +50,9 @@ impl Bindings {
             .ok_or_else(size_overflow)?;
         let comparisons = u64::try_from(comparisons).map_err(|_| size_overflow())?;
         owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(comparisons)))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned)
     }
 
@@ -87,7 +88,9 @@ impl Bindings {
     pub(super) fn fork(&self, owner: &DiagnosticBudget) -> Result<Self, ProjectionStop> {
         let entries = u64::try_from(self.entries.len()).map_err(|_| size_overflow())?;
         owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(entries)))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned)?;
         let header = 256;
         let bytes = entries

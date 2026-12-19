@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_checked::model::task::Workload;
-use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational, Value};
+use filament_exact::{CancelCause, Identifier, Integer, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
@@ -25,6 +25,7 @@ use ix_trace_rs::implements;
 use crate::simulation::choice::{
     weighted_choice_counted, ChoicePoint, TotalAboveDrawRange, WeightsRefusal,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{
@@ -253,19 +254,19 @@ pub(crate) struct Sampling<'r> {
     pub(crate) seed: u64,
     pub(crate) trace: u64,
     pub(crate) positions: u64,
-    pub(crate) cancel: &'r Cancel,
 }
 
 /// [`sample_probabilistic`], with how many draw digests the run computed.
 pub(crate) fn sample_counted(
     system: &ModelSystem<'_>,
     request: &Sampling<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> (Result<SampledBehaviour, SampleStop>, u64) {
     let mut sampler = match ProbabilisticSampler::new(system, request.workload, request.sampler) {
         Ok(sampler) => sampler,
         Err(stop) => return (Err(stop), 0),
     };
-    let result = sample(&mut sampler, request);
+    let result = sample(&mut sampler, request, ctx);
     (result, sampler.digests)
 }
 
@@ -276,12 +277,13 @@ pub(crate) fn sample_counted(
 fn sample(
     sampler: &mut ProbabilisticSampler<'_, '_>,
     request: &Sampling<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SampledBehaviour, SampleStop> {
     let mut current = sampler.position(request.start.clone())?;
     let start = current.key.clone();
     let mut steps = Vec::new();
     for step in 0..request.positions.saturating_sub(1) {
-        if let Some(cause) = request.cancel.cause() {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(SampleStop::Cancelled(cause));
         }
         let at = StepAt {
@@ -289,7 +291,7 @@ fn sample(
             trace: request.trace,
             step,
         };
-        let (post, sampled) = sampler.step(&current, at)?;
+        let (post, sampled) = sampler.step(&current, at, &mut *ctx)?;
         current = post;
         steps.push(sampled);
     }
@@ -414,13 +416,17 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
         clippy::result_large_err,
         reason = "FR-188 pins SampleStop::NotMarkov(NotMarkov), whose scheduled identity carries a receiver reference"
     )]
-    fn actions(&mut self, from: &SampledPosition) -> Result<Rc<[Action]>, SampleStop> {
+    fn actions(
+        &mut self,
+        from: &SampledPosition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Rc<[Action]>, SampleStop> {
         let actions = match self.actions.get(&from.key) {
             Some(known) => known.clone(),
             None => {
                 let actions = self
                     .system
-                    .enabled_actions(&from.state)?
+                    .enabled_actions(&from.state, ctx)?
                     .map(Rc::from)
                     .map_err(|undecided| undecided.undefined);
                 self.actions.insert(from.key.clone(), actions.clone());
@@ -444,8 +450,12 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
         clippy::result_large_err,
         reason = "FR-188 pins SampleStop::NotMarkov(NotMarkov), whose scheduled identity carries a receiver reference"
     )]
-    pub fn is_terminal(&mut self, from: &SampledPosition) -> Result<bool, SampleStop> {
-        Ok(self.actions(from)?.is_empty())
+    pub fn is_terminal(
+        &mut self,
+        from: &SampledPosition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, SampleStop> {
+        Ok(self.actions(from, ctx)?.is_empty())
     }
 
     /// The step from `from` that the draws at `at` select, and the position
@@ -463,8 +473,9 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
         &mut self,
         from: &SampledPosition,
         at: StepAt,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(SampledPosition, SampledStep), SampleStop> {
-        let actions = self.actions(from)?;
+        let actions = self.actions(from, ctx)?;
         if actions.is_empty() {
             return Ok((
                 from.clone(),
@@ -674,7 +685,7 @@ pub fn sample_probabilistic(
     seed: u64,
     trace: u64,
     positions: u64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SampledBehaviour, SampleStop> {
     sample_counted(
         system,
@@ -685,8 +696,8 @@ pub fn sample_probabilistic(
             seed,
             trace,
             positions,
-            cancel,
         },
+        ctx,
     )
     .0
 }

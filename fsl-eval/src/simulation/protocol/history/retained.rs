@@ -1746,7 +1746,9 @@ fn retain(owner: &DiagnosticBudget, bytes: u64) -> Result<(), ProjectionStop> {
 #[implements("FR-226-AC-13")]
 fn work(owner: &DiagnosticBudget, units: u64) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 
@@ -1795,7 +1797,7 @@ fn integer_bytes(owner: &DiagnosticBudget, value: &Integer) -> Result<(), Projec
     let result = fsl_foundation::budget::admit_integer_logical_storage(
         value,
         &mut admission,
-        &mut || ModelKeyError::Denied,
+        &mut || crate::simulation::protocol::history::admission::unwound(),
         &mut || ModelKeyError::SizeOverflow,
     );
     admission.finish(result)

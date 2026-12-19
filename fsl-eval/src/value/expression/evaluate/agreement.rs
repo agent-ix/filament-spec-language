@@ -1,26 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agreement of the evaluator's scalar decisions under sufficient accounting.
 use super::{short_circuit, Connective};
+use crate::context::{EvalContext, StorageSettings};
+use filament_eval::StorageLimits;
 use filament_exact::{
-    evaluate_boolean, retain_boolean, BooleanConnective, Meter, Outcome, ScalarLimits,
+    evaluate_boolean, BooleanConnective, Bounds, Cancel, Outcome, StorageBudget, StorageClass,
+    ValueLimits,
 };
 use ix_trace_rs::trace;
 use std::mem::ManuallyDrop;
 
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    })
+/// Limits no proof input reaches: every dimension is as large as it can be.
+const UNLIMITED: ValueLimits = ValueLimits {
+    integer_bits: u64::MAX,
+    decimal_digits: u64::MAX,
+    scale_expansion: u64::MAX,
+    text_input_bytes: u64::MAX,
+    text_scalars: u64::MAX,
+    normalized_scalars: u64::MAX,
+    unit_edges: u64::MAX,
+    value_occurrences: u64::MAX,
+};
+
+/// The value limits of a proof; the allocation lives for the proof's run.
+fn bounds() -> &'static Bounds {
+    Box::leak(Box::new(Bounds::new(UNLIMITED, Cancel::new())))
+}
+
+/// The builder storage of a proof.
+fn storage() -> StorageBudget {
+    StorageBudget::new(StorageClass::Builder, u64::MAX)
+}
+
+/// The route context of a proof over its own unlimited bounds.
+fn context() -> EvalContext<'static> {
+    EvalContext::route_root(
+        bounds(),
+        StorageLimits {
+            pending_bytes: u64::MAX,
+            builder_bytes: u64::MAX,
+        },
+        StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -40,9 +64,9 @@ fn connectives() {
         _ => (Connective::Implies, BooleanConnective::Implies(left, right)),
     };
     let decided = short_circuit(&op, left);
-    let retained = retain_boolean(decided.unwrap_or(right), &mut meter()).unwrap();
-    let truth = ManuallyDrop::new(evaluate_boolean(reference, &mut meter()));
-    assert!(matches!(&*truth,Outcome::Completed(value) if *value==retained));
+    let retained = decided.unwrap_or(right);
+    let truth = ManuallyDrop::new(evaluate_boolean(reference, bounds()));
+    assert!(matches!(&*truth, Outcome::Completed(value) if *value == retained));
 
     // A stopped right operand propagates only when it is read. Distinguish
     // the two stops even though their payloads never enter this decision.
@@ -99,7 +123,8 @@ fn unexpected_decimal(_: &super::Integer, _: u64, _: &super::Integer) -> core::c
 )]
 fn integer_refusal_mapping() {
     use super::{
-        standalone_refusal, Integer, IntegerInterval, Refusal, Stop, UnitScope, Value, ValueType,
+        refused, standalone_refusal, Integer, IntegerInterval, Refusal, SemanticStop, Stop,
+        UnitScope, Value, ValueType,
     };
     use filament_exact::kani_decimal::coefficient;
     use filament_exact::CheckedInvariantCause::{
@@ -110,11 +135,12 @@ fn integer_refusal_mapping() {
     let (a, b, c, d): (i128, i128, i128, i128) = kani::any();
     kani::assume(a <= b && c <= d);
     let unbounded = ManuallyDrop::new(ValueType::Integer);
+    let (bounds, storage) = (bounds(), storage());
     let source = ManuallyDrop::new(ValueType::Int(
-        IntegerInterval::new(a.into(), b.into()).unwrap(),
+        IntegerInterval::construct(a.into(), b.into(), bounds, &storage).unwrap(),
     ));
     let target = ManuallyDrop::new(ValueType::Int(
-        IntegerInterval::new(c.into(), d.into()).unwrap(),
+        IntegerInterval::construct(c.into(), d.into(), bounds, &storage).unwrap(),
     ));
     let table = ManuallyDrop::new(UnitTable::default());
     let units = ManuallyDrop::new(UnitScope::new(&table));
@@ -128,23 +154,25 @@ fn integer_refusal_mapping() {
             ManuallyDrop::new(standalone_refusal(&input, source, target, &units))
         };
         if !source_ok {
-            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
+            let input = Err(refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandSourceNotAdmitted,
             }));
             assert!(replacement(input).is_none());
         } else if !target_ok {
-            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
+            let input = Err(refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandTargetNotAdmitted,
             }));
             let actual = replacement(input);
-            let Some(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused })) = &*actual
+            let Some(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain {
+                target: refusal,
+            }))) = &*actual
             else {
                 panic!("missing integer target refusal")
             };
             // Both bounded target calls use the very same symbolic c..=d.
             assert!(matches!(target, ValueType::Int(_)));
-            assert!(coefficient(refused.lower()) == Some(c));
-            assert!(coefficient(refused.upper()) == Some(d));
+            assert!(coefficient(refusal.lower()) == Some(c));
+            assert!(coefficient(refusal.upper()) == Some(d));
         } else {
             assert!(replacement(Ok(Value::Integer(Integer::from(n)))).is_none());
         }

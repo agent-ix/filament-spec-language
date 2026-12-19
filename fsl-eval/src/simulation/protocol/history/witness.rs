@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::{Charge, ChargePoint, Integer};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::budget::DiagnosticBudget;
@@ -232,10 +231,9 @@ fn acquires(ordering: Option<AccessOrdering>) -> bool {
 }
 fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
     owner
-        .charge(
-            Charge::new(ChargePoint::GraphEdge)
-                .work(Integer::from(u64::try_from(units).map_err(|_| overflow())?)),
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 fn overflow() -> ProjectionStop {

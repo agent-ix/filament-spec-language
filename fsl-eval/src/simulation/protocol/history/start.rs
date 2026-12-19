@@ -55,7 +55,9 @@ pub(super) fn program(
     let epoch = producers.promote(Site::Start, None, ReferenceOrigins::default(), &prefix)?;
     let mut captures = super::driver::capacity(program.captures.len(), native.owner)?;
     for (index, capture) in program.captures.iter().enumerate() {
-        candidates.charge().map_err(Stop::Expansion)?;
+        candidates
+            .charge(&mut super::admission::diagnostic_context(native.owner))
+            .map_err(Stop::Expansion)?;
         let original = match &capture.initializer {
             CaptureInitializer::Source(body) => {
                 native.evaluate(Some(body), None, &prefix, producers)?
@@ -126,7 +128,9 @@ pub(super) fn enabled(
             let trigger = roots
                 .trigger
                 .ok_or_else(|| ProtocolRefusal::fault("an-each-guard-has-its-selected-trigger"))?;
-            candidates.charge().map_err(Stop::Expansion)?;
+            candidates
+                .charge(&mut super::admission::diagnostic_context(native.owner))
+                .map_err(Stop::Expansion)?;
             let result = match guard {
                 ActivationGuard::Source(body) => native.evaluate(
                     Some(body),

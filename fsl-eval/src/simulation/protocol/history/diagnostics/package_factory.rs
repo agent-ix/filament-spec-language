@@ -151,10 +151,9 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             (Some(declaration), Some((indices, _))) => indices
                 .population_node_with_work(declaration, &mut |units| {
                     self.owner
-                        .charge(
-                            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                                .work(filament_exact::Integer::from(units)),
-                        )
+                        .bounds()
+                        .poll()
+                        .map_err(fsl_foundation::budget::BudgetStop::from)
                         .map_err(|original| {
                             native::Stop::Projection(ProjectionStop::Owned(original))
                         })

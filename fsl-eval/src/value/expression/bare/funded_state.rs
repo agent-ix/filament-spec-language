@@ -3,27 +3,20 @@
 
 use super::*;
 
-/// Exercise original preparation and evaluation with separate charge logs.
+/// Exercise original preparation under the caller's diagnostic owner and
+/// evaluation under the execution context.
 #[doc(hidden)]
 pub fn evaluate_funded_state_clause(
     package: &BarePackage<'_>,
     name: &str,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(fsl_package_read::BareStateClause, Evaluation), fsl_foundation::budget::BudgetStop> {
     let clause =
         crate::simulation::protocol::funded_clause(package, &observations.clause, name, owner)?;
     let world = package.world().expect("admitted state world");
-    let result = run_state_clause(
-        package,
-        &clause,
-        observations,
-        world.types(),
-        meter,
-        None,
-        &mut fsl_foundation::native_allocation::NoQuotaReservation,
-    )
-    .expect("funded clause reaches evaluation");
+    let result = run_state_clause(package, &clause, observations, world.types(), ctx, None)
+        .expect("funded clause reaches evaluation");
     Ok((clause, result.evaluation))
 }

@@ -24,6 +24,7 @@ use super::walk::{
     CandidateCount, Row, Walk,
 };
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 
 /// The operation an attempt applies (FR-114): the type that declares it, its
@@ -157,8 +158,9 @@ impl<'a> ModelSystem<'a> {
         value_type: &filament_exact::ValueType,
         state: &ModelSimState,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Vec<filament_exact::Value>>, ExpansionStop> {
-        let references: Vec<_> = rows_of(self, state.state())?
+        let references: Vec<_> = rows_of(self, state.state(), ctx)?
             .into_iter()
             .map(|row| row.reference)
             .collect();
@@ -176,7 +178,7 @@ impl<'a> ModelSystem<'a> {
                 &clock_references,
                 self.types,
                 &self.record_orders,
-                || budget.charge(),
+                || budget.charge(ctx),
             );
         }
         let Some(domain) = self.value_domain(value_type, &references)? else {
@@ -185,7 +187,7 @@ impl<'a> ModelSystem<'a> {
         let mut values = Vec::new();
         let mut index = 0u128;
         while let Some(value) = domain.nth(index) {
-            budget.charge()?;
+            budget.charge(ctx)?;
             values.push(value);
             index = index.saturating_add(1);
         }
@@ -237,8 +239,9 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn observation_of(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Observation, ExpansionStop> {
-        Ok(walk_of(self, state, None)?.observation.into_owned())
+        Ok(walk_of(self, state, None, ctx)?.observation.into_owned())
     }
 
     /// FR-120 "Invariants": the invariant findings of `state`.
@@ -249,8 +252,9 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn invariant_findings(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-        contracts::invariants(&walk_of(self, state, None)?)
+        contracts::invariants(&walk_of(self, state, None, ctx)?)
     }
 
     /// FR-634 "Invariant findings": the invariant findings of `state`
@@ -262,8 +266,9 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn invariant_findings_alone(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-        contracts::invariants_alone(&walk_of(self, state, None)?)
+        contracts::invariants_alone(&walk_of(self, state, None, ctx)?)
     }
 
     /// FR-752: the invariant finding of `state` for one checked clause only.
@@ -271,8 +276,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-        contracts::invariant_alone(&walk_of(self, state, None)?, name)
+        contracts::invariant_alone(&walk_of(self, state, None, ctx)?, name)
     }
 
     /// The same native invariant evaluations without claiming an observation anchor.
@@ -281,8 +287,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         selected: Option<&str>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<(ObjectReference, contracts::ClauseEvaluationVerdict)>, ExpansionStop> {
-        contracts::invariant_values(&walk_of(self, state, None)?, selected)
+        contracts::invariant_values(&walk_of(self, state, None, ctx)?, selected)
     }
 
     /// The application `operation` names at `row`, by its declaring type
@@ -319,8 +326,9 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Applications, ExpansionStop> {
-        self.apply_operation_matching(observed, operation, select, None, budget)
+        self.apply_operation_matching(observed, operation, select, None, budget, ctx)
     }
 
     /// ST-16 and ST-17 need only the existence of a dispatch. Share the
@@ -331,13 +339,14 @@ impl<'a> ModelSystem<'a> {
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(bool, Applications), ExpansionStop> {
         let dispatched = std::cell::Cell::new(false);
         let visit = |_: &ObjectReference, _: &[(String, Value)], _: &ModelTransition| {
             dispatched.set(true);
             Ok(std::ops::ControlFlow::Continue(()))
         };
-        let mut walk = walk_of(self, observed, None)?;
+        let mut walk = walk_of(self, observed, None, ctx)?;
         walk.dispatch_visitor = Some(&visit);
         let applications = self.apply_walk(&walk, operation, &|_| true, None, budget, None)?;
         Ok((dispatched.get(), applications))
@@ -350,13 +359,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let transitions = std::cell::RefCell::new(Vec::new());
         let visit = |_: &ObjectReference, _: &[(String, Value)], transition: &ModelTransition| {
             transitions.borrow_mut().push(transition.clone());
             Ok(std::ops::ControlFlow::Break(()))
         };
-        let mut walk = walk_of(self, observed, None)?;
+        let mut walk = walk_of(self, observed, None, ctx)?;
         walk.dispatch_visitor = Some(&visit);
         self.apply_walk(&walk, operation, &|_| true, None, &mut self.budget(), None)?;
         Ok(transitions.into_inner())
@@ -370,8 +380,9 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Recommendations, ExpansionStop> {
-        let walk = walk_of(self, observed, None)?;
+        let walk = walk_of(self, observed, None, ctx)?;
         let mut applications = Vec::new();
         let findings =
             self.recommend_walk(&walk, operation, select, budget, Some(&mut applications))?;
@@ -393,6 +404,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,
         visitor: &super::walk::DiagnosticRecommendationVisitor<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
         let DiagnosticOperationInputs {
             observed,
@@ -415,6 +427,7 @@ impl<'a> ModelSystem<'a> {
             Cow::Borrowed(observation),
             None,
             construct_value,
+            ctx,
         )?;
         walk.diagnostic_identity = Some(identity);
         walk.diagnostic_origin_constructor = Some(construct);
@@ -432,7 +445,7 @@ impl<'a> ModelSystem<'a> {
     /// output slot is never populated by either recommendations-only branch.
     fn recommend_walk(
         &self,
-        walk: &Walk<'_, '_>,
+        walk: &Walk<'_, '_, '_>,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         budget: &mut CandidateCount,
@@ -475,8 +488,9 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Applications, ExpansionStop> {
-        let walk = walk_of(self, observed, None)?;
+        let walk = walk_of(self, observed, None, ctx)?;
         self.apply_walk(&walk, operation, select, selected_transitions, budget, None)
     }
 
@@ -496,6 +510,7 @@ impl<'a> ModelSystem<'a> {
         inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,
         dispatch: &super::walk::DispatchVisitor<'_>,
         visitor: &super::walk::DiagnosticOutcomeVisitor<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
         let DiagnosticOperationInputs {
             observed,
@@ -518,6 +533,7 @@ impl<'a> ModelSystem<'a> {
             Cow::Borrowed(observation),
             None,
             construct_value,
+            ctx,
         )?;
         walk.result_policy = super::walk::ResultPolicy::AllResults;
         walk.dispatch_visitor = Some(dispatch);
@@ -549,6 +565,7 @@ impl<'a> ModelSystem<'a> {
             fsl_semantics::model::object_environment::ReferenceOrigins,
             &mut CandidateCount,
         ) -> Result<(), ExpansionStop>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let DiagnosticValueInputs {
             observed,
@@ -565,6 +582,7 @@ impl<'a> ModelSystem<'a> {
             Cow::Borrowed(observation),
             None,
             construct_value,
+            ctx,
         )?;
         walk.diagnostic_origin_constructor = Some(construct_origins);
         walk.diagnostic_identity = Some(identity);
@@ -573,7 +591,7 @@ impl<'a> ModelSystem<'a> {
             .attributed_value_domain(value_type, &objects, &populations)?
             .ok_or_else(|| stop(BROKEN))?;
         for index in 0..walk.diagnostic_domain_len(&domain)? {
-            candidates.charge()?;
+            candidates.charge(&mut **walk.ctx())?;
             let (value, origins) = walk
                 .chosen_origins(&domain, index)?
                 .ok_or_else(|| stop(BROKEN))?;
@@ -601,6 +619,7 @@ impl<'a> ModelSystem<'a> {
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
         ) -> Result<(), ExpansionStop>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         self.visit_diagnostic_over_values_with_counter(
             domain,
@@ -608,6 +627,7 @@ impl<'a> ModelSystem<'a> {
             construct_origins,
             construct_value,
             &|value, origins, _counter| visitor(value, origins),
+            ctx,
         )
     }
 
@@ -629,6 +649,7 @@ impl<'a> ModelSystem<'a> {
             fsl_semantics::model::object_environment::ReferenceOrigins,
             &mut CandidateCount,
         ) -> Result<(), ExpansionStop>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let accounting = self
             .diagnostic_budget
@@ -642,9 +663,9 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         };
-        let fund = |bytes, work| super::walk::fund_reference_origins(self, bytes, work);
+        let fund = |bytes| super::walk::fund_reference_origins(self, bytes);
         for index in 0..domain.cardinality {
-            candidates.charge()?;
+            candidates.charge(ctx)?;
             let (value, origins) = domain
                 .domain
                 .nth_with_origins(
@@ -666,7 +687,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn apply_walk(
         &self,
-        walk: &Walk<'_, '_>,
+        walk: &Walk<'_, '_, '_>,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
@@ -709,7 +730,7 @@ impl<'a> ModelSystem<'a> {
     /// full domain.
     fn enabled_walk(
         &self,
-        walk: &Walk<'_, '_>,
+        walk: &Walk<'_, '_, '_>,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
@@ -755,9 +776,11 @@ impl<'a> ModelSystem<'a> {
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<FirstApplication, ExpansionStop> {
-        let walk: Walk<'_, '_> = walk_of(self, observed, None)?;
-        for row in rows_of(self, observed.state())? {
+        let rows = rows_of(self, observed.state(), ctx)?;
+        let walk: Walk<'_, '_, '_> = walk_of(self, observed, None, ctx)?;
+        for row in rows {
             let Some(application) = self.application_at(&row, operation) else {
                 continue;
             };
@@ -988,10 +1011,11 @@ impl<'a> ModelSystem<'a> {
     ///
     /// As [`walk_of`].
     #[implements("FR-226-AC-13")]
-    fn walk_observed<'s>(
+    fn walk_observed<'s, 'b>(
         &'s self,
         observed: &'s Observed<'_>,
-    ) -> Result<Walk<'s, 'a>, ExpansionStop> {
+        ctx: &'s mut EvalContext<'b>,
+    ) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
         match self.remembered_observation(observed) {
             Some(observation) => Ok(Walk {
                 result_policy: super::walk::ResultPolicy::FirstResult,
@@ -1009,11 +1033,11 @@ impl<'a> ModelSystem<'a> {
                 diagnostic_stop: None,
                 diagnostic_identity: None,
                 key_policy: None,
-                cancel: None,
+                ctx: RefCell::new(ctx),
                 system: self,
                 state: observed.state(),
                 observation: Cow::Borrowed(observation.as_ref()),
-                rows: rows_of(self, observed.state().state())?,
+                rows: rows_of(self, observed.state().state(), ctx)?,
                 selected_cache: RefCell::new(BTreeMap::new()),
                 enforcement: None,
                 // Protocol attempts have no timed-profile selector authority.
@@ -1027,7 +1051,7 @@ impl<'a> ModelSystem<'a> {
                 plan_candidate_failure: RefCell::new(None),
                 retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
             }),
-            None => walk_of(self, observed.state(), None),
+            None => walk_of(self, observed.state(), None, ctx),
         }
     }
 
@@ -1096,11 +1120,12 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn observation_at<'o>(
         &self,
         observed: &'o Observed<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<&'o Observation, ExpansionStop> {
         if let Some(observation) = self.remembered_observation(observed) {
             return Ok(observation);
         }
-        let observation = self.observation_of(observed.state())?;
+        let observation = self.observation_of(observed.state(), ctx)?;
         Ok(self.keep_observation(observed, observation))
     }
 
@@ -1122,12 +1147,13 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Arc<Applications>, ExpansionStop> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), false);
         if let Some((AppliedKind::Applications(found, _), charged)) =
             self.remembered(&observed.identity, &at)
         {
-            budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX))?;
+            budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
             return Ok(found);
         }
         if let Some(selected) = selected_transitions {
@@ -1143,13 +1169,13 @@ impl<'a> ModelSystem<'a> {
                 let charged = charged
                     .checked_sub(unselected)
                     .ok_or_else(|| stop(BROKEN))?;
-                budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX))?;
+                budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
                 return Ok(Arc::new(restricted(&all, selected)?));
             }
         }
         let before = budget.used();
         let mut by_transition = Vec::new();
-        let mut walk = self.walk_observed(observed)?;
+        let mut walk = self.walk_observed(observed, ctx)?;
         // Protocol attempts with a result constraint must consider every
         // value in the operation's result domain. The ordinary model walk
         // retains only its first satisfying result, which can make a free
@@ -1190,16 +1216,17 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), true);
         if let Some((AppliedKind::Enabled(found), charged)) =
             self.remembered(&observed.identity, &at)
         {
-            budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX))?;
+            budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
             return Ok(found);
         }
         let before = budget.used();
-        let walk = self.walk_observed(observed)?;
+        let walk = self.walk_observed(observed, ctx)?;
         let enabled = self.enabled_walk(&walk, operation, select, selected_transitions, budget);
         self.keep_observation(observed, walk.observation.into_owned());
         let enabled = enabled?;
@@ -1275,7 +1302,27 @@ mod tests {
 
     use super::super::walk::{rows_of, CandidateCount};
     use super::{Applications, OperationRef};
+    use crate::context::{EvalContext, StorageSettings};
     use crate::simulation::expansion::ExpansionLimit;
+    use filament_exact::{Bounds, Cancel};
+
+    fn bounds() -> Bounds {
+        Bounds::new(crate::test_support::value_limits(), Cancel::new())
+    }
+
+    fn context(bounds: &Bounds) -> EvalContext<'_> {
+        EvalContext::route_root(
+            bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
 
     /// One cell `c` whose `v: Int[0, 3]` is 0, and `set(n: Int[0, 3])`,
@@ -1328,7 +1375,9 @@ mod tests {
         let world = World::new(&cells());
         let system = world.system();
         let state = initial(&system);
-        let [row] = <[_; 1]>::try_from(rows_of(&system, state.state()).expect("rows"))
+        let bounds = bounds();
+        let mut ctx = context(&bounds);
+        let [row] = <[_; 1]>::try_from(rows_of(&system, state.state(), &ctx).expect("rows"))
             .unwrap_or_else(|_| panic!("one cell"));
         let operation = OperationRef {
             declaring: row.type_id().clone(),
@@ -1339,7 +1388,7 @@ mod tests {
 
         let mut every = CandidateCount::new(u64::MAX);
         let all = system
-            .apply_operation_matching(&state, &operation, &select, None, &mut every)
+            .apply_operation_matching(&state, &operation, &select, None, &mut every, &mut ctx)
             .expect("applies");
         let transitions: Vec<ModelTransition> = all
             .successors
@@ -1351,7 +1400,14 @@ mod tests {
 
         let mut alone = CandidateCount::new(u64::MAX);
         let fresh = system
-            .apply_operation_matching(&state, &operation, &select, Some(&selected), &mut alone)
+            .apply_operation_matching(
+                &state,
+                &operation,
+                &select,
+                Some(&selected),
+                &mut alone,
+                &mut ctx,
+            )
             .expect("applies");
         let charge = alone.used();
         assert!(charge < every.used(), "the unselected vectors charge");
@@ -1365,6 +1421,7 @@ mod tests {
                 &select,
                 None,
                 &mut CandidateCount::new(u64::MAX),
+                &mut ctx,
             )
             .expect("applies");
 
@@ -1377,6 +1434,7 @@ mod tests {
                 &select,
                 Some(&selected),
                 &mut exact,
+                &mut ctx,
             )
             .expect("the selected vectors' charge fits");
         assert_eq!(exact.used(), charge);
@@ -1389,6 +1447,7 @@ mod tests {
             &select,
             Some(&selected),
             &mut CandidateCount::new(charge - 1),
+            &mut ctx,
         );
         assert_eq!(
             stopped.err().map(|stop| stop.limit),
@@ -1414,16 +1473,24 @@ mod tests {
             system.precheck_native_observation.get().is_none(),
             "merely pulling the state creates no extra observation"
         );
-        let retained = walk_of(&system, first, None).expect("original first walk");
+        let bounds = bounds();
+        let mut retained_ctx = context(&bounds);
+        let retained =
+            walk_of(&system, first, None, &mut retained_ctx).expect("original first walk");
         assert!(matches!(&retained.observation, Cow::Borrowed(_)));
         let original = retained.observation.as_ref();
-        let repeated = walk_of(&system, first, None).expect("next original classifier walk");
+        let mut repeated_ctx = context(&bounds);
+        let repeated = walk_of(&system, first, None, &mut repeated_ctx)
+            .expect("next original classifier walk");
         assert!(std::ptr::eq(original, repeated.observation.as_ref()));
         let equal_state = (*first).clone();
-        let ordinary = walk_of(&system, &equal_state, None).expect("equal independent state");
+        let mut ordinary_ctx = context(&bounds);
+        let ordinary = walk_of(&system, &equal_state, None, &mut ordinary_ctx)
+            .expect("equal independent state");
         assert!(matches!(&ordinary.observation, Cow::Owned(_)));
         assert!(!std::ptr::eq(original, ordinary.observation.as_ref()));
-        let [row] = <[_; 1]>::try_from(rows_of(&system, first.state()).expect("native rows"))
+        let mut ctx = context(&bounds);
+        let [row] = <[_; 1]>::try_from(rows_of(&system, first.state(), &ctx).expect("native rows"))
             .unwrap_or_else(|_| panic!("one native Cell"));
         let operation = OperationRef {
             declaring: row.type_id().clone(),
@@ -1432,7 +1499,14 @@ mod tests {
         };
         let mut retained_count = CandidateCount::new(u64::MAX);
         let retained_results = system
-            .apply_operation_matching(first, &operation, &|_| true, None, &mut retained_count)
+            .apply_operation_matching(
+                first,
+                &operation,
+                &|_| true,
+                None,
+                &mut retained_count,
+                &mut ctx,
+            )
             .expect("retained-O applications");
         let mut ordinary_count = CandidateCount::new(u64::MAX);
         let ordinary_results = system
@@ -1442,6 +1516,7 @@ mod tests {
                 &|_| true,
                 None,
                 &mut ordinary_count,
+                &mut ctx,
             )
             .expect("ordinary applications");
         assert_eq!(view(&retained_results), view(&ordinary_results));
@@ -1572,7 +1647,7 @@ mod tests {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let cancel = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, system.meter(), &cancel);
+        let owner = DiagnosticBudget::new(1_000_000, crate::test_support::value_limits(), &cancel);
         let evaluated = system
             .evaluate_precheck_package_frame_diagnostic(
                 (state, observation),

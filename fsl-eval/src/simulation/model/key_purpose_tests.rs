@@ -2,72 +2,99 @@
 //! Real Source/Bare key and restore component controls; no C1 entry activation.
 
 use super::{
-    ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget, ModelRestoreBudget,
-    ModelSimState, ModelSystem, PackageModelInput,
+    ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget, ModelSimState,
+    ModelSystem, PackageModelInput,
 };
 use filament_exact::{
-    Cancel, Charge, ChargePoint, Incomplete, Integer, IntegerDecimalBudget, LimitKind, Meter,
-    Reservation, ReservationDenied, ScalarLimits,
+    Bounds, Cancel, CancelCause, Integer, StorageBudget, StorageClass, ValueLimits,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use ix_trace_rs::trace;
 
-/// The existing checker caller's declared byte unit and charge point, not a
-/// physical reservation tariff. The original meter is borrowed, never reset.
-struct Caller<'a> {
-    meter: &'a mut Meter,
-    first: Option<Incomplete>,
+/// The existing checker caller: it owns the value bounds and the storage owner
+/// of its key work and declares the emission unit its final-output chunks are
+/// counted in. A denial is retained by the caller that issued it.
+struct Caller {
+    bounds: Bounds,
+    storage: StorageBudget,
+    emit_limit: Option<usize>,
+    denied: bool,
     emitted: usize,
 }
-impl Caller<'_> {
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
-        self.meter.charge(charge).map_err(|original| {
-            self.first.get_or_insert(original);
-            ReservationDenied
+
+impl Caller {
+    fn new(cancel: &Cancel, emit_limit: Option<usize>) -> Self {
+        Self {
+            bounds: Bounds::new(
+                ValueLimits {
+                    integer_bits: 1 << 16,
+                    decimal_digits: 1 << 16,
+                    scale_expansion: 1 << 16,
+                    text_input_bytes: 1 << 20,
+                    text_scalars: 1 << 20,
+                    normalized_scalars: 1 << 20,
+                    unit_edges: 1 << 10,
+                    value_occurrences: 1 << 20,
+                },
+                cancel.clone(),
+            ),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 30),
+            emit_limit,
+            denied: false,
+            emitted: 0,
+        }
+    }
+
+    fn poll(&self) -> Result<(), ModelKeyError> {
+        self.bounds.poll().map_err(|stop| match stop {
+            filament_exact::Stop::Cancelled { cause } => ModelKeyError::Cancelled(cause),
+            _ => ModelKeyError::Denied,
         })
     }
 }
-impl Reservation for Caller<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        Reservation::reserve(
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-            bytes,
-        )
+impl ModelKeyBudget for Caller {
+    fn integer(&mut self, _value: &Integer) -> Result<(), ModelKeyError> {
+        self.poll()
     }
 }
-impl IntegerDecimalBudget for Caller<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
-    }
-}
-impl ModelKeyBudget for Caller<'_> {
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
-    }
-}
-impl ModelKeyResultBudget for Caller<'_> {
-    fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let units = u64::try_from(bytes).expect("actual ready fixture bytes fit u64");
-        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(units))?;
+impl ModelKeyResultBudget for Caller {
+    fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
+        self.poll()?;
+        if self
+            .emit_limit
+            .is_some_and(|limit| self.emitted.saturating_add(bytes) > limit)
+        {
+            self.denied = true;
+            return Err(ModelKeyError::Denied);
+        }
         self.emitted += bytes;
         Ok(())
     }
 }
-impl ModelRestoreBudget for Caller<'_> {
-    fn meter(&mut self) -> &mut Meter {
-        self.meter
-    }
-}
-
 fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
     fixture_with_source(
         b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.model.complete/v1\"; model M = \"example/config-version\"; function noop using v(): Boolean pure { true }",
         run,
     )
+}
+
+/// Run `run` with a fresh route-root context under generous value limits, as
+/// the model tests' route roots do.
+pub(super) fn with_context<R>(run: impl FnOnce(&mut crate::context::EvalContext<'_>) -> R) -> R {
+    let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    let mut ctx = crate::context::EvalContext::route_root(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 20,
+            builder_bytes: 1 << 20,
+        },
+        crate::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    run(&mut ctx)
 }
 
 /// The same native source/package owners for sibling model API controls.
@@ -88,7 +115,8 @@ pub(super) fn fixture_with_source(
         "key-purpose.native",
         source,
         fsl_cst::SyntaxLimits::default(),
-    ).expect("original native source parses");
+    )
+    .expect("original native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
     let models = fsl_semantics::model::intake::admit_unit(
@@ -149,7 +177,6 @@ pub(super) fn fixture_with_source(
             expansion: super::ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
             emit: EmitLimits::fixture(),
         },
     };
@@ -203,17 +230,6 @@ fn first(system: &ModelSystem<'_>) -> ModelSimState {
         .expect("original initial producer succeeds")
 }
 
-fn caller<'a>(meter: &'a mut Meter) -> Caller<'a> {
-    meter
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
-        .expect("preconsumed caller work");
-    Caller {
-        meter,
-        first: None,
-        emitted: 0,
-    }
-}
-
 #[trace("FR-120-AC-42", "FR-120-AC-4")]
 #[test]
 fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units() {
@@ -222,9 +238,7 @@ fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units()
         for system in [&source, &bare] {
             let state = first(system);
             let cancel = Cancel::new();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                .with_cancel(cancel.clone());
-            let mut budget = caller(&mut meter);
+            let mut budget = Caller::new(&cancel, None);
             let temporary = system
                 .state_key_bytes_with_purpose(
                     &state,
@@ -234,7 +248,6 @@ fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units()
                 )
                 .expect("temporary native key");
             assert_eq!(budget.emitted, 0);
-            assert_eq!(budget.meter.consumed(LimitKind::ResultUnits), 0);
             let original_entry = system
                 .state_key_bytes_with_budget(
                     &state,
@@ -245,7 +258,6 @@ fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units()
                 .expect("existing physical-policy entry");
             assert_eq!(original_entry, temporary);
             assert_eq!(budget.emitted, 0);
-            let prefix = budget.meter.consumed(LimitKind::WorkUnits);
             let emitted = system
                 .state_key_bytes_with_purpose(
                     &state,
@@ -256,25 +268,16 @@ fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units()
                 .expect("declared emitted native key");
             assert_eq!(emitted, temporary);
             assert_eq!(budget.emitted, emitted.len());
-            assert_eq!(
-                budget.meter.consumed(LimitKind::ResultUnits),
-                emitted.len() as u64
-            );
-            assert!(budget.meter.consumed(LimitKind::WorkUnits) > prefix);
-            let restored = system
-                .restore_state_key_with_budget(
-                    &emitted,
-                    IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
-                )
-                .expect("same-meter original typed restoration");
+            let restored = with_context(|ctx| {
+                system.restore_state_key(&emitted, IdentityLimits::default(), ctx)
+            })
+            .expect("same-caller original typed restoration");
             assert_eq!(
                 budget.emitted,
                 emitted.len(),
                 "restore comparison is Temporary"
             );
-            assert!(budget.first.is_none());
+            assert!(!budget.denied);
             let restored_key = system
                 .state_key_bytes_with_purpose(
                     &restored,
@@ -296,13 +299,12 @@ fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units()
 
 #[trace("FR-120-AC-42")]
 #[test]
-fn source_and_strict_bare_emission_bounds_preserve_the_original_meter_prefix() {
+fn source_and_strict_bare_emission_bounds_are_held_by_the_caller_that_declared_them() {
     fixture(|source, bare| {
         for system in [&source, &bare] {
             let state = first(system);
             let cancel = Cancel::new();
-            let mut oracle_meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-            let mut oracle = caller(&mut oracle_meter);
+            let mut oracle = Caller::new(&cancel, None);
             let expected = system
                 .state_key_bytes_with_purpose(
                     &state,
@@ -313,13 +315,7 @@ fn source_and_strict_bare_emission_bounds_preserve_the_original_meter_prefix() {
                 .expect("native ordinary byte oracle outside bounded operation");
             assert!(!expected.is_empty());
             for limit in [0, expected.len() - 1, expected.len(), expected.len() + 1] {
-                let limits = ScalarLimits {
-                    result_units: u64::try_from(limit).unwrap(),
-                    projection_bytes: u64::try_from(limit).unwrap(),
-                    ..fsl_semantics::check::SCALAR_LIMITS_UNLIMITED
-                };
-                let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-                let mut budget = caller(&mut meter);
+                let mut budget = Caller::new(&cancel, Some(limit));
                 let result = system.state_key_bytes_with_purpose(
                     &state,
                     IdentityLimits::default(),
@@ -328,23 +324,13 @@ fn source_and_strict_bare_emission_bounds_preserve_the_original_meter_prefix() {
                 );
                 if limit < expected.len() {
                     assert_eq!(result, Err(ModelKeyError::Denied));
-                    let original = budget
-                        .first
-                        .as_ref()
-                        .expect("actual caller denial is retained");
-                    assert_eq!(original.limit_kind, LimitKind::ResultUnits);
-                    assert_eq!(original.charge_point, ChargePoint::GraphResultRetain);
-                    assert_eq!(
-                        budget.meter.consumed(LimitKind::ResultUnits),
-                        budget.emitted as u64
-                    );
+                    assert!(budget.denied, "the caller retains its own denial");
                     assert!(budget.emitted <= limit);
                 } else {
                     assert_eq!(result.unwrap(), expected);
-                    assert!(budget.first.is_none());
+                    assert!(!budget.denied);
                     assert_eq!(budget.emitted, expected.len());
                 }
-                assert!(budget.meter.consumed(LimitKind::WorkUnits) >= 5);
             }
         }
     });
@@ -352,15 +338,13 @@ fn source_and_strict_bare_emission_bounds_preserve_the_original_meter_prefix() {
 
 #[trace("FR-120-AC-42")]
 #[test]
-fn source_and_strict_bare_cancel_before_key_work_keep_the_existing_prefix() {
+fn source_and_strict_bare_cancel_before_key_work_keeps_the_observed_cause() {
     fixture(|source, bare| {
         for system in [&source, &bare] {
             let state = first(system);
             let cancel = Cancel::new();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                .with_cancel(cancel.clone());
-            let mut budget = caller(&mut meter);
-            cancel.cancel(filament_exact::CancelCause::Requested);
+            let mut budget = Caller::new(&cancel, None);
+            cancel.cancel(CancelCause::Requested);
             assert_eq!(
                 system.state_key_bytes_with_purpose(
                     &state,
@@ -368,14 +352,10 @@ fn source_and_strict_bare_cancel_before_key_work_keep_the_existing_prefix() {
                     ModelKeyPurpose::Emitted(&mut budget),
                     &cancel,
                 ),
-                Err(ModelKeyError::Cancelled(
-                    filament_exact::CancelCause::Requested
-                ))
+                Err(ModelKeyError::Cancelled(CancelCause::Requested))
             );
             assert_eq!(budget.emitted, 0);
-            assert!(budget.first.is_none());
-            assert_eq!(budget.meter.consumed(LimitKind::WorkUnits), 5);
-            assert_eq!(budget.meter.consumed(LimitKind::ResultUnits), 0);
+            assert!(!budget.denied);
         }
     });
 }

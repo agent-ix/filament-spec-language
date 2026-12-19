@@ -1758,7 +1758,8 @@ mod tests {
     fn a_budget_stop_is_a_stop_and_a_broken_one_a_fault() {
         for limit in [
             ExpansionLimit::MaxCandidates,
-            ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits),
+            ExpansionLimit::ValueLimit(LimitKind::ValueOccurrences),
+            ExpansionLimit::Storage(filament_exact::StorageClass::Workspace),
         ] {
             let stop = ExpansionStop {
                 allocation_requested: None,

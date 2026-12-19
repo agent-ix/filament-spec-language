@@ -7,7 +7,6 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_eval::SessionLimits;
-use filament_exact::{Charge, ChargePoint, Integer};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
@@ -245,7 +244,9 @@ fn unavailable_marker() -> CatalogCode {
 fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
     let units = u64::try_from(units).map_err(|_| overflow())?;
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 fn overflow() -> ProjectionStop {

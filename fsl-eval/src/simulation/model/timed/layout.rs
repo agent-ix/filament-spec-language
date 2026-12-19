@@ -2,7 +2,7 @@
 //! A physical clock index is stable. Its nested coordinates belong to a
 //! particular discrete state and are enumerated in full path order.
 
-use super::super::{encode, key_budget::KeyScope, ModelKeyBudget, ModelKeyError};
+use super::super::{encode, key_budget::KeyScope, ModelKeyError};
 use super::*;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
@@ -19,13 +19,12 @@ impl ClockPlace {
         places: &mut Vec<Self>,
         start: usize,
         limit: std::num::NonZeroU64,
-        meter: &mut filament_exact::Meter,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), TimedSubjectRefusal> {
-        initial_nested::funded(meter, cancel, |policy| {
+        initial_nested::funded(ctx, |policy| {
             // Admit the whole bank before the first reservation. Even an
             // empty initial state has this many physical clock positions.
-            policy.work(limit.get())?;
+            policy.poll()?;
             let count = usize::try_from(limit.get())
                 .map_err(|_| policy.fail(ModelKeyError::SizeOverflow))?;
             reserve(Some(policy), places, count)?;
@@ -43,10 +42,8 @@ impl ClockPlace {
             if stop.allocation_requested.is_some() {
                 return crate::simulation::NotSimulated::native_construction(stop).into();
             }
-            if stop == crate::simulation::CANCELLED_STOP {
-                if let Some(cause) = cancel.tripped() {
-                    return TimedSubjectRefusal::Cancelled(cause);
-                }
+            if let Err(filament_exact::Stop::Cancelled { cause }) = ctx.bounds().poll() {
+                return TimedSubjectRefusal::Cancelled(cause);
             }
             TimedSubjectRefusal::Construction(stop)
         })
@@ -151,7 +148,7 @@ impl TimedSystem<'_, '_> {
         policy: Option<&dyn KeyPolicy>,
         mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionStop>,
     ) -> Result<(), ExpansionStop> {
-        visit(policy, 1)?;
+        visit(policy)?;
         let Some(stored) = holder
             .stored_in_policy(state, policy)?
             .filter(|stored| self.owner_type_matches(&holder.object, stored))
@@ -162,7 +159,10 @@ impl TimedSystem<'_, '_> {
             .model()
             .clock(holder.clock)
             .ok_or_else(|| stop(BROKEN))?;
-        if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+        if let Some(shape) = self
+            .system
+            .selected_record_clock_shape(field, stored, policy)?
+        {
             return super::super::clock_size::held_clock_slots(shape, policy, receive);
         }
         let Some((ClockPlaceStep::Field(first), path)) = field.path().split_first() else {
@@ -174,14 +174,14 @@ impl TimedSystem<'_, '_> {
             .fields_of(&stored.type_identity)
             .ok_or_else(|| stop(BROKEN))?
         {
-            visit(policy, 1)?;
+            visit(policy)?;
             if declared.name == *first {
                 root = stored.fields.get(&declared.key);
                 break;
             }
         }
         let Some(root) = root else { return Ok(()) };
-        visit(policy, path.len())?;
+        visit(policy)?;
         let end = path
             .iter()
             .rposition(|step| matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_)))
@@ -193,7 +193,7 @@ impl TimedSystem<'_, '_> {
         stack.push((root, 0_usize, 0_usize, 0_usize));
         let typing = self.system.typing();
         while let Some((value, depth, next, prefix)) = stack.pop() {
-            visit(policy, 1)?;
+            visit(policy)?;
             slots.truncate(prefix);
             if depth > end {
                 if (!field.presence_bit() || matches!(value, Value::Boolean(true)))
@@ -220,9 +220,7 @@ impl TimedSystem<'_, '_> {
                             (values.elements().len(), Some(values.elements()))
                         }
                         Value::Integer(count) if depth == end => {
-                            if let Some(policy) = policy {
-                                policy.integer(count)?;
-                            }
+                            if let Some(policy) = policy {}
                             let n = count.to_u64().ok_or_else(|| stop(BROKEN))?;
                             (usize::try_from(n).map_err(|_| stop(BROKEN))?, None)
                         }
@@ -258,11 +256,11 @@ impl TimedSystem<'_, '_> {
         if !self.has_nested_banks() {
             return Ok(layout);
         }
-        visit(policy, self.places.len())?;
+        visit(policy)?;
         reserve(policy, &mut layout.0, self.places.len())?;
         layout.0.resize_with(self.places.len(), || None);
         for holder in &self.holders {
-            visit(policy, 1)?;
+            visit(policy)?;
             let Some((start, _)) = holder.bank else {
                 continue;
             };
@@ -271,7 +269,7 @@ impl TimedSystem<'_, '_> {
                 if self.bank_start(at) != Some(start) {
                     return Err(stop(BROKEN));
                 }
-                visit(policy, tuple.len())?;
+                visit(policy)?;
                 let mut slots = Vec::new();
                 reserve(policy, &mut slots, tuple.len())?;
                 slots.extend_from_slice(tuple);
@@ -291,10 +289,9 @@ impl TimedSystem<'_, '_> {
     pub fn live_mask(
         &self,
         state: &ModelSimState,
-        meter: &mut filament_exact::Meter,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<bool>, TimedStop> {
-        super::initial_nested::funded(meter, cancel, |policy| {
+        super::initial_nested::funded(ctx, |policy| {
             if self.count_live(state, Some(policy), true)? > self.max_clocks.get() {
                 return Ok(Err(TimedStop::MaxClocks {
                     max_clocks: self.max_clocks.get(),
@@ -304,7 +301,7 @@ impl TimedSystem<'_, '_> {
             let mut mask = Vec::new();
             reserve(Some(policy), &mut mask, self.places.len())?;
             for place in &self.places {
-                visit(Some(policy), 1)?;
+                visit(Some(policy))?;
                 mask.push(if place.is_nested_bank() {
                     layout.slots(place).is_some()
                 } else {
@@ -325,18 +322,12 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Option<Vec<u8>>>, ModelKeyError> {
         let mut names = Vec::new();
         let layout = {
-            let scope = KeyScope {
-                identity,
-                budget: std::cell::RefCell::new(&mut *budget),
-                cancel,
-                refused: std::cell::RefCell::new(None),
-            };
-            scope.finish_key(visit(Some(&scope), 1))?;
+            let scope = KeyScope::new(identity, ctx);
+            scope.finish_key(visit(Some(&scope)))?;
             if scope.finish_key(self.count_live(state, Some(&scope), true))? > self.max_clocks.get()
             {
                 return Err(ModelKeyError::Unsupported("excess live clocks"));
@@ -346,10 +337,7 @@ impl TimedSystem<'_, '_> {
         };
         for place in &self.places {
             let Some(slots) = layout.slots(place) else {
-                cancel.poll();
-                if let Some(cause) = cancel.tripped() {
-                    return Err(ModelKeyError::Cancelled(cause));
-                }
+                ctx.bounds().poll()?;
                 names.push(None);
                 continue;
             };
@@ -363,8 +351,7 @@ impl TimedSystem<'_, '_> {
                 field.path(),
                 slots,
                 identity,
-                budget,
-                cancel,
+                ctx,
             )?));
         }
         Ok(names)

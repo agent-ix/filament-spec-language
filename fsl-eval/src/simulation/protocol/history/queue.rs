@@ -6,7 +6,6 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -862,10 +861,9 @@ fn invalid_position() -> QueueStop {
 }
 fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
     owner
-        .charge(
-            Charge::new(ChargePoint::GraphEdge)
-                .work(Integer::from(u64::try_from(units).map_err(|_| overflow())?)),
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 fn overflow() -> ProjectionStop {

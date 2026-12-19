@@ -872,7 +872,9 @@ impl Native<'_, '_, '_> {
                     .get(key.channel)
                     .ok_or_else(|| ProtocolRefusal::fault("a-queue-names-a-channel"))?;
                 if channel.duplicates() && entries.len() < channel.capacity {
-                    candidates.charge().map_err(Stop::Expansion)?;
+                    candidates
+                        .charge(&mut super::admission::diagnostic_context(self.owner))
+                        .map_err(Stop::Expansion)?;
                     let delivery = configuration.queues.next_delivery(entry, self.owner)?;
                     let bytes =
                         self.queue_entry_bytes(&entry.message, delivery, entry.sender, producers)?;
@@ -909,7 +911,9 @@ impl Native<'_, '_, '_> {
                     });
                 }
                 if channel.loses() {
-                    candidates.charge().map_err(Stop::Expansion)?;
+                    candidates
+                        .charge(&mut super::admission::diagnostic_context(self.owner))
+                        .map_err(Stop::Expansion)?;
                     self.owner.retain(256 + 8).map_err(ProjectionStop::Owned)?;
                     alternatives.try_reserve_exact(1).map_err(|_| {
                         driver::allocation::<Change>(alternatives.len().saturating_add(1))
@@ -963,15 +967,11 @@ impl Native<'_, '_, '_> {
                     return Err(Stop::evaluation(evaluation));
                 };
                 let mut admission = super::admission::Admission::new(self.owner);
-                let cancel = self.owner.cancellation_token();
                 let bytes = crate::simulation::model::encode::bounded::value_bytes(
                     &value,
                     self.model.typing(),
                     self.identity,
-                    &mut crate::simulation::model::encode::SingleOwnerRunBudget::new(
-                        &mut admission,
-                    ),
-                    &cancel,
+                    &admission.context(),
                 );
                 Some(admission.finish(bytes)?)
             }
@@ -1110,7 +1110,9 @@ impl Native<'_, '_, '_> {
         producers: &mut Producers<'_>,
         candidates: &mut CandidateCount,
     ) -> Result<bool, Stop> {
-        candidates.charge().map_err(Stop::Expansion)?;
+        candidates
+            .charge(&mut super::admission::diagnostic_context(self.owner))
+            .map_err(Stop::Expansion)?;
         self.boolean_at(source, package, frame, producers)
     }
 
@@ -1292,10 +1294,9 @@ impl Native<'_, '_, '_> {
             right.object_type(),
             &mut |units| {
                 self.owner
-                    .charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                            .work(filament_exact::Integer::from(units)),
-                    )
+                    .bounds()
+                    .poll()
+                    .map_err(fsl_foundation::budget::BudgetStop::from)
                     .map_err(ProjectionStop::Owned)
             },
         )? {
@@ -1410,7 +1411,9 @@ impl Native<'_, '_, '_> {
         _producers: &mut Producers<'_>,
         candidates: &mut CandidateCount,
     ) -> Result<(), driver::Stop> {
-        candidates.charge().map_err(Stop::Expansion)?;
+        candidates
+            .charge(&mut super::admission::diagnostic_context(self.owner))
+            .map_err(Stop::Expansion)?;
         topology::fork(configuration, parent, node, self.program, self.owner)?;
         Ok(())
     }
@@ -1422,7 +1425,9 @@ impl Native<'_, '_, '_> {
         _producers: &mut Producers<'_>,
         candidates: &mut CandidateCount,
     ) -> Result<(), driver::Stop> {
-        candidates.charge().map_err(Stop::Expansion)?;
+        candidates
+            .charge(&mut super::admission::diagnostic_context(self.owner))
+            .map_err(Stop::Expansion)?;
         topology::join(configuration, parallel, self.program, self.owner)
     }
 
@@ -1530,7 +1535,9 @@ impl Native<'_, '_, '_> {
                 Ok(u64::try_from(completed).is_ok_and(|completed| completed >= *required))
             }
             CheckedJoinPolicy::Predicate { function } => {
-                candidates.charge().map_err(Stop::Expansion)?;
+                candidates
+                    .charge(&mut super::admission::diagnostic_context(self.owner))
+                    .map_err(Stop::Expansion)?;
                 let evaluation = match &self.expressions {
                     Expressions::Package(package) => package
                         .evaluate_join_with_points(function, arguments, producers, self.points)

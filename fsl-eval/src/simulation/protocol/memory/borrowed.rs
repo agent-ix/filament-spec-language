@@ -49,6 +49,10 @@ pub(in super::super) fn write_count<S: Sink + ?Sized>(
     writer.string(text)
 }
 
+/// The refusal of a caller-supplied writer admission, whose own cause the
+/// admission holds.
+pub(in super::super) const ADMISSION_REFUSED: &str = "canonical writer admission refused";
+
 /// The same native writer failure projection used by the Sc owner.
 #[implements("FR-120-AC-42", "FR-1051-AC-43")]
 pub(in super::super) fn finish_native(
@@ -61,7 +65,9 @@ pub(in super::super) fn finish_native(
         return Err(ModelKeyError::Unsupported(reason));
     }
     result.map_err(|error| match error {
-        Error::ReservationDenied { .. } | Error::AdmissionDenied { .. } => ModelKeyError::Denied,
+        Error::ReservationDenied { .. } | Error::AdmissionDenied { .. } => {
+            ModelKeyError::Unsupported(ADMISSION_REFUSED)
+        }
         Error::Allocation { .. } | Error::Limit(_) => ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
         ),
@@ -427,7 +433,9 @@ pub(in super::super) mod tests {
             };
             assert!(matches!(
                 Sc.write_component_into(&Sc.initial(), identity, &mut writer),
-                Err(crate::simulation::model::ModelKeyError::Denied)
+                Err(crate::simulation::model::ModelKeyError::Unsupported(
+                    super::ADMISSION_REFUSED
+                ))
             ));
         }
         assert_eq!(owner.0.consumed().work, 0);

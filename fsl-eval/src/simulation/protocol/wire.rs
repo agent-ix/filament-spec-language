@@ -3,6 +3,7 @@
 //! FR-426, FR-429, FR-430, FR-438): each is the member's typed canonical
 //! form, written through the one canonical writer.
 
+use crate::context::EvalContext;
 use filament_exact::{ObjectReference, Value, ValueType};
 use serde_json::Value as Json;
 
@@ -120,15 +121,9 @@ pub fn over_reference(
 pub fn transition_bytes_with_budget(
     transition: &ProtocolTransition,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
-    let scope = super::ProtocolKeyScope {
-        budget: std::cell::RefCell::new(budget),
-        cancel,
-        identity,
-        refused: std::cell::RefCell::new(None),
-    };
+    let scope = super::ProtocolKeyScope::new(identity, ctx);
     scope.canonical(|writer| {
         super::ProtocolWireEncode::encode_protocol_wire_into(transition, writer, &mut |reason| {
             scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
@@ -144,15 +139,9 @@ pub fn transition_bytes_with_budget(
 pub fn send_record_bytes_with_budget(
     record: &SendRecord,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
-    let scope = super::ProtocolKeyScope {
-        budget: std::cell::RefCell::new(budget),
-        cancel,
-        identity,
-        refused: std::cell::RefCell::new(None),
-    };
+    let scope = super::ProtocolKeyScope::new(identity, ctx);
     scope.canonical(|writer| {
         super::ProtocolWireEncode::encode_protocol_wire_into(record, writer, &mut |reason| {
             scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
@@ -168,26 +157,19 @@ impl<M: super::MemoryModel> super::ProtocolSystem<'_, M> {
         &self,
         transition: &ProtocolTransition,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Vec<u8>>, crate::simulation::model::ModelKeyError> {
         let Some(value) = transition.binder_record() else {
             return Ok(None);
         };
-        let scope = super::ProtocolKeyScope {
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            identity,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = super::ProtocolKeyScope::new(identity, ctx);
         scope
             .canonical(|writer| {
                 crate::simulation::model::encode::write_value_into(
                     value,
                     self.model.typing(),
                     identity,
-                    &mut super::ProtocolModelBudget(&scope),
-                    cancel,
+                    ctx,
                     writer,
                 )
                 .map_err(|error| scope.fail(error))

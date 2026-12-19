@@ -13,10 +13,11 @@
 
 use std::ops::ControlFlow;
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::model_transition::ModelTransition;
 
+use super::walk::stopped;
 use super::{check_model_bounds, identity_limits, ModelSimState, ModelSystem};
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::NotSimulated;
@@ -36,8 +37,6 @@ pub struct BehaviourState {
 pub enum BehavioursEnd<B> {
     /// Every behaviour of 1 to `max_steps` steps was visited.
     Exhausted,
-    /// The meter refused an expansion: the request's work budget ran out.
-    Meter(Incomplete),
     /// The system stopped an expansion.
     Stopped(ExpansionStop),
     /// The visitor stopped the walk.
@@ -49,7 +48,8 @@ type Frame = std::vec::IntoIter<OrderedSuccessor<ModelTransition, ModelSimState>
 
 /// Visit every behaviour of `system` of 1 to `max_steps` steps, in the order
 /// this module states, with its states and transitions, lending the visitor
-/// `meter`. Each expansion charges `graph.expand`.
+/// the context. Each expansion is one dispatch of its step counter, which
+/// observes cancellation.
 ///
 /// # Errors
 ///
@@ -59,11 +59,11 @@ type Frame = std::vec::IntoIter<OrderedSuccessor<ModelTransition, ModelSimState>
 pub fn model_behaviours<B>(
     system: &ModelSystem<'_>,
     max_steps: usize,
-    meter: &mut Meter,
-    mut visit: impl FnMut(&[BehaviourState], &[ModelTransition], &mut Meter) -> ControlFlow<B>,
+    ctx: &mut EvalContext<'_>,
+    mut visit: impl FnMut(&[BehaviourState], &[ModelTransition], &mut EvalContext<'_>) -> ControlFlow<B>,
 ) -> Result<BehavioursEnd<B>, NotSimulated> {
     check_model_bounds(system, crate::simulation::BOUND_POSITIONS)?;
-    let initial = sorted_initial(system, identity_limits())?;
+    let initial = sorted_initial(system, identity_limits(), ctx)?;
     for steps in 1..=max_steps {
         for root in &initial {
             let mut path = vec![BehaviourState {
@@ -71,7 +71,7 @@ pub fn model_behaviours<B>(
                 key: root.key.clone(),
             }];
             let mut transitions: Vec<ModelTransition> = Vec::new();
-            let mut frames: Vec<Frame> = match successors(system, &root.state, meter)? {
+            let mut frames: Vec<Frame> = match successors(system, &root.state, ctx)? {
                 Ok(frame) => vec![frame],
                 Err(end) => return Ok(end),
             };
@@ -88,7 +88,7 @@ pub fn model_behaviours<B>(
                 });
                 transitions.push(next.transition);
                 if transitions.len() == steps {
-                    if let ControlFlow::Break(broken) = visit(&path, &transitions, meter) {
+                    if let ControlFlow::Break(broken) = visit(&path, &transitions, ctx) {
                         return Ok(BehavioursEnd::Broken(broken));
                     }
                     path.pop();
@@ -96,7 +96,7 @@ pub fn model_behaviours<B>(
                     continue;
                 }
                 let frame = match path.last() {
-                    Some(last) => successors(system, &last.state, meter)?,
+                    Some(last) => successors(system, &last.state, ctx)?,
                     None => continue,
                 };
                 match frame {
@@ -109,17 +109,17 @@ pub fn model_behaviours<B>(
     Ok(BehavioursEnd::Exhausted)
 }
 
-/// The ordered successors of `state`, charging `graph.expand`, or why the
-/// walk ends there.
+/// The ordered successors of `state`, counting one dispatch, or why the walk
+/// ends there.
 fn successors<B>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<Frame, BehavioursEnd<B>>, NotSimulated> {
-    if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
-        return Ok(Err(BehavioursEnd::Meter(incomplete)));
+    if let Err(stop) = ctx.begin_dispatch() {
+        return Ok(Err(BehavioursEnd::Stopped(stopped(stop))));
     }
-    Ok(match expand(system, state, identity_limits())? {
+    Ok(match expand(system, state, identity_limits(), ctx)? {
         Expanded::Successors { successors, .. } => Ok(successors.into_iter()),
         Expanded::Stopped(stop) => Err(BehavioursEnd::Stopped(stop)),
     })

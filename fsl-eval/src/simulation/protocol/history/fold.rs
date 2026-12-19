@@ -158,7 +158,9 @@ fn capture(
     producers: &mut Producers<'_>,
     candidates: &mut CandidateCount,
 ) -> Result<Binding, Stop> {
-    candidates.charge().map_err(Stop::Expansion)?;
+    candidates
+        .charge(&mut super::admission::diagnostic_context(native.owner))
+        .map_err(Stop::Expansion)?;
     let result = native.stage_expression(expression, frame, producers)?;
     match result {
         DiagnosticEvaluation::Completed { value, origins } => Ok(Binding::Produced(
@@ -176,7 +178,9 @@ pub(super) fn holds(
     producers: &mut Producers<'_>,
     candidates: &mut CandidateCount,
 ) -> Result<bool, Stop> {
-    candidates.charge().map_err(Stop::Expansion)?;
+    candidates
+        .charge(&mut super::admission::diagnostic_context(native.owner))
+        .map_err(Stop::Expansion)?;
     native.stage_boolean(expression, frame, producers)
 }
 

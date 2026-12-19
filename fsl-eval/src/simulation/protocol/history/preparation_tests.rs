@@ -1172,10 +1172,9 @@ fn prepared_equality_inputs_keep_original_owner_and_first_work_stop() {
             projection,
             &mut |units| {
                 owner
-                    .charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                            .work(filament_exact::Integer::from(units)),
-                    )
+                    .bounds()
+                    .poll()
+                    .map_err(fsl_foundation::budget::BudgetStop::from)
                     .map_err(DiagnosticFrameError::Budget)
             },
             &mut |left, right| crate::value::native_frame_keys_equal(left, right, &owner),
