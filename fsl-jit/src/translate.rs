@@ -4,7 +4,7 @@
 //!
 //! Checked bounded integers use machine registers only when their complete
 //! interval image fits. Unbounded or wide values use exact-value handles and
-//! the same kernel operations and charges as the interpreter.
+//! the same kernel operations as the interpreter.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,9 +24,9 @@ use filament_checked::node::{
 use filament_checked::CheckedNode;
 use filament_exact::{
     ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType,
-    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval, Meter,
+    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval,
     NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, NodeKey, OrderingOperator,
-    Outcome, RationalDomain, ScalarLimits, Value, ValueType,
+    Outcome, RationalDomain, Value, ValueType,
 };
 use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
@@ -35,6 +35,7 @@ use fsl_eval::execution::{PrepareFailure, PrepareMeter};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
+use crate::analysis::analysis;
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use crate::prepared::fault;
 use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage as Outside};
@@ -50,8 +51,9 @@ pub(crate) use integer_division::divide;
 use integer_division::division_interval;
 /// What one shim call computes.
 pub(crate) enum OpKind {
-    /// Charge a native operation before generated machine code computes it.
-    ChargeNative(NativeCharge),
+    /// Admit a native operation's operands and result under the execution's
+    /// bounds before generated machine code computes it.
+    CheckNative(NativeArithmetic),
     /// An exact literal stored in the per-call value table.
     Literal(Value),
     /// Materialize a register integer as an exact-value-table handle.
@@ -93,7 +95,6 @@ pub(crate) enum OpKind {
         boolean: bool,
         integer: bool,
     },
-    ChargeElement,
     BuildRecord {
         declaration: NodeKey,
         slots: Vec<RecordSlot<filament_checked::node::NodeId>>,
@@ -188,11 +189,13 @@ pub(crate) enum OpKind {
         right_integer: bool,
     },
     Not,
-    /// The `boolean.result-retain` charge of a connective's result.
-    Retain,
-    /// The `function.call` charge of a call.
-    ChargeCall,
-    FrameStart,
+    /// A connective whose left operand did not decide it: its operands are
+    /// the left word and the right word.
+    Connective(Connective),
+    /// Open the argument frame of a call to `callee`.
+    FrameStart {
+        callee: NodeKey,
+    },
     FrameArgument {
         boolean: bool,
         integer: bool,
@@ -213,14 +216,12 @@ pub(crate) enum OpKind {
     FrameLeave,
 }
 
-/// The exact meter schedule for a fast-path operation.
+/// The checked plan of a fast-path operation: the kernel admits its operands
+/// and result under the execution's bounds.
 #[derive(Clone, Copy)]
-pub(crate) enum NativeCharge {
-    /// Checked arithmetic with the interpreter's native meter schedule.
-    Arithmetic {
-        plan: NativeIntegerPlan,
-        unary: bool,
-    },
+pub(crate) struct NativeArithmetic {
+    pub(crate) plan: NativeIntegerPlan,
+    pub(crate) unary: bool,
 }
 
 /// How a generated 64-bit operand is represented at a shim boundary.
@@ -317,12 +318,10 @@ pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
         ValueType::Integer => Some(Ty::Opaque),
         ValueType::Int(interval) => {
             let bound = |value: &Integer| {
-                value.to_string().parse::<i128>().unwrap_or_else(|_| {
-                    if value.is_negative() {
-                        i128::MIN
-                    } else {
-                        i128::MAX
-                    }
+                analysis().to_i128(value).unwrap_or(if value.is_negative() {
+                    i128::MIN
+                } else {
+                    i128::MAX
                 })
             };
             let (lo, hi) = (bound(interval.lower()), bound(interval.upper()));
@@ -358,17 +357,6 @@ pub(crate) fn register_kind(value_type: &ValueType) -> Option<RegisterKind> {
         Ty::Int(..) => Some(RegisterKind::Integer),
         Ty::Opaque => Some(RegisterKind::ExactValue),
     }
-}
-
-/// `value` as a signed 64-bit integer, when it fits.
-pub(crate) fn integer_to_i64(value: &Integer) -> Option<i64> {
-    let magnitude = if value.is_negative() {
-        value.neg().to_u64()?
-    } else {
-        value.to_u64()?
-    };
-    let wide = i128::from(magnitude);
-    i64::try_from(if value.is_negative() { -wide } else { wide }).ok()
 }
 
 fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, PrepareFailure> {
@@ -441,7 +429,6 @@ struct EvaluationFrame {
     tail_position: bool,
     kind: EvaluationFrameKind,
     state: Vec<(EvaluationStateKind, Clif)>,
-    prepared: Vec<filament_checked::node::NodeId>,
     completed: Vec<(filament_checked::node::NodeId, Clif, Ty)>,
     active_if_branch: Option<filament_checked::node::NodeId>,
 }
@@ -452,10 +439,6 @@ struct EvaluationContinuation<'a> {
     current_ty: Ty,
     captured_slots: &'a [(usize, usize, Ty)],
     captured_states: &'a [(filament_checked::node::NodeId, EvaluationStateKind, usize)],
-    prepared_children: &'a [(
-        filament_checked::node::NodeId,
-        filament_checked::node::NodeId,
-    )],
     active_if_branches: &'a [(
         filament_checked::node::NodeId,
         filament_checked::node::NodeId,
@@ -498,10 +481,6 @@ struct Emitter<'a, 'b, 'm> {
     slots: HashMap<usize, (Clif, Ty)>,
     evaluation_frames: Vec<EvaluationFrame>,
     resume_states: HashMap<(filament_checked::node::NodeId, EvaluationStateKind), Clif>,
-    resume_prepared: HashSet<(
-        filament_checked::node::NodeId,
-        filament_checked::node::NodeId,
-    )>,
     resume_if_branches: HashMap<filament_checked::node::NodeId, filament_checked::node::NodeId>,
     /// Direct child values supplied by a suspended parent continuation.
     resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
@@ -1161,7 +1140,6 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -1254,6 +1232,19 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    /// Open the argument frame of the call `call`, recording its callee for
+    /// the execution's frame stack.
+    fn frame_start(&mut self, call: CheckedNode<'_>, zero: Clif) -> Result<Clif, Failure> {
+        let NodeKind::Call { function, .. } = call.kind() else {
+            return Err(self.unsupported(call));
+        };
+        let callee = self
+            .graph
+            .function_identity_at(*function)
+            .ok_or_else(|| fault("jit-callee-identity-present"))?;
+        Ok(self.shim_call(call, OpKind::FrameStart { callee }, zero, zero))
+    }
+
     fn frame_argument_kind(
         &self,
         call: CheckedNode<'_>,
@@ -1322,39 +1313,6 @@ impl Emitter<'_, '_, '_> {
     fn last_child_already_processed(&self, child: filament_checked::node::NodeId) -> bool {
         self.last_emitted
             .is_some_and(|(id, processed)| id == child && processed)
-    }
-
-    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn child_was_prepared(
-        &self,
-        parent: CheckedNode<'_>,
-        child: filament_checked::node::NodeId,
-    ) -> bool {
-        self.resume_prepared.contains(&(parent.id(), child))
-            || self
-                .evaluation_frames
-                .iter()
-                .rev()
-                .find(|frame| frame.node == parent.id())
-                .is_some_and(|frame| frame.prepared.contains(&child))
-    }
-
-    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn mark_child_prepared(
-        &mut self,
-        parent: CheckedNode<'_>,
-        child: filament_checked::node::NodeId,
-    ) {
-        let frame = self
-            .evaluation_frames
-            .iter_mut()
-            .rev()
-            .find(|frame| frame.node == parent.id());
-        if let Some(frame) = frame {
-            if !frame.prepared.contains(&child) {
-                frame.prepared.push(child);
-            }
-        }
     }
 
     fn set_active_if_branch(
@@ -1555,9 +1513,8 @@ impl Emitter<'_, '_, '_> {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
-        let arguments_builder = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
+        let arguments_builder = self.frame_start(call_node, zero)?;
         for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 call_node,
@@ -1661,7 +1618,6 @@ impl Emitter<'_, '_, '_> {
             current_ty,
             captured_slots,
             captured_states,
-            prepared_children,
             active_if_branches,
             parent_callback,
             outermost,
@@ -1729,7 +1685,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: active_if_branches.iter().copied().collect(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -1761,9 +1716,6 @@ impl Emitter<'_, '_, '_> {
                 );
                 emitter.resume_states.insert((*parent, *kind), value);
             }
-            emitter
-                .resume_prepared
-                .extend(prepared_children.iter().copied());
             for (child, offset, ty) in saved_children {
                 let value = emitter.shim_call(
                     node,
@@ -1893,7 +1845,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -2022,7 +1973,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -2188,12 +2138,10 @@ impl Emitter<'_, '_, '_> {
                     tail_position: false,
                     kind: EvaluationFrameKind::IterationDriver,
                     state: vec![(EvaluationStateKind::Iteration, iteration)],
-                    prepared: Vec::new(),
                     completed: Vec::new(),
                     active_if_branch: None,
                 }],
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -2446,20 +2394,12 @@ impl Emitter<'_, '_, '_> {
             }
         }
         let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
-        let mut prepared_children = Vec::new();
         let active_if_branches = parent_frames
             .iter()
             .filter_map(|parent| parent.active_if_branch.map(|branch| (parent.node, branch)))
             .collect::<Vec<_>>();
         let active_branch_nodes = self.active_branch_nodes(node, &active_if_branches);
         for parent in &parent_frames {
-            prepared_children.extend(
-                parent
-                    .prepared
-                    .iter()
-                    .copied()
-                    .map(|child| (parent.node, child)),
-            );
             let mut saved = Vec::with_capacity(parent.completed.len());
             for (child, value, ty) in &parent.completed {
                 let offset = next_slot;
@@ -2533,7 +2473,6 @@ impl Emitter<'_, '_, '_> {
                         current_ty: child_ty,
                         captured_slots: &captured_slots,
                         captured_states: &captured_states,
-                        prepared_children: &prepared_children,
                         active_if_branches: &active_if_branches,
                         parent_callback: callback,
                         outermost: callback.is_none(),
@@ -2662,20 +2601,12 @@ impl Emitter<'_, '_, '_> {
         }
 
         let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
-        let mut prepared_children = Vec::new();
         let active_if_branches = parent_frames
             .iter()
             .filter_map(|parent| parent.active_if_branch.map(|branch| (parent.node, branch)))
             .collect::<Vec<_>>();
         let active_branch_nodes = self.active_branch_nodes(node, &active_if_branches);
         for parent in &parent_frames {
-            prepared_children.extend(
-                parent
-                    .prepared
-                    .iter()
-                    .copied()
-                    .map(|child| (parent.node, child)),
-            );
             let mut saved = Vec::with_capacity(parent.completed.len());
             for (child, value, ty) in &parent.completed {
                 let offset = next_slot;
@@ -2753,7 +2684,6 @@ impl Emitter<'_, '_, '_> {
                         current_ty: child_ty,
                         captured_slots: &captured_slots,
                         captured_states: &captured_states,
-                        prepared_children: &prepared_children,
                         active_if_branches: &active_if_branches,
                         parent_callback: callback,
                         outermost: callback.is_none(),
@@ -2884,9 +2814,8 @@ impl Emitter<'_, '_, '_> {
             values.push(self.emit(left_call.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let _ = self.shim_call(left_call, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
-        let frame = self.shim_call(left_call, OpKind::FrameStart, zero, zero);
+        let frame = self.frame_start(left_call, zero)?;
         for (position, (value, ty)) in values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 left_call,
@@ -3036,7 +2965,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -3077,9 +3005,8 @@ impl Emitter<'_, '_, '_> {
             for argument in arguments {
                 values.push(emitter.emit(right_call.at(*argument), 0)?);
             }
-            let _ = emitter.shim_call(right_call, OpKind::ChargeCall, zero, zero);
             let continuation = emitter.shim_call(root, OpKind::ContinuationStart, zero, zero);
-            let frame = emitter.shim_call(right_call, OpKind::FrameStart, zero, zero);
+            let frame = emitter.frame_start(right_call, zero)?;
             for (position, (value, ty)) in values.iter().enumerate() {
                 let _ = emitter.shim_call_typed(
                     right_call,
@@ -3237,7 +3164,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -3356,9 +3282,8 @@ impl Emitter<'_, '_, '_> {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let record = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
+        let record = self.frame_start(call_node, zero)?;
         for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 call_node,
@@ -3514,7 +3439,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -3646,7 +3570,6 @@ impl Emitter<'_, '_, '_> {
             tail_position,
             kind: EvaluationFrameKind::Node,
             state: Vec::new(),
-            prepared: Vec::new(),
             completed: Vec::new(),
             active_if_branch: None,
         });
@@ -3687,13 +3610,13 @@ impl Emitter<'_, '_, '_> {
                     let Value::Integer(integer) = value else {
                         unreachable!("the matched integer literal is an Integer")
                     };
-                    let ty = match (node.value_type(), integer_to_i64(integer)) {
+                    let ty = match (node.value_type(), analysis().to_i64(integer)) {
                         (ValueType::Int(_), Some(exact)) => {
                             Ty::Int(i128::from(exact), i128::from(exact))
                         }
                         _ => Ty::Opaque,
                     };
-                    if let (Ty::Int(..), Some(exact)) = (ty, integer_to_i64(integer)) {
+                    if let (Ty::Int(..), Some(exact)) = (ty, analysis().to_i64(integer)) {
                         let register = self.builder.ins().iconst(types::I64, exact);
                         Ok((register, ty))
                     } else {
@@ -3872,10 +3795,6 @@ impl Emitter<'_, '_, '_> {
                 };
                 self.set_evaluation_state(node, EvaluationStateKind::Builder, builder);
                 for child in elements {
-                    if !self.child_was_prepared(node, *child) {
-                        self.mark_child_prepared(node, *child);
-                        let _ = self.shim_call(node, OpKind::ChargeElement, zero, zero);
-                    }
                     let (value, ty) = self.emit(node.at(*child), depth + 1)?;
                     if self.last_child_already_processed(*child) {
                         continue;
@@ -4028,7 +3947,7 @@ impl Emitter<'_, '_, '_> {
                     if let Ok(plan) = NativeIntegerPlan::new(native_operation, None) {
                         let _ = self.shim_call_with_repr(
                             node,
-                            OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary: false }),
+                            OpKind::CheckNative(NativeArithmetic { plan, unary: false }),
                             a,
                             b,
                             [Repr::Register; 2],
@@ -4921,7 +4840,7 @@ impl Emitter<'_, '_, '_> {
                         let zero = self.builder.ins().iconst(types::I64, 0);
                         let _ = self.shim_call_with_repr(
                             node,
-                            OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary: true }),
+                            OpKind::CheckNative(NativeArithmetic { plan, unary: true }),
                             a,
                             zero,
                             [Repr::Register, Repr::Register],
@@ -4963,7 +4882,7 @@ impl Emitter<'_, '_, '_> {
                                     if let Ok(plan) = NativeIntegerPlan::new(operation, None) {
                                         let _ = self.shim_call_with_repr(
                                             node,
-                                            OpKind::ChargeNative(NativeCharge::Arithmetic {
+                                            OpKind::CheckNative(NativeArithmetic {
                                                 plan,
                                                 unary: false,
                                             }),
@@ -5119,9 +5038,7 @@ impl Emitter<'_, '_, '_> {
                     values.push(self.emit(node.at(*argument), depth + 1)?);
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let charged = self.shim_call(node, OpKind::ChargeCall, zero, zero);
-                let _ = charged;
-                let arguments_builder = self.shim_call(node, OpKind::FrameStart, zero, zero);
+                let arguments_builder = self.frame_start(node, zero)?;
                 for (position, (value, ty)) in values.iter().enumerate() {
                     let _ = self.shim_call_typed(
                         node,
@@ -5221,8 +5138,8 @@ impl Emitter<'_, '_, '_> {
         );
         self.builder.append_block_param(merge, types::I64);
         // The left operand alone decides `and` when false, `or` when true and
-        // `implies` when false; the decided result is retained (charged) like
-        // any other connective result.
+        // `implies` when false, with no kernel operation, as in the
+        // interpreter; otherwise the kernel decides over both operands.
         let (decided, when_decided) = match connective {
             Connective::And => (false, false),
             Connective::Or => (true, true),
@@ -5235,17 +5152,14 @@ impl Emitter<'_, '_, '_> {
         }
         self.builder.switch_to_block(skip);
         let constant = self.builder.ins().iconst(types::I64, i64::from(decided));
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let retained = self.shim_call(node, OpKind::Retain, constant, zero);
-        self.builder.ins().jump(merge, &[retained.into()]);
+        self.builder.ins().jump(merge, &[constant.into()]);
         self.builder.switch_to_block(evaluate);
         let (value, right_ty) = self.emit(node.at(right), depth + 1)?;
         if right_ty != Ty::Boolean {
             return Err(self.unsupported(node));
         }
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let retained = self.shim_call(node, OpKind::Retain, value, zero);
-        self.builder.ins().jump(merge, &[retained.into()]);
+        let decided = self.shim_call(node, OpKind::Connective(connective), selector, value);
+        self.builder.ins().jump(merge, &[decided.into()]);
         self.builder.switch_to_block(merge);
         let joined = self.builder.block_params(merge)[0];
         Ok((joined, Ty::Boolean))

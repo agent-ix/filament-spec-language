@@ -17,6 +17,7 @@
 //! Generated code reaches the kernel only through the shims of `exec`.
 //! The crate denies unsafe code outside the isolated executable-memory module.
 
+mod analysis;
 mod coverage;
 #[allow(unsafe_code)]
 mod exec;
