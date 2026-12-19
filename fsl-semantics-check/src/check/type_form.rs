@@ -698,6 +698,7 @@ fn float_type(form: &TypeForm, width: IeeeWidth) -> Result<ValueType, TypeFormEr
 
 /// What one type form needs before its own type can be built: nothing (a
 /// leaf, resolved already), or the type of its one argument.
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 enum Step<'f> {
     /// A form with no type argument, already resolved.
     Leaf(ValueType),

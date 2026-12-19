@@ -319,6 +319,7 @@ impl<'f> ProtocolNames<'f> {
 /// The refusals of a unit that ends here, with those of the refinements
 /// still waiting for a protocol clause.
 #[implements("FR-503-AC-8")]
+#[allow(clippy::too_many_arguments)]
 pub(in crate::check) fn check(
     (clauses, refusals): (Clauses, Vec<SemanticCheckRefusal>),
     remaining: &Remaining,

@@ -426,7 +426,7 @@ pub(crate) fn check_type_invariant<'a>(
 ) -> Result<(super::type_invariant::TypeInvariantDraft, u64), SemanticCheckRefusal> {
     let view = invariant
         .view(cx.exec.bounds(), cx.exec.storage())
-        .map_err(|stop| super::stage_exec::stop_refusal(&declarations.location, &stop))?;
+        .map_err(|stop| super::stage_exec::stop_refusal(declarations.location, &stop))?;
     let typed = check_clause(
         &view,
         declarations,
@@ -1210,6 +1210,7 @@ pub fn state_clause_named_reads(
 /// ADR-014 §4 classifies, FR-097) and its population domains, each keyed
 /// by its member object type's model node and its ordinal. The record's
 /// result is the clause's `Boolean`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record(
     roots: &[(NodeKey, &ValueType)],
     root_prefix: Option<NodeKey>,
@@ -1346,6 +1347,7 @@ pub(crate) fn classify_refusal(
 /// `ClaimSubject::Frame` claim and a protocol `attempt` compute this record
 /// with (SR-770 FND-003), so a clause and an attempt naming one operation
 /// always build equal records and the caller's dedup keeps one.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn frame_record(
     operation: &ClauseOperation,
     frame: NodeKey,

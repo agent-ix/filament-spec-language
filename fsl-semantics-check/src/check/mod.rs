@@ -2231,6 +2231,7 @@ const fn seed_nodes_used(synthesis_nodes: u64) -> u64 {
 
 /// The type a synthesis domain name denotes: a declared alias's type, or
 /// the type an enum, composite or builtin name builds.
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 enum DomainType<'a> {
     /// A declared alias's type.
     Alias(&'a ValueType),
@@ -2612,7 +2613,7 @@ impl SourceCheckedGraph {
             model_correspondence_keys: self.model_correspondence_keys.clone(),
             model_root_locations: self.model_root_locations.clone(),
             header_layers: self.header_layers.clone(),
-            assurance_profile_selected: self.assurance_profile_selected.clone(),
+            assurance_profile_selected: self.assurance_profile_selected,
             source_packages: self.source_packages.clone(),
             source_object_identity_fields: self.source_object_identity_fields.clone(),
             extension_selections: self.extension_selections.clone(),
@@ -2698,6 +2699,7 @@ impl SourceCheckedGraph {
     /// The population authority of each executable clause, with the exact
     /// checker-selected claim. A missing claim indicates an inconsistent product.
     /// The flag marks a clause whose authority is the standalone census.
+    #[allow(clippy::type_complexity)]
     pub fn clause_populations(
         &self,
     ) -> impl Iterator<
@@ -2724,6 +2726,7 @@ impl SourceCheckedGraph {
     /// Derive each `guarantee` declaration's facts against the relation the
     /// graph holds, under `exact`. The outer error is the kernel stop that
     /// ended the derivation, with the index of the declaration it stopped.
+    #[allow(clippy::type_complexity)]
     fn derive_guarantees(
         &mut self,
         exact: exact_ops::Exact<'_>,

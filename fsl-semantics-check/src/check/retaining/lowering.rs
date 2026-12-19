@@ -1171,6 +1171,7 @@ fn operation_sites<'a>(work: &Work<'a>) -> Sites<'a> {
 /// key the time sources' anchors and clock places, and return each hyper
 /// clause's `align skip` anchors.
 #[implements("FR-305-AC-1")]
+#[allow(clippy::type_complexity)]
 fn lower_anchors(
     lowering: &mut lowering::Lowering<'_>,
     work: &mut Work<'_>,
@@ -1384,7 +1385,7 @@ fn lower_anchors(
                             ordinal,
                         ),
                     });
-                    abstraction_operations.push((declaring, operation.clone(), location));
+                    abstraction_operations.push((declaring, operation, location));
                 }
             }
         }

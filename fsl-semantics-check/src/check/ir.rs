@@ -604,7 +604,7 @@ pub(crate) fn coerce_narrows(
     interval: &IntegerInterval,
     exact: Exact<'_>,
 ) -> Result<bool, Stop> {
-    coerce_builds_narrow(&scope.facts.lowered_value_type(operand), interval, exact)
+    coerce_builds_narrow(scope.facts.lowered_value_type(operand), interval, exact)
 }
 
 // Whether a checked [`NodeKind::Coerce`] around `operand` lowers to a

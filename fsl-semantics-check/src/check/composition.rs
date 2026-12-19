@@ -1585,6 +1585,7 @@ impl SourceCheckedGraph {
     ///
     /// The kernel stop met while checking a declaration, with its index; it
     /// ends the check of every later declaration.
+    #[allow(clippy::type_complexity)]
     pub(super) fn check_declared_compositions(
         &self,
         exact: Exact<'_>,

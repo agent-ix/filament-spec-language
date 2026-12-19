@@ -69,6 +69,7 @@ struct StateClauses {
 ///
 /// Every refusal found up to the first one that ends the check: a reached
 /// limit, a cancellation, a fault or a model alias with no admitted model.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::check) fn check(
     inputs: ClauseInputs,
     remaining: &Remaining,

@@ -334,6 +334,7 @@ fn refuse_cycles(forms: &[ExtensionForm], checked: &mut Checked) {
 }
 
 /// What a clause's schema type spelling denotes.
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 enum ClauseType {
     /// A core type, with the bare scalar node a scalar word is typed at.
     Value(ValueType, Option<&'static str>),

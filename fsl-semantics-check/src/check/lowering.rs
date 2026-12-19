@@ -758,6 +758,7 @@ impl SemanticGraph {
             bounds.poll()?;
             nodes.insert(key.clone(), node.checked_copy(bounds, storage)?);
         }
+        #[allow(clippy::mutable_key_type)] // the lazy BigInt image enters neither Hash nor Eq
         let mut integer_intervals = hash_map_for(self.integer_intervals.len())?;
         for (interval, key) in &self.integer_intervals {
             integer_intervals.insert(interval.checked_copy(bounds, storage)?, key.clone());
@@ -5230,7 +5231,7 @@ impl<'a> Lowering<'a> {
                 return Ok(binder.semantic_type.clone());
             }
         }
-        self.type_ref(&self.scope.facts.lowered_value_type(node), node.location())
+        self.type_ref(self.scope.facts.lowered_value_type(node), node.location())
     }
 
     /// The model package names an unparameterized floating field by its
@@ -5242,7 +5243,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<NodeRef, SemanticCheckRefusal> {
         let node = under_pre(node);
         let source_type =
-            self.type_ref(&self.scope.facts.lowered_value_type(node), node.location())?;
+            self.type_ref(self.scope.facts.lowered_value_type(node), node.location())?;
         let Some(scalar) = float_member_scalar(self.scope, node) else {
             return Ok(source_type);
         };
@@ -6245,7 +6246,7 @@ impl<'a> Lowering<'a> {
                 // the refinement adds it to. The refinement does not enter
                 // the node's key.
                 let declaration = self.object_node(object_type.clone(), node.location())?;
-                let name = binding_name(&field, node.location(), self.exact())?;
+                let name = binding_name(field, node.location(), self.exact())?;
                 (
                     Keyed::Application(
                         Operator::Query,
@@ -6480,7 +6481,81 @@ impl<'a> Lowering<'a> {
                             {
                                 Some(field.declaration())
                             }
-                            _ => None,
+                            NodeKind::Literal(_)
+                            | NodeKind::ReferenceLiteral { .. }
+                            | NodeKind::Coerce(..)
+                            | NodeKind::Local(_)
+                            | NodeKind::Let { .. }
+                            | NodeKind::If { .. }
+                            | NodeKind::Arithmetic(..)
+                            | NodeKind::IntegerDivision { .. }
+                            | NodeKind::Negate(_)
+                            | NodeKind::Divide { .. }
+                            | NodeKind::Rational { .. }
+                            | NodeKind::RationalNegate(..)
+                            | NodeKind::Decimal { .. }
+                            | NodeKind::DecimalNegate(..)
+                            | NodeKind::Ieee(..)
+                            | NodeKind::IeeeSquareRoot(..)
+                            | NodeKind::IeeeFloat32Fma(..)
+                            | NodeKind::IeeeFloat64Fma(..)
+                            | NodeKind::Quantity(..)
+                            | NodeKind::QuantityScale { .. }
+                            | NodeKind::QuantityScaleDiv { .. }
+                            | NodeKind::QuantityNegate(_)
+                            | NodeKind::QuantityPower(..)
+                            | NodeKind::ConvertDecimal(..)
+                            | NodeKind::Order(..)
+                            | NodeKind::Equality(..)
+                            | NodeKind::IeeeNumericEquality(..)
+                            | NodeKind::IeeeTotalOrder(..)
+                            | NodeKind::IeeeBitIdentical(..)
+                            | NodeKind::Connective(..)
+                            | NodeKind::Not(_)
+                            | NodeKind::Field { .. }
+                            | NodeKind::TupleProject { .. }
+                            | NodeKind::Index { .. }
+                            | NodeKind::Attribute { .. }
+                            | NodeKind::Navigate { .. }
+                            | NodeKind::Present(_)
+                            | NodeKind::PlacePresence { .. }
+                            | NodeKind::SlotPresence { .. }
+                            | NodeKind::Value(_)
+                            | NodeKind::OptionSome(_)
+                            | NodeKind::Call { .. }
+                            | NodeKind::ImportedCall { .. }
+                            | NodeKind::Tuple { .. }
+                            | NodeKind::Record { .. }
+                            | NodeKind::Collection { .. }
+                            | NodeKind::Map { .. }
+                            | NodeKind::ConvertCollection { .. }
+                            | NodeKind::ConvertScalar(..)
+                            | NodeKind::ConvertText(..)
+                            | NodeKind::IeeeToRational(..)
+                            | NodeKind::Query { .. }
+                            | NodeKind::Flatten(_)
+                            | NodeKind::Fold { .. }
+                            | NodeKind::Size(_)
+                            | NodeKind::Contains(..)
+                            | NodeKind::BytesLength(_)
+                            | NodeKind::BytesConcat(..)
+                            | NodeKind::DropFirst(_)
+                            | NodeKind::RemoveOne(..)
+                            | NodeKind::AllInstances { .. }
+                            | NodeKind::Lookup { .. }
+                            | NodeKind::Dispatch { .. }
+                            | NodeKind::Pre(_)
+                            | NodeKind::Reaches { .. }
+                            | NodeKind::ReachesEnd { .. }
+                            | NodeKind::ProtocolReference { .. }
+                            | NodeKind::StepRead { .. }
+                            | NodeKind::StepIdentityProject { .. }
+                            | NodeKind::Case { .. }
+                            | NodeKind::UnionValue { .. }
+                            | NodeKind::PopulationObjects { .. }
+                            | NodeKind::NamedPopulation { .. }
+                            | NodeKind::History { .. }
+                            | NodeKind::Seq { .. } => None,
                         };
                         if let Some(place) = place {
                             self.poll(node.location())?;
@@ -6974,7 +7049,7 @@ impl<'a> Lowering<'a> {
             let declaration = self.model_node(relationship, node.location())?;
             let destination_type =
                 self.destination_type_node(relationship, *near, node.location())?;
-            let name = binding_name(&role, node.location(), self.exact())?;
+            let name = binding_name(role, node.location(), self.exact())?;
             (
                 Keyed::Application(
                     Operator::Query,
@@ -7047,9 +7122,8 @@ impl<'a> Lowering<'a> {
             else {
                 return Ok(LowerStep::Descend(node.at(*operand)));
             };
-            let target = target.clone();
-            let member = self.type_argument(&target, node.location())?;
-            let operation = if let ValueType::Float(to) = &target {
+            let member = self.type_argument(target, node.location())?;
+            let operation = if let ValueType::Float(to) = target {
                 // FR-397 "Conversion into a float": a float source is a
                 // width conversion (`to_float32` rounds under the
                 // target's mode, `to_float64` is exact and carries none);
@@ -7095,7 +7169,7 @@ impl<'a> Lowering<'a> {
                 }
             } else {
                 use super::numeric_conversion::{classify, Class};
-                let identity = match classify(node.at(*operand).value_type(), &target, self.exact())
+                let identity = match classify(node.at(*operand).value_type(), target, self.exact())
                     .map_err(stopped(node.location()))?
                 {
                     Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
@@ -7407,7 +7481,7 @@ impl<'a> Lowering<'a> {
             let declaration = self.model_node(relationship, node.location())?;
             let destination_type =
                 self.destination_type_node(relationship, *near, node.location())?;
-            let name = binding_name(&role, node.location(), self.exact())?;
+            let name = binding_name(role, node.location(), self.exact())?;
             // FR-365 "The population link": only a walked population
             // with an authored bound names its node.
             let population = match population {
@@ -7873,7 +7947,7 @@ impl<'a> Lowering<'a> {
                 .into_iter()
                 .enumerate()
                 .map(|(position, child)| {
-                    self.type_node(&self.scope.facts.lowered_value_type(child), &location)
+                    self.type_node(self.scope.facts.lowered_value_type(child), &location)
                         .map(|key| (position, key))
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -8191,7 +8265,7 @@ impl<'a> Lowering<'a> {
                     vec![MemberTerm::Leaf(term.term)],
                     term.edge.into_iter().collect(),
                 )?;
-                let name = binding_name(&name, node.location(), self.exact())?;
+                let name = binding_name(name, node.location(), self.exact())?;
                 self.captured_application(
                     node,
                     Operator::Query,
@@ -8805,7 +8879,7 @@ impl<'a> Lowering<'a> {
         field: &RecordField,
         location: &Location,
     ) -> Result<Member, SemanticCheckRefusal> {
-        let name = binding_name(&field.name(), location, self.exact())?;
+        let name = binding_name(field.name(), location, self.exact())?;
         let node = self.composite_type_node(field.declaration(), location)?;
         Ok(Member::Field {
             declaration: self.declared_member_key(node, location)?,
@@ -10443,7 +10517,7 @@ fn float_member_scalar(scope: &Scope, node: CheckedNode<'_>) -> Option<&'static 
     if !matches!(node.kind(), NodeKind::Attribute { .. }) {
         return None;
     }
-    match &*scope.facts.lowered_value_type(node) {
+    match scope.facts.lowered_value_type(node) {
         ValueType::Float(float) => Some(match float.width() {
             filament_exact::IeeeWidth::Binary32 => "float32",
             filament_exact::IeeeWidth::Binary64 => "float64",

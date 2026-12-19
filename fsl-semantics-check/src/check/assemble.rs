@@ -2805,6 +2805,7 @@ impl From<Stop> for Unmapped {
 /// only when the lower bound is `0` -- an unbounded multiplicity with a
 /// lower bound above `0` has no kernel type (FSpec FR-322's "Model-owned
 /// members" step 4).
+#[allow(clippy::too_many_arguments)]
 fn model_value_type(
     value_type: &ValueTypeRef,
     multiplicity: Multiplicity,
@@ -3695,6 +3696,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
 /// `Reference<Q>` target must name an object type, and a floating type's
 /// rounding mode must be spellable (FR-091-OQ-4: floating types are admitted).
 #[implements("FR-091-AC-79")]
+#[allow(clippy::too_many_arguments)]
 fn check_names(
     exact: Exact<'_>,
     unit: &Unit,
@@ -4740,6 +4742,7 @@ pub(crate) fn dense_model_data_environment(
 /// Members with no checked type remain in the retained model view and are
 /// refused only where a clause or input supplies them.
 #[implements("FR-056-AC-43", "FR-940-AC-66", "FR-940-AC-77")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn state_object_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -5409,6 +5412,7 @@ impl PackageDeclarations {
     }
 
     /// [`Self::assemble`] under explicit `limits` (ADR-011 §2.3).
+    #[allow(clippy::too_many_arguments)]
     pub fn assemble_with_limits(
         source: RawSourceRef,
         package_name: String,
@@ -5435,6 +5439,7 @@ impl PackageDeclarations {
     /// cancellation handle is polled at every type-environment step
     /// (FR-276), and live `storage`. A cancelled handle stops the assembly
     /// with the kernel's cancellation stop.
+    #[allow(clippy::too_many_arguments)]
     pub fn assemble_with_cancel(
         source: RawSourceRef,
         package_name: String,
@@ -5485,6 +5490,7 @@ impl PackageDeclarations {
     }
 
     /// Assemble the original declaration rows while observing an authoring query.
+    #[allow(clippy::too_many_arguments)]
     pub fn assemble_for_authoring(
         source: RawSourceRef,
         package_name: String,
@@ -5507,6 +5513,7 @@ impl PackageDeclarations {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assemble_observed(
         source: RawSourceRef,
         package_name: String,

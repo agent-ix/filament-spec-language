@@ -2199,9 +2199,7 @@ fn occurrences_of<'m, S>(
     identity: &'m NodeKey,
     roles: &'m Roles<S>,
 ) -> impl Iterator<Item = (NodeKey, Origin, &'m S)> + 'm {
-    roles
-        .iter()
-        .flat_map(move |(_, spans)| role_occurrences(identity, spans))
+    roles.values().flat_map(|spans| role_occurrences(identity, spans))
 }
 
 /// `identity`'s `role` occurrences in ordinal order.

@@ -1046,6 +1046,7 @@ impl SourceCheckedGraph {
     /// Each declaration's first refusal, in declaration order. The outer
     /// error is the kernel [`Stop`] that ended the checks, with the index of
     /// the declaration it stopped.
+    #[allow(clippy::type_complexity)]
     pub(super) fn check_declared_guarantees(
         &self,
         exact: Exact<'_>,

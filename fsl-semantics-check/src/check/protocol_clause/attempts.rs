@@ -22,6 +22,7 @@ use crate::check::state_clause::{AttemptDeclaration, StateClauseDeclaration};
 /// or more state clauses of one name refuses `ambiguous_declaration`/
 /// `ambiguous-name` at the entry (SR-770 FND-005): no source order or first
 /// match picks one, the same rule FR-113 applies to a protocol node.
+#[allow(clippy::type_complexity)]
 pub(super) fn bind_attempts(
     protocol: &ProtocolDeclarationForm,
     attempts: &[AttemptDeclaration],

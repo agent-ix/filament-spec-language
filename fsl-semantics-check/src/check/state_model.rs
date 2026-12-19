@@ -160,6 +160,7 @@ pub(crate) struct Request {
     pub(crate) location: Location,
 }
 
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 pub(crate) enum Checked {
     Node(Box<NodeDraft>),
     Type(ValueType),

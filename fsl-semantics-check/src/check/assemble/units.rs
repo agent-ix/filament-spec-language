@@ -1372,6 +1372,7 @@ struct Context<'a> {
 
 /// The dimensions and units of one unit, admitted (FR-091 "Dimension and
 /// unit declarations"), or every error found.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn assemble(
     dimensions: &[DimensionForm],
     units: &[UnitForm],

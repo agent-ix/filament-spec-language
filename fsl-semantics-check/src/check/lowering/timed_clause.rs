@@ -141,7 +141,7 @@ impl Lowering<'_> {
                     input.unit.clone(),
                     LiteralValue::ClockBound(
                         self.exact()
-                            .copy_rational(&input.bound)
+                            .copy_rational(input.bound)
                             .and_then(|bound| self.exact().retain(bound))
                             .map_err(super::stopped(location))?,
                     ),
@@ -164,7 +164,7 @@ impl Lowering<'_> {
                 comparison: input.comparison,
                 bound: self
                     .exact()
-                    .copy_rational(&input.bound)
+                    .copy_rational(input.bound)
                     .map_err(super::stopped(location))?,
                 span: input.span,
                 node: node.clone(),

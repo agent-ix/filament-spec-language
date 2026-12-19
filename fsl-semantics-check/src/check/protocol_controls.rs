@@ -96,6 +96,7 @@ struct Keys<'k, 'a, 'c> {
 /// `protocol`, with the package's running node total after the FIFO keys,
 /// or the refusals in source position order. The channels are returned in
 /// source order.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
@@ -324,6 +325,7 @@ fn check_channel(
 /// The source Port interface types are retained in the relationship facts;
 /// conformance is checked against the selected package's admitted model
 /// index.
+#[allow(clippy::too_many_arguments)]
 fn check_channel_connection(
     _protocol: &str,
     channel: &ChannelForm,

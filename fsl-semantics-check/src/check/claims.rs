@@ -1192,7 +1192,7 @@ impl<'n> ClaimsWalk<'n> {
             let narrow = match self.frames.last().map(|parent| (parent, parent.node.kind())) {
                 Some((parent, NodeKind::Coerce(operand, interval)))
                     if coerce_builds_narrow(
-                        &self.facts.lowered_value_type(parent.node.at(*operand)),
+                        self.facts.lowered_value_type(parent.node.at(*operand)),
                         interval,
                         exact,
                     )

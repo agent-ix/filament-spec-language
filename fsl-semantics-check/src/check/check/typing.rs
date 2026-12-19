@@ -335,6 +335,7 @@ enum RefStep<'e> {
 }
 
 /// A form waiting on the node of one of its operands.
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 enum Frame<'e, 'r> {
     /// Admit the typed node where this type is expected ([`coerce`]).
     Coerce(Want<'r>),

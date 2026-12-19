@@ -520,6 +520,7 @@ pub struct SelectedModelEnumDeclaration {
 
 /// How one case of a selected model union carries its payload.
 #[derive(Debug, Eq, PartialEq)]
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 pub enum SelectedModelUnionPayload {
     /// A nullary case.
     None,
@@ -2113,6 +2114,7 @@ impl AdmittedModel {
     /// Semantic IR `population` record has no such member), so each one is
     /// an unbounded `Population(None)` domain unless the unit authors a
     /// bound on it (FR-380), which is paired with it here.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn populations_of(
         &self,
         target: EffectiveId,

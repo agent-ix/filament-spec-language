@@ -778,6 +778,7 @@ fn decide(
     // A dimension's map over the class representatives, and the size its
     // root has against the product of those representatives' roots; `None`
     // for a dimension whose map is not fixed.
+    #[allow(clippy::type_complexity)]
     let over_classes = |dimension: &Dimension| -> Result<Option<(BTreeMap<NodeKey, Integer>, Rational)>, Stop> {
         let Some(dimension_map) = dimension.map.as_ref() else {
             return Ok(None);
@@ -1002,6 +1003,7 @@ fn steps_three_to_five(
 /// The root ratio `pairs` imply between `from` and `to` (`root(from) = r ×
 /// root(to)`) and the indexes of the pairs on that path, when they are
 /// connected.
+#[allow(clippy::type_complexity)]
 fn path(
     pairs: &[(&Resolved<'_>, StorageBox<Rational>)],
     from: NodeKey,

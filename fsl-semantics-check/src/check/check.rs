@@ -1664,7 +1664,7 @@ impl Scope {
             operations: self.operations.checked_copy(bounds, storage)?,
             ieee_profile: self.ieee_profile.clone(),
             ieee_operation: self.ieee_operation,
-            integer_division: self.integer_division.clone(),
+            integer_division: self.integer_division,
             complete_value: self.complete_value,
             facts: self.facts.clone(),
             known_populations: self.known_populations.clone(),
@@ -6208,7 +6208,7 @@ impl<'a> Typer<'a> {
         for place in self.clock_presence_places() {
             if place.slot
                 && place.field == field
-                && self.conforms_to(&object, &place.owner, location)?
+                && self.conforms_to(object, &place.owner, location)?
             {
                 found = Some(place.clone());
                 break;
@@ -7212,6 +7212,7 @@ impl<'a> Typer<'a> {
     /// Admit a record literal's initializer of `field` at `field_location`
     /// into `supplied`: a `null` is admitted now; a value expression names
     /// the slot it fills and the type it is checked against once typed.
+    #[allow(clippy::type_complexity)]
     fn record_field<'d>(
         declared: &'d [FieldDeclaration],
         supplied: &mut [Option<RecordSlot<NodeId>>],

@@ -399,6 +399,7 @@ fn admit_time_source<'a>(
 }
 
 /// The counted operation of a `tick` source and its period in `target`'s unit.
+#[allow(clippy::too_many_arguments)]
 fn tick_period<'a>(
     owner: Owner<'_>,
     units: &time_units::TimeUnits,

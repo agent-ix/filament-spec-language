@@ -525,7 +525,7 @@ impl CheckedFiniteHyperClause {
         Ok(Self {
             name: self.name.clone(),
             span: self.span,
-            profile: self.profile.clone(),
+            profile: self.profile,
             domain_clock: self.domain_clock.clone(),
             record: self.record.clone(),
             bound: self.bound,

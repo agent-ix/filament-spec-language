@@ -161,7 +161,7 @@ impl<'a> Typer<'a> {
             self.observe_record_field(
                 span,
                 &filament_checked::node::RecordField::new(record, field),
-                &fields,
+                fields,
             );
         }
     }

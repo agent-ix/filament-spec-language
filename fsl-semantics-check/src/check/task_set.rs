@@ -482,8 +482,8 @@ fn analyse<'f>(
                 TaskSetDefect::LoDualBudgets,
                 budget.span,
             )),
-            (CriticalityForm::Hi, Some(_), Some(lo), Some(hi)) => {
-                if exact.rational_less(hi, lo)? {
+            (CriticalityForm::Hi, Some(_), Some(lo), Some(hi))
+                if exact.rational_less(hi, lo)? => {
                     findings.push(invalid(
                         set,
                         &[name],
@@ -491,7 +491,6 @@ fn analyse<'f>(
                         task.wcet.span,
                     ));
                 }
-            }
             _ => {}
         }
         if let Some(bcet) = &bcet {
@@ -705,6 +704,7 @@ fn claim_node_id(
 /// One claim over `info`: its checked form, when its bound converts, and its
 /// defects paired with the declaration index that owns each span.
 #[implements("FR-096-AC-1")]
+#[allow(clippy::type_complexity)]
 fn check_claim(
     claim: ClaimRef<'_>,
     claim_index: usize,
