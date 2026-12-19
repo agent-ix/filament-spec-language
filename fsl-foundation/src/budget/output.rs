@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request-owned work and canonical output-byte admission.
 
-use core::mem::size_of;
 use ix_trace_rs::implements;
 
 /// The finite limits of one request's output owner.
@@ -113,50 +112,6 @@ impl OutputAdmission {
         bytes: usize,
     ) -> Result<(), OutputAdmissionFailure> {
         self.admit_output_bytes(bytes)
-    }
-
-    /// Route a semantic-value projection request to this output owner while
-    /// preserving the request's work and materialization semantics.
-    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn admit_value_funding(
-        &mut self,
-        request: filament_exact::ValueFundingRequest,
-    ) -> Result<(), OutputAdmissionFailure> {
-        match request {
-            filament_exact::ValueFundingRequest::Work { units } => self.admit_work(units),
-            filament_exact::ValueFundingRequest::InitializeInteger {
-                initialized_limbs32,
-                ..
-            } => initialized_limbs32
-                .checked_mul(size_of::<u32>())
-                .ok_or(OutputAdmissionFailure::OutputBytes {
-                    limit: self.limits.output_bytes,
-                    consumed: self.retained_output_bytes,
-                    requested: u64::MAX,
-                })
-                .and_then(|bytes| self.admit_output_materialization(bytes)),
-            filament_exact::ValueFundingRequest::InitializePayload {
-                retention,
-                initialized_bytes,
-            } => match retention {
-                filament_exact::ValueRetention::Temporary => {
-                    let units = u64::try_from(initialized_bytes).map_err(|_| {
-                        OutputAdmissionFailure::Work {
-                            limit: self.limits.work_units,
-                            consumed: self.work_units,
-                            requested: u64::MAX,
-                        }
-                    })?;
-                    self.admit_work(units)
-                }
-                filament_exact::ValueRetention::Kept => {
-                    self.admit_output_materialization(initialized_bytes)
-                }
-            },
-            filament_exact::ValueFundingRequest::Reserve { bytes } => {
-                self.admit_output_materialization(bytes)
-            }
-        }
     }
 
     /// The work units admitted so far.

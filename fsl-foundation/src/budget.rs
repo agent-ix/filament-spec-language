@@ -4,8 +4,7 @@
 //! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`]
 //! except `i2.work_units` and `i2.native_join_storage`, which the caller's
 //! `NativeJoinBudget` owns, and
-//! the cumulative `accounting.work_units` allowance of a
-//! [`filament_exact::WorkScope`]. A caller charges before the step it pays
+//! kernel value bounds, which `filament_exact::Bounds` owns. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
 //! nothing, so the step is never taken.
 //!
@@ -20,8 +19,7 @@ use alloc::sync::Arc;
 #[cfg(target_has_atomic = "64")]
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_has_atomic = "64")]
-use filament_exact::{Cancel, Meter, ScalarLimits, WorkScope};
-use filament_exact::{CancelCause, Incomplete};
+use filament_exact::{Cancel, CancelCause, Stop};
 #[cfg(target_has_atomic = "64")]
 use ix_trace_rs::implements;
 
@@ -29,15 +27,13 @@ mod diagnostic;
 mod output;
 pub use diagnostic::{
     identity_code, identity_details, transition_code, transition_details,
-    admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
-    admit_value_funding_request, admit_value_funding_request_using, diagnostic_configured_limit,
     DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext,
-    DiagnosticMeasurement, DiagnosticPreparationBudget, DiagnosticProjectionError,
+    DiagnosticMeasurement, DiagnosticProjectionError,
     DiagnosticReadContext, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
     DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
 };
 #[cfg(target_has_atomic = "64")]
-pub use diagnostic::{DiagnosticBudget, DiagnosticMeter};
+pub use diagnostic::DiagnosticBudget;
 pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 
 /// Why a `Budget` refused a charge.
@@ -45,8 +41,9 @@ pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits}
 pub enum BudgetStop {
     /// A setting's bound cannot cover the charge.
     Limit(LimitExceeded),
-    /// A `filament.value.accounting/v1` counter cannot cover a kernel charge.
-    Accounting(Incomplete),
+    /// A kernel operation refused: a value limit, a storage bound, or a
+    /// semantic or physical failure. Cancellation is [`Self::Cancelled`].
+    Kernel(Stop),
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),
     /// The budget holds no row for the setting: `i2.work_units` and
@@ -64,9 +61,14 @@ impl From<LimitExceeded> for BudgetStop {
     }
 }
 
-impl From<Incomplete> for BudgetStop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Accounting(incomplete)
+impl From<Stop> for BudgetStop {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other @ (Stop::ValueLimit { .. } | Stop::Semantic(_) | Stop::Physical(_)) => {
+                Self::Kernel(other)
+            }
+        }
     }
 }
 
@@ -78,7 +80,6 @@ impl From<Incomplete> for BudgetStop {
 #[derive(Clone, Debug)]
 #[cfg(target_has_atomic = "64")]
 pub struct Budget {
-    work: WorkScope,
     cancel: Cancel,
     counters: Arc<Counters>,
 }
@@ -176,14 +177,12 @@ impl Budget {
         self.counters.consumed[held.row].load(Ordering::Relaxed)
     }
     /// A budget with nothing consumed. Each setting takes the value `limits`
-    /// reports for it, else its published default; `accounting` bounds the
-    /// kernel meters and their cumulative work; `cancel` is polled at every
+    /// reports for it, else its published default; `cancel` is polled at every
     /// charge.
     #[must_use]
     #[implements("FR-255-AC-66")]
     pub fn from_settings(
         limits: &dyn SettingLimits,
-        accounting: ScalarLimits,
         cancel: &Cancel,
     ) -> Self {
         let mut bounds = [0; ROWS];
@@ -198,7 +197,6 @@ impl Budget {
             }
         }
         Self {
-            work: WorkScope::new(accounting),
             cancel: cancel.clone(),
             counters: Arc::new(Counters {
                 bounds,
@@ -295,20 +293,6 @@ impl Budget {
             .ok_or(BudgetStop::NotHeld(setting))
     }
 
-    /// The shared `accounting.work_units` allowance, for a caller that takes a
-    /// [`WorkScope`].
-    #[must_use]
-    pub const fn work_scope(&self) -> &WorkScope {
-        &self.work
-    }
-
-    /// A fresh kernel meter: its work draws on this budget's shared
-    /// allowance and it polls this budget's cancel handle.
-    #[must_use]
-    pub fn meter(&self) -> Meter {
-        self.work.meter().with_cancel(self.cancel.clone())
-    }
-
     fn poll(&self) -> Result<(), BudgetStop> {
         match self.cancel.poll().then(|| self.cancel.cause()).flatten() {
             Some(cause) => Err(BudgetStop::Cancelled(cause)),
@@ -323,9 +307,7 @@ mod tests {
     use crate::diagnostic::LimitExceeded;
     use crate::setting::{Setting, SettingLimits};
     use alloc::{vec, vec::Vec};
-    use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, ScalarLimits,
-    };
+    use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;
 
     struct Caller(Vec<(Setting, u64)>);
@@ -341,24 +323,8 @@ mod tests {
         }
     }
 
-    pub(super) fn accounting(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 64,
-        }
-    }
-
     fn budget(bounds: Vec<(Setting, u64)>) -> Budget {
-        Budget::from_settings(&Caller(bounds), accounting(5), &Cancel::new())
+        Budget::from_settings(&Caller(bounds), &Cancel::new())
     }
 
     fn reached(setting: Setting, bound: u64, actual: u128) -> BudgetStop {
@@ -408,7 +374,7 @@ mod tests {
     fn a_completed_size_is_recorded_after_cancellation() {
         let setting = Setting::StatisticalMaxDraws;
         let cancel = Cancel::new();
-        let budget = Budget::from_settings(&Caller(vec![(setting, 10)]), accounting(5), &cancel);
+        let budget = Budget::from_settings(&Caller(vec![(setting, 10)]), &cancel);
         cancel.cancel(CancelCause::Requested);
 
         budget
@@ -423,24 +389,10 @@ mod tests {
         assert_eq!(budget.consumed(setting), Some(7));
     }
 
-    #[trace("FR-255-AC-23")]
-    #[test]
-    fn meters_share_the_cumulative_work_allowance() {
-        let budget = budget(Vec::new());
-        let work = |units: u32| {
-            Charge::new(ChargePoint::CollectionVisit).work(Integer::from(u64::from(units)))
-        };
-        budget.meter().charge(work(3)).expect("3 of 5");
-        let refused = budget.meter().charge(work(3)).expect_err("3 more exceed 5");
-        assert_eq!(refused.limit_kind, LimitKind::WorkUnits);
-        assert_eq!((refused.limit, refused.consumed), (5, 3));
-        assert_eq!(budget.work_scope().consumed_work(), 3);
-    }
-
     #[test]
     fn a_cancelled_handle_stops_the_next_charge() {
         let cancel = Cancel::new();
-        let budget = Budget::from_settings(&Caller(Vec::new()), accounting(5), &cancel);
+        let budget = Budget::from_settings(&Caller(Vec::new()), &cancel);
         cancel.cancel(CancelCause::Deadline);
         assert_eq!(
             budget.charge(Setting::S3Nodes, 1),
@@ -458,7 +410,6 @@ mod tests {
                 (Setting::I2WorkUnits, 9),
                 (Setting::I2NativeJoinStorage, 9),
             ]),
-            accounting(5),
             &cancel,
         );
         let counting = cancel.count_charges();

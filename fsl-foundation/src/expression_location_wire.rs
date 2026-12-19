@@ -151,14 +151,13 @@ impl ExpressionLocationWire {
 }
 
 impl ExpressionLocationWire {
-    /// Prepare the original semantic location under the same caller's funding hook.
+    /// Prepare the original semantic location under the caller's retained-byte admission.
     #[implements("FSpec-FR-331-AC-87", "FR-226-AC-13")]
     pub fn project<E>(
         location: &Location,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, crate::runtime_value_path_wire::PathProjectionError<E>> {
         use crate::value_wire::ValueWireError;
-        use filament_exact::{ValueFundingError, ValueFundingRequest as Request};
         let text = match &location.origin {
             Declaration::Body { function, .. } | Declaration::Measure { function, .. } => {
                 function.len()
@@ -168,25 +167,13 @@ impl ExpressionLocationWire {
             Declaration::ModelOperationClause { operation, .. } => operation.len(),
             Declaration::Expression | Declaration::ProtocolAttempt { .. } => 0,
         };
-        let work = location
-            .depth()
-            .checked_add(text)
-            .and_then(|n| n.checked_add(1))
-            .and_then(|n| u64::try_from(n).ok())
-            .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-        before(Request::Work { units: work }).map_err(ValueFundingError::Policy)?;
         let bytes = location
             .depth()
             .checked_mul(core::mem::size_of::<usize>())
             .and_then(|n| n.checked_add(text))
             .and_then(|n| n.checked_add(core::mem::size_of::<Self>()))
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-        before(Request::Reserve { bytes }).map_err(ValueFundingError::Policy)?;
-        before(Request::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: bytes,
-        })
-        .map_err(ValueFundingError::Policy)?;
+        before(bytes).map_err(crate::runtime_value_path_wire::PathProjectionError::Admission)?;
         Ok(Self::of(location))
     }
     /// Owned location members retained by a strict transport read.

@@ -716,11 +716,11 @@ pub fn path_identity_count(path: &RuntimeValuePath) -> Result<usize, ValueWireEr
     Ok(count)
 }
 
-/// Projection keeps native funding failures separate from structural codec refusals.
+/// Projection keeps the owner's admission failure separate from structural codec refusals.
 #[derive(Debug)]
 pub enum PathProjectionError<E> {
-    /// The original caller or physical funding failure.
-    Funding(filament_exact::ValueFundingError<E>),
+    /// The caller's byte admission refused, unchanged.
+    Admission(E),
     /// A structural wire projection refusal.
     Wire(ValueWireError),
 }
@@ -729,21 +729,13 @@ impl<E> From<ValueWireError> for PathProjectionError<E> {
         Self::Wire(error)
     }
 }
-impl<E> From<filament_exact::ValueFundingError<E>> for PathProjectionError<E> {
-    fn from(error: filament_exact::ValueFundingError<E>) -> Self {
-        Self::Funding(error)
-    }
-}
 
 impl RuntimeValuePathWire {
     fn project_materialized<E>(
         path: &RuntimeValuePath,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
-        use filament_exact::{ValueFundingError, ValueFundingRequest as Request};
-        before(Request::Work { units: 1 }).map_err(ValueFundingError::Policy)?;
         let work = path_output_work(path)?;
-        before(Request::Work { units: work }).map_err(ValueFundingError::Policy)?;
         let text = usize::try_from(work)
             .ok()
             .and_then(|n| n.checked_mul(6))
@@ -761,45 +753,31 @@ impl RuntimeValuePathWire {
             .and_then(|n| n.checked_add(structures))
             .and_then(|n| n.checked_add(path.steps.len().checked_add(1)?.checked_mul(256)?))
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-        before(Request::Reserve { bytes: bound }).map_err(ValueFundingError::Policy)?;
-        before(Request::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: bound,
-        })
-        .map_err(ValueFundingError::Policy)?;
+        before(bound).map_err(PathProjectionError::Admission)?;
         let keys = Self::map_key_wire_bytes(path)?;
-        before(Request::Work {
-            units: u64::try_from(keys).map_err(|_| ValueWireError::PathAdmissionSizeOverflow)?,
-        })
-        .map_err(ValueFundingError::Policy)?;
-        before(Request::Reserve { bytes: keys }).map_err(ValueFundingError::Policy)?;
-        before(Request::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: keys,
-        })
-        .map_err(ValueFundingError::Policy)?;
+        before(keys).map_err(PathProjectionError::Admission)?;
         Ok(Self::of(path)?)
     }
 
-    /// Materialize a semantic-incomplete path after its owner admits work and copies.
+    /// Materialize a semantic-incomplete path after its owner admits the retained bytes.
     #[implements("FSpec-FR-331-AC-87", "FR-226-AC-13")]
     pub fn project<E>(
         path: &RuntimeValuePath,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
         let wire = Self::project_materialized(path, before)?;
         wire.validate_semantic_incomplete()?;
         Ok(wire)
     }
 
-    /// Materialize a root-only object path after its owner admits work and copies.
+    /// Materialize a root-only object path after its owner admits the retained bytes.
     ///
     /// Protocol witness records use an object root without steps, which is a
     /// distinct valid path shape from semantic-incomplete paths.
     #[implements("FSpec-FR-207-AC-13", "FR-226-AC-13")]
     pub fn project_object_root<E>(
         path: &RuntimeValuePath,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
         if !matches!(&path.subject, ValuePathSubject::Object(_)) || !path.steps.is_empty() {
             return Err(ValueWireError::Shape("object-root path subject or steps").into());

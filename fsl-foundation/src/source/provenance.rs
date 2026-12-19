@@ -270,11 +270,7 @@ impl DebugWith for PackageSourceMap {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 let mut map = f.debug_map();
                 let mut nodes: Vec<_> = self.0.entries.iter().collect();
-                nodes.sort_unstable_by(|(left, _), (right, _)| {
-                    filament_semantic_value::node_table::structural_hash(left)
-                        .cmp(&filament_semantic_value::node_table::structural_hash(right))
-                        .then_with(|| left.cmp(right))
-                });
+                nodes.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
                 for (_, occurrences) in nodes {
                     for (key, regions) in occurrences.values() {
                         let at = (

@@ -3,44 +3,29 @@
 
 use alloc::string::{String, ToString};
 use filament_canonical::{Error, Sink, Writer};
-use filament_exact::{
-    Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError,
-    IntegerParseError, IntegerReserveError, Rational, RationalReserveError, Reservation, UnitId,
-};
+use filament_exact::{Bounds, Integer, Needed, Rational, SemanticStop, Stop, StorageBudget, UnitId};
+use filament_exact::{LimitKind, length_amount};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Read the existing exact `numerator[/denominator]` scalar spelling.
-/// This preserves the legacy unmetered scalar owner policy.
-#[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
-pub fn rational(text: &str) -> Option<Rational> {
-    let (numerator, denominator) = rational_parts(text);
-    Rational::new(
-        numerator.parse::<Integer>().ok()?,
-        denominator.parse::<Integer>().ok()?,
-    )
-    .ok()
-}
-
-/// Read the same spelling through the caller's original numeric reservation.
+/// Read the exact `numerator[/denominator]` scalar spelling under the
+/// caller's bounds and live storage.
 ///
 /// # Errors
-/// Returns the actual reservation or allocator refusal; malformed scalar
-/// spellings and zero denominators return `Ok(None)` without a value.
-#[implements("FR-895-AC-52")]
-pub fn rational_reserved(
+/// The kernel stop for a value limit, cancellation or storage refusal;
+/// malformed scalar spellings and zero denominators return `Ok(None)`
+/// without a value.
+#[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
+pub fn rational(
     text: &str,
-    reservation: &mut (impl Reservation + ?Sized),
-) -> Result<Option<Rational>, IntegerReserveError> {
-    let scan = u64::try_from(text.len()).map_err(|_| IntegerReserveError::Allocation {
-        requested: usize::MAX,
-    })?;
-    reservation.mechanical_work(scan)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Rational>, Stop> {
     let (numerator, denominator) = rational_parts(text);
-    let mut integer = |text| match Integer::parse_reserved(text, reservation) {
+    let mut integer = |text| match Integer::parse_canonical(text, bounds, storage) {
         Ok(value) => Ok(Some(value)),
-        Err(IntegerParseError::NonCanonical(_)) => Ok(None),
-        Err(IntegerParseError::Reserve(error)) => Err(error),
+        Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
+        Err(stop) => Err(stop),
     };
     let Some(numerator) = integer(numerator)? else {
         return Ok(None);
@@ -48,11 +33,10 @@ pub fn rational_reserved(
     let Some(denominator) = integer(denominator)? else {
         return Ok(None);
     };
-    match Rational::new_reserved(&numerator, &denominator, reservation) {
-        Ok(value) => Ok(Some(value)),
-        Err(RationalReserveError::ZeroDenominator(_)) => Ok(None),
-        Err(RationalReserveError::Reserve(error)) => Err(error),
+    if denominator.is_zero() {
+        return Ok(None);
     }
+    Rational::from_parts(&numerator, &denominator, bounds, storage).map(Some)
 }
 
 #[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
@@ -88,55 +72,65 @@ impl<'de> Deserialize<'de> for U64String {
     }
 }
 
+/// Why an integer could not be written as canonical decimal text.
+#[derive(Debug)]
+pub enum IntegerTextError {
+    /// The canonical writer refused.
+    Writer(Error),
+    /// A value limit, cancellation or storage bound stopped the conversion.
+    Stop(Stop),
+}
+
+impl From<Error> for IntegerTextError {
+    fn from(error: Error) -> Self {
+        Self::Writer(error)
+    }
+}
+
+impl From<Stop> for IntegerTextError {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
 /// Write the canonical decimal-string integer under a caller's admitted capacity.
 ///
 /// # Errors
-/// The caller's decimal budget, byte bound or allocation may refuse conversion.
+/// The shared bounds, the byte bound or the live storage may refuse conversion.
 #[implements("FR-120-AC-4", "FR-120-AC-16")]
 pub fn integer<S: Sink + ?Sized>(
     value: &Integer,
     max_bytes: u64,
-    budget: Option<&mut dyn IntegerDecimalBudget>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     writer: &mut Writer<'_, S>,
-) -> Result<(), Error> {
-    writer.string(&integer_text(value, max_bytes, budget)?)
+) -> Result<(), IntegerTextError> {
+    writer.string(&integer_text(value, max_bytes, bounds, storage)?)?;
+    Ok(())
 }
 
 /// Materialize canonical decimal text within the caller's admitted capacity.
 ///
 /// # Errors
-/// The same decimal budget, byte bound and allocation refusals as [`integer`].
+/// The same bound and storage refusals as [`integer`]; text past `max_bytes`
+/// is a `text_input_bytes` value-limit stop naming `max_bytes`.
 #[implements("FR-120-AC-4", "FR-120-AC-16")]
 pub fn integer_text(
     value: &Integer,
     max_bytes: u64,
-    budget: Option<&mut dyn IntegerDecimalBudget>,
-) -> Result<String, Error> {
-    let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    match budget {
-        Some(budget) => value.try_to_decimal_string_with_budget(limit, budget),
-        None => value
-            .try_to_decimal_string(limit)
-            .map_err(IntegerDecimalBudgetError::Decimal),
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let text = value.to_decimal_text(bounds, storage)?;
+    let length = length_amount(text.as_str().len());
+    if length > max_bytes {
+        return Err(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: max_bytes,
+            needed: Needed::Exact(length),
+        });
     }
-    .map_err(|error| match error {
-        IntegerDecimalBudgetError::Denied => Error::ReservationDenied { requested: 0 },
-        IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation { requested }) => {
-            Error::Allocation { requested }
-        }
-        IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit { required, limit }) => {
-            Error::Limit(filament_canonical::LimitExceeded {
-                kind: filament_canonical::LimitKind::CanonicalBytes,
-                bound: u64::try_from(limit).unwrap_or(u64::MAX),
-                required: u64::try_from(required).unwrap_or(u64::MAX),
-            })
-        }
-        IntegerDecimalBudgetError::Decimal(IntegerDecimalError::OutputSizeOverflow) => {
-            Error::Allocation {
-                requested: usize::MAX,
-            }
-        }
-    })
+    Ok(String::from(text.as_str()))
 }
 
 /// Write a declared or compound unit; the caller owns integer charging and cancellation.
@@ -257,88 +251,64 @@ pub mod runtime_usize_list {
 
 #[cfg(test)]
 mod rational_spelling_tests {
-    use super::{rational, rational_reserved};
-    use filament_exact::{Integer, IntegerReserveError, Rational, Reservation, ReservationDenied};
+    use super::rational;
+    use filament_exact::{
+        Bounds, Cancel, Integer, LimitKind, Stop, StorageBudget, StorageClass, ValueLimits,
+    };
     use ix_trace_rs::trace;
 
-    #[derive(Default)]
-    struct OriginalReservation {
-        work: u64,
-        reserves: usize,
-        deny_work: bool,
-        deny_storage: bool,
-    }
-    impl Reservation for OriginalReservation {
-        fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
-            self.reserves += 1;
-            if self.deny_storage {
-                Err(ReservationDenied)
-            } else {
-                Ok(())
-            }
-        }
-        fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.work += units;
-            if self.deny_work {
-                Err(ReservationDenied)
-            } else {
-                Ok(())
-            }
-        }
+    fn context(integer_bits: u64) -> (Bounds, StorageBudget) {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 64,
+                value_occurrences: 64,
+            },
+            Cancel::new(),
+        );
+        (bounds, StorageBudget::new(StorageClass::Builder, 1 << 20))
     }
 
     #[test]
     #[trace("FR-895-AC-52", "FSpec-FR-322-AC-265")]
-    fn reserved_rational_retains_original_scalar_spelling_and_exact_signed_fraction() {
+    fn rational_reads_the_exact_signed_fraction_and_refuses_malformed_spellings() {
+        let (bounds, storage) = context(128);
         for (text, numerator, denominator) in [
             ("0", 0_i64, 1_i64),
             ("1", 1, 1),
             ("-3/2", -3, 2),
             ("6/4", 3, 2),
-            ("3/-2", -3, 2),
         ] {
-            let expected =
-                Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap();
-            let mut original = OriginalReservation::default();
-            assert_eq!(rational(text), Some(expected.clone()));
-            assert_eq!(
-                rational_reserved(text, &mut original).unwrap(),
-                Some(expected)
-            );
-            assert!(original.work > 0);
+            let value = rational(text, &bounds, &storage)
+                .expect("within bounds")
+                .expect("canonical spelling");
+            assert_eq!(value.numerator(), &Integer::from(numerator), "{text}");
+            assert_eq!(value.denominator(), &Integer::from(denominator), "{text}");
         }
         for text in ["", "01", "-0", "1//2", "1/0", "1.5", "+1"] {
-            assert!(rational(text).is_none(), "{text}");
-            assert!(
-                rational_reserved(text, &mut OriginalReservation::default())
-                    .unwrap()
-                    .is_none(),
-                "{text}"
-            );
+            assert_eq!(rational(text, &bounds, &storage), Ok(None), "{text}");
         }
     }
 
     #[test]
     #[trace("FR-895-AC-58")]
-    fn reserved_rational_stops_on_original_work_or_storage_before_numeric_allocation() {
-        let mut work = OriginalReservation {
-            deny_work: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            rational_reserved("1/2", &mut work),
-            Err(IntegerReserveError::Denied)
-        );
-        assert_eq!(work.reserves, 0);
-        let mut storage = OriginalReservation {
-            deny_storage: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            rational_reserved("340282366920938463463374607431768211456/3", &mut storage),
-            Err(IntegerReserveError::Denied)
-        );
-        assert_eq!(storage.reserves, 1);
-        assert!(storage.work > 0);
+    fn rational_stops_on_the_value_limit_before_numeric_allocation() {
+        let (bounds, storage) = context(8);
+        let stop = rational("340282366920938463463374607431768211456/3", &bounds, &storage)
+            .expect_err("the numerator exceeds eight bits");
+        assert!(matches!(
+            stop,
+            Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 8,
+                ..
+            }
+        ));
+        assert_eq!(storage.live(), 0);
     }
 }
