@@ -455,8 +455,26 @@ mod tests {
     use filament_semantic_value::provenance::OccurrenceKey;
     use ix_trace_rs::trace;
 
+    use crate::wire_id::test_limits::limits;
+
+    fn make(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
+        let (bounds, storage) = limits();
+        NodeKey::construct(package.to_owned(), path, ordinal, &bounds, &storage).unwrap()
+    }
+
     fn node(ordinal: u64) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal).unwrap()
+        make("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal)
+    }
+
+    fn origin(role: &str, ordinal: u64) -> Origin {
+        let (bounds, storage) = limits();
+        let role = Role::construct(role.to_owned(), &bounds, &storage).unwrap();
+        Origin::construct(role, ordinal, &bounds, &storage).unwrap()
+    }
+
+    fn decode<'de, D: Deserializer<'de>>(source: D) -> Result<ObligationIdentity, D::Error> {
+        let (bounds, storage) = limits();
+        ObligationIdentity::deserialize_bounded(source, &bounds, &storage)
     }
 
     fn nested_wire_node(depth: usize) -> serde_json::Value {
@@ -479,7 +497,7 @@ mod tests {
     #[test]
     fn obligation_identity_serde_keeps_the_state_frame_wire_shape() {
         let identity = ObligationIdentity::new(
-            NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], 7).unwrap(),
+            make("pkg", vec![PathSegment::Text("claim".to_owned())], 7),
             Some(ModelIdentity::new("model")),
             3,
         );
@@ -488,22 +506,23 @@ mod tests {
             json,
             r#"{"node":{"package":"pkg","path":[{"text":"claim"}],"ordinal":7},"model":{"identity":"model"},"ordinal":3}"#
         );
-        let decoded: ObligationIdentity =
-            serde_json::from_str(&json).expect("read the identity through its owner");
+        let decoded =
+            decode(&mut serde_json::Deserializer::from_str(&json))
+            .expect("read the identity through its owner");
         assert_eq!(decoded, identity);
     }
 
     #[trace("FSpec-FR-015-AC-138")]
     #[test]
     fn obligation_identity_serde_accepts_the_maximum_nested_node_depth() {
-        let mut node = NodeKey::new("leaf", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        let mut node = make("leaf", vec![PathSegment::Text("leaf".into())], 0);
         for ordinal in 1..MAX_OBLIGATION_NODE_DEPTH as u64 {
-            node = NodeKey::new("nested", vec![PathSegment::Node(node)], ordinal).unwrap();
+            node = make("nested", vec![PathSegment::Node(node)], ordinal);
         }
         let identity = ObligationIdentity::new(node, None, 0);
         let json = serde_json::to_string(&identity).expect("serialize the deepest supported key");
-        let decoded: ObligationIdentity =
-            serde_json::from_str(&json).expect("read the deepest supported key");
+        let decoded = decode(&mut serde_json::Deserializer::from_str(&json))
+            .expect("read the deepest supported key");
         assert_eq!(decoded, identity);
     }
 
@@ -511,7 +530,7 @@ mod tests {
     #[test]
     fn obligation_identity_serde_rejects_nodes_past_the_depth_limit() {
         let value = serde_json::json!({ "node": nested_wire_node(MAX_OBLIGATION_NODE_DEPTH + 1), "ordinal": 0 });
-        let error = serde_json::from_value::<ObligationIdentity>(value)
+        let error = decode(value)
             .expect_err("a nested key beyond the limit must be refused");
         assert!(error.to_string().contains("NestingLimit"));
     }
@@ -520,14 +539,14 @@ mod tests {
     #[test]
     fn obligation_identity_serde_requires_the_node_and_occurrence_ordinal() {
         let missing_node = serde_json::json!({ "ordinal": 0 });
-        let error = serde_json::from_value::<ObligationIdentity>(missing_node)
+        let error = decode(missing_node)
             .expect_err("the structural node is required");
         assert!(error.to_string().contains("node"));
 
         let missing_ordinal = serde_json::json!({
             "node": nested_wire_node(1),
         });
-        let error = serde_json::from_value::<ObligationIdentity>(missing_ordinal)
+        let error = decode(missing_ordinal)
             .expect_err("the occurrence ordinal is required");
         assert!(error.to_string().contains("ordinal"));
     }
@@ -546,7 +565,7 @@ mod tests {
 
     #[test]
     fn claim_occurrence_mints_the_obligation_identity() {
-        let claim = OccurrenceKey::new(node(3), Origin::new(Role::new("claim"), 17));
+        let claim = OccurrenceKey::new(node(3), origin("claim", 17));
         assert_eq!(
             ObligationIdentity::from_claim_occurrence(&claim),
             Ok(ObligationIdentity::new(node(3), None, 17))
@@ -559,11 +578,11 @@ mod tests {
         let node_key = node(3);
         let max = OccurrenceKey::new(
             node_key.clone(),
-            Origin::new(Role::new("claim"), u64::from(u32::MAX)),
+            origin("claim", u64::from(u32::MAX)),
         );
         let overflow = OccurrenceKey::new(
             node_key,
-            Origin::new(Role::new("claim"), u64::from(u32::MAX) + 1),
+            origin("claim", u64::from(u32::MAX) + 1),
         );
 
         assert_eq!(

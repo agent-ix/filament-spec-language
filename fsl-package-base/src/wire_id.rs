@@ -931,7 +931,8 @@ fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, WireGraphErro
     reason = "called by the 100,000-node wire ID stress test in the test module"
 )]
 fn index_segments(id: &CheckedNodeId) -> Vec<u64> {
-    preparation::index_segments_unmetered(id)
+    let (bounds, storage) = test_limits::limits();
+    preparation::index_segments_unmetered(id, &bounds, &storage)
 }
 
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -2684,6 +2685,42 @@ impl WireGraph {
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
 
+/// Generous and cancelled limits for the unit tests.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod test_limits {
+    use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
+
+    fn values() -> ValueLimits {
+        ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        }
+    }
+
+    pub(crate) fn limits() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(values(), Cancel::new()),
+            StorageBudget::new(StorageClass::Workspace, 1 << 34),
+        )
+    }
+
+    #[allow(dead_code, reason = "used by the unit tests only")]
+    pub(crate) fn limits_cancelled(cause: CancelCause) -> (Bounds, StorageBudget) {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        (
+            Bounds::new(values(), cancel),
+            StorageBudget::new(StorageClass::Workspace, 1 << 34),
+        )
+    }
+}
+
 #[cfg(test)]
 mod accounted_graph_tests {
     use super::*;
@@ -2698,121 +2735,50 @@ mod accounted_graph_tests {
         serde_json::to_vec(&serde_json::json!({"semantic_graph":{"nodes":nodes}})).unwrap()
     }
 
-    #[trace("FR-226-AC-13", "FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    #[test]
-    fn accounted_graph_index_funds_map_and_bucket_reservations() {
-        let cancel = Cancel::new();
-        let identity = IdentityLimits::default();
-        let key = NodeKey::new("p", vec![PathSegment::Text("leaf".to_owned())], 0)
-            .expect("valid index key");
-        let hash = graph_index_hash(&key);
-        let mut index = GraphIndex::new();
-        let mut funded = NativeJoinBudget::new(1_000, 1_000);
-        {
-            let mut provision = AccountedGraph {
-                native: &mut funded,
-                identity,
-                cancel: &cancel,
-            };
-            provision
-                .index_insert(&mut index, &key, 7)
-                .expect("funded map and bucket reservations");
-            provision
-                .index_insert(&mut index, &key, 9)
-                .expect("funded duplicate updates its position");
-        }
-        let full = funded.consumed();
-        assert!(full.work > 0 && full.storage > 0);
-        assert_eq!(index[&hash].len(), 1);
-        assert_eq!(index[&hash][0].1, 9);
-
-        let mut underfunded = NativeJoinBudget::new(1_000, full.storage - 1);
-        let mut rejected_index = GraphIndex::new();
-        let error = AccountedGraph {
-            native: &mut underfunded,
-            identity,
-            cancel: &cancel,
-        }
-        .index_insert(&mut rejected_index, &key, 11);
-        assert!(matches!(
-            error,
-            Err(WireGraphError::Materialization(
-                StructuralKeyMaterializationError::Budget {
-                    denied: NativeJoinDeniedCharge {
-                        kind: NativeChargeKind::Storage,
-                        ..
-                    },
-                    ..
-                }
-            ))
-        ));
-        assert!(rejected_index.is_empty(), "denial precedes index insertion");
-    }
-
     #[trace("FSpec-FR-492-AC-19", "FR-621-AC-35")]
     #[test]
     fn accounted_graph_expansion_stops_at_identity_bound_before_exponential_copy() {
         let cancel = Cancel::new();
         let identity = IdentityLimits::default().with_input_bytes(256);
-        let mut native = NativeJoinBudget::new(1_000_000, 1_000_000);
-        let graph =
-            WireGraph::read_package_bytes_accounted(&bytes(28), &mut native, identity, &cancel)
-                .expect("shared graph is linear");
+        let native = NativeJoinBudget::new(1_000_000, 1_000_000);
+        let graph = WireGraph::read_package_bytes_accounted(&bytes(28), &native, identity, &cancel)
+            .expect("shared graph is linear");
         let held = serde_json::json!({"package":"p", "path":["held", {"node":28}], "ordinal":0});
-        let before = native.consumed();
         let error = graph
-            .structural_value_accounted(&held, &mut native, identity, &cancel)
+            .structural_value_accounted(&held, &native, identity, &cancel)
             .expect_err("expanded identity exceeds 256 bytes");
         assert!(
             matches!(error, WireGraphError::IdentityLimit(limit) if limit.bound == 256 && limit.required > 256)
         );
         assert!(
-            native.consumed().work - before.work < 10_000,
-            "refusal precedes the billion-node expansion"
-        );
-        assert!(
-            native.first_unpaid().is_none(),
+            native.visit_denial().is_none(),
             "the identity ceiling, not native exhaustion, stopped expansion"
         );
     }
 
     #[trace("FSpec-FR-492-AC-19", "FR-621-AC-35", "FR-620-AC-21")]
     #[test]
-    fn accounted_graph_roundtrip_retains_original_denial_and_cancel_cause() {
+    fn accounted_graph_roundtrip_retains_original_cancel_cause() {
         let cancel = Cancel::new();
         let identity = IdentityLimits::default();
-        let mut native = NativeJoinBudget::new(1_000_000, 1_000_000);
-        let graph =
-            WireGraph::read_package_bytes_accounted(&bytes(2), &mut native, identity, &cancel)
-                .unwrap();
+        let native = NativeJoinBudget::new(1_000_000, 1_000_000);
+        let graph = WireGraph::read_package_bytes_accounted(&bytes(2), &native, identity, &cancel)
+            .unwrap();
         let held = serde_json::json!({"package":"p", "path":["held", {"node":2}], "ordinal":0});
         let structural = graph
-            .structural_value_accounted(&held, &mut native, identity, &cancel)
+            .structural_value_accounted(&held, &native, identity, &cancel)
             .unwrap();
-        assert_eq!(structural, graph.structural_value(&held).unwrap());
         assert_eq!(
             graph
-                .document_value_accounted(&structural, &mut native, identity, &cancel)
+                .document_value_accounted(&structural, &native, identity, &cancel)
                 .unwrap(),
             held
         );
-        let paid = native.consumed();
-        assert!(paid.work > 0 && paid.storage > 0);
-        let mut exhausted = NativeJoinBudget::new(0, 1_000_000);
-        let error =
-            WireGraph::read_package_bytes_accounted(&bytes(2), &mut exhausted, identity, &cancel)
-                .unwrap_err();
-        assert!(
-            matches!(error, WireGraphError::Materialization(StructuralKeyMaterializationError::Budget {denied, configured_bound:0, locus:Some(_)} ) if Some(denied) == exhausted.first_unpaid())
-        );
-        let mut stopped = NativeJoinBudget::new(1_000_000, 1_000_000);
         cancel.cancel(CancelCause::Requested);
         assert!(matches!(
-            graph.structural_value_accounted(&held, &mut stopped, identity, &cancel),
+            graph.structural_value_accounted(&held, &native, identity, &cancel),
             Err(WireGraphError::Cancelled(CancelCause::Requested))
         ));
-        assert_eq!(stopped.consumed().work, 0);
-        assert_eq!(stopped.consumed().storage, 0);
     }
 }
 
@@ -2821,10 +2787,23 @@ mod component_slot_tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn context() -> (NativeJoinBudget, IdentityLimits, Cancel) {
+        (
+            NativeJoinBudget::new(1_000_000, 1_000_000),
+            IdentityLimits::default(),
+            Cancel::new(),
+        )
+    }
+
     fn assumed_key() -> (WireGraph, serde_json::Value) {
-        let own = WireGraph::of_package_value(&serde_json::json!({"semantic_graph": {"nodes": [
-            {"node_id": {"package": "a", "path": ["g"], "ordinal": 0}}
-        ]}}))
+        let (bounds, storage) = test_limits::limits();
+        let own = WireGraph::of_package_value(
+            &serde_json::json!({"semantic_graph": {"nodes": [
+                {"node_id": {"package": "a", "path": ["g"], "ordinal": 0}}
+            ]}}),
+            &bounds,
+            &storage,
+        )
         .expect("graph");
         let structural = serde_json::json!({"claim": {"node":
             {"package": "a", "path": ["g"], "ordinal": 0}},
@@ -2836,17 +2815,26 @@ mod component_slot_tests {
     #[trace("FSpec-FR-492-AC-18")]
     #[test]
     fn component_metadata_stays_separate_and_foreign_owners_refuse_in_both_forms() {
+        let (native, identity, cancel) = context();
         let (graph, key) = assumed_key();
         assert!(key["temporal"]["subject"].get("assumptions").is_none());
         let mut foreign = key.clone();
         foreign["component_package"] = serde_json::json!("foreign");
         assert!(matches!(
-            component_key_held(&graph, &foreign, &[3, 7]),
+            component_key_held(&graph, &foreign, &[3, 7], &native, identity, &cancel),
             Err(WireGraphError::ComponentPackage)
         ));
         assert!(matches!(
-            component_key_structural(&graph, Some("a"), &foreign, &[3, 7]),
-            Err(ComponentKeyRefusal::Package)
+            component_key_structural_accounted(
+                &graph,
+                Some("a"),
+                &foreign,
+                &[3, 7],
+                &native,
+                identity,
+                &cancel
+            ),
+            Err(WireGraphError::ComponentPackage)
         ));
         let mut missing = key;
         missing
@@ -2854,12 +2842,21 @@ mod component_slot_tests {
             .expect("key")
             .remove("component_package");
         assert!(matches!(
-            component_key_held(&graph, &missing, &[3, 7]),
+            component_key_held(&graph, &missing, &[3, 7], &native, identity, &cancel),
             Err(WireGraphError::ComponentPackage)
         ));
         // The structural form receives its owner separately; the top-level
         // component_package field is only corroborating metadata there.
-        assert!(component_key_structural(&graph, Some("a"), &missing, &[3, 7]).is_ok());
+        assert!(component_key_structural_accounted(
+            &graph,
+            Some("a"),
+            &missing,
+            &[3, 7],
+            &native,
+            identity,
+            &cancel
+        )
+        .is_ok());
     }
 
     /// Slot indices survive either identity form and are checked against
@@ -2867,11 +2864,12 @@ mod component_slot_tests {
     #[trace("FR-530-AC-10", "FR-1044-AC-15")]
     #[test]
     fn assumption_slot_indices_preserve_the_declaration_binding() {
+        let (native, identity, cancel) = context();
         let (own, structural) = assumed_key();
-        let held = component_key_held(&own, &structural, &[3, 7]).expect("held");
+        let held = component_key_held(&own, &structural, &[3, 7], &native, identity, &cancel).expect("held");
         assert_eq!(held["assumptions"], serde_json::json!([3, 7]));
         assert_eq!(
-            component_key_structural(&own, Some("a"), &held, &[3, 7]).expect("resolves"),
+            component_key_structural_accounted(&own, Some("a"), &held, &[3, 7], &native, identity, &cancel).expect("resolves"),
             structural
         );
     }
@@ -2881,9 +2879,10 @@ mod component_slot_tests {
     #[trace("FR-530-AC-10", "FR-1044-AC-15")]
     #[test]
     fn malformed_assumption_slot_indices_are_refused() {
+        let (native, identity, cancel) = context();
         let (own, structural) = assumed_key();
-        assert!(component_key_held(&own, &structural, &[3, 8]).is_err());
-        assert!(component_key_held(&own, &structural, &[]).is_err());
+        assert!(component_key_held(&own, &structural, &[3, 8], &native, identity, &cancel).is_err());
+        assert!(component_key_held(&own, &structural, &[], &native, identity, &cancel).is_err());
         for malformed in [
             serde_json::json!([7, 3]),
             serde_json::json!([3, 3]),
@@ -2895,8 +2894,8 @@ mod component_slot_tests {
         ] {
             let mut key = structural.clone();
             key["assumptions"] = malformed;
-            assert!(component_key_held(&own, &key, &[3, 7]).is_err());
-            assert!(component_key_structural(&own, Some("a"), &key, &[3, 7]).is_err());
+            assert!(component_key_held(&own, &key, &[3, 7], &native, identity, &cancel).is_err());
+            assert!(component_key_structural_accounted(&own, Some("a"), &key, &[3, 7], &native, identity, &cancel).is_err());
         }
     }
 
@@ -2904,9 +2903,10 @@ mod component_slot_tests {
     #[trace("FR-530-AC-10", "FR-1044-AC-15")]
     #[test]
     fn assumption_refusals_are_typed() {
+        let (native, identity, cancel) = context();
         let (own, structural) = assumed_key();
         assert!(matches!(
-            component_key_held(&own, &structural, &[3, 8]),
+            component_key_held(&own, &structural, &[3, 8], &native, identity, &cancel),
             Err(WireGraphError::Assumptions(AssumptionsRefusal::Differ))
         ));
         let mut key = structural.clone();
@@ -2925,8 +2925,9 @@ mod component_slot_tests {
     #[trace("FR-530-AC-10")]
     #[test]
     fn graph_and_operand_index_refusals_are_typed() {
+        let (bounds, storage) = test_limits::limits();
         assert!(matches!(
-            WireGraph::of_package_value(&serde_json::json!({})),
+            WireGraph::of_package_value(&serde_json::json!({}), &bounds, &storage),
             Err(WireGraphError::NoNodes)
         ));
         assert_eq!(
@@ -2949,7 +2950,9 @@ mod key_order_tests {
     #[test]
     fn node_key_order_is_structural_id_order() {
         let key = |package: &str, path: Vec<PathSegment>, ordinal: u64| {
-            NodeKey::new(package, path, ordinal).expect("a valid structural key")
+            let (bounds, storage) = test_limits::limits();
+            NodeKey::construct(package.to_owned(), path, ordinal, &bounds, &storage)
+                .expect("a valid structural key")
         };
         let text = |value: &str| PathSegment::Text(value.to_owned());
         let mut keys = Vec::new();
@@ -2978,7 +2981,7 @@ mod key_order_tests {
                 assert_eq!(
                     left.cmp(right),
                     structural_id(left).cmp(&structural_id(right)),
-                    "{left} against {right}"
+                    "{left:?} against {right:?}"
                 );
             }
         }

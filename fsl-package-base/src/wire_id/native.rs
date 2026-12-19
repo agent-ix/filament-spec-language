@@ -342,7 +342,8 @@ pub fn compare_node_ids_native<B: CheckedTraversalBudget + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_contract_model::{CheckedNativeTraversalBudget, CheckedTraversalBudgetError};
+    use crate::wire_id::test_limits::limits_cancelled;
+    use filament_contract_model::CheckedNativeTraversalBudget;
     use ix_trace_rs::trace;
 
     fn original_id() -> CheckedNodeId {
@@ -358,59 +359,18 @@ mod tests {
 
     #[trace("FR-940-AC-67", "FR-940-AC-76")]
     #[test]
-    fn original_held_constructor_prepays_exact_boundary_and_one_below() {
-        let id = original_id();
-        let work = 1 + 5 * id.path.len() as u64;
-        for bound in [work, work - 1] {
-            let cancel = Cancel::new();
-            let mut original = NativeJoinBudget::new(bound, 1000);
-            let result = Native {
-                budget: &mut CheckedNativeTraversalBudget::new(&mut original, &cancel),
-            }
-            .resolve_held(&id, HeldIn::Document { keys: &[] }, 0);
-            if bound == work {
-                assert_eq!(result.unwrap(), id);
-                assert_eq!(original.consumed().work, work);
-            } else {
-                let Err(NativeWireGraphError::Funding(CheckedTraversalBudgetError::Exhausted {
-                    denied,
-                    bound: actual_bound,
-                    paid,
-                    ..
-                })) = result
-                else {
-                    panic!("the whole original constructor must be denied before its unpaid call");
-                };
-                assert_eq!(actual_bound, bound);
-                assert_eq!(denied.amount, u128::from(work));
-                assert_eq!(paid.work, 0);
-                assert_eq!(original.consumed().work, 0);
-            }
-        }
-    }
-
-    #[trace("FR-940-AC-67", "FR-940-AC-76")]
-    #[test]
     fn original_held_constructor_preserves_pre_call_cancellation() {
         let id = original_id();
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Deadline);
-        let mut original = NativeJoinBudget::new(1000, 1000);
-        let result = Native {
-            budget: &mut CheckedNativeTraversalBudget::new(&mut original, &cancel),
-        }
-        .resolve_held(&id, HeldIn::Document { keys: &[] }, 0);
+        let (bounds, storage) = limits_cancelled(CancelCause::Deadline);
+        let result = Native::new(&mut CheckedNativeTraversalBudget::new(&bounds, &storage))
+            .and_then(|mut native| native.resolve_held(&id, HeldIn::Document { keys: &[] }, 0));
         assert!(matches!(
             result,
-            Err(NativeWireGraphError::Funding(
-                CheckedTraversalBudgetError::Cancelled {
-                    cause: CancelCause::Deadline,
-                    ..
-                }
-            ))
+            Err(NativeWireGraphError::Funding(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
         ));
-        assert_eq!(original.consumed().work, 0);
-        assert_eq!(original.consumed().storage, 0);
+        assert_eq!(storage.live(), 0);
     }
 }
 

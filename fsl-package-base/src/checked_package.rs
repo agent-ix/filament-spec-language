@@ -654,10 +654,13 @@ pub(crate) fn dependency_chain(
         .map_err(|_| Refusal::Source)?
         .reference()
         .clone();
-        let marker = NodeKey::new(
-            "test/package",
+        let (bounds, storage) = crate::wire_id::test_limits::limits();
+        let marker = NodeKey::construct(
+            "test/package".to_owned(),
             vec![PathSegment::Text("Marker".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .map_err(|_| Refusal::StructuralKey)?;
         let mut declarations = PackageDeclarations::new(
@@ -665,8 +668,8 @@ pub(crate) fn dependency_chain(
             "test/package",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::new(
-            [CompositeDeclaration::new(
+        declarations.types = TypeEnvironment::bounded(
+            vec![CompositeDeclaration::new(
                 marker,
                 "Marker",
                 CompositeShape::Record(vec![FieldDeclaration::new(
@@ -676,6 +679,9 @@ pub(crate) fn dependency_chain(
                 )]),
             )],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .map_err(|_| Refusal::Declaration)?;
         let graph = declarations
@@ -849,9 +855,13 @@ mod tests {
                 supertypes: Vec::new(),
             })],
         );
-        let NormalizeOutcome::Completed(view) =
-            normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
-        else {
+        let (bounds, storage) = crate::wire_id::test_limits::limits();
+        let NormalizeOutcome::Completed(view) = normalize(
+            &domain_package,
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        ) else {
             panic!("the one-type domain package normalizes");
         };
         let a = view.type_identities()[&declaration].clone();
@@ -861,11 +871,18 @@ mod tests {
             "test/package",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types =
-            TypeEnvironment::new([], [ObjectTypeDeclaration::new(a, "M::A", vec![])])
-                .expect("one object type admits");
-        declarations.models =
-            vec![AdmittedModel::new(&domain_package, &view).expect("the view is its own")];
+        declarations.types = TypeEnvironment::bounded(
+            vec![],
+            [ObjectTypeDeclaration::new(a, "M::A", vec![])],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("one object type admits");
+        declarations.models = vec![
+            AdmittedModel::new(&domain_package, &view, &bounds, &storage)
+                .expect("the view is its own"),
+        ];
         declarations.functions = vec![fsl_forms::FunctionDeclaration::new(
             "f",
             vec![("r".to_owned(), fsl_forms::TypeForm::name("M::A", span))],
@@ -896,10 +913,12 @@ mod tests {
         );
 
         // Adverse (R-05): a node `check` never keyed resolves to nothing.
-        let other = filament_exact::NodeKey::new(
-            "test/package",
+        let other = filament_exact::NodeKey::construct(
+            "test/package".to_owned(),
             vec![filament_exact::PathSegment::Text("missing".into())],
             0,
+            &bounds,
+            &storage,
         )
         .expect("a structural node key");
         assert_eq!(package.checked().resolve_declaration(&other), None);
