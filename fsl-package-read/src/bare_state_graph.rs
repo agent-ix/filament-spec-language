@@ -86,7 +86,8 @@ impl<'p> BarePackage<'p> {
         self.witness()?;
         let missing =
             || BareSelectionFailure::from(SlotSelectionFailure::MissingNode(claim.node().clone()));
-        let root = resolve_state_graph_root(package, claim)
+        let root = resolve_state_graph_root(package, claim, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-state-graph-root"))?
             .map_err(|failure| BareSelectionFailure::from(SlotSelectionFailure::Fault(failure)))?
             .map_err(|_| missing())?;
         let node = self

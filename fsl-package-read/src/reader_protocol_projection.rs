@@ -494,11 +494,13 @@ impl ReaderProtocolProjection {
         &self,
         package: &crate::BarePackage<'_>,
         location: &Location,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         Option<fsl_foundation::source::provenance::SourceRegion>,
         crate::occurrence_source::OccurrenceSourceRefusal,
     > {
-        self.resolve_source_at_location(package, location, None)
+        self.resolve_source_at_location(package, location, None, bounds, storage)
     }
 
     /// Resolve root expression regions only within the selected declaration.
@@ -508,11 +510,13 @@ impl ReaderProtocolProjection {
         package: &crate::BarePackage<'_>,
         location: &Location,
         declaration: &fsl_foundation::source::provenance::SourceRegion,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         Option<fsl_foundation::source::provenance::SourceRegion>,
         crate::occurrence_source::OccurrenceSourceRefusal,
     > {
-        self.resolve_source_at_location(package, location, Some(declaration))
+        self.resolve_source_at_location(package, location, Some(declaration), bounds, storage)
     }
 
     fn resolve_source_at_location(
@@ -520,6 +524,8 @@ impl ReaderProtocolProjection {
         package: &crate::BarePackage<'_>,
         location: &Location,
         declaration: Option<&fsl_foundation::source::provenance::SourceRegion>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         Option<fsl_foundation::source::provenance::SourceRegion>,
         crate::occurrence_source::OccurrenceSourceRefusal,
@@ -606,6 +612,8 @@ impl ReaderProtocolProjection {
                 application,
                 admitted_occurrence,
                 None,
+                bounds,
+                storage,
             )?
             .region;
             if selected
@@ -1317,7 +1325,7 @@ pub(crate) fn project_package(
     package: &str,
     requests: Vec<SlotRequest>,
     identities: filament_contract_model::SelectedExactIdentities,
-    dependencies: &[(&CheckedPackageV2, &fsl_package_base::Emission)],
+    dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
