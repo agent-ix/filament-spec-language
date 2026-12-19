@@ -262,7 +262,7 @@ each once, in this order:
 1. the closed rows, in the lock's row order: the header-selected layers and every layer their
    `requires` closure names; the qualification-catalog rows FSpec FR-001
    selects for those layers (the `always` rows for a unit that selects no
-   layer), the edition and accounting definitions excepted; and the complete-model and
+   layer), the edition excepted; and the complete-model and
    complete-temporal lock rows when those layers are in the closure
    (FR-361-AC-8);
 2. the laws: each law definition the bodies name that is not already a row;
@@ -270,7 +270,8 @@ each once, in this order:
    ("Extension selection"), ascending by `(authority, identity)`.
 
 The accounting definition is identified solely by the package's root
-`accounting_identity` (FR-096).
+`accounting_identity` (FR-096). The closed qualification role catalog
+does not select accounting.
 
 An extension's row appears only in `definition_selections`: the emitter
 adds no `required_features` entry and no `profile_selections` row for it.
@@ -319,6 +320,7 @@ belongs to the consumer that holds the catalog and never to the reader.
 | FR-110-AC-14 | A unit with the `root` profile `v` and a second header profile `r` naming `ext.retention`, an identity no layer has, compiled with a `ProfileCatalogInput` whose `DefinitionCatalog` holds `agent-ix`/`ext.retention` as a `DefinitionRole::Extension` definition, resolves `r` to the extension selection `{agent-ix, ext.retention}` and reports no `unknown_profile` refusal; the same unit with a catalog that does not hold the identity, and with one that holds it under another role, each refuse `unknown_profile`/`unsupported-selection` at the identity literal's span, as FR-110-AC-2. | Test (TC-490) |
 | FR-110-AC-15 | The AC-14 unit's emitted lock has `definition_selections` whose last row is `{agent-ix, ext.retention}`, after every closed row and law row; a unit selecting `agent-ix`/`ext.b` and then `agent-ix`/`ext.a` ends `definition_selections` with `ext.a` then `ext.b`; no extension identity appears in `required_features` or `profile_selections`. | Test (TC-490) |
 | FR-110-AC-16 | A unit whose body divides with `div` under the floor law selection (FR-670) emits a package whose `definition_selections` holds the law row `{authority, filament.value.integer-division.floor/v1}`. In a copy of those bytes, change that row's identity to `filament.value.integer-division.ceiling/v1` and change the corresponding `operation.laws[].definition` pair to the same `{authority, identity}`. The catalog-free strict package reader admits this structurally consistent package without resolving the opaque pair and reconstructs the row with exactly those authority and identity strings; it refuses a lock-row-only change whose selection no longer matches the operation law. A checked-package request whose reader holds the unit's `DefinitionCatalog` applies that catalog: changing only the lock row to the uncatalogued ceiling identity refuses `unknown_profile`/`unsupported-selection` at `/lock/definition_selections/{i}`; changing both the row and law to ceiling refuses `invalid_package`/`operation-law-mismatch` at that law's `definition`, as required by filament-contract-ir FR-038-AC-56. The catalog-bound replay, run and analyze requests admit the unchanged floor package. The same catalog-bound requests refuse a changed authority that has no catalog definition, an identity absent from FR-110-AC-14's extension catalog, or a layer identity in a law row (`unknown_profile`/`wrong-selection-role`); with two defective rows the refusal names the first in `definition_selections` order. | Test (TC-3217) |
+| FR-110-AC-17 | The closed qualification role catalog has no `accounting` role and no definition identity in the `filament.value.accounting/` namespace. | Test |
 
 ## Dependencies
 

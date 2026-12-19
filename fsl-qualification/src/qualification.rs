@@ -1295,6 +1295,9 @@ fn validate_semantics(corpus: &Corpus) -> Result<()> {
     Ok(())
 }
 
+/// Default qualification scope is chosen from the closed profile and role
+/// catalogs. The checked package root carries the fixed accounting binding.
+#[implements("FR-351-AC-7")]
 fn fsl_profiles() -> BTreeSet<String> {
     let mut profiles = fsl_semantics::value::DefinitionRole::ALL
         .into_iter()
@@ -1909,6 +1912,16 @@ mod tests {
     };
     use fsl_foundation::unique_json::{self, Deep};
     use ix_trace_rs::trace;
+
+    #[trace("FR-351-AC-7")]
+    #[test]
+    fn qualification_profiles_exclude_accounting_definition() {
+        let profiles = super::fsl_profiles();
+        assert!(profiles.contains("filament.value.complete/v1"));
+        assert!(profiles
+            .iter()
+            .all(|profile| !profile.starts_with("filament.value.accounting/")));
+    }
 
     #[test]
     #[trace("FR-350-AC-85")]

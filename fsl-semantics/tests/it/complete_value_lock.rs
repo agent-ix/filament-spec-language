@@ -30,11 +30,25 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 /// The role enum is the single closed mapping from role names to identities.
+#[trace("FR-110-AC-17")]
 #[test]
 fn the_closed_roles_resolve_to_distinct_identity_references() {
     let roles = DefinitionRole::ALL;
     let identities: BTreeSet<_> = roles.iter().map(|role| role.identity()).collect();
     assert_eq!(identities.len(), DefinitionRole::ALL.len());
+    assert!(DefinitionRole::from_code("accounting").is_none());
+    assert!(identities
+        .iter()
+        .all(|identity| !identity.starts_with("filament.value.accounting/")));
+    let mut selected: Vec<_> = always_roles()
+        .into_iter()
+        .map(DefinitionRole::as_str)
+        .collect();
+    selected.push("accounting");
+    assert!(matches!(
+        admit_selection(&[], &selected),
+        Err(SelectionRefusalCode::SelectionUnknownRole)
+    ));
     for role in roles {
         assert_eq!(DefinitionRole::from_code(role.as_str()), Some(role));
         assert!(!role.identity().is_empty(), "{role:?}");

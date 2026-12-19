@@ -44,10 +44,10 @@
           "state_clause",
           "postcondition",
           {
-            "node": 28
+            "node": 29
           },
           {
-            "node": 40
+            "node": 41
           }
         ],
         "ordinal": 0
@@ -64,30 +64,10 @@
           "state_clause",
           "postcondition",
           {
-            "node": 29
+            "node": 30
           },
           {
-            "node": 42
-          }
-        ],
-        "ordinal": 0
-      },
-      "role": "claim",
-      "ordinal": 0
-    },
-    {
-      "kind": "requirement_record",
-      "node": {
-        "package": "analyze-unit",
-        "path": [
-          "state",
-          "state_clause",
-          "precondition",
-          {
-            "node": 28
-          },
-          {
-            "node": 36
+            "node": 43
           }
         ],
         "ordinal": 0
@@ -108,6 +88,26 @@
           },
           {
             "node": 37
+          }
+        ],
+        "ordinal": 0
+      },
+      "role": "claim",
+      "ordinal": 0
+    },
+    {
+      "kind": "requirement_record",
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "state",
+          "state_clause",
+          "precondition",
+          {
+            "node": 30
+          },
+          {
+            "node": 38
           }
         ],
         "ordinal": 0

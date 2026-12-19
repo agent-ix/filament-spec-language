@@ -1,6 +1,11 @@
 {
   "format": "filament.checked-handoff.identities/8",
-  "model_aliases": [],
+  "model_aliases": [
+    {
+      "alias": "M",
+      "model": "test/fill"
+    }
+  ],
   "declarations": [
     {
       "structural_node": {
@@ -634,7 +639,7 @@
           "value",
           "enum_value",
           {
-            "node": 61
+            "node": 62
           },
           "fast"
         ],
@@ -679,7 +684,7 @@
           "value",
           "enum_value",
           {
-            "node": 61
+            "node": 62
           },
           "slow"
         ],
@@ -779,7 +784,7 @@
               "value",
               "enum_value",
               {
-                "node": 61
+                "node": 62
               },
               "fast"
             ],
@@ -825,7 +830,7 @@
               "value",
               "enum_value",
               {
-                "node": 61
+                "node": 62
               },
               "slow"
             ],

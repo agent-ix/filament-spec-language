@@ -1138,10 +1138,11 @@ fn the_lock_selects_the_catalog_definitions() {
     );
     let expected: Vec<Value> = always_roles()
         .iter()
-        .filter(|role| !matches!(role, DefinitionRole::Edition | DefinitionRole::Accounting))
+        .filter(|role| **role != DefinitionRole::Edition)
         .map(|role| row(*role))
         .collect();
     assert_eq!(wire["lock"]["definition_selections"], json!(expected));
+    assert!(!wire["lock"].to_string().contains("filament.value.accounting/"));
     assert_eq!(
         wire["lock"]["profile_selections"],
         json!([])

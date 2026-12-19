@@ -86,8 +86,6 @@ pub enum DefinitionRole {
     Edition,
     /// The root value-system definition, the one row a header profile selects.
     Root,
-    /// The charge-accounting definition.
-    Accounting,
     /// The compound-unit definition.
     CompoundUnit,
     /// The JSON Schema for compound units.
@@ -314,10 +312,9 @@ const WITHOUT_LAYER: [DefinitionRole; 1] = [DefinitionRole::Edition];
 /// The publishing authority of every closed semantic role.
 impl DefinitionRole {
     /// Every role in enum order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 19] = [
         Self::Edition,
         Self::Root,
-        Self::Accounting,
         Self::CompoundUnit,
         Self::CompoundUnitSchema,
         Self::CompoundUnitVectors,
@@ -342,7 +339,6 @@ impl DefinitionRole {
         match self {
             Self::Edition => "edition",
             Self::Root => "root",
-            Self::Accounting => "accounting",
             Self::CompoundUnit => "compound_unit",
             Self::CompoundUnitSchema => "compound_unit_schema",
             Self::CompoundUnitVectors => "compound_unit_vectors",
@@ -369,7 +365,6 @@ impl DefinitionRole {
         match self {
             Self::Edition => "ix:native",
             Self::Root => "filament.value.complete/v1",
-            Self::Accounting => "filament.value.accounting/v1",
             Self::CompoundUnit => "filament.value.compound-unit/v1",
             Self::CompoundUnitSchema => "filament.value.compound-unit.schema/v1",
             Self::CompoundUnitVectors => "filament.value.compound-unit.vectors/v1",
@@ -400,7 +395,6 @@ impl DefinitionRole {
             | Self::IntegerDivisionTruncating => SelectionRule::OneOf(Trigger::IntegerDivRem),
             Self::Edition
             | Self::Root
-            | Self::Accounting
             | Self::CompoundUnit
             | Self::CompoundUnitSchema
             | Self::CompoundUnitVectors
@@ -417,6 +411,7 @@ impl DefinitionRole {
     }
 
     /// Resolve a spelling.
+    #[implements("FR-110-AC-17")]
     pub fn from_code(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|role| role.as_str() == code)
     }
@@ -429,7 +424,6 @@ impl DefinitionRole {
             Self::IntegerDivisionTruncating => Some(DivisionProfile::Truncating),
             Self::Edition
             | Self::Root
-            | Self::Accounting
             | Self::CompoundUnit
             | Self::CompoundUnitSchema
             | Self::CompoundUnitVectors

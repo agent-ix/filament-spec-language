@@ -2635,7 +2635,7 @@ fn source_artifact(source: &RawSourceRef) -> CheckedSourceRef {
 /// the catalog's edition; then the header-selected layers and every layer
 /// their `requires` closure names, in the lock's row order, and no layer
 /// that requires a selected layer; then the qualification-catalog rows
-/// FSpec FR-001 selects for those layers, excluding edition and accounting;
+/// FSpec FR-001 selects for those layers, excluding edition;
 /// then the complete-model and
 /// complete-temporal lock rows when their layers are selected; then each law
 /// definition the bodies name that is not already selected; then each
@@ -2668,7 +2668,7 @@ fn catalog_selections(
         .chain(
             qualification
                 .iter()
-                .filter(|role| !matches!(role, DefinitionRole::Edition | DefinitionRole::Accounting))
+                .filter(|role| **role != DefinitionRole::Edition)
                 .map(|role| role.reference()),
         )
         // FR-361 item 3: the complete-model lock's `package_selection.always`
@@ -2695,10 +2695,6 @@ fn catalog_selections(
         }));
     let mut definitions: Vec<CheckedArtifactRef> = Vec::new();
     for definition in selected {
-        // Accounting is bound at the package root and never selected in its lock.
-        if definition.identity.starts_with("filament.value.accounting/") {
-            continue;
-        }
         let definition = artifact(&definition);
         if !definitions.contains(&definition) {
             definitions.push(definition);
