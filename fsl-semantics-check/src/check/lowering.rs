@@ -46,9 +46,9 @@ use filament_semantic_value::node_table::{
 
 use super::stage_exec::StageExec;
 use filament_exact::{
-    ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType, EffectiveId,
-    Identifier, Integer, MapType, NodeKey, OrderingOperator, Origin as OccurrenceOrigin, Presence,
-    TextProfile, Value, ValueType,
+    ArithmeticOperator, Bounds, CardinalityBound, CollectionKind, CollectionType, DecimalType,
+    EffectiveId, Identifier, Integer, MapType, NodeKey, OrderingOperator,
+    Origin as OccurrenceOrigin, Presence, Stop, StorageBudget, TextProfile, Value, ValueType,
 };
 
 use super::check::{EnumBinding, Scope};
@@ -815,9 +815,14 @@ impl SemanticGraph {
     }
 
     /// Rank every node's key: lowering's nodes enter unranked.
-    fn rank(&mut self) {
-        self.order =
-            super::key_order::sorted_by_key(self.nodes.keys().cloned().collect(), |key| key);
+    fn rank(&mut self, bounds: &Bounds, storage: &StorageBudget) -> Result<(), Stop> {
+        self.order = super::key_order::sorted_by_key(
+            self.nodes.keys().cloned().collect(),
+            |key| key,
+            bounds,
+            storage,
+        )?;
+        Ok(())
     }
 
     /// Add `node` to a ranked graph, in its place in key order.
@@ -2468,7 +2473,9 @@ impl<'a> Lowering<'a> {
                 return Err(fault(root, KeyFault::UnresolvedDraft));
             }
         }
-        self.graph.rank();
+        self.graph
+            .rank(self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| super::stage_exec::stop_refusal(root, &stop, "node ranking"))?;
         let enclosing = enclosing_declarations(&self.graph, self.occurrences);
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
@@ -2620,7 +2627,10 @@ impl<'a> Lowering<'a> {
                 })
                 .collect(),
             |(declaration, _)| declaration,
+            self.exec.bounds(),
+            self.exec.storage(),
         )
+        .map_err(|stop| super::stage_exec::stop_refusal(root, &stop, "composite ranking"))?
         .into_iter()
         .collect();
         self.graph.composite_nodes = composites.clone();

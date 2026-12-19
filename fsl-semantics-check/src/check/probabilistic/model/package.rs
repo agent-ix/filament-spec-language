@@ -15,8 +15,8 @@
 //! record's source order is its order in the package.
 
 use filament_exact::{
-    admit_text, EffectiveId, Integer, Meter, NodeKey, Quantity, Rational, ScalarLimits,
-    TextPayload, Value, ValueType,
+    admit_text, Bounds, Cancel, EffectiveId, Integer, NodeKey, Quantity, Rational, StorageBudget,
+    StorageClass, TextPayload, Value, ValueLimits, ValueType,
 };
 
 use filament_checked::node::CheckedLiteral;
@@ -28,9 +28,7 @@ use crate::model::state::StateModel;
 use filament_checked::construct;
 use filament_checked::model::operation::{OperationLookup, OperationTable};
 use filament_checked::model::probabilistic::DelayDistribution;
-use filament_checked::model::probabilistic::{
-    CheckedProbabilisticModel, CheckedRandomParameter,
-};
+use filament_checked::model::probabilistic::{CheckedProbabilisticModel, CheckedRandomParameter};
 use filament_checked::model::task::{ProbabilisticOperation, Workload};
 
 /// A support value as a package spells it, before its parameter's type
@@ -273,30 +271,21 @@ pub fn package_declared_task_operation<E: From<PackageProbabilisticRefusal>>(
     operations: &OperationTable,
     node: &NodeKey,
     name: &str,
-    fund: &mut impl FnMut(filament_contract_model::NativeJoinChargeKind, u128) -> Result<(), E>,
+    visit: &mut impl FnMut(u128) -> Result<(), E>,
 ) -> Result<ProbabilisticOperation, E> {
-    use filament_contract_model::NativeJoinChargeKind::{Storage, Work};
     for view in &state.views {
-        fund(Work, 1)?;
+        visit(1)?;
         for (key, effective) in view.view.type_identities() {
-            fund(Work, 1 + key.node.len() as u128 + key.package.len() as u128)?;
-            fund(
-                Storage,
-                1 + key.node.len() as u128 + key.package.len() as u128,
-            )?;
+            visit(1 + key.node.len() as u128 + key.package.len() as u128)?;
             if crate::model::key::declaring_node_key(key, node.package()).as_ref() != Some(node) {
                 continue;
             }
             let mut selected = None;
-            fund_effective_task_copy(effective, fund)?;
+            visit_effective_task_copy(effective, visit)?;
             for declaration in operations.declared_by(effective.clone()) {
-                fund(
-                    Work,
-                    1 + declaration.name().len() as u128 + name.len() as u128,
-                )?;
+                visit(1 + declaration.name().len() as u128 + name.len() as u128)?;
                 if declaration.name() == name {
                     if selected.is_some() {
-                        fund(Storage, 1 + name.len() as u128)?;
                         return Err(
                             PackageProbabilisticRefusal::UnknownOperation(name.to_owned()).into(),
                         );
@@ -305,12 +294,10 @@ pub fn package_declared_task_operation<E: From<PackageProbabilisticRefusal>>(
                 }
             }
             if selected.is_none() {
-                fund(Storage, 1 + name.len() as u128)?;
                 return Err(PackageProbabilisticRefusal::UnknownOperation(name.to_owned()).into());
             }
             for operation in view.view.shared_model_index().operations() {
-                fund(
-                    Work,
+                visit(
                     1 + operation.owner.node.len() as u128
                         + key.node.len() as u128
                         + operation.key.node.len() as u128
@@ -322,19 +309,7 @@ pub fn package_declared_task_operation<E: From<PackageProbabilisticRefusal>>(
                         &operation.key.node,
                     ) == Some(name)
                 {
-                    fund(
-                        Storage,
-                        4 + name.len() as u128
-                            + operation.key.node.len() as u128
-                            + operation.key.package.len() as u128,
-                    )?;
-                    fund_effective_task_copy(effective, fund)?;
-                    fund(
-                        Storage,
-                        1 + key.node.len() as u128
-                            + key.package.len() as u128
-                            + view.view.domain_package().model_selection.identity.len() as u128,
-                    )?;
+                    visit_effective_task_copy(effective, visit)?;
                     return Ok(construct::probabilistic_operation(
                         view.view.domain_package().model_selection.identity.clone(),
                         operation.key.clone(),
@@ -344,29 +319,25 @@ pub fn package_declared_task_operation<E: From<PackageProbabilisticRefusal>>(
                     ));
                 }
             }
-            fund(Storage, 1 + name.len() as u128)?;
             return Err(PackageProbabilisticRefusal::UnknownOperation(name.to_owned()).into());
         }
     }
-    fund(Storage, 1)?;
     Err(PackageProbabilisticRefusal::UnknownModel(node.clone()).into())
 }
 
 #[implements("FR-940-AC-76", "FR-940-AC-67")]
-fn fund_effective_task_copy<E>(
+fn visit_effective_task_copy<E>(
     identity: &EffectiveId,
-    fund: &mut impl FnMut(filament_contract_model::NativeJoinChargeKind, u128) -> Result<(), E>,
+    visit: &mut impl FnMut(u128) -> Result<(), E>,
 ) -> Result<(), E> {
-    use filament_contract_model::NativeJoinChargeKind::{Storage, Work};
     let mut owners = identity.owner_chain().iter();
     loop {
-        fund(Work, 1)?;
+        visit(1)?;
         let Some(owner) = owners.next() else {
             break;
         };
         let bytes = owner.package().len() as u128 + owner.node().len() as u128;
-        fund(Work, bytes)?;
-        fund(Storage, 1 + bytes)?;
+        visit(bytes)?;
     }
     Ok(())
 }
@@ -752,25 +723,27 @@ fn unchecked_value_of(literal: &PackageLiteral, ty: &ValueType) -> Option<Value>
             // Limits sized to this literal: its own bytes and scalars in,
             // and the worst normalization expansion (18x, NFKC) out.
             let length = u64::try_from(text.len()).ok()?;
-            let mut meter = Meter::new(ScalarLimits {
-                integer_bits: LITERAL_INTEGER_BITS,
-                decimal_digits: LITERAL_INTEGER_BITS,
-                scale_expansion: LITERAL_INTEGER_BITS,
-                text_input_bytes: length,
-                text_scalars: length,
-                normalized_scalars: length.saturating_mul(18),
-                unit_edges: LITERAL_INTEGER_BITS,
-                value_occurrences: LITERAL_INTEGER_BITS,
-                work_units: length
-                    .saturating_mul(64)
+            let bounds = Bounds::new(
+                ValueLimits {
+                    integer_bits: LITERAL_INTEGER_BITS,
+                    decimal_digits: LITERAL_INTEGER_BITS,
+                    scale_expansion: LITERAL_INTEGER_BITS,
+                    text_input_bytes: length,
+                    text_scalars: length,
+                    normalized_scalars: length.saturating_mul(18),
+                    unit_edges: LITERAL_INTEGER_BITS,
+                    value_occurrences: LITERAL_INTEGER_BITS,
+                },
+                Cancel::new(),
+            );
+            let storage = StorageBudget::new(
+                StorageClass::Workspace,
+                length
+                    .saturating_mul(128)
                     .saturating_add(LITERAL_INTEGER_BITS),
-                result_units: length
-                    .saturating_mul(64)
-                    .saturating_add(LITERAL_INTEGER_BITS),
-                projection_bytes: length,
-            });
+            );
             Some(Value::Text(
-                admit_text(&payload, text_type, &mut meter).completed()?,
+                admit_text(&payload, text_type, &bounds, &storage).completed()?,
             ))
         }
         (PackageLiteral::Enum(case), ValueType::Enum(shape)) => {

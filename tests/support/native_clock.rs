@@ -140,21 +140,6 @@ pub(crate) fn snapshots_with_optional_heap(
     snapshot(true, true, optional_heap)
 }
 
-/// Permit the real reservation, then fail its original allocator request.
-/// No reservation denial or synthetic construction failure is injected.
-pub(crate) struct FailNativeAllocation;
-
-impl filament_exact::Reservation for FailNativeAllocation {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        filament_exact::Reservation::reserve(
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-            bytes,
-        )?;
-        fsv_failing_allocator::arm(0);
-        Ok(())
-    }
-}
-
 /// The authenticated Clock fixture's model with `declarations` after its
 /// time declarations, checked.
 pub(crate) fn checked_with(declarations: &str) -> ring_queue::Checked {

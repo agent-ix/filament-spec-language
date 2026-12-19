@@ -45,7 +45,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{
+    length_amount, Bounds, Needed, NodeKey, PhysicalStop, SemanticStop, Stop, StorageBudget,
+    StorageLease, ValueType,
+};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::DomainKind;
@@ -392,90 +395,68 @@ pub fn classify_extent(
 /// resulting domain order and keys equal the ordinary rooted classifier.
 ///
 /// # Errors
-/// The caller's original work/reservation refusal or typed identity/storage
-/// allocation failure. A denied operation returns no partial classification.
-pub fn classify_unbounded_populations_with<E>(
+/// The kernel [`Stop`] when a limit is reached, storage cannot be reserved
+/// or the work is cancelled. A denied operation returns no partial
+/// classification.
+pub fn classify_unbounded_populations_with(
     populations: &[&filament_checked::key::DeclarationKey],
-    work: &mut impl FnMut(u64) -> Result<(), E>,
-    reserve: &mut impl FnMut(usize) -> Result<(), E>,
-) -> Result<ClaimExtent, filament_exact::NodeKeyConstructionError<E>> {
-    use filament_exact::{InvalidNodeKey, NodeKeyConstructionError as Failure};
-    fn storage<T, E>(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ClaimExtent, Stop> {
+    fn reserve<T>(
         values: &mut Vec<T>,
         count: usize,
-        reserve: &mut impl FnMut(usize) -> Result<(), E>,
-    ) -> Result<(), Failure<E>> {
-        let requested =
-            count
-                .checked_mul(std::mem::size_of::<T>())
-                .ok_or(Failure::Construction(InvalidNodeKey::Allocation {
-                    requested: usize::MAX,
-                }))?;
+        storage: &StorageBudget,
+        leases: &mut Vec<StorageLease>,
+    ) -> Result<(), Stop> {
+        let bytes = count
+            .checked_mul(std::mem::size_of::<T>())
+            .map(length_amount)
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
         if count != 0 {
-            reserve(requested).map_err(Failure::Policy)?;
-            values
-                .try_reserve_exact(count)
-                .map_err(|_| Failure::Construction(InvalidNodeKey::Allocation { requested }))?;
+            leases.push(storage.reserve(bytes)?);
+            values.try_reserve_exact(count).map_err(|_| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::from_size(bytes.into()),
+                })
+            })?;
         }
         Ok(())
     }
-    fn text_order<E>(
-        left: &str,
-        right: &str,
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<std::cmp::Ordering, E> {
-        for (left, right) in left.bytes().zip(right.bytes()) {
-            work(1)?;
-            let order = left.cmp(&right);
-            if order != std::cmp::Ordering::Equal {
-                return Ok(order);
-            }
-        }
-        work(1)?;
-        Ok(left.len().cmp(&right.len()))
-    }
-    fn order<E>(
+    fn order(
         left: &filament_checked::key::DeclarationKey,
         right: &filament_checked::key::DeclarationKey,
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<std::cmp::Ordering, E> {
-        work(1)?;
-        let order = text_order(&left.package, &right.package, work)?;
-        if order != std::cmp::Ordering::Equal {
-            return Ok(order);
-        }
-        text_order(&left.node, &right.node, work)
+        bounds: &Bounds,
+    ) -> Result<std::cmp::Ordering, Stop> {
+        bounds.poll()?;
+        Ok((&left.package, &left.node).cmp(&(&right.package, &right.node)))
     }
-    work(1).map_err(Failure::Policy)?;
+    bounds.poll()?;
     if populations.is_empty() {
         return Ok(ClaimExtent::Bounded);
     }
+    let mut leases = Vec::new();
     let mut sorted = Vec::new();
-    storage(&mut sorted, populations.len(), reserve)?;
+    reserve(&mut sorted, populations.len(), storage, &mut leases)?;
     for population in populations {
-        work(1).map_err(Failure::Policy)?;
+        bounds.poll()?;
         sorted.push(*population);
     }
     for position in 1..sorted.len() {
         let mut at = position;
-        while at > 0
-            && order(sorted[at - 1], sorted[at], work).map_err(Failure::Policy)?
-                == std::cmp::Ordering::Greater
-        {
-            work(1).map_err(Failure::Policy)?;
+        while at > 0 && order(sorted[at - 1], sorted[at], bounds)? == std::cmp::Ordering::Greater {
             sorted.swap(at - 1, at);
             at -= 1;
         }
     }
     let mut domains = Vec::new();
-    storage(&mut domains, sorted.len(), reserve)?;
+    reserve(&mut domains, sorted.len(), storage, &mut leases)?;
     let mut previous = None;
     for population in sorted {
-        work(1).map_err(Failure::Policy)?;
         if let Some(previous) = previous {
-            if order(previous, population, work).map_err(Failure::Policy)?
-                == std::cmp::Ordering::Equal
-            {
+            if order(previous, population, bounds)? == std::cmp::Ordering::Equal {
                 continue;
             }
         }
@@ -485,8 +466,8 @@ pub fn classify_unbounded_populations_with<E>(
             "population",
             &population.node,
         )
-        .map_err(Failure::Construction)?
-        .try_to_node_key_with(work, reserve)?;
+        .map_err(|invalid| Stop::Semantic(SemanticStop::NodeKey(invalid)))?
+        .to_node_key(bounds, storage)?;
         domains.push((
             DomainKey::Node {
                 node,
@@ -684,14 +665,8 @@ mod tests {
     #[test]
     fn budgeted_population_classification_preserves_domains_and_denial() {
         use filament_checked::key::DeclarationKey;
-        use filament_exact::NodeKeyConstructionError;
-        use std::cell::Cell;
+        use filament_exact::{Cancel, CancelCause, StorageClass};
 
-        /// A reservation the fixture refuses.
-        #[derive(Debug)]
-        struct StorageDenied {
-            requested: usize,
-        }
         let keys: Vec<_> = ["z", "a", "z"]
             .into_iter()
             .map(|name| DeclarationKey {
@@ -712,21 +687,10 @@ mod tests {
             })
             .collect();
         let expected = classify_extent_at(&roots, &types(), LIMIT).unwrap();
-        let worked = Cell::new(0_u64);
-        let reserved = Cell::new(0_usize);
-        let actual = classify_unbounded_populations_with(
-            &populations,
-            &mut |units| {
-                worked.set(worked.get() + units);
-                Ok::<(), StorageDenied>(())
-            },
-            &mut |bytes| {
-                reserved.set(reserved.get() + bytes);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(worked.get() > 0 && reserved.get() > 0);
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let actual = classify_unbounded_populations_with(&populations, &bounds, &storage).unwrap();
+        assert_eq!(storage.live(), 0, "every reservation is released");
         assert_eq!(actual, expected);
         let ClaimExtent::Unbounded(domains) = actual else {
             panic!("population roots require a bound");
@@ -762,20 +726,35 @@ mod tests {
             })
             .collect();
         assert_eq!(listed, expected_domains);
-        let reserved = Cell::new(0_usize);
+        let tiny = StorageBudget::new(StorageClass::Workspace, 0);
+        let error = classify_unbounded_populations_with(&populations, &bounds, &tiny).unwrap_err();
+        assert!(
+            matches!(error, Stop::Physical(_)),
+            "original storage denial"
+        );
+        assert_eq!(tiny.live(), 0, "a denied reservation is not taken");
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Requested);
+        let stopped = Bounds::new(*bounds.limits(), cancelled);
         let error =
-            classify_unbounded_populations_with(&populations, &mut |_| Ok(()), &mut |bytes| {
-                if reserved.get() == 0 {
-                    return Err(StorageDenied { requested: bytes });
-                }
-                Ok(())
-            })
-            .unwrap_err();
-        let NodeKeyConstructionError::Policy(denial) = error else {
-            panic!("original storage denial");
-        };
-        assert!(denial.requested > 0);
-        assert_eq!(reserved.get(), 0, "a denied reservation is not taken");
+            classify_unbounded_populations_with(&populations, &stopped, &storage).unwrap_err();
+        assert!(matches!(error, Stop::Cancelled { .. }));
+    }
+
+    fn bounds() -> Bounds {
+        Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: 1 << 16,
+                decimal_digits: 1 << 16,
+                scale_expansion: 1 << 16,
+                text_input_bytes: 1 << 16,
+                text_scalars: 1 << 16,
+                normalized_scalars: 1 << 16,
+                unit_edges: 1 << 16,
+                value_occurrences: 1 << 16,
+            },
+            filament_exact::Cancel::new(),
+        )
     }
 
     const LIMIT: u64 = 1_000;

@@ -21,9 +21,8 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
-use filament_contract_model::NativeJoinChargeKind;
 use filament_exact::{
-    NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, RankError, RankRequest,
+    Bounds, NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, PhysicalStop, Stop, StorageBudget,
 };
 use ix_trace_rs::implements;
 
@@ -121,27 +120,14 @@ struct Payment<'a, B: SourceUseBudget> {
 
 impl<B: SourceUseBudget> Payment<'_, B> {
     #[implements("FR-531-AC-68")]
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-    ) -> Result<(), SourceUseRefusal<B::Error>> {
+    fn work(&mut self, amount: u128) -> Result<(), SourceUseRefusal<B::Error>> {
         self.budget
-            .charge(kind, amount, self.locus)
+            .visit(amount, self.locus)
             .map_err(SourceUseRefusal::Budget)
     }
 
     #[implements("FR-531-AC-68")]
-    fn work(&mut self, amount: u128) -> Result<(), SourceUseRefusal<B::Error>> {
-        self.charge(NativeJoinChargeKind::Work, amount)
-    }
-
-    #[implements("FR-531-AC-68")]
     fn reserve<T>(&mut self, values: &mut Vec<T>) -> Result<(), SourceUseRefusal<B::Error>> {
-        if values.capacity() == 0 {
-            self.charge(NativeJoinChargeKind::Storage, 1)?;
-        }
-        self.charge(NativeJoinChargeKind::Storage, 1)?;
         if values.len() == values.capacity() {
             let required = values
                 .len()
@@ -174,10 +160,6 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         &mut self,
         entries: &mut HashMap<K, V, S>,
     ) -> Result<(), SourceUseRefusal<B::Error>> {
-        if entries.capacity() == 0 {
-            self.charge(NativeJoinChargeKind::Storage, 1)?;
-        }
-        self.charge(NativeJoinChargeKind::Storage, 1)?;
         entries
             .len()
             .checked_add(1)
@@ -217,35 +199,50 @@ impl<B: SourceUseBudget> Payment<'_, B> {
 
 /// `items` ascending by `key` in `NodeKey` order; items with equal keys keep
 /// their relative order.
+///
+/// # Errors
+/// The kernel [`Stop`] when ranking reaches a limit, cannot reserve its
+/// storage or is cancelled.
 #[implements("FR-356-AC-5")]
-pub(crate) fn sorted_by_key<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
+pub(crate) fn sorted_by_key<T>(
+    items: Vec<T>,
+    key: impl Fn(&T) -> &NodeKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<T>, Stop> {
     if items.len() < 2 {
-        return items;
+        return Ok(items);
     }
-    let (ranks, _) = batch_ranks(items.iter().map(&key));
+    let (ranks, _) = batch_ranks(items.iter().map(&key), bounds, storage)?;
     let mut keyed: Vec<(usize, T)> = ranks.into_iter().zip(items).collect();
     keyed.sort_by_key(|(rank, _)| *rank);
-    keyed.into_iter().map(|(_, item)| item).collect()
+    Ok(keyed.into_iter().map(|(_, item)| item).collect())
 }
 
 /// Whether every key of `subset` equals some key of `superset`, in time
 /// independent of how deep the keys nest: both are ranked in one batch table,
 /// equal keys sharing a rank, so no comparison of two keys walks a shared
 /// chain (FR-356-AC-5).
+///
+/// # Errors
+/// The kernel [`Stop`] when ranking reaches a limit, cannot reserve its
+/// storage or is cancelled.
 #[implements("FR-356-AC-5")]
 pub fn node_keys_within<'a>(
     subset: impl IntoIterator<Item = &'a NodeKey>,
     superset: impl IntoIterator<Item = &'a NodeKey>,
-) -> bool {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let subset: Vec<&NodeKey> = subset.into_iter().collect();
     let superset: Vec<&NodeKey> = superset.into_iter().collect();
-    let (ranks, distinct) = batch_ranks(subset.iter().chain(&superset).copied());
+    let (ranks, distinct) = batch_ranks(subset.iter().chain(&superset).copied(), bounds, storage)?;
     let (wanted, held) = ranks.split_at(subset.len());
     let mut present = vec![false; distinct];
     for &rank in held {
         present[rank] = true;
     }
-    wanted.iter().all(|&rank| present[rank])
+    Ok(wanted.iter().all(|&rank| present[rank]))
 }
 
 /// The dense rank of each of `keys` in `NodeKey` order, in input order; equal
@@ -253,14 +250,15 @@ pub fn node_keys_within<'a>(
 /// ranks, which bounds every rank. If Exact's u32 node-index capacity is
 /// exceeded, the original usize-based `Ranking` handles the batch instead.
 ///
-/// Both paths admit every logical reservation. A physical allocation failure
-/// remains the same abort as the infallible vectors and maps these helpers
-/// replace, so callers such as `FromIterator` and iterator getters stay
-/// infallible.
+/// # Errors
+/// The kernel [`Stop`] of the rank table's reservations or cancellation.
 #[implements("FR-356-AC-5")]
-fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
-    let mut admit = |_: RankRequest| Ok::<(), Infallible>(());
-    let built = NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit);
+fn batch_ranks<'k>(
+    keys: impl Iterator<Item = &'k NodeKey> + Clone,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(Vec<usize>, usize), Stop> {
+    let built = NodeRankTable::build_bounded(keys.clone(), keys.size_hint().0, bounds, storage);
     batch_ranks_from_build(keys, built)
 }
 
@@ -269,8 +267,8 @@ fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usiz
 #[implements("FR-356-AC-5")]
 fn batch_ranks_from_build<'k>(
     keys: impl Iterator<Item = &'k NodeKey> + Clone,
-    built: Result<NodeRankTable<'k, NodeKey>, RankError<Infallible>>,
-) -> (Vec<usize>, usize) {
+    built: Result<NodeRankTable<'k, NodeKey>, Stop>,
+) -> Result<(Vec<usize>, usize), Stop> {
     match built {
         Ok(table) => {
             let ranks = keys
@@ -283,11 +281,10 @@ fn batch_ranks_from_build<'k>(
                         .expect("every key the table was built from has a rank")
                 })
                 .collect();
-            (ranks, table.len())
+            Ok((ranks, table.len()))
         }
-        Err(RankError::Capacity { .. }) => fallback_ranks(keys),
-        Err(RankError::Allocation { requested }) => storage_allocation_failed(requested as u128),
-        Err(RankError::Policy(never)) => match never {},
+        Err(Stop::Physical(PhysicalStop::Capacity { .. })) => Ok(fallback_ranks(keys)),
+        Err(stop) => Err(stop),
     }
 }
 
@@ -320,12 +317,7 @@ pub(crate) struct UnmeteredBudget;
 impl SourceUseBudget for UnmeteredBudget {
     type Error = Infallible;
 
-    fn charge(
-        &mut self,
-        _: NativeJoinChargeKind,
-        _: u128,
-        _: SourceUseLocus,
-    ) -> Result<(), Self::Error> {
+    fn visit(&mut self, _: u128, _: SourceUseLocus) -> Result<(), Self::Error> {
         Ok(())
     }
 }
@@ -881,35 +873,57 @@ mod tests {
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
+    fn limits() -> (Bounds, StorageBudget) {
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        (
+            Bounds::new(values, filament_exact::Cancel::new()),
+            StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+        )
+    }
+
+    fn sorted<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
+        let (bounds, storage) = limits();
+        sorted_by_key(items, key, &bounds, &storage).expect("ranking within the test limits")
+    }
+
+    fn within<'a>(
+        subset: impl IntoIterator<Item = &'a NodeKey>,
+        superset: impl IntoIterator<Item = &'a NodeKey>,
+    ) -> bool {
+        let (bounds, storage) = limits();
+        node_keys_within(subset, superset, &bounds, &storage)
+            .expect("ranking within the test limits")
+    }
+
     #[derive(Clone)]
     struct Allowance {
-        limits: [u128; 2],
-        spent: [u128; 2],
+        limit: u128,
+        spent: u128,
     }
     impl SourceUseBudget for Allowance {
-        type Error = (NativeJoinChargeKind, u128, u128, SourceUseLocus);
-        fn charge(
-            &mut self,
-            kind: NativeJoinChargeKind,
-            amount: u128,
-            locus: SourceUseLocus,
-        ) -> Result<(), Self::Error> {
-            let at = match kind {
-                NativeJoinChargeKind::Work => 0,
-                NativeJoinChargeKind::Storage => 1,
-            };
-            let attempted = self.spent[at] + amount;
-            if attempted > self.limits[at] {
-                return Err((kind, self.limits[at], attempted, locus));
+        type Error = (u128, u128, SourceUseLocus);
+        fn visit(&mut self, amount: u128, locus: SourceUseLocus) -> Result<(), Self::Error> {
+            let attempted = self.spent + amount;
+            if attempted > self.limit {
+                return Err((self.limit, attempted, locus));
             }
-            self.spent[at] = attempted;
+            self.spent = attempted;
             Ok(())
         }
     }
 
     #[trace("FR-531-AC-67", "FR-531-AC-68")]
     #[test]
-    fn paid_key_ranking_preserves_native_order_and_exact_work_and_storage() {
+    fn paid_key_ranking_preserves_native_order_and_exact_visits() {
         let shared = chain(200, "shared");
         let apart = chain(200, "shared");
         let keys = [
@@ -935,8 +949,8 @@ mod tests {
                 .collect::<Result<Vec<_>, _>>()
         };
         let mut measured = Allowance {
-            limits: [u128::MAX; 2],
-            spent: [0; 2],
+            limit: u128::MAX,
+            spent: 0,
         };
         let ranks = run(&mut measured).expect("paid native ranking");
         for (left, a) in keys.iter().enumerate() {
@@ -948,36 +962,26 @@ mod tests {
             ranks[0], ranks[1],
             "independent equal shared chains coalesce"
         );
-        assert!(measured.spent.iter().all(|spent| *spent > 1));
+        assert!(measured.spent > 1);
         let exact = Allowance {
-            limits: measured.spent,
-            spent: [0; 2],
+            limit: measured.spent,
+            spent: 0,
         };
-        assert_eq!(run(&mut exact.clone()).expect("exact allowances"), ranks);
-        for at in 0..2 {
-            let mut short = exact.clone();
-            short.limits[at] -= 1;
-            let error = run(&mut short).expect_err("first unpaid rank charge");
-            let SourceUseRefusal::Budget((kind, bound, attempted, locus)) = error else {
-                panic!("native allowance denial: {error:?}")
-            };
-            assert_eq!(
-                kind,
-                if at == 0 {
-                    NativeJoinChargeKind::Work
-                } else {
-                    NativeJoinChargeKind::Storage
-                }
-            );
-            assert_eq!(bound, exact.limits[at] - 1);
-            assert!(attempted > bound);
-            assert_eq!(locus, SourceUseLocus::Root(3));
-        }
+        assert_eq!(run(&mut exact.clone()).expect("exact allowance"), ranks);
+        let mut short = exact.clone();
+        short.limit -= 1;
+        let error = run(&mut short).expect_err("first unpaid rank visit");
+        let SourceUseRefusal::Budget((bound, attempted, locus)) = error else {
+            panic!("native allowance denial: {error:?}")
+        };
+        assert_eq!(bound, exact.limit - 1);
+        assert!(attempted > bound);
+        assert_eq!(locus, SourceUseLocus::Root(3));
     }
 
     #[trace("FR-531-AC-67", "FR-531-AC-68")]
     #[test]
-    fn paid_relative_order_survives_rank_changes_and_denies_unpaid_retention() {
+    fn paid_relative_order_survives_rank_changes_and_denies_unpaid_visits() {
         fn prepared<'a>(
             left: &'a NodeKey,
             right: &'a NodeKey,
@@ -1007,8 +1011,8 @@ mod tests {
         let before_both = NodeKey::new("a", vec![text("first")], 0).unwrap();
         let locus = SourceUseLocus::CanonicalNode(9);
         let unlimited = || Allowance {
-            limits: [u128::MAX; 2],
-            spent: [0; 2],
+            limit: u128::MAX,
+            spent: 0,
         };
         let mut budget = unlimited();
         let (mut ranking, a, b) = prepared(&left, &right, &mut budget, locus);
@@ -1027,8 +1031,8 @@ mod tests {
             )
             .expect("original native rank comparison");
         assert_eq!(order, left.cmp(&right));
-        let cold = [budget.spent[0] - start[0], budget.spent[1] - start[1]];
-        assert!(cold.iter().all(|cost| *cost > 0));
+        let cold = budget.spent - start;
+        assert!(cold > 0);
         let old_rank = ranking
             .rank_using(
                 ranking.class_of[a],
@@ -1070,42 +1074,31 @@ mod tests {
                 )
                 .expect("warm relative native order");
             assert_eq!(actual, expected);
-            assert!(budget.spent[0] - before[0] < cold[0]);
-            assert_eq!(budget.spent[1], before[1], "no new fact on a hit");
+            assert!(budget.spent - before < cold);
         }
-        for at in 0..2 {
-            let mut short = unlimited();
-            let (mut ranking, a, b) = prepared(&left, &right, &mut short, locus);
-            short.limits[at] = short.spent[at] + cold[at] - 1;
-            let error = ranking
-                .compare_classes_using(
-                    a,
-                    b,
-                    &mut Payment {
-                        budget: &mut short,
-                        locus,
-                    },
-                )
-                .expect_err("first unpaid comparison fact retention");
-            let SourceUseRefusal::Budget((kind, bound, attempted, denied_locus)) = error else {
-                panic!("native allowance denial: {error:?}")
-            };
-            assert_eq!(
-                kind,
-                if at == 0 {
-                    NativeJoinChargeKind::Work
-                } else {
-                    NativeJoinChargeKind::Storage
-                }
-            );
-            assert_eq!(bound, short.limits[at]);
-            assert!(attempted > bound);
-            assert_eq!(denied_locus, locus);
-            assert!(
-                !ranking.relative_order.contains_key(&pair),
-                "no unpaid fact retained"
-            );
-        }
+        let mut short = unlimited();
+        let (mut ranking, a, b) = prepared(&left, &right, &mut short, locus);
+        short.limit = short.spent + cold - 1;
+        let error = ranking
+            .compare_classes_using(
+                a,
+                b,
+                &mut Payment {
+                    budget: &mut short,
+                    locus,
+                },
+            )
+            .expect_err("first unpaid comparison fact retention");
+        let SourceUseRefusal::Budget((bound, attempted, denied_locus)) = error else {
+            panic!("native allowance denial: {error:?}")
+        };
+        assert_eq!(bound, short.limit);
+        assert!(attempted > bound);
+        assert_eq!(denied_locus, locus);
+        assert!(
+            !ranking.relative_order.contains_key(&pair),
+            "no unpaid fact retained"
+        );
     }
 
     #[trace("FR-531-AC-67", "FR-531-AC-68")]
@@ -1116,8 +1109,8 @@ mod tests {
         let unequal = format!("{left}z");
         let locus = SourceUseLocus::CanonicalNode(5);
         let mut budget = Allowance {
-            limits: [u128::MAX; 2],
-            spent: [0; 2],
+            limit: u128::MAX,
+            spent: 0,
         };
         let mut ranking = Ranking::new();
         let mut retain = |value| {
@@ -1136,7 +1129,7 @@ mod tests {
         let c = retain(unequal.as_str());
         assert_ne!(a, b, "independently retained descriptors, no key-memo hit");
         let mut compare = |a, b| {
-            let before = budget.spent[0];
+            let before = budget.spent;
             let order = ranking
                 .compare_text_using(
                     a,
@@ -1147,7 +1140,7 @@ mod tests {
                     },
                 )
                 .expect("original paid comparison");
-            (order, budget.spent[0] - before)
+            (order, budget.spent - before)
         };
         let (first, cold_work) = compare(a, b);
         assert_eq!(first, left.cmp(&right));
@@ -1188,8 +1181,8 @@ mod tests {
         };
         let measure = |keys: &[NodeKey]| {
             let mut budget = Allowance {
-                limits: [u128::MAX; 2],
-                spent: [0; 2],
+                limit: u128::MAX,
+                spent: 0,
             };
             let mut order = SourceUseKeyOrder::new();
             let classes = keys
@@ -1225,50 +1218,41 @@ mod tests {
         let key = chain(20, "shared");
         let locus = SourceUseLocus::CanonicalNode(7);
         let mut measured = Allowance {
-            limits: [u128::MAX; 2],
-            spent: [0; 2],
+            limit: u128::MAX,
+            spent: 0,
         };
         SourceUseKeyOrder::new()
             .class(&key, &mut measured, locus)
             .expect("complete ranking");
-        for at in 0..2 {
-            let mut denied = Allowance {
-                limits: [u128::MAX; 2],
-                spent: [0; 2],
-            };
-            denied.limits[at] = measured.spent[at] / 2;
-            let mut order = SourceUseKeyOrder::new();
-            assert!(matches!(
-                order.class(&key, &mut denied, locus),
-                Err(SourceUseRefusal::Budget(_))
-            ));
-            assert!(
-                denied.spent[at] > 0,
-                "denial follows a real admitted prefix"
-            );
-            let mut fresh = Allowance {
-                limits: [u128::MAX; 2],
-                spent: [0; 2],
-            };
-            let other = SourceUseLocus::Root(0);
-            assert!(
-                matches!(order.class(&key, &mut fresh, other), Err(SourceUseRefusal::Inconsistent(first)) if first == locus)
-            );
-            assert!(
-                matches!(order.rank(0, &mut fresh, other), Err(SourceUseRefusal::Inconsistent(first)) if first == locus)
-            );
-            assert_eq!(
-                fresh.spent, [0; 2],
-                "a fused owner performs no further work"
-            );
-            let mut restarted = SourceUseKeyOrder::new();
-            let class = restarted
-                .class(&key, &mut fresh, locus)
-                .expect("new owner and allowance");
-            restarted
-                .rank(class, &mut fresh, locus)
-                .expect("complete fresh rank");
-        }
+        let mut denied = Allowance {
+            limit: measured.spent / 2,
+            spent: 0,
+        };
+        let mut order = SourceUseKeyOrder::new();
+        assert!(matches!(
+            order.class(&key, &mut denied, locus),
+            Err(SourceUseRefusal::Budget(_))
+        ));
+        assert!(denied.spent > 0, "denial follows a real admitted prefix");
+        let mut fresh = Allowance {
+            limit: u128::MAX,
+            spent: 0,
+        };
+        let other = SourceUseLocus::Root(0);
+        assert!(
+            matches!(order.class(&key, &mut fresh, other), Err(SourceUseRefusal::Inconsistent(first)) if first == locus)
+        );
+        assert!(
+            matches!(order.rank(0, &mut fresh, other), Err(SourceUseRefusal::Inconsistent(first)) if first == locus)
+        );
+        assert_eq!(fresh.spent, 0, "a fused owner performs no further work");
+        let mut restarted = SourceUseKeyOrder::new();
+        let class = restarted
+            .class(&key, &mut fresh, locus)
+            .expect("new owner and allowance");
+        restarted
+            .rank(class, &mut fresh, locus)
+            .expect("complete fresh rank");
     }
 
     #[trace("FR-531-AC-68")]
@@ -1282,21 +1266,21 @@ mod tests {
             ("ab", "abc", 3),
         ] {
             let mut exact = Allowance {
-                limits: [work, 0],
-                spent: [0; 2],
+                limit: work,
+                spent: 0,
             };
             assert_eq!(
                 source_use_text_order(left, right, &mut exact, locus)
                     .expect("exact text allowance"),
                 left.cmp(right)
             );
-            assert_eq!(exact.spent, [work, 0]);
+            assert_eq!(exact.spent, work);
             let mut short = Allowance {
-                limits: [work - 1, 0],
-                spent: [0; 2],
+                limit: work - 1,
+                spent: 0,
             };
             assert!(
-                matches!(source_use_text_order(left, right, &mut short, locus), Err(SourceUseRefusal::Budget((NativeJoinChargeKind::Work, bound, actual, first))) if bound == work - 1 && actual == work && first == locus)
+                matches!(source_use_text_order(left, right, &mut short, locus), Err(SourceUseRefusal::Budget((bound, actual, first))) if bound == work - 1 && actual == work && first == locus)
             );
         }
     }
@@ -1317,10 +1301,10 @@ mod tests {
     fn keys_built_apart_are_within_when_equal_and_not_when_package_or_depth_differs() {
         let (one, two) = (chain(1_000, "p"), chain(1_000, "p"));
         let other = chain(1_000, "q");
-        assert!(node_keys_within([&one], [&two]));
-        assert!(!node_keys_within([&one, &other], [&two]));
-        assert!(node_keys_within([&two], [&two, &other]));
-        assert!(!node_keys_within([&chain(999, "p")], [&two]));
+        assert!(within([&one], [&two]));
+        assert!(!within([&one, &other], [&two]));
+        assert!(within([&two], [&two, &other]));
+        assert!(!within([&chain(999, "p")], [&two]));
     }
 
     /// FR-356-AC-5: the memo is by allocation, so clones of one key share a
@@ -1335,6 +1319,7 @@ mod tests {
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
+        let (bounds, storage) = limits();
         let (ranks, _) = batch_ranks(
             [
                 &shared,
@@ -1345,14 +1330,17 @@ mod tests {
                 &parent_clone,
             ]
             .into_iter(),
-        );
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert_eq!(ranks[0], ranks[1], "a clone has its key's rank");
         assert_eq!(ranks[2], ranks[5], "a parent's clone has its rank");
         let mut distinct = ranks.clone();
         distinct.sort_unstable();
         distinct.dedup();
         assert_eq!(distinct.len(), 4, "shared child once, three parents");
-        let sorted = sorted_by_key(parents.clone(), |key| key);
+        let sorted = sorted(parents.clone(), |key| key);
         let mut expected = parents;
         expected.sort();
         assert_eq!(sorted, expected);
@@ -1373,12 +1361,13 @@ mod tests {
             leaf("p", "a", 0),
             nested,
         ];
-        let capacity = RankError::Capacity {
-            requested: u32::MAX as usize,
-        };
+        let capacity = Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::from_size(u128::from(u32::MAX)),
+        });
 
         let (ranks, distinct) =
-            batch_ranks_from_build(keys.iter(), Err::<NodeRankTable<'_, NodeKey>, _>(capacity));
+            batch_ranks_from_build(keys.iter(), Err::<NodeRankTable<'_, NodeKey>, _>(capacity))
+                .unwrap();
 
         for (left, a) in keys.iter().enumerate() {
             for (right, b) in keys.iter().enumerate() {
@@ -1424,7 +1413,7 @@ mod tests {
             (wrap("a", 0), 8),
             (leaf("p", "a", 0), 9),
         ];
-        let owners: Vec<i32> = sorted_by_key(table.to_vec(), |(key, _)| key)
+        let owners: Vec<i32> = sorted(table.to_vec(), |(key, _)| key)
             .into_iter()
             .map(|(_, owner)| owner)
             .collect();
@@ -1476,7 +1465,7 @@ mod tests {
         input.reverse();
         let mut expected = input.clone();
         expected.sort();
-        let actual = sorted_by_key(input, |key| key);
+        let actual = sorted(input, |key| key);
         assert_eq!(actual, expected);
         for pair in actual.windows(2) {
             assert!(pair[0] <= pair[1]);
@@ -1494,7 +1483,7 @@ mod tests {
             (b.clone(), 2),
             (a.clone(), 3),
         ];
-        let order: Vec<i32> = sorted_by_key(items, |(key, _)| key)
+        let order: Vec<i32> = sorted(items, |(key, _)| key)
             .into_iter()
             .map(|(_, index)| index)
             .collect();
@@ -1514,7 +1503,7 @@ mod tests {
         }
         let positions: Vec<usize> = (0..chain.len()).collect();
         let reversed: Vec<(NodeKey, usize)> = chain.iter().cloned().zip(positions).rev().collect();
-        let sorted = sorted_by_key(reversed, |(key, _)| key);
+        let sorted = sorted(reversed, |(key, _)| key);
         // `leaf` sorts before `option`, so each wrapper follows its operand.
         assert!(sorted.iter().map(|(_, at)| *at).eq(0..chain.len()));
         assert!(chain[0] < chain[1] && chain[1] < chain[2]);

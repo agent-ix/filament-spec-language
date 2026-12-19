@@ -22,7 +22,7 @@ use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, O
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
 use crate::check::{CheckCause, PackageDeclarations, Scope, SourceCheckedGraph};
-use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, FieldMemberRecord, Multiplicity,
@@ -619,7 +619,7 @@ fn dispatch(acme: &Acme, root: &str) -> PackageDeclarations {
 
 /// [`dispatch`] over `clauses` in place of [`clauses`].
 fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> PackageDeclarations {
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut declarations = checked_dispatch_operation(
         &acme.view,
         crate::check::model_type_environment("fixture", &acme.view).unwrap(),

@@ -9,11 +9,12 @@ mod retained_owner_tests {
     use crate::model::intake::NormalizedModel;
     use crate::model::observation::admit_current_snapshot_with_provenance;
     use crate::model::observation::{DocumentRef, ObservationLimits};
-    use fsl_semantics_model::model::state::*;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::CancelCause;
     use filament_semantic_value::declaration::TypeEnvironment;
+    use fsl_semantics_model::model::state::*;
     use ix_trace_rs::trace;
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -330,7 +331,6 @@ mod retained_owner_tests {
             (first_owner, first_ancestor_steps, owner, ancestor_steps),
             (1, 2, 0, 4)
         );
-        assert_eq!(budget.first_unpaid(), None);
         assert_eq!(owners[0].view().effective_limits().ancestor_steps, 4);
         assert_eq!(owners[1].view().effective_limits().ancestor_steps, 2);
     }
@@ -379,26 +379,10 @@ mod retained_owner_tests {
 
     #[trace("FR-940-AC-10")]
     #[test]
-    fn retained_owner_native_reservation_denial_precedes_model_inspection() {
+    fn retained_owner_storage_denial_precedes_model_inspection() {
         let mut budget = NativeJoinBudget::new(100, 0);
         let error = StateModel::retain_normalized_models(Vec::new(), &mut budget).unwrap_err();
-        let RetainedModelFailure::Native {
-            denied,
-            locus,
-            configured_bound,
-        } = error
-        else {
-            panic!("native storage denial expected")
-        };
-        assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
-        assert_eq!(
-            denied.amount,
-            (std::mem::size_of::<Vec<NormalizedModel>>() + 2 * std::mem::size_of::<usize>())
-                as u128
-        );
-        assert_eq!(configured_bound, 0);
-        assert_eq!(Some(denied), budget.first_unpaid());
-        assert_eq!(locus, budget.first_unpaid_locus());
+        assert!(matches!(error, RetainedModelFailure::Stopped(_)));
         let owners = Arc::new(vec![owner(
             "test/model",
             ModelNormalizationLimits::default(),
@@ -410,40 +394,25 @@ mod retained_owner_tests {
             &owners,
             &mut budget,
         );
-        let Err(RetainedModelFailure::Native {
-            denied: retained_denied,
-            locus: retained_locus,
-            configured_bound: retained_bound,
-        }) = result
-        else {
-            panic!("original native denial must remain first")
-        };
-        assert_eq!(retained_denied, denied);
-        assert_eq!(retained_locus, locus);
-        assert_eq!(retained_bound, configured_bound);
+        assert!(matches!(result, Err(RetainedModelFailure::Stopped(_))));
         assert_eq!(
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             consumed
         );
-        let mut work_short = NativeJoinBudget::new(0, u64::MAX);
+        let mut cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        cancelled.bounds().cancel().cancel(CancelCause::Requested);
         let result = StateModel::from_normalized_models(
             &[selection("test/model")],
             TypeEnvironment::default(),
             &owners,
-            &mut work_short,
+            &mut cancelled,
         );
-        let Err(RetainedModelFailure::Native {
-            denied,
-            configured_bound,
-            ..
-        }) = result
-        else {
-            panic!("wrapper work must be admitted before allocating its vector")
-        };
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-        assert_eq!(denied.amount, 1);
-        assert_eq!(configured_bound, 0);
-        assert_eq!(work_short.consumed().storage, 0);
+        assert!(matches!(
+            result,
+            Err(RetainedModelFailure::Stopped(
+                filament_exact::Stop::Cancelled { .. }
+            ))
+        ));
         assert_eq!(
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             consumed

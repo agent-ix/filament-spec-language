@@ -164,9 +164,21 @@ pub(in crate::check) fn assemble(
             model_correspondence: lowered.model_correspondence,
             // A later entry for a key replaces an earlier one, as an insert
             // would: the ranking is stable and collecting keeps the last.
-            type_nodes: key_order::sorted_by_key(functions.type_nodes, |(node, _)| node)
-                .into_iter()
-                .collect(),
+            type_nodes: key_order::sorted_by_key(
+                functions.type_nodes,
+                |(node, _)| node,
+                budget.contract_exec.bounds(),
+                budget.contract_exec.storage(),
+            )
+            .map_err(|stop| {
+                vec![super::super::stage_exec::stop_refusal(
+                    &Location::root(Origin::Expression),
+                    &stop,
+                    "type node ranking",
+                )]
+            })?
+            .into_iter()
+            .collect(),
             semantic_graph: filament_checked::construct::semantic_graph_projection(Vec::new()),
             node_keys: filament_checked::construct::node_key_table(
                 lowered
