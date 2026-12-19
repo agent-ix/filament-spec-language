@@ -14,7 +14,8 @@ use ix_trace_rs::implements;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 
 use filament_exact::{
-    Decimal, Identifier, Integer, Rational, RoundingMode, TextProfile, Timestamp, Uuid,
+    Decimal, Identifier, Integer, Rational, RoundingMode, StorageBox, TextProfile, Timestamp,
+    Uuid,
 };
 use filament_semantic_value::absence::AbsenceMode;
 
@@ -1592,19 +1593,20 @@ pub fn quantity_spelling(
 }
 
 /// A literal's `value_kind` and `value`, typed together so the two cannot
-/// disagree. FR-092 fixes each spelling.
-#[derive(Debug, Eq, Hash, PartialEq)]
+/// disagree. FR-092 fixes each spelling. An exact number is retained under
+/// the storage lease it was admitted under and shared by the literal's clones.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum LiteralValue {
     /// `boolean`: a JSON boolean.
     Boolean(bool),
     /// `integer`: the canonical decimal string.
-    Integer(Integer),
+    Integer(StorageBox<Integer>),
     /// `integer`: a JSON number, as FSpec FR-322 "Timed-model nodes" spells
     /// a `clock_place`'s path positions, collection bounds and row
     /// positions.
     Count(u64),
     /// `rational`: `"n/d"`, reduced, positive denominator.
-    Rational(Rational),
+    Rational(StorageBox<Rational>),
     /// `decimal`: the coefficient and scale as written, spelled with exactly
     /// `scale` fractional digits (`"1.00"` for coefficient 100, scale 2).
     Decimal(String),
@@ -1615,11 +1617,11 @@ pub enum LiteralValue {
     /// `quantity`: the exact magnitude, spelled as the decimal integer when
     /// the denominator is 1 and otherwise `"n/d"` in lowest terms (FSpec
     /// FR-322 "Scalar literal values").
-    Quantity(Rational),
+    Quantity(StorageBox<Rational>),
     /// `quantity`: the bound of a `clock_constraint`, spelled `"n/d"` also
     /// for a whole value, as the timed-model writer spells the bound of a
     /// guard's constraint, so that equal constraints are one node.
-    ClockBound(Rational),
+    ClockBound(StorageBox<Rational>),
     /// `text`: the text as a JSON string.
     Text(String),
     /// `string`: the exact scalar sequence as a JSON string, with no
@@ -1679,38 +1681,6 @@ impl LiteralValue {
             text.push_str(digits);
         }
         Ok(Self::Decimal(text))
-    }
-
-    /// A copy of this literal, its exact numbers copied under `bounds` and
-    /// `storage`.
-    ///
-    /// # Errors
-    /// The kernel stop when a copy exceeds `bounds` or `storage`.
-    pub fn checked_copy(
-        &self,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> Result<Self, filament_exact::Stop> {
-        Ok(match self {
-            Self::Boolean(value) => Self::Boolean(*value),
-            Self::Integer(value) => Self::Integer(value.checked_copy(bounds, storage)?),
-            Self::Count(value) => Self::Count(*value),
-            Self::Rational(value) => Self::Rational(value.checked_copy(bounds, storage)?),
-            Self::Decimal(text) => Self::Decimal(text.clone()),
-            Self::Float32Bits(bits) => Self::Float32Bits(*bits),
-            Self::Float64Bits(bits) => Self::Float64Bits(*bits),
-            Self::Quantity(value) => Self::Quantity(value.checked_copy(bounds, storage)?),
-            Self::ClockBound(value) => Self::ClockBound(value.checked_copy(bounds, storage)?),
-            Self::Text(text) => Self::Text(text.clone()),
-            Self::String(text) => Self::String(text.clone()),
-            Self::Reference(text) => Self::Reference(text.clone()),
-            Self::Uuid(value) => Self::Uuid(*value),
-            Self::Timestamp(value) => Self::Timestamp(*value),
-            Self::Bytes(text) => Self::Bytes(text.clone()),
-            Self::JsonObject(text) => Self::JsonObject(text.clone()),
-            Self::None => Self::None,
-            Self::Enum(text) => Self::Enum(text.clone()),
-        })
     }
 }
 

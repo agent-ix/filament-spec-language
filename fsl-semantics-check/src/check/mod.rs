@@ -107,7 +107,7 @@ mod checked_dispatch;
 mod claims;
 mod clock_order;
 mod declaration_copy;
-mod exact_ops;
+pub(crate) mod exact_ops;
 mod composition;
 mod dispatch_link;
 mod guarantee;

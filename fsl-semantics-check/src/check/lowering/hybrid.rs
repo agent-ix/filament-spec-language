@@ -790,9 +790,10 @@ impl Lowering<'_> {
                     }
                     HybridTerm::Constant(value) => {
                         let ty = self.scalar("rational", location)?;
-                        let value = self
-                            .exact()
+                        let exact = self.exact();
+                        let value = exact
                             .copy_rational(value)
+                            .and_then(|value| exact.retain(value))
                             .map_err(super::stopped(location))?;
                         let key = self.insert(
                             location,

@@ -142,6 +142,7 @@ impl Lowering<'_> {
                     LiteralValue::ClockBound(
                         self.exact()
                             .copy_rational(&input.bound)
+                            .and_then(|bound| self.exact().retain(bound))
                             .map_err(super::stopped(location))?,
                     ),
                 ),

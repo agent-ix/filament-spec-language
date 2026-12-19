@@ -822,8 +822,12 @@ impl Lowering<'_> {
                     self.unit_nodes(unit.clone(), location)?;
                 }
                 let exact = self.exact();
-                let copy =
-                    |bound: &Rational| exact.copy_rational(bound).map_err(super::stopped(location));
+                let copy = |bound: &Rational| {
+                    exact
+                        .copy_rational(bound)
+                        .and_then(|bound| exact.retain(bound))
+                        .map_err(super::stopped(location))
+                };
                 (
                     "duration",
                     LeafTerm::literal(unit.clone(), LiteralValue::Quantity(copy(lower)?)),
@@ -902,9 +906,10 @@ impl Lowering<'_> {
                     ValueType::Quantity(unit) => self.quantity_type(unit.clone(), location)?,
                     _ => return Ok(None),
                 };
-                let magnitude = self
-                    .exact()
+                let exact = self.exact();
+                let magnitude = exact
                     .copy_rational(quantity.magnitude())
+                    .and_then(|magnitude| exact.retain(magnitude))
                     .map_err(super::stopped(location))?;
                 LeafTerm::literal(unit, LiteralValue::Quantity(magnitude))
             }
@@ -946,6 +951,7 @@ impl Lowering<'_> {
         location: &Location,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let rational = self.scalar("rational", location)?;
+        let value = self.exact().retain(value).map_err(super::stopped(location))?;
         Ok(LeafTerm::literal(rational, LiteralValue::Rational(value)))
     }
 }

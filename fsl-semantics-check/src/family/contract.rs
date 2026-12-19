@@ -195,6 +195,11 @@ impl<'a, D> CheckContext<'a, D> {
     }
 
     /// Reborrow the same mutable stage state under nested declarations.
+    /// The exact arithmetic of this context's bounds and storage.
+    pub(crate) fn exact(&self) -> crate::check::exact_ops::Exact<'_> {
+        crate::check::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage())
+    }
+
     pub(crate) fn reborrow<'b, E>(&'b mut self, declarations: &'b E) -> CheckContext<'b, E> {
         CheckContext::new(
             declarations,

@@ -39,6 +39,8 @@ use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::{IllTypedCause, ValueType};
+
+use super::exact_ops::Exact;
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -77,7 +79,7 @@ use filament_checked::CheckedBody;
 /// A `related by` clause of an event node as the slots check builds it:
 /// the provider's `CheckedRelated` is published once its end bodies are final
 /// and lowering has fixed its canonical position.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct RelatedDraft {
     pub node: ProtocolNodeId,
     pub relationship: usize,
@@ -88,7 +90,7 @@ pub(crate) struct RelatedDraft {
 /// The slots of one protocol as the check builds them, and the members that
 /// are checked in the same pass. [`Self::publish`] builds the provider's
 /// `CheckedSlots`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub(crate) struct SlotsDraft {
     /// The protocol's `terminal` member (FR-211).
     pub terminal: CheckedTerminalMember,
@@ -285,16 +287,58 @@ impl Checker<'_, '_> {
         self.refusals.push((cause.span(), refusal(cause)));
     }
 
+    /// The refusal of a stop of the stage bounds, located at the protocol.
+    fn stopped(&mut self, stop: &filament_exact::Stop) {
+        let location = protocol_location(&self.protocol.name.name, ProtocolSite::Declaration);
+        self.refusals.push((
+            self.protocol.name.span,
+            crate::check::stage_exec::stop_refusal(&location, stop),
+        ));
+    }
+
+    /// `value_type` copied under `exact`; a stop is refused and `None`.
+    fn copy(&mut self, value_type: &ValueType, exact: Exact<'_>) -> Option<ValueType> {
+        match value_type.checked_copy(exact.bounds(), exact.storage()) {
+            Ok(copied) => Some(copied),
+            Err(stop) => {
+                self.stopped(&stop);
+                None
+            }
+        }
+    }
+
+    /// `binders` copied under `exact`; a stop is refused and `None`.
+    fn copy_bound<'b>(
+        &mut self,
+        binders: impl Iterator<Item = &'b (String, ValueType)>,
+        exact: Exact<'_>,
+    ) -> Option<Vec<(String, ValueType)>> {
+        let mut copied = Vec::new();
+        for (name, value_type) in binders {
+            copied.push((name.clone(), self.copy(value_type, exact)?));
+        }
+        Some(copied)
+    }
+
     /// Hide duplicate protocol names that are outside this slot's readable
     /// set without changing binder indices used by checked bodies. If none
     /// of a duplicate group is readable, preserve one name so the later
     /// out-of-scope check reports `missing-name` at the read.
-    fn scoped_bound(&self, readable: &BTreeSet<usize>) -> Vec<(String, ValueType)> {
+    fn scoped_bound(
+        &mut self,
+        readable: &BTreeSet<usize>,
+        exact: Exact<'_>,
+    ) -> Option<Vec<(String, ValueType)>> {
+        let bound = std::mem::take(&mut self.bound);
+        let copied = self.copy_bound(bound.iter(), exact);
         let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for (index, (name, _)) in self.bound.iter().enumerate() {
+        for (index, (name, _)) in bound.iter().enumerate() {
             groups.entry(name).or_default().push(index);
         }
-        let mut bound = self.bound.clone();
+        let Some(mut scoped) = copied else {
+            self.bound = bound;
+            return None;
+        };
         for indices in groups.values().filter(|indices| indices.len() > 1) {
             let visible: Vec<usize> = indices
                 .iter()
@@ -315,10 +359,12 @@ impl Checker<'_, '_> {
                 .copied()
                 .filter(|index| Some(*index) != retained)
             {
-                bound[index].0 = format!("\0inactive-protocol-binder-{index}");
+                scoped[index].0 = format!("\0inactive-protocol-binder-{index}");
             }
         }
-        bound
+        drop(groups);
+        self.bound = bound;
+        Some(scoped)
     }
 
     /// `slot` typed over its readable binder view and checked against the
@@ -350,14 +396,20 @@ impl Checker<'_, '_> {
         // resolution so `model_state_reads` can report their required S3
         // refusal at the operation.
         let role_bound: Option<Vec<(String, ValueType)>> = match slot.owner {
-            SlotOwner::Role(role) => Some(
-                self.bound
-                    .iter()
-                    .take(self.roots)
-                    .chain(self.role_binders.get(&role))
-                    .cloned()
-                    .collect(),
-            ),
+            SlotOwner::Role(role) => {
+                let bound = std::mem::take(&mut self.bound);
+                let role_binders = std::mem::take(&mut self.role_binders);
+                let copied = self.copy_bound(
+                    bound
+                        .iter()
+                        .take(self.roots)
+                        .chain(role_binders.get(&role)),
+                    cx.exact(),
+                );
+                self.bound = bound;
+                self.role_binders = role_binders;
+                Some(copied?)
+            }
             SlotOwner::Node(_) | SlotOwner::Clause => None,
         };
         let mut nodes = self.nodes;
@@ -474,9 +526,10 @@ impl Checker<'_, '_> {
                 self.declarations.unit,
             )
         });
-        let scoped_bound = role_bound
-            .is_none()
-            .then(|| self.scoped_bound(slot.readable));
+        let scoped_bound = match role_bound {
+            None => Some(self.scoped_bound(slot.readable, cx.exact())?),
+            Some(_) => None,
+        };
         let bound = scoped_bound
             .as_deref()
             .or(role_bound.as_deref())
@@ -657,10 +710,26 @@ impl Checker<'_, '_> {
             } else if let Some(expected) = &binder.unreadable {
                 // FR-218-AC-44: no value of the binder's type exists in the
                 // record, so the read is refused there.
+                let exact = cx.exact();
+                let copy = |value_type: &ValueType| {
+                    value_type.checked_copy(exact.bounds(), exact.storage())
+                };
+                let copied = expected
+                    .as_ref()
+                    .map(copy)
+                    .transpose()
+                    .and_then(|expected| Ok((expected, copy(&binder.value_type)?)));
+                let (expected, actual) = match copied {
+                    Ok(copied) => copied,
+                    Err(stop) => {
+                        self.stopped(&stop);
+                        return None;
+                    }
+                };
                 unreadable.push(ProtocolAnchorCause::AttemptBinderRead {
                     binder: binder.name.clone(),
-                    expected_result: expected.clone().map(Box::new),
-                    actual_result: Box::new(binder.value_type.clone()),
+                    expected_result: expected.map(Box::new),
+                    actual_result: Box::new(actual),
                     span: span_of(slot.form, checked.location()),
                 });
             } else {
@@ -1132,8 +1201,14 @@ pub(crate) fn check(
     profiles: &[fsl_foundation::selection::AuthoredProfileSelection],
 ) -> Slots {
     let scope = declarations.scope;
-    let types = scope.for_declaration(&protocol.name.name);
     let mut cx = cx.reborrow(scope);
+    let types = scope.for_declaration(&protocol.name.name, cx.exact());
+    let stopped = |stop: filament_exact::Stop| {
+        Slots::Refused(vec![crate::check::stage_exec::stop_refusal(
+            &protocol_location(&protocol.name.name, ProtocolSite::Declaration),
+            &stop,
+        )])
+    };
 
     // Every binder the `run` tree and `finish` can read, in slot order.
     let mut binders = Vec::new();
@@ -1215,7 +1290,14 @@ pub(crate) fn check(
                 } else {
                     let result = attempt.operation.declaration().result();
                     if result != Some(&pushed.value_type) {
-                        pushed.unreadable = Some(result.cloned());
+                        let exact = cx.exact();
+                        match result
+                            .map(|result| result.checked_copy(exact.bounds(), exact.storage()))
+                            .transpose()
+                        {
+                            Ok(result) => pushed.unreadable = Some(result),
+                            Err(stop) => return stopped(stop),
+                        }
                     }
                 }
             }
@@ -1284,10 +1366,21 @@ pub(crate) fn check(
         profile,
         profiles,
         declarations,
-        bound: binders
+        bound: match binders
             .iter()
-            .map(|binder| (binder.name.clone(), binder.value_type.clone()))
-            .collect(),
+            .map(|binder| {
+                Ok((
+                    binder.name.clone(),
+                    binder
+                        .value_type
+                        .checked_copy(cx.exact().bounds(), cx.exact().storage())?,
+                ))
+            })
+            .collect::<Result<Vec<_>, filament_exact::Stop>>()
+        {
+            Ok(bound) => bound,
+            Err(stop) => return stopped(stop),
+        },
         readers: vec![BTreeSet::new(); binders.len()],
         binders,
         nodes: declarations.nodes_used,
@@ -1444,11 +1537,17 @@ pub(crate) fn check(
                 };
                 let actual = body.root().value_type();
                 if actual != expected {
+                    let (Some(expected), Some(actual)) = (
+                        checker.copy(expected, cx.exact()),
+                        checker.copy(actual, cx.exact()),
+                    ) else {
+                        continue;
+                    };
                     checker.refuse(ProtocolAnchorCause::RelatedEnd {
                         relationship: name.name.clone(),
                         end,
-                        expected: Box::new(expected.clone()),
-                        actual: Box::new(actual.clone()),
+                        expected: Box::new(expected),
+                        actual: Box::new(actual),
                         span: span_of(form, &Location::root(Origin::Expression)),
                     });
                     continue;
@@ -1563,11 +1662,12 @@ pub(crate) fn check(
             .collect();
         readable.extend(body_binders.iter().copied());
         let before = checker.refusals.len();
-        let mut decision = |checker: &mut Checker<'_, '_>,
-                            form: &ExpressionForm,
-                            kind: SlotKind,
-                            goal: Goal<'_>,
-                            bars_model_state: bool| {
+        let decision = |checker: &mut Checker<'_, '_>,
+                        cx: &mut CheckContext<'_, Scope>,
+                        form: &ExpressionForm,
+                        kind: SlotKind,
+                        goal: Goal<'_>,
+                        bars_model_state: bool| {
             checker.slot(
                 &Slot {
                     owner: SlotOwner::Node(node),
@@ -1577,17 +1677,27 @@ pub(crate) fn check(
                     readable: &readable,
                     bars_model_state,
                 },
-                &mut cx,
+                cx,
             )
         };
         let visible: Vec<Option<CheckedBody>> = repeat
             .visible
             .iter()
-            .map(|entry| decision(&mut checker, entry, SlotKind::Visible, Goal::Infer, true))
+            .map(|entry| {
+                decision(
+                    &mut checker,
+                    &mut cx,
+                    entry,
+                    SlotKind::Visible,
+                    Goal::Infer,
+                    true,
+                )
+            })
             .collect();
         let visible_are_expressions = checker.expression_entries(node, &repeat.visible, &visible);
         let guard = decision(
             &mut checker,
+            &mut cx,
             &repeat.guard,
             SlotKind::Guard,
             Goal::Boolean,
@@ -1608,6 +1718,7 @@ pub(crate) fn check(
         let loop_proof = repeat.loop_proof.as_ref().map(|proof| {
             let invariant = decision(
                 &mut checker,
+                &mut cx,
                 &proof.invariant,
                 SlotKind::Invariant,
                 Goal::Boolean,
@@ -1615,6 +1726,7 @@ pub(crate) fn check(
             );
             let variant = decision(
                 &mut checker,
+                &mut cx,
                 &proof.variant,
                 SlotKind::Variant,
                 Goal::Infer,
@@ -1622,13 +1734,23 @@ pub(crate) fn check(
             );
             let variant = variant.filter(|body| {
                 let actual = body.root().value_type();
-                let well_founded = is_well_founded(checker.declarations.scope, actual);
+                let well_founded =
+                    match is_well_founded(checker.declarations.scope, actual, cx.exact()) {
+                        Ok(well_founded) => well_founded,
+                        Err(stop) => {
+                            checker.stopped(&stop);
+                            return false;
+                        }
+                    };
                 if !well_founded {
                     let span = decision_span(&proof.variant).unwrap_or(repeat.name.span);
+                    let Some(actual) = checker.copy(actual, cx.exact()) else {
+                        return false;
+                    };
                     checker.refuse(ProtocolAnchorCause::VariantType {
                         repeat: repeat.name.name.clone(),
                         expected: Box::new(ValueType::Integer),
-                        actual: Box::new(actual.clone()),
+                        actual: Box::new(actual),
                         span,
                     });
                 }
@@ -1728,7 +1850,7 @@ pub(crate) fn check(
         };
         let population = if declarations
             .scope
-            .for_declaration(&protocol.name.name)
+            .for_declaration(&protocol.name.name, cx.exact())
             .model_selection(&role.context.name)
             .is_some()
         {
@@ -1737,7 +1859,7 @@ pub(crate) fn check(
             // unsupported replicated form at the alias.
             None
         } else {
-            match role_population(protocol, role, replicated, declarations) {
+            match role_population(protocol, role, replicated, declarations, cx.exact()) {
                 Ok(population) => Some(population),
                 Err(cause) => {
                     checker.refuse(cause);
@@ -1911,13 +2033,12 @@ pub(crate) fn check(
         .collect();
     slots.root_out = flow.root_out;
     slots.formed_units = std::mem::take(&mut checker.formed_units);
-    slots.binders = checker
-        .binders
-        .iter()
+    slots.binders = std::mem::take(&mut checker.binders)
+        .into_iter()
         .map(|binder| {
             construct::checked_slot_binder(
-                binder.name.clone(),
-                binder.value_type.clone(),
+                binder.name,
+                binder.value_type,
                 match binder.origin {
                     BinderOrigin::Node(node) => Some(ProtocolNodeId::new(node)),
                     BinderOrigin::Input | BinderOrigin::Activation | BinderOrigin::Capture => None,
@@ -2091,6 +2212,7 @@ fn role_population(
     role: &RoleForm,
     replicated: &ReplicatedRoleForm,
     declarations: &ClauseDeclarations<'_>,
+    exact: Exact<'_>,
 ) -> Result<DeclarationKey, ProtocolAnchorCause> {
     let name = &replicated.population;
     let missing = || ProtocolAnchorCause::MissingRolePopulation {
@@ -2101,7 +2223,7 @@ fn role_population(
     // The package that declares `T` is the one its resolved type belongs to.
     let element = declarations
         .scope
-        .for_declaration(&protocol.name.name)
+        .for_declaration(&protocol.name.name, exact)
         .object_type_named(&role.context.name)
         .ok_or_else(missing)?;
     let model = declarations
@@ -2233,22 +2355,24 @@ fn partition(
 /// rooted at (FR-096).
 /// FR-218-AC-43: whether a loop variant of `value_type` has a well-founded
 /// order: an integer, or a tuple of integers compared lexicographically.
-fn is_well_founded(scope: &Scope, value_type: &ValueType) -> bool {
-    match value_type {
+fn is_well_founded(
+    scope: &Scope,
+    value_type: &ValueType,
+    exact: Exact<'_>,
+) -> Result<bool, filament_exact::Stop> {
+    Ok(match value_type {
         ValueType::Integer | ValueType::Int(_) => true,
-        ValueType::Composite(key) => {
-            scope
-                .types()
-                .composite(key.clone())
-                .is_some_and(|declaration| match declaration.shape() {
-                    CompositeShape::Tuple(types) => types
-                        .iter()
-                        .all(|member| matches!(member, ValueType::Integer | ValueType::Int(_))),
-                    CompositeShape::Record(_) | CompositeShape::Union(_) => false,
-                })
-        }
+        ValueType::Composite(key) => scope
+            .types()
+            .composite(key, exact.bounds(), exact.storage())?
+            .is_some_and(|declaration| match declaration.shape() {
+                CompositeShape::Tuple(types) => types
+                    .iter()
+                    .all(|member| matches!(member, ValueType::Integer | ValueType::Int(_))),
+                CompositeShape::Record(_) | CompositeShape::Union(_) => false,
+            }),
         _ => false,
-    }
+    })
 }
 
 pub(crate) fn decision_span(form: &ExpressionForm) -> Option<Span> {

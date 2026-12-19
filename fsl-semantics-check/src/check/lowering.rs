@@ -3463,6 +3463,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let integer = self.scalar("integer", location)?;
+        let value = self.exact().retain(value).map_err(stopped(location))?;
         Ok(LeafTerm::literal(integer, LiteralValue::Integer(value)))
     }
 
@@ -3484,13 +3485,17 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let integer = self.scalar("integer", location)?;
+        let value = self
+            .exact()
+            .retain(Integer::from(value))
+            .map_err(stopped(location))?;
         let node = self.insert_ref(
             location,
             NodeTag::Value,
             "literal",
             Some(integer.clone().into()),
             None,
-            BodyTerm::literal_node(integer.into(), LiteralValue::Integer(Integer::from(value))),
+            BodyTerm::literal_node(integer.into(), LiteralValue::Integer(value)),
         )?;
         require_admitted(node, location)
     }
@@ -8722,10 +8727,20 @@ impl<'a> Lowering<'a> {
         Ok(match value {
             Value::Boolean(value) => LiteralValue::Boolean(*value),
             Value::Integer(value) => {
-                LiteralValue::Integer(exact.copy(value).map_err(stopped(location))?)
+                LiteralValue::Integer(
+                    exact
+                        .copy(value)
+                        .and_then(|value| exact.retain(value))
+                        .map_err(stopped(location))?,
+                )
             }
             Value::Rational(value) => {
-                LiteralValue::Rational(exact.copy_rational(value).map_err(stopped(location))?)
+                LiteralValue::Rational(
+                    exact
+                        .copy_rational(value)
+                        .and_then(|value| exact.retain(value))
+                        .map_err(stopped(location))?,
+                )
             }
             Value::Decimal(value) => LiteralValue::decimal(value, exact.bounds(), exact.storage())
                 .map_err(stopped(location))?,
@@ -8741,6 +8756,7 @@ impl<'a> Lowering<'a> {
             Value::Quantity(quantity) => LiteralValue::Quantity(
                 exact
                     .copy_rational(quantity.magnitude())
+                    .and_then(|magnitude| exact.retain(magnitude))
                     .map_err(stopped(location))?,
             ),
             // `absent` (STD-493 ruling): FSpec FR-322's `none` literal,
