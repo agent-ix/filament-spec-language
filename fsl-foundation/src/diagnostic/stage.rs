@@ -30,12 +30,7 @@ impl OutputAdmissionFailure {
                 limit,
                 consumed,
                 requested,
-            } => (
-                crate::AccountingSetting::WorkUnits.name(),
-                limit,
-                consumed,
-                requested,
-            ),
+            } => ("output.projected_nodes", limit, consumed, requested),
             Self::OutputBytes {
                 limit,
                 consumed,

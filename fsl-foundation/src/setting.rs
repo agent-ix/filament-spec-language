@@ -13,8 +13,8 @@
 //! and nothing else. Every bound is used as given, with no ceiling.
 
 use crate::diagnostic::LimitKind;
-use filament_exact::ValueLimits;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use filament_exact::ValueLimits;
 use ix_trace_rs::implements;
 
 /// The shared proof-pass and certificate-check work default (FR-239, FR-255).
@@ -590,7 +590,13 @@ mod tests {
         for setting in VALUE_SETTINGS {
             let mut changed = default_value_limits();
             *value_limit_field(&mut changed, setting).expect("a value setting has a field") = 7;
-            let read = value_limits(|each| if each == setting { 7 } else { each.default_bound().unwrap() });
+            let read = value_limits(|each| {
+                if each == setting {
+                    7
+                } else {
+                    each.default_bound().unwrap()
+                }
+            });
             assert_eq!(read, changed, "{setting}");
             assert_ne!(changed, limits, "{setting}");
         }
@@ -772,10 +778,7 @@ mod tests {
     fn operands_parse_in_order_and_refuse_the_first_bad_one() {
         assert_eq!(
             parse_operands(["s3.nodes=5", "s1.tokens=0"]),
-            Ok(vec![
-                (Setting::S3Nodes, 5),
-                (Setting::S1Tokens, 0)
-            ])
+            Ok(vec![(Setting::S3Nodes, 5), (Setting::S1Tokens, 0)])
         );
         for (operand, cause) in [
             ("s9.nodes=1", UsageCause::UnknownSetting),
