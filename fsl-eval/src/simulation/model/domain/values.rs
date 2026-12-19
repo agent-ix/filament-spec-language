@@ -1,49 +1,96 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Before-growth admission used by the original native domain chooser.
+//! Bounded construction used by the native domain chooser.
+//!
+//! Every growth and every kernel operation runs under the route's value limits
+//! and builder storage bound. A refusal keeps the kernel's own stop, and the
+//! first stop is the one that is reported.
 
-use filament_exact::{Integer, IntegerCopyError, IntegerDecimalBudget, IntegerReserveError, Meter};
-use fsl_foundation::budget::DiagnosticStop;
+use filament_exact::{
+    Bounds, DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain,
+    OrderedOperands, OrderingOperator, Outcome, SemanticStop, Stop, StorageBudget, StorageLease,
+};
 use ix_trace_rs::implements;
 
-use crate::simulation::expansion::ExpansionStop;
+use crate::context::EvalContext;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
-pub(crate) mod metadata;
+#[cfg(test)]
+pub(in crate::simulation::model) mod tests;
 
-#[cfg(test)]
-mod arithmetic_tests;
-#[cfg(test)]
-mod buffer_tests;
-#[cfg(test)]
-mod completion_tests;
-#[cfg(test)]
-mod copy_tests;
-#[cfg(test)]
-mod query_tests;
-#[cfg(test)]
-mod ready_tests;
-#[cfg(test)]
-mod reference_tests;
-#[cfg(test)]
-mod text_tests;
-
-/// Borrows the actual invocation meter and the same owner used by its
-/// controlled native constructor. This object owns no allowance or counters.
+/// Constructs values and identities under the route's bounds and builder
+/// storage. It holds the builder bytes of what it constructed until it drops,
+/// so the storage bound limits what one construction keeps live.
 pub(in crate::simulation::model) struct Values<'a> {
-    pub(in crate::simulation::model) meter: &'a mut Meter,
-    pub(in crate::simulation::model) budget:
-        &'a mut dyn super::super::walk::DiagnosticValueAdmission,
-    pub(in crate::simulation::model) record: &'a dyn Fn(DiagnosticStop),
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    leases: Vec<StorageLease>,
     pub(in crate::simulation::model) stopped: Option<ModelKeyExpansionError>,
 }
 
+impl<'a> Values<'a> {
+    pub(in crate::simulation::model) fn new(ctx: &'a EvalContext<'_>) -> Self {
+        Self {
+            bounds: ctx.bounds(),
+            storage: ctx.builder(),
+            leases: Vec::new(),
+            stopped: None,
+        }
+    }
+
+    /// The route's value limits and cancellation handle.
+    pub(in crate::simulation::model) const fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    /// The route's builder storage bound.
+    pub(in crate::simulation::model) const fn budget(&self) -> &'a StorageBudget {
+        self.storage
+    }
+}
+
 impl Values<'_> {
-    fn fail(&mut self, error: ModelKeyError) -> Option<()> {
+    /// Keep the first failure and report that the operation did not complete.
+    fn fail<T>(&mut self, error: impl Into<ModelKeyExpansionError>) -> Option<T> {
         if self.stopped.is_none() {
             self.stopped = Some(error.into());
         }
         None
+    }
+
+    /// Keep the kernel's stop as it arose.
+    fn stop<T>(&mut self, stop: Stop) -> Option<T> {
+        self.fail(ModelKeyError::Stopped(stop))
+    }
+
+    /// The value of a kernel result, or its stop recorded.
+    pub(in crate::simulation::model) fn bounded<T>(
+        &mut self,
+        result: Result<T, Stop>,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(stop) => self.stop(stop),
+        }
+    }
+
+    /// The value of a kernel outcome, or its stop recorded.
+    pub(in crate::simulation::model) fn completed<T>(&mut self, outcome: Outcome<T>) -> Option<T> {
+        match outcome {
+            Outcome::Completed(value) => Some(value),
+            Outcome::Stopped(stop) => self.stop(stop),
+        }
+    }
+
+    /// Observe cancellation and the deadline before more work.
+    pub(in crate::simulation::model) fn poll(&mut self) -> Option<()> {
+        if self.stopped.is_some() {
+            return None;
+        }
+        match self.bounds.poll() {
+            Ok(()) => Some(()),
+            Err(stop) => self.stop(stop),
+        }
     }
 
     pub(in crate::simulation::model) fn required<T>(
@@ -58,13 +105,44 @@ impl Values<'_> {
         })
     }
 
-    pub(in crate::simulation::model) fn work(&mut self, units: u64) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
+    /// Reserve `bytes` of builder storage for as long as this construction
+    /// lives. The reservations merge into one lease.
+    #[implements("FR-226-AC-13")]
+    pub(in crate::simulation::model) fn storage(&mut self, bytes: usize) -> Option<()> {
+        self.poll()?;
+        let Ok(bytes) = u64::try_from(bytes) else {
+            return self.fail(ModelKeyError::SizeOverflow);
+        };
+        match self.storage.reserve(bytes) {
+            Ok(lease) => {
+                match self.leases.first_mut() {
+                    Some(held) => {
+                        if let Err(lease) = held.merge(lease) {
+                            self.leases.push(lease);
+                        }
+                    }
+                    None => self.leases.push(lease),
+                }
+                Some(())
+            }
+            Err(stop) => self.stop(stop),
         }
-        match self.budget.work(units) {
-            Ok(()) => Some(()),
-            Err(_) => self.fail(ModelKeyError::Denied),
+    }
+
+    /// Check that a physical request of `requested` bytes fits the builder
+    /// bound without keeping it reserved.
+    #[implements("FR-226-AC-13")]
+    pub(in crate::simulation::model) fn allocation(&mut self, requested: usize) -> Option<()> {
+        self.poll()?;
+        let Ok(requested) = u64::try_from(requested) else {
+            return self.fail(ModelKeyError::SizeOverflow);
+        };
+        match self.storage.reserve(requested) {
+            Ok(lease) => {
+                drop(lease);
+                Some(())
+            }
+            Err(stop) => self.stop(stop),
         }
     }
 
@@ -76,10 +154,7 @@ impl Values<'_> {
         values: &mut Vec<T>,
         additional: usize,
     ) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        // Overflow is checked before any initializer or physical operation.
+        self.poll()?;
         let Some(_) = values
             .len()
             .checked_add(additional)
@@ -104,9 +179,7 @@ impl Values<'_> {
         values: &mut Vec<T>,
         additional: usize,
     ) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
+        self.poll()?;
         let Some(required) = values.len().checked_add(additional) else {
             return self.fail(ModelKeyError::SizeOverflow);
         };
@@ -118,31 +191,21 @@ impl Values<'_> {
         };
         self.allocation(requested)?;
         if values.try_reserve_exact(additional).is_err() {
-            return self.fail(EncodingRefusal::Allocation { requested }.into());
+            return self.fail(EncodingRefusal::Allocation { requested });
         }
         Some(())
     }
 
-    /// Move an actual ready child after its one mechanical step, initialized
-    /// slot grant and any original physical growth permission.
+    /// Move an actual ready child into `values` after its slot is admitted.
     #[implements("FR-226-AC-13")]
     pub(in crate::simulation::model) fn push<T>(
         &mut self,
         values: &mut Vec<T>,
         ready: T,
     ) -> Option<()> {
-        metadata::NativeMetadataAdmission::push(self, values, ready)
-    }
-
-    #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::model) fn allocation(&mut self, requested: usize) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match self.budget.permit_allocation(requested) {
-            Ok(()) => Some(()),
-            Err(_) => self.fail(ModelKeyError::Denied),
-        }
+        self.room(values, 1)?;
+        values.push(ready);
+        Some(())
     }
 
     /// Reserve only native capacity; the returned Vec has initialized LEN0.
@@ -153,132 +216,58 @@ impl Values<'_> {
         Some(values)
     }
 
-    #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::model) fn storage(&mut self, bytes: usize) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match self.budget.reserve(bytes) {
-            Ok(()) => Some(()),
-            Err(_) => self.fail(ModelKeyError::Denied),
-        }
-    }
-
-    /// The shared logical native payload overhead and its first Arc handle;
-    /// the root Value's later arena header belongs to its actual promotion.
-    pub(in crate::simulation::model) fn payload(&mut self) -> Option<()> {
-        self.storage(256)?;
-        self.storage(8)
-    }
-
-    fn borrowed(&mut self, result: Result<(), ModelKeyExpansionError>) -> Option<()> {
-        match result {
-            Ok(()) => Some(()),
-            Err(error) => {
-                if self.stopped.is_none() {
-                    self.stopped = Some(error);
-                }
-                None
-            }
-        }
-    }
-
     pub(in crate::simulation::model) fn nodes_equal(
         &mut self,
         left: &filament_exact::NodeKey,
         right: &filament_exact::NodeKey,
     ) -> Option<bool> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match self.budget.nodes_equal(left, right) {
-            Ok(equal) => Some(equal),
-            Err(error) => {
-                if self.stopped.is_none() {
-                    self.stopped = Some(error);
-                }
-                None
-            }
-        }
+        self.poll()?;
+        Some(left == right)
     }
 
+    pub(in crate::simulation::model) fn node_order(
+        &mut self,
+        left: &filament_exact::NodeKey,
+        right: &filament_exact::NodeKey,
+    ) -> Option<std::cmp::Ordering> {
+        self.poll()?;
+        Some(left.cmp(right))
+    }
+
+    /// Admit the handle a copied identity keeps to the shared node.
     pub(in crate::simulation::model) fn node_copy_room(
         &mut self,
-        node: &filament_exact::NodeKey,
+        _node: &filament_exact::NodeKey,
     ) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = self.budget.borrowed_node(node);
-        self.borrowed(result)?;
-        self.storage(8)
+        self.storage(std::mem::size_of::<filament_exact::NodeKey>())
     }
 
-    fn borrowed_value_copy_room(&mut self, value: &filament_exact::Value) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = self.budget.borrowed_value(value);
-        self.borrowed(result)?;
-        self.storage(8)
-    }
-
-    fn clock_copy_error(
-        &mut self,
-        error: fsl_semantics::model::clock_reference::identity::IdentityError,
-    ) -> Option<()> {
-        use fsl_semantics::model::clock_reference::identity::IdentityError;
-        match error {
-            IdentityError::Preparation(never) => match never {},
-            IdentityError::Canonical(filament_canonical::Error::ReservationDenied { .. }) => {
-                self.fail(ModelKeyError::Denied)
-            }
-            IdentityError::Canonical(filament_canonical::Error::Allocation { requested }) => {
-                self.fail(EncodingRefusal::Allocation { requested }.into())
-            }
-            IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
-                if self.stopped.is_none() {
-                    self.stopped = Some(ModelKeyExpansionError::Expansion(
-                        super::super::walk::stop(super::super::BROKEN),
-                    ));
-                }
-                None
-            }
-        }
-    }
-
+    /// A clock-place decimal spelling of `value`.
     pub(in crate::simulation::model) fn clock_decimal(
         &mut self,
         value: u64,
     ) -> Option<fsl_semantics::model::clock_reference::identity::Decimal> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match fsl_semantics::model::clock_reference::identity::Decimal::from_u64_with_budget(
-            value,
-            self.budget,
-        ) {
-            Ok(decimal) => Some(decimal),
-            Err(error) => {
-                self.clock_copy_error(error);
-                None
-            }
-        }
+        let text = self.display(value)?;
+        self.clock_decimal_text(&text)
     }
 
     pub(in crate::simulation::model) fn clock_decimal_copy(
         &mut self,
         value: &fsl_semantics::model::clock_reference::identity::Decimal,
     ) -> Option<fsl_semantics::model::clock_reference::identity::Decimal> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match value.try_clone_with_budget(self.budget) {
+        let text = self.text(value.as_str())?;
+        self.clock_decimal_text(&text)
+    }
+
+    fn clock_decimal_text(
+        &mut self,
+        text: &str,
+    ) -> Option<fsl_semantics::model::clock_reference::identity::Decimal> {
+        match fsl_semantics::model::clock_reference::identity::Decimal::new(text) {
             Ok(decimal) => Some(decimal),
-            Err(error) => {
-                self.clock_copy_error(error);
-                None
-            }
+            Err(_) => self.fail(ModelKeyExpansionError::Expansion(super::super::walk::stop(
+                super::super::BROKEN,
+            ))),
         }
     }
 
@@ -287,7 +276,7 @@ impl Values<'_> {
         scope: &fsl_semantics::model::clock_reference::identity::DeclarationScope,
     ) -> Option<fsl_semantics::model::clock_reference::identity::DeclarationScope> {
         use fsl_semantics::model::clock_reference::identity::DeclarationScope;
-        self.work(1)?;
+        self.poll()?;
         Some(match scope {
             DeclarationScope::Source {
                 authority,
@@ -313,7 +302,7 @@ impl Values<'_> {
         shape: &fsl_semantics::model::clock_reference::identity::CollectionShape,
     ) -> Option<fsl_semantics::model::clock_reference::identity::CollectionShape> {
         use fsl_semantics::model::clock_reference::identity::CollectionShape;
-        self.work(1)?;
+        self.poll()?;
         let minimum = self.clock_decimal_copy(&shape.minimum)?;
         let maximum = match &shape.maximum {
             Some(maximum) => Some(self.clock_decimal_copy(maximum)?),
@@ -332,21 +321,17 @@ impl Values<'_> {
         carrier: &fsl_semantics::model::clock_reference::identity::Carrier,
     ) -> Option<fsl_semantics::model::clock_reference::identity::Carrier> {
         use fsl_semantics::model::clock_reference::identity::{Carrier, CarrierLayer, CarrierLeaf};
-        self.work(1)?;
+        self.poll()?;
         let mut layers = self.capacity(carrier.layers.len())?;
-        let mut source = carrier.layers.iter();
-        loop {
-            self.work(1)?;
-            let Some(layer) = source.next() else { break };
-            {
-                let ready = match layer {
-                    CarrierLayer::Option => CarrierLayer::Option,
-                    CarrierLayer::Collection(shape) => {
-                        CarrierLayer::Collection(self.clock_shape_copy(shape)?)
-                    }
-                };
-                self.push(&mut layers, ready)?;
+        for layer in &carrier.layers {
+            self.poll()?;
+            let ready = match layer {
+                CarrierLayer::Option => CarrierLayer::Option,
+                CarrierLayer::Collection(shape) => {
+                    CarrierLayer::Collection(self.clock_shape_copy(shape)?)
+                }
             };
+            self.push(&mut layers, ready)?;
         }
         let leaf = match &carrier.leaf {
             CarrierLeaf::Clock => CarrierLeaf::Clock,
@@ -366,44 +351,40 @@ impl Values<'_> {
         use fsl_semantics::model::clock_reference::identity::{PathEntry, PlaceTemplate};
         let scope = self.clock_scope_copy(&template.scope)?;
         let mut path = self.capacity(template.path.len())?;
-        let mut source = template.path.iter();
-        loop {
-            self.work(1)?;
-            let Some(entry) = source.next() else { break };
-            {
-                let ready = match entry {
-                    PathEntry::Field {
-                        declaring,
-                        member,
-                        carrier,
-                    } => PathEntry::Field {
-                        declaring: self.clock_scope_copy(declaring)?,
-                        member: self.text(member)?,
-                        carrier: self.clock_carrier_copy(carrier)?,
-                    },
-                    PathEntry::Tuple { position, carrier } => PathEntry::Tuple {
-                        position: self.clock_decimal_copy(position)?,
-                        carrier: self.clock_carrier_copy(carrier)?,
-                    },
-                    PathEntry::Case { name, carrier } => PathEntry::Case {
-                        name: self.text(name)?,
-                        carrier: self.clock_carrier_copy(carrier)?,
-                    },
-                    PathEntry::Collection { shape, carrier } => PathEntry::Collection {
-                        shape: self.clock_shape_copy(shape)?,
-                        carrier: self.clock_carrier_copy(carrier)?,
-                    },
-                    PathEntry::Option => PathEntry::Option,
-                };
-                self.push(&mut path, ready)?;
+        for entry in &template.path {
+            self.poll()?;
+            let ready = match entry {
+                PathEntry::Field {
+                    declaring,
+                    member,
+                    carrier,
+                } => PathEntry::Field {
+                    declaring: self.clock_scope_copy(declaring)?,
+                    member: self.text(member)?,
+                    carrier: self.clock_carrier_copy(carrier)?,
+                },
+                PathEntry::Tuple { position, carrier } => PathEntry::Tuple {
+                    position: self.clock_decimal_copy(position)?,
+                    carrier: self.clock_carrier_copy(carrier)?,
+                },
+                PathEntry::Case { name, carrier } => PathEntry::Case {
+                    name: self.text(name)?,
+                    carrier: self.clock_carrier_copy(carrier)?,
+                },
+                PathEntry::Collection { shape, carrier } => PathEntry::Collection {
+                    shape: self.clock_shape_copy(shape)?,
+                    carrier: self.clock_carrier_copy(carrier)?,
+                },
+                PathEntry::Option => PathEntry::Option,
             };
+            self.push(&mut path, ready)?;
         }
         Some(PlaceTemplate { scope, path })
     }
 
-    /// Construct the original model reference from its borrowed normalized
-    /// components. This uses the same selected view and universe recipe as
-    /// StateModel::object_reference, without an uncharged intermediate.
+    /// Construct the model reference from its borrowed normalized components,
+    /// using the same selected view and universe recipe as
+    /// `StateModel::object_reference`.
     #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn object_reference(
         &mut self,
@@ -411,74 +392,29 @@ impl Values<'_> {
         type_key: &filament_checked::key::DeclarationKey,
         object: &str,
     ) -> Option<filament_exact::ObjectReference> {
-        let components = match model.reference_components_with_work(type_key, &mut |units| {
-            self.work(units).ok_or(filament_exact::ReservationDenied)
-        }) {
-            Ok(components) => components?,
-            Err(_) => return None,
+        self.poll()?;
+        let (effective, universe) = model.reference_components(type_key)?;
+        let effective = self.effective_copy(effective)?;
+        let Ok(identity) = universe.identity_view() else {
+            return self.fail(ModelKeyExpansionError::Expansion(super::super::walk::stop(
+                super::super::BROKEN,
+            )));
         };
-        let effective = self.effective_copy(components.0)?;
-        let identity = match components.1.identity_view() {
-            Ok(identity) => identity,
-            Err(original) => {
-                let unwind = self.budget.preserve_universe_identity_failure(original);
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                return None;
-            }
-        };
-        let mut malformed = None;
-        let node = identity.try_to_node_key_prepared_with(
-            self.budget,
-            &mut |error| match error {
-                filament_exact::NodeKeyConstructionError::Policy(_) => ModelKeyError::Denied.into(),
-                filament_exact::NodeKeyConstructionError::Construction(
-                    filament_exact::InvalidNodeKey::Allocation { requested },
-                ) => ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }).into(),
-                filament_exact::NodeKeyConstructionError::Construction(
-                    original @ (filament_exact::InvalidNodeKey::EmptyPackage
-                    | filament_exact::InvalidNodeKey::EmptyPath
-                    | filament_exact::InvalidNodeKey::OrdinalOutOfRange),
-                ) => {
-                    malformed = Some(original);
-                    ModelKeyError::Denied.into()
-                }
-            },
-            &mut || ModelKeyError::SizeOverflow.into(),
+        let node = identity.to_node_key(self.bounds, self.storage);
+        let node = self.bounded(node)?;
+        let universe = filament_exact::UniverseId::construct(node, self.bounds, self.storage);
+        let universe = self.bounded(universe)?;
+        let object = self.text(object)?;
+        let object = filament_exact::ObjectId::construct(object, self.bounds, self.storage);
+        let object = self.bounded(object)?;
+        let reference = filament_exact::ObjectReference::construct(
+            universe,
+            effective,
+            object,
+            self.bounds,
+            self.storage,
         );
-        let node = match node {
-            Ok(node) => node,
-            Err(error) => {
-                // End the prepared helper's actual budget loan, then retain
-                // its original error before any further owner call or poll.
-                let error = match malformed {
-                    Some(original) => self.budget.preserve_universe_identity_failure(
-                        fsl_semantics::model::normalize::UniverseIdentityError::Key(original),
-                    ),
-                    None => error,
-                };
-                if self.stopped.is_none() {
-                    self.stopped = Some(error);
-                }
-                return None;
-            }
-        };
-        self.storage(std::mem::size_of::<filament_exact::NodeKey>())?;
-        let universe = filament_exact::UniverseId::new(node);
-        let object = match filament_exact::ObjectId::new(self.text(object)?) {
-            Ok(object) => object,
-            Err(original) => {
-                let unwind = self.budget.preserve_empty_object_identity(original);
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                return None;
-            }
-        };
-        Some(filament_exact::ObjectReference::new(
-            universe, effective, object,
-        ))
+        self.bounded(reference)
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -488,24 +424,17 @@ impl Values<'_> {
     ) -> Option<filament_exact::ObjectReference> {
         let copied = self.effective_copy(value.object_type())?;
         let text = self.text(value.object().as_str())?;
-        let object = match filament_exact::ObjectId::new(text) {
-            Ok(object) => object,
-            Err(original) => {
-                let unwind = self.budget.preserve_empty_object_identity(original);
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                return None;
-            }
-        };
-        // UniverseId owns one boxed NodeKey handle. This single copied
-        // slot accounts for the Box payload and its outgoing reference.
+        let object = filament_exact::ObjectId::construct(text, self.bounds, self.storage);
+        let object = self.bounded(object)?;
         self.node_copy_room(value.universe().root_type())?;
-        Some(filament_exact::ObjectReference::new(
+        let reference = filament_exact::ObjectReference::construct(
             value.universe().clone(),
             copied,
             object,
-        ))
+            self.bounds,
+            self.storage,
+        );
+        self.bounded(reference)
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
@@ -513,94 +442,32 @@ impl Values<'_> {
         &mut self,
         effective: &filament_exact::EffectiveId,
     ) -> Option<filament_exact::EffectiveId> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let copied = effective.try_clone_with_funding(&mut |request| {
-            IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            }
-            .request(request)
-        });
-        match copied {
-            Ok(copied) => Some(copied),
-            Err(filament_exact::IdentityCopyError::Policy(_)) => {
-                self.fail(ModelKeyError::Denied);
-                None
-            }
-            Err(filament_exact::IdentityCopyError::Capacity { requested }) => {
-                let unwind = self.budget.preserve_identity_copy_failure(
-                    filament_exact::IdentityCopyError::Capacity { requested },
-                );
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                None
-            }
-            Err(filament_exact::IdentityCopyError::Allocation { requested }) => {
-                let unwind = self.budget.preserve_identity_copy_failure(
-                    filament_exact::IdentityCopyError::Allocation { requested },
-                );
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                None
-            }
-        }
+        self.poll()?;
+        self.storage(std::mem::size_of::<filament_exact::EffectiveId>())?;
+        Some(effective.clone())
     }
 
-    /// Keep original native query failure separate from semantic absence.
-    /// The same admission already retains any first caller failure.
+    /// Keep an environment query's stop separate from semantic absence.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn environment_result<T>(
-        &mut self,
-        result: Result<
-            T,
-            filament_semantic_value::declaration::AdmissionWorkError<
-                filament_exact::ReservationDenied,
-            >,
-        >,
-    ) -> Option<T> {
-        use filament_semantic_value::declaration::AdmissionWorkError;
-        match result {
-            Ok(output) => Some(output),
-            Err(AdmissionWorkError::Caller(_)) => {
-                self.fail(ModelKeyError::Denied);
-                None
-            }
-            Err(AdmissionWorkError::Environment(original)) => {
-                if self.stopped.is_none() {
-                    self.stopped = Some(self.budget.preserve_environment_failure(original));
-                }
-                None
-            }
-        }
+    fn environment_result<T>(&mut self, result: Result<T, Stop>) -> Option<T> {
+        self.bounded(result)
     }
 
-    /// Borrow the original query key; the native owner admits its actual
-    /// comparison, traversal and temporary storage before each action.
+    /// Borrow the query key's declaration; the environment admits its own
+    /// traversal under the same bounds.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn composite<'t>(
         &mut self,
         types: &'t filament_semantic_value::declaration::TypeEnvironment,
         key: &filament_exact::NodeKey,
     ) -> Option<Option<&'t filament_semantic_value::declaration::CompositeDeclaration>> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = types.composite_with_funding(key, &mut |request| {
-            IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            }
-            .request(request)
-        });
+        self.poll()?;
+        let result = types.composite(key, self.bounds, self.storage);
         self.environment_result(result)
     }
 
-    /// Native semantic false is distinct from the original caller or native
-    /// environment error. Both query identities remain borrowed.
+    /// Semantic false is distinct from a stop. Both query identities stay
+    /// borrowed.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn conforms(
         &mut self,
@@ -608,16 +475,8 @@ impl Values<'_> {
         sub: &filament_exact::EffectiveId,
         sup: &filament_exact::EffectiveId,
     ) -> Option<bool> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = types.conforms_with_funding_ref(sub, sup, &mut |request| {
-            IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            }
-            .request(request)
-        });
+        self.poll()?;
+        let result = types.conforms(sub, sup, self.bounds, self.storage);
         self.environment_result(result)
     }
 
@@ -625,13 +484,8 @@ impl Values<'_> {
         &mut self,
         target: &filament_exact::EffectiveId,
     ) -> Option<bool> {
-        match fsl_semantics::model::clock_reference::is_clock_type_with(target, self.budget) {
-            Ok(is_clock) => Some(is_clock),
-            Err(_) => {
-                self.fail(ModelKeyError::Denied);
-                None
-            }
-        }
+        self.poll()?;
+        Some(fsl_semantics::model::clock_reference::is_clock_type(target))
     }
 
     pub(in crate::simulation::model) fn clock_as_object(
@@ -641,275 +495,147 @@ impl Values<'_> {
     ) -> Option<filament_exact::ObjectReference> {
         let target = self.effective_copy(target)?;
         let text = self.text(reference.text())?;
-        let object = match filament_exact::ObjectId::new(text) {
-            Ok(object) => object,
-            Err(_) => {
-                self.stopped = Some(crate::simulation::model::ModelKeyExpansionError::Expansion(
-                    super::super::walk::stop(super::super::BROKEN),
-                ));
-                return None;
-            }
-        };
+        let object = filament_exact::ObjectId::construct(text, self.bounds, self.storage);
+        let object = self.bounded(object)?;
         self.node_copy_room(reference.universe().root_type())?;
-        Some(filament_exact::ObjectReference::new(
+        let converted = filament_exact::ObjectReference::construct(
             reference.universe().clone(),
             target,
             object,
-        ))
+            self.bounds,
+            self.storage,
+        );
+        self.bounded(converted)
     }
 
     pub(in crate::simulation::model) fn clock_copy(
         &mut self,
         value: &filament_exact::ClockPlaceReference,
     ) -> Option<filament_exact::ClockPlaceReference> {
-        let Ok(work) = u64::try_from(value.text().len()) else {
-            self.fail(ModelKeyError::SizeOverflow);
-            return None;
-        };
-        self.work(work)?;
-        self.storage(value.text().len())?;
-        self.node_copy_room(value.universe().root_type())?;
-        Some(value.clone())
+        let copied = value.checked_copy(self.bounds, self.storage);
+        self.bounded(copied)
     }
 
-    /// Preserve the native constructor's semantic absence separately from
-    /// its original funding, physical allocation and capacity failures.
+    /// A clock place for `value`'s object. Semantic absence, an object whose
+    /// spelling is not a canonical place, is distinct from a stop.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn clock_from_object(
         &mut self,
         value: &filament_exact::ObjectReference,
     ) -> Option<Option<filament_exact::ClockPlaceReference>> {
         self.node_copy_room(value.universe().root_type())?;
-        let result = filament_exact::ClockPlaceReference::new_with_funding(
+        let result = filament_exact::ClockPlaceReference::new(
             value.universe().clone(),
             value.object().as_str(),
-            &mut |request| {
-                IntegerFunding {
-                    budget: self.budget,
-                    stopped: &mut self.stopped,
-                }
-                .request(request)
-            },
+            self.bounds,
+            self.storage,
         );
         match result {
-            Ok(Ok(reference)) => Some(Some(reference)),
-            Ok(Err(_construction)) => Some(None),
-            Err(filament_exact::IdentityCopyError::Policy(_)) => {
-                self.fail(ModelKeyError::Denied);
-                None
-            }
-            Err(filament_exact::IdentityCopyError::Allocation { requested }) => {
-                let original = self.budget.preserve_clock_copy_failure(
-                    filament_exact::IdentityCopyError::Allocation { requested },
-                );
-                if self.stopped.is_none() {
-                    self.stopped = Some(original);
-                }
-                None
-            }
-            Err(filament_exact::IdentityCopyError::Capacity { requested }) => {
-                let original = self.budget.preserve_clock_copy_failure(
-                    filament_exact::IdentityCopyError::Capacity { requested },
-                );
-                if self.stopped.is_none() {
-                    self.stopped = Some(original);
-                }
-                None
-            }
+            Ok(reference) => Some(Some(reference)),
+            Err(Stop::Semantic(SemanticStop::Construction(_))) => Some(None),
+            Err(stop) => self.stop(stop),
         }
     }
 
-    pub(in crate::simulation::model) fn variant_copy(
+    /// The enum value of `variant` at `rank`.
+    pub(super) fn enum_value(
         &mut self,
-        value: &filament_exact::VariantId,
-    ) -> Option<()> {
-        let Ok(work) = u64::try_from(value.case().len()) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        self.work(work)?;
-        self.node_copy_room(value.owner())?;
-        self.storage(value.case().len())
+        variant: &filament_exact::VariantId,
+        rank: u32,
+    ) -> Option<filament_exact::Value> {
+        self.poll()?;
+        let member =
+            filament_exact::EnumMember::construct(variant.clone(), rank, self.bounds, self.storage);
+        let member = self.bounded(member)?;
+        Some(filament_exact::Value::Enum(member))
     }
 
-    #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::model) fn type_copy(
+    /// A union member handle that shares the declaration's identities.
+    pub(super) fn union_member_copy(
+        &mut self,
+        member: &filament_exact::UnionMember,
+    ) -> Option<filament_exact::UnionMember> {
+        self.storage(std::mem::size_of::<filament_exact::UnionMember>())?;
+        Some(member.clone())
+    }
+
+    /// A present or absent option of `payload_type`; the payload already
+    /// conforms.
+    pub(super) fn option_value(
+        &mut self,
+        payload_type: &filament_exact::ValueType,
+        payload: Option<filament_exact::Value>,
+    ) -> Option<filament_exact::Value> {
+        let payload_type = self.copied_type(payload_type)?;
+        let outcome = filament_exact::OptionValue::construct_admitted(
+            payload_type,
+            payload,
+            self.bounds,
+            self.storage,
+        );
+        self.completed(outcome)
+    }
+
+    /// A collection of `collection` holding `elements` in canonical order.
+    pub(super) fn collection_value(
+        &mut self,
+        collection: &filament_exact::CollectionType,
+        elements: Vec<filament_exact::Value>,
+    ) -> Option<filament_exact::Value> {
+        self.poll()?;
+        let outcome =
+            filament_exact::form_collection(collection, elements, self.bounds, self.storage);
+        self.completed(outcome)
+    }
+
+    /// A union value of `member` whose payload already conforms.
+    pub(super) fn union_value(
+        &mut self,
+        member: &filament_exact::UnionMember,
+        payload: Vec<filament_exact::Value>,
+    ) -> Option<filament_exact::Value> {
+        self.poll()?;
+        let outcome = filament_exact::UnionValue::construct_admitted(
+            member.clone(),
+            payload,
+            self.bounds,
+            self.storage,
+        );
+        self.completed(outcome)
+    }
+
+    /// A record or tuple of `declaration` whose slots already conform.
+    pub(super) fn composite_value(
+        &mut self,
+        declaration: &filament_exact::NodeKey,
+        slots: Vec<filament_exact::FieldValue>,
+    ) -> Option<filament_exact::Value> {
+        self.poll()?;
+        let outcome = filament_exact::from_admitted_slots(
+            declaration.clone(),
+            slots.into_boxed_slice(),
+            self.bounds,
+            self.storage,
+        );
+        self.completed(outcome)
+    }
+
+    pub(super) fn copied_collection(
+        &mut self,
+        value: &filament_exact::CollectionType,
+    ) -> Option<filament_exact::CollectionType> {
+        self.poll()?;
+        let copied = value.checked_copy(self.bounds, self.storage);
+        self.bounded(copied)
+    }
+
+    pub(super) fn copied_type(
         &mut self,
         value: &filament_exact::ValueType,
-    ) -> Option<()> {
-        use filament_exact::{UnitId, ValueType};
-        self.work(1)?;
-        // The original logical walker owns the SAME copied descriptor's
-        // storage permission. Physical copy_footprint remains actual work and
-        // allocator-request data; it is not a second retained debit. Outgoing
-        // shallow references below are distinct from retained shared payload.
-        // Inline type markers have no borrowed backing to retain. Keep the
-        // callback for descriptors that carry shared/native backing only.
-        if !matches!(
-            value,
-            ValueType::Boolean
-                | ValueType::Integer
-                | ValueType::Float(_)
-                | ValueType::Text(_)
-                | ValueType::Population(_)
-                | ValueType::Uuid
-                | ValueType::Timestamp
-                | ValueType::String
-                | ValueType::Bytes
-                | ValueType::JsonObject
-                | ValueType::ClockReference
-        ) {
-            let result = self.budget.borrowed_type(value);
-            self.borrowed(result)?;
-        }
-        match value {
-            ValueType::Int(value) => {
-                self.integer_type_copy_work(value.lower())?;
-                self.integer_type_copy_work(value.upper())
-            }
-            ValueType::Rational(value) => {
-                for interval in [value.numerator(), value.denominator()] {
-                    self.integer_type_copy_work(interval.lower())?;
-                    self.integer_type_copy_work(interval.upper())?;
-                }
-                Some(())
-            }
-            ValueType::Decimal(value) => {
-                self.integer_type_copy_work(value.lower())?;
-                self.integer_type_copy_work(value.upper())
-            }
-            ValueType::Quantity(UnitId::Compound(terms)) => {
-                let Some(bytes) = terms
-                    .len()
-                    .checked_mul(std::mem::size_of::<(filament_exact::NodeKey, Integer)>())
-                else {
-                    return self.fail(ModelKeyError::SizeOverflow);
-                };
-                let _ = bytes; // original checked physical vector request
-                for (node, exponent) in terms.iter() {
-                    self.node_copy_room(node)?;
-                    self.integer_type_copy_work(exponent)?;
-                }
-                Some(())
-            }
-            ValueType::Enum(shape) => {
-                self.work(1)?;
-                let mut count = 0usize;
-                let mut variants = shape.variants();
-                loop {
-                    self.work(1)?;
-                    if variants.next().is_none() {
-                        break;
-                    }
-                    let Some(next) = count.checked_add(1) else {
-                        return self.fail(ModelKeyError::SizeOverflow);
-                    };
-                    count = next;
-                }
-                let Some(bytes) =
-                    count.checked_mul(std::mem::size_of::<filament_exact::VariantId>())
-                else {
-                    return self.fail(ModelKeyError::SizeOverflow);
-                };
-                let _ = bytes; // original checked physical vector request
-                let mut variants = shape.variants();
-                loop {
-                    self.work(1)?;
-                    let Some(variant) = variants.next() else {
-                        break;
-                    };
-                    let Ok(units) = u64::try_from(variant.case().len()) else {
-                        return self.fail(ModelKeyError::SizeOverflow);
-                    };
-                    self.work(units)?;
-                    self.node_copy_room(variant.owner())?;
-                }
-                Some(())
-            }
-            ValueType::Reference(effective) => {
-                for original in effective.owner_chain() {
-                    let Some(bytes) = original.package().len().checked_add(original.node().len())
-                    else {
-                        return self.fail(ModelKeyError::SizeOverflow);
-                    };
-                    let Ok(units) = u64::try_from(bytes) else {
-                        return self.fail(ModelKeyError::SizeOverflow);
-                    };
-                    self.work(units)?;
-                }
-                Some(())
-            }
-            ValueType::Composite(node) | ValueType::Quantity(UnitId::Declared(node)) => {
-                self.node_copy_room(node)
-            }
-            ValueType::Option(_)
-            | ValueType::Collection(_)
-            | ValueType::Map(_)
-            | ValueType::CarriedQuantity(_)
-            | ValueType::BoundedQuantity(_) => self.storage(8),
-            ValueType::Boolean
-            | ValueType::Integer
-            | ValueType::Float(_)
-            | ValueType::Text(_)
-            | ValueType::Population(_)
-            | ValueType::Uuid
-            | ValueType::Timestamp
-            | ValueType::String
-            | ValueType::Bytes
-            | ValueType::JsonObject
-            | ValueType::ClockReference => Some(()),
-        }
-    }
-
-    /// The same descriptor allocation was admitted by type_copy's original
-    /// logical walker. Preserve native copy work and requested-size metadata
-    /// without debiting that retained payload a second time.
-    fn integer_type_copy_work(&mut self, original: &Integer) -> Option<()> {
-        self.work(1)?;
-        let footprint = original.copy_footprint();
-        let Ok(work) = u64::try_from(footprint.limbs) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        self.work(work)
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn integer_copy_room(&mut self, original: &Integer) -> Option<usize> {
-        self.work(1)?;
-        let footprint = original.copy_footprint();
-        // The original native copy visits at most four u32 limbs for an
-        // inline integer; a heap copy visits its exact public owned length.
-        let copied = if footprint.limbs == 0 {
-            4
-        } else {
-            footprint.limbs
-        };
-        let Ok(work) = u64::try_from(copied) else {
-            self.fail(ModelKeyError::SizeOverflow);
-            return None;
-        };
-        self.work(work)?;
-        // The original shared64-bit logical magnitude recipe is separate
-        // from the native copied u32 buffer's physical request below.
-        let admitted = fsl_foundation::budget::admit_integer_logical_storage(
-            original,
-            self.budget,
-            &mut || ModelKeyError::Denied,
-            &mut || ModelKeyError::SizeOverflow,
-        );
-        match admitted {
-            Ok(()) => Some(footprint.bytes),
-            Err(original) => {
-                self.fail(original);
-                None
-            }
-        }
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn rational_copy_room(&mut self, original: &filament_exact::Rational) -> Option<()> {
-        self.work(1)?;
-        self.integer_copy_room(original.numerator())?;
-        self.integer_copy_room(original.denominator()).map(|_| ())
+    ) -> Option<filament_exact::ValueType> {
+        self.poll()?;
+        let copied = value.checked_copy(self.bounds, self.storage);
+        self.bounded(copied)
     }
 
     #[implements("FR-226-AC-13")]
@@ -917,15 +643,9 @@ impl Values<'_> {
         &mut self,
         original: &filament_exact::Quantity,
     ) -> Option<filament_exact::Quantity> {
-        self.work(1)?;
-        self.quantity_copy_room(original)?;
-        Some(original.clone())
-    }
-
-    fn quantity_copy_room(&mut self, value: &filament_exact::Quantity) -> Option<()> {
-        self.work(1)?;
-        self.rational_copy_room(value.magnitude())?;
-        self.unit_copy_room(value.unit())
+        self.poll()?;
+        let copied = original.checked_copy(self.bounds, self.storage);
+        self.bounded(copied)
     }
 
     #[implements("FR-226-AC-13")]
@@ -933,31 +653,8 @@ impl Values<'_> {
         &mut self,
         unit: &filament_exact::UnitId,
     ) -> Option<filament_exact::UnitId> {
-        self.unit_copy_room(unit)?;
+        self.poll()?;
         Some(unit.clone())
-    }
-
-    fn unit_copy_room(&mut self, unit: &filament_exact::UnitId) -> Option<()> {
-        use filament_exact::UnitId;
-        self.work(1)?;
-        if let UnitId::Compound(terms) = unit {
-            let Some(bytes) = terms
-                .len()
-                .checked_mul(std::mem::size_of::<(filament_exact::NodeKey, Integer)>())
-            else {
-                self.fail(ModelKeyError::SizeOverflow);
-                return None;
-            };
-            self.storage(bytes)?;
-            for (node, exponent) in terms.iter() {
-                self.work(1)?;
-                self.node_copy_room(node)?;
-                self.integer_copy_room(exponent)?;
-            }
-        } else if let UnitId::Declared(node) = unit {
-            self.node_copy_room(node)?;
-        }
-        Some(())
     }
 
     #[implements("FR-226-AC-13")]
@@ -965,28 +662,11 @@ impl Values<'_> {
         &mut self,
         integer: &Integer,
     ) -> Option<filament_exact::Rational> {
-        use filament_exact::{Rational, RationalReserveError};
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = Rational::new_reserved(
-            integer,
-            &Integer::one(),
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        );
-        match result {
-            Ok(value) => Some(value),
-            Err(RationalReserveError::Reserve(error)) => self.integer_failure(error),
-            Err(RationalReserveError::ZeroDenominator(_)) => {
-                self.stopped = Some(ModelKeyExpansionError::Expansion(super::super::walk::stop(
-                    super::super::BROKEN,
-                )));
-                None
-            }
-        }
+        self.poll()?;
+        let one = Integer::one();
+        let rational =
+            filament_exact::Rational::from_parts(integer, &one, self.bounds, self.storage);
+        self.bounded(rational)
     }
 
     #[implements("FR-226-AC-13")]
@@ -994,117 +674,22 @@ impl Values<'_> {
         &mut self,
         original: &filament_exact::Value,
     ) -> Option<filament_exact::Value> {
-        use filament_exact::{TextProvenance, Value};
-        self.work(1)?;
-        match original {
-            Value::Integer(value) => return self.integer_copy(value).map(Value::Integer),
-            Value::Reference(value) => return self.reference_copy(value).map(Value::Reference),
-            Value::ClockReference(value) => {
-                return self.clock_copy(value).map(Value::ClockReference)
-            }
-            Value::Rational(value) => self.rational_copy_room(value)?,
-            Value::Decimal(value) => {
-                self.work(1)?;
-                self.integer_copy_room(value.representation().coefficient())?;
-                self.integer_copy_room(value.normalized().coefficient())?;
-            }
-            Value::Quantity(value) => self.quantity_copy_room(value)?,
-            Value::Text(value) => {
-                self.work(1)?;
-                self.text_room(value.payload().as_str())?;
-                if let Some(retained) = value.retained_storage() {
-                    self.text_room(retained)?;
-                }
-                self.work(1)?;
-                if let TextProvenance::SourceLiteral(spelling) = value.payload().provenance() {
-                    self.text_room(spelling)?;
-                }
-            }
-            Value::String(value) => return self.text(value).map(Value::String),
-            Value::Bytes(value) => {
-                let mut copied = self.capacity(value.len())?;
-                let Ok(work) = u64::try_from(value.len()) else {
-                    self.fail(ModelKeyError::SizeOverflow);
-                    return None;
-                };
-                self.work(work)?;
-                self.room(&mut copied, value.len())?;
-                copied.extend_from_slice(value);
-                return Some(Value::Bytes(copied));
-            }
-            Value::JsonObject(value) => self.text_room(value.canonical_text())?,
-            Value::Enum(value) => {
-                self.node_copy_room(value.variant().owner())?;
-                let case = self.text(value.variant().case())?;
-                let variant =
-                    match filament_exact::VariantId::new(value.variant().owner().clone(), case) {
-                        Ok(variant) => variant,
-                        Err(_) => {
-                            self.stopped = Some(ModelKeyExpansionError::Expansion(
-                                super::super::walk::stop(super::super::BROKEN),
-                            ));
-                            return None;
-                        }
-                    };
-                return Some(Value::Enum(filament_exact::EnumMember::new(
-                    variant,
-                    value.rank(),
-                )));
-            }
-            Value::Population(value) => {
-                self.node_copy_room(value.node())?;
-                return Some(Value::Population(filament_exact::PopulationId::new(
-                    value.node().clone(),
-                )));
-            }
-            Value::Option(_)
-            | Value::Union(_)
-            | Value::Composite(_)
-            | Value::Collection(_)
-            | Value::Map(_) => self.borrowed_value_copy_room(original)?,
-            Value::UnavailableSequenceOccurrence
-            | Value::Boolean(_)
-            | Value::Float(_)
-            | Value::Uuid(_)
-            | Value::Timestamp(_) => {}
-        }
-        Some(original.clone())
+        self.poll()?;
+        let copied = original.checked_copy(self.bounds, self.storage);
+        self.bounded(copied)
     }
 
     pub(in crate::simulation::model) fn formatted(
         &mut self,
         arguments: std::fmt::Arguments<'_>,
     ) -> Option<String> {
-        struct Output<'a, 'budget> {
-            values: &'a mut Values<'budget>,
-            text: String,
-        }
-        impl std::fmt::Write for Output<'_, '_> {
-            fn write_str(&mut self, text: &str) -> std::fmt::Result {
-                let Ok(units) = u64::try_from(text.len()) else {
-                    self.values.fail(ModelKeyError::SizeOverflow);
-                    return Err(std::fmt::Error);
-                };
-                self.values.work(units).ok_or(std::fmt::Error)?;
-                self.values
-                    .string_room(&mut self.text, text.len())
-                    .ok_or(std::fmt::Error)?;
-                self.text.push_str(text);
-                Ok(())
-            }
-        }
+        use std::fmt::Write;
         let mut output = Output {
             values: self,
             text: String::new(),
         };
-        if std::fmt::write(&mut output, arguments).is_err() {
+        if output.write_fmt(arguments).is_err() {
             if output.values.stopped.is_none() {
-                (output.values.record)(DiagnosticStop::Fault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-120",
-                        "native-identity-formatting-without-writer-stop",
-                    ),
-                ));
                 output.values.stopped = Some(ModelKeyExpansionError::Expansion(
                     super::super::walk::stop(super::super::BROKEN),
                 ));
@@ -1115,33 +700,20 @@ impl Values<'_> {
     }
 
     pub(in crate::simulation::model) fn text_room(&mut self, value: &str) -> Option<()> {
-        let Ok(work) = u64::try_from(value.len()) else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        self.work(work)?;
         self.storage(value.len())
     }
 
     #[implements("FR-226-AC-13")]
     pub(in crate::simulation::model) fn text(&mut self, original: &str) -> Option<String> {
-        let Ok(work) = u64::try_from(original.len()) else {
-            self.fail(ModelKeyError::SizeOverflow);
-            return None;
-        };
-        self.work(work)?;
         self.storage(original.len())?;
         let mut text = String::new();
         if !original.is_empty() {
             self.allocation(original.len())?;
         }
         if text.try_reserve_exact(original.len()).is_err() {
-            self.fail(
-                EncodingRefusal::Allocation {
-                    requested: original.len(),
-                }
-                .into(),
-            );
-            return None;
+            return self.fail(EncodingRefusal::Allocation {
+                requested: original.len(),
+            });
         }
         text.push_str(original);
         Some(text)
@@ -1149,9 +721,7 @@ impl Values<'_> {
 
     #[implements("FR-226-AC-13")]
     fn string_room(&mut self, text: &mut String, additional: usize) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
+        self.poll()?;
         let Some(required) = text.len().checked_add(additional) else {
             return self.fail(ModelKeyError::SizeOverflow);
         };
@@ -1163,12 +733,9 @@ impl Values<'_> {
         }
         self.allocation(required)?;
         if text.try_reserve_exact(additional).is_err() {
-            return self.fail(
-                EncodingRefusal::Allocation {
-                    requested: required,
-                }
-                .into(),
-            );
+            return self.fail(EncodingRefusal::Allocation {
+                requested: required,
+            });
         }
         Some(())
     }
@@ -1179,91 +746,49 @@ impl Values<'_> {
         text: &mut String,
         character: char,
     ) -> Option<()> {
-        self.work(1)?;
-        let bytes = character.len_utf8();
-        self.string_room(text, bytes)?;
+        self.string_room(text, character.len_utf8())?;
         text.push(character);
         Some(())
     }
 
-    /// Read the original cardinality through the native admitted decimal
-    /// writer, preserving the machine-range saturation sentinel.
+    /// Read the cardinality through its bounded decimal text, saturating at
+    /// the machine range.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn count_u128(&mut self, count: &Integer) -> Option<u128> {
-        let text = match count.try_to_decimal_string_with_budget(
-            usize::MAX,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        ) {
-            Ok(text) => text,
-            Err(error) => {
-                return self.integer_decimal_failure(error);
-            }
-        };
-        let Ok(work) = u64::try_from(text.len()) else {
-            self.fail(ModelKeyError::SizeOverflow);
-            return None;
-        };
-        self.work(work)?;
-        Some(text.parse().unwrap_or(u128::MAX))
+        self.poll()?;
+        let text = count.to_decimal_text(self.bounds, self.storage);
+        let text = self.bounded(text)?;
+        Some(text.as_str().parse().unwrap_or(u128::MAX))
     }
 
+    /// The integer with the decimal spelling of `index`.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn index_integer(&mut self, index: u128) -> Option<Integer> {
-        use std::fmt::Write;
-        let digits = usize::try_from(index.checked_ilog10().map_or(1, |n| n + 1)).ok()?;
-        self.work(u64::try_from(digits).ok()?)?;
-        self.storage(digits)?;
-        let mut text = String::new();
-        self.allocation(digits)?;
-        if text.try_reserve_exact(digits).is_err() {
-            self.fail(EncodingRefusal::Allocation { requested: digits }.into());
-            return None;
+        self.poll()?;
+        if let Ok(small) = u64::try_from(index) {
+            return Some(Integer::from(small));
         }
-        if write!(&mut text, "{index}").is_err() {
-            self.stopped = Some(crate::simulation::model::ModelKeyExpansionError::Expansion(
-                super::super::walk::stop(super::super::BROKEN),
-            ));
-            return None;
+        // A `u128` spelling is at most 39 digits.
+        let mut digits = [0_u8; 40];
+        let mut start = digits.len();
+        let mut rest = index;
+        while rest != 0 {
+            start -= 1;
+            digits[start] = b'0' + u8::try_from(rest % 10).ok()?;
+            rest /= 10;
         }
-        match Integer::parse_reserved(
-            &text,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        ) {
-            Ok(value) => Some(value),
-            Err(filament_exact::IntegerParseError::Reserve(error)) => self.integer_failure(error),
-            Err(filament_exact::IntegerParseError::NonCanonical(original)) => {
-                let unwind = self.budget.preserve_noncanonical_integer(original);
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                None
-            }
-        }
+        let spelling = std::str::from_utf8(&digits[start..]).ok()?;
+        let parsed = Integer::parse_canonical(spelling, self.bounds, self.storage);
+        self.bounded(parsed)
     }
 
-    /// Preserve the native primitive conversion through the existing funded
-    /// decimal writer; no cold lazy BigInt image is constructed by to_u64.
+    /// The integer as a `u64`, or `None` when it is negative or too large.
     pub(in crate::simulation::model) fn integer_u64(
         &mut self,
         value: &Integer,
     ) -> Option<Option<u64>> {
-        self.work(1)?;
-        if value.is_negative() || value.magnitude_bits() > u64::from(u64::BITS) {
-            return Some(None);
-        }
-        let text = self.integer_text(value)?;
-        let Ok(work) = u64::try_from(text.len()) else {
-            self.fail(ModelKeyError::SizeOverflow);
-            return None;
-        };
-        self.work(work)?;
-        Some(text.parse().ok())
+        self.poll()?;
+        Some(value.to_u64())
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1271,111 +796,36 @@ impl Values<'_> {
         &mut self,
         original: &Integer,
     ) -> Option<String> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        if crate::simulation::model::ModelKeyBudget::integer(self, original).is_err() {
-            return None;
-        }
-        match original.try_to_decimal_string_with_budget(
-            usize::MAX,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        ) {
-            Ok(text) => Some(text),
-            Err(error) => self.integer_decimal_failure(error),
-        }
+        self.poll()?;
+        let text = original.to_decimal_text(self.bounds, self.storage);
+        let text = self.bounded(text)?;
+        self.text(text.as_str())
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn integer_decimal_failure<T>(
-        &mut self,
-        error: filament_exact::IntegerDecimalBudgetError,
-    ) -> Option<T> {
-        use filament_exact::{IntegerDecimalBudgetError, IntegerDecimalError};
-        match error {
-            IntegerDecimalBudgetError::Denied => {
-                self.fail(ModelKeyError::Denied);
-            }
-            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation { requested }) => {
-                self.fail(EncodingRefusal::Allocation { requested }.into());
-            }
-            IntegerDecimalBudgetError::Decimal(
-                original @ (IntegerDecimalError::ByteLimit { .. }
-                | IntegerDecimalError::OutputSizeOverflow),
-            ) => {
-                let unwind = self.budget.preserve_integer_decimal_failure(original);
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-            }
-        }
-        None
-    }
-
-    /// Format through the original scalar's Display implementation, admitting
-    /// each actual output fragment before the owned text buffer grows.
+    /// Format through the value's `Display`, admitting each output fragment
+    /// before the owned text grows.
     pub(in crate::simulation::model) fn display(
         &mut self,
         value: impl std::fmt::Display,
     ) -> Option<String> {
-        use std::fmt::Write;
-        struct Output<'a, 'owner> {
-            admission: &'a mut Values<'owner>,
-            text: String,
-        }
-        impl std::fmt::Write for Output<'_, '_> {
-            fn write_str(&mut self, text: &str) -> std::fmt::Result {
-                let admission = &mut self.admission;
-                let work = u64::try_from(text.len()).map_err(|_| {
-                    admission.fail(ModelKeyError::SizeOverflow);
-                    std::fmt::Error
-                })?;
-                admission.work(work).ok_or(std::fmt::Error)?;
-                admission
-                    .string_room(&mut self.text, text.len())
-                    .ok_or(std::fmt::Error)?;
-                self.text.push_str(text);
-                Ok(())
-            }
-        }
-        let mut output = Output {
-            admission: self,
-            text: String::new(),
-        };
-        if write!(&mut output, "{value}").is_err() {
-            if output.admission.stopped.is_none() {
-                output.admission.stopped = Some(ModelKeyExpansionError::Expansion(
-                    super::super::walk::stop(super::super::BROKEN),
-                ));
-            }
-            return None;
-        }
-        Some(output.text)
+        self.formatted(format_args!("{value}"))
     }
 
-    /// Logical magnitude ownership and copy work are admitted separately.
-    /// The final physical permission is the public native request immediately
-    /// before the SAME original fallible copy; it is not another LEN debit.
     #[implements("FR-226-AC-13")]
     pub(in crate::simulation::model) fn integer_copy(
         &mut self,
         original: &Integer,
     ) -> Option<Integer> {
-        let requested = self.integer_copy_room(original)?;
-        if requested != 0 && self.budget.permit_allocation(requested).is_err() {
-            self.fail(ModelKeyError::Denied);
-            return None;
-        }
-        match original.try_clone() {
-            Ok(value) => Some(value),
-            Err(IntegerCopyError::Allocation { requested }) => {
-                self.fail(EncodingRefusal::Allocation { requested }.into());
-                None
-            }
-        }
+        self.poll()?;
+        let copied = original.checked_copy(self.bounds, self.storage);
+        self.bounded(copied)
+    }
+
+    fn arithmetic(&mut self, operation: IntegerArithmetic<'_>) -> Option<Integer> {
+        self.poll()?;
+        let outcome =
+            filament_exact::evaluate_integer_arithmetic(operation, None, self.bounds, self.storage);
+        self.completed(outcome)
     }
 
     #[implements("FR-226-AC-13")]
@@ -1384,20 +834,7 @@ impl Values<'_> {
         left: &Integer,
         right: &Integer,
     ) -> Option<Integer> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = left.add_reserved(
-            right,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        );
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => self.integer_failure(error),
-        }
+        self.arithmetic(IntegerArithmetic::Add(left, right))
     }
 
     #[implements("FR-226-AC-13")]
@@ -1406,20 +843,7 @@ impl Values<'_> {
         left: &Integer,
         right: &Integer,
     ) -> Option<Integer> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = left.sub_reserved(
-            right,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        );
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => self.integer_failure(error),
-        }
+        self.arithmetic(IntegerArithmetic::Subtract(left, right))
     }
 
     #[implements("FR-226-AC-13")]
@@ -1428,34 +852,15 @@ impl Values<'_> {
         left: &Integer,
         right: &Integer,
     ) -> Option<Integer> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = left.mul_reserved(
-            right,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        );
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => self.integer_failure(error),
-        }
+        self.arithmetic(IntegerArithmetic::Multiply(left, right))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn integer_abs(&mut self, value: &Integer) -> Option<Integer> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = value.abs_reserved(&mut IntegerFunding {
-            budget: self.budget,
-            stopped: &mut self.stopped,
-        });
-        match result {
-            Ok(value) => Some(value),
-            Err(original) => self.integer_failure(original),
+        if value.is_negative() {
+            self.arithmetic(IntegerArithmetic::Negate(value))
+        } else {
+            self.integer_copy(value)
         }
     }
 
@@ -1465,42 +870,39 @@ impl Values<'_> {
         value: &Integer,
         exponent: &Integer,
     ) -> Option<Integer> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = value.pow_reserved(
-            exponent,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        );
-        match result {
-            Ok(value) => Some(value),
-            Err(original) => self.integer_failure(original),
-        }
+        self.poll()?;
+        let power = value.pow(exponent, self.bounds, self.storage);
+        self.bounded(power)
     }
 
+    /// The floor quotient and remainder of `value` by `divisor`.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn integer_div_mod_floor(
         &mut self,
         value: &Integer,
         divisor: filament_exact::NonZeroInteger<'_>,
     ) -> Option<(Integer, Integer)> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        let result = value.div_mod_floor_reserved(
-            divisor,
-            &mut IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            },
-        );
-        match result {
-            Ok(value) => Some(value),
-            Err(original) => self.integer_failure(original),
-        }
+        self.poll()?;
+        let mut parts = [DivisionMember::Quotient, DivisionMember::Remainder].map(|member| {
+            filament_exact::divide(
+                DivisionProfile::Floor,
+                member,
+                value,
+                divisor.get(),
+                &IntegerDomain::Mathematical,
+                self.bounds,
+                self.storage,
+            )
+        });
+        let remainder = self.completed(std::mem::replace(
+            &mut parts[1],
+            Outcome::Completed(Integer::zero()),
+        ))?;
+        let quotient = self.completed(std::mem::replace(
+            &mut parts[0],
+            Outcome::Completed(Integer::zero()),
+        ))?;
+        Some((quotient, remainder))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1509,355 +911,77 @@ impl Values<'_> {
         left: &Integer,
         right: &Integer,
     ) -> Option<std::cmp::Ordering> {
-        if self.stopped.is_some() {
-            return None;
+        self.poll()?;
+        let less = filament_exact::order_numbers(
+            OrderingOperator::Less,
+            OrderedOperands::Integers(left, right),
+            self.bounds,
+            self.storage,
+        );
+        if self.completed(less)? {
+            return Some(std::cmp::Ordering::Less);
         }
-        let result = left.compare_with_funding(right, &mut |request| {
-            IntegerFunding {
-                budget: self.budget,
-                stopped: &mut self.stopped,
-            }
-            .request(request)
-        });
-        match result {
-            Ok(order) => Some(order),
-            Err(filament_exact::IdentityCopyError::Policy(_)) => {
-                self.fail(ModelKeyError::Denied);
-                None
-            }
-            Err(filament_exact::IdentityCopyError::Capacity { requested }) => {
-                let unwind = self.budget.preserve_identity_copy_failure(
-                    filament_exact::IdentityCopyError::Capacity { requested },
-                );
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                None
-            }
-            Err(filament_exact::IdentityCopyError::Allocation { requested }) => {
-                let unwind = self.budget.preserve_identity_copy_failure(
-                    filament_exact::IdentityCopyError::Allocation { requested },
-                );
-                if self.stopped.is_none() {
-                    self.stopped = Some(unwind);
-                }
-                None
-            }
-        }
+        let greater = filament_exact::order_numbers(
+            OrderingOperator::Greater,
+            OrderedOperands::Integers(left, right),
+            self.bounds,
+            self.storage,
+        );
+        Some(if self.completed(greater)? {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        })
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn integer_failure<T>(&mut self, error: IntegerReserveError) -> Option<T> {
-        self.fail(match error {
-            IntegerReserveError::Denied => ModelKeyError::Denied,
-            IntegerReserveError::Allocation { requested } => {
-                EncodingRefusal::Allocation { requested }.into()
-            }
-        });
-        None
-    }
-
+    /// The text `text` as a value of `text_type`. `Some(None)` is a text outside
+    /// the type, which is semantic absence and distinct from a stop.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn admitted_text(
         &mut self,
         text_type: &filament_exact::TextType,
         text: &str,
-    ) -> Option<filament_exact::Value> {
-        use filament_exact::{
-            admit_text_reserved, Cancel, Outcome, TextPayload, TextPayloadError, Value,
-        };
-        // Admit the actual UTF-8 reader's input scan before entering it.
-        // Copy/append work belongs to each native initialization below.
-        let Ok(scan) = u64::try_from(text.len()) else {
-            self.fail(ModelKeyError::SizeOverflow);
-            return None;
-        };
-        self.work(scan)?;
-        let constructed = {
-            let mut allocation = TextAllocation {
-                budget: &mut *self.budget,
-                stopped: &mut self.stopped,
-            };
-            match TextPayload::from_utf8_reserved(text.as_bytes(), &mut allocation) {
-                // Both original native factories use the same allocation owner.
-                // The payload moves; it is not copied or initialized again.
-                Ok(payload) => admit_text_reserved(payload, text_type, self.meter, &mut allocation)
-                    .map_err(TextPayloadError::Reservation),
-                Err(error) => Err(error),
-            }
-        };
-        let outcome = match constructed {
-            Ok(outcome) => outcome,
-            Err(TextPayloadError::Reservation(error)) => return self.text_storage_failure(error),
-            Err(TextPayloadError::InvalidUtf8(_)) => {
-                self.scalar_stop(DiagnosticStop::Fault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "native-text-choice",
-                        "a-native-str-is-valid-utf8",
-                    ),
-                ));
-                return None;
-            }
-        };
-        match outcome {
-            Outcome::Completed(value) => Some(Value::Text(value)),
-            Outcome::Undefined(cause) => {
-                self.scalar_stop(DiagnosticStop::KernelUndefined(cause));
-                None
-            }
-            Outcome::Refused(cause) => {
-                self.scalar_stop(DiagnosticStop::KernelRefused(cause));
-                None
-            }
-            Outcome::Incomplete(record) => {
-                let cause = match self.meter.cancel().and_then(Cancel::tripped) {
-                    Some(cause) => {
-                        DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Cancelled(cause))
-                    }
-                    None => DiagnosticStop::KernelAccounting {
-                        configured_limit: fsl_foundation::budget::diagnostic_configured_limit(
-                            self.meter, &record,
-                        ),
-                        record: Box::new(record),
-                    },
-                };
-                self.scalar_stop(cause);
-                None
-            }
+    ) -> Option<Option<filament_exact::Value>> {
+        self.poll()?;
+        match admit_text_value(text_type, text, self.bounds, self.storage) {
+            Ok(value) => Some(value),
+            Err(stop) => self.stop(stop),
         }
     }
+}
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn text_storage_failure(
-        &mut self,
-        error: filament_exact::TextReservationError,
-    ) -> Option<filament_exact::Value> {
-        self.fail(match error {
-            filament_exact::TextReservationError::Denied => ModelKeyError::Denied,
-            filament_exact::TextReservationError::Allocation { requested } => {
-                EncodingRefusal::Allocation { requested }.into()
-            }
-        });
-        None
-    }
-
-    pub(in crate::simulation::model) fn scalar_stop(
-        &mut self,
-        cause: DiagnosticStop,
-    ) -> Option<()> {
-        (self.record)(cause);
-        if self.stopped.is_none() {
-            self.stopped = Some(ModelKeyExpansionError::Expansion(ExpansionStop {
-                cause: super::super::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-            }));
-        }
-        None
+/// `text` as a value of `text_type` under `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The kernel's stop when the construction is interrupted or exceeds a bound.
+/// `Ok(None)` is semantic absence: the text is not in the type's domain.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(in crate::simulation::model) fn admit_text_value(
+    text_type: &filament_exact::TextType,
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<filament_exact::Value>, Stop> {
+    match filament_exact::text_from_str(text, text_type, bounds, storage) {
+        Outcome::Completed(value) => Ok(Some(filament_exact::Value::Text(value))),
+        Outcome::Stopped(Stop::Semantic(_)) => Ok(None),
+        Outcome::Stopped(stop) => Err(stop),
     }
 }
 
-/// The original reserved Integer engines emit their qualified mechanical
-/// and initialized-length events. Physical capacity is permission only;
-/// no magnitude-derived tariff or legacy arithmetic prepayment is replayed.
-struct IntegerFunding<'borrow, 'owner> {
-    budget: &'borrow mut dyn super::super::walk::DiagnosticValueAdmission,
-    stopped: &'owner mut Option<ModelKeyExpansionError>,
-}
-impl IntegerFunding<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn request(
-        &mut self,
-        request: filament_exact::ValueFundingRequest,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        fsl_foundation::budget::admit_value_funding_request(
-            request,
-            self.budget,
-            &mut || ModelKeyError::Denied,
-            &mut || ModelKeyError::SizeOverflow,
-        )
-        .map_err(|original| {
-            if self.stopped.is_none() {
-                *self.stopped = Some(original.into());
-            }
-            filament_exact::ReservationDenied
-        })
-    }
-}
-impl filament_exact::Reservation for IntegerFunding<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::Reserve { bytes })
-    }
-    #[implements("FR-226-AC-13")]
-    fn mechanical_work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::Work { units })
-    }
-    #[implements("FR-226-AC-13")]
-    fn initialize_integer(
-        &mut self,
-        previous_limbs32: usize,
-        initialized_limbs32: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::InitializeInteger {
-            previous_limbs32,
-            initialized_limbs32,
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn initialize_payload(
-        &mut self,
-        retention: filament_exact::ValueRetention,
-        initialized_bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::InitializePayload {
-            retention,
-            initialized_bytes,
-        })
-    }
+/// Text that grows only after each fragment is admitted.
+struct Output<'a, 'budget> {
+    values: &'a mut Values<'budget>,
+    text: String,
 }
 
-impl filament_exact::IntegerDecimalBudget for IntegerFunding<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::Work { units })
-    }
-}
-
-/// The original Text factories distinguish permission for physical capacity
-/// from the actual newly initialized bytes. The adapter borrows only disjoint
-/// fields so the SAME native invocation Meter remains available to admission.
-struct TextAllocation<'borrow, 'owner> {
-    budget: &'borrow mut dyn super::super::walk::DiagnosticValueAdmission,
-    stopped: &'owner mut Option<ModelKeyExpansionError>,
-}
-
-impl TextAllocation<'_, '_> {
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn finish(
-        &mut self,
-        result: Result<(), filament_exact::ReservationDenied>,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        result.inspect_err(|_original| {
-            if self.stopped.is_none() {
-                *self.stopped = Some(ModelKeyError::Denied.into());
-            }
-        })
-    }
-}
-
-impl filament_exact::Reservation for TextAllocation<'_, '_> {
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.budget.permit_allocation(bytes);
-        self.finish(result)
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn initialize_payload(
-        &mut self,
-        retention: filament_exact::ValueRetention,
-        bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let units = u64::try_from(bytes).map_err(|_| {
-            *self.stopped = Some(ModelKeyError::SizeOverflow.into());
-            filament_exact::ReservationDenied
-        })?;
-        let work = self.budget.work(units);
-        self.finish(work)?;
-        if retention == filament_exact::ValueRetention::Kept {
-            let result = self.budget.reserve(bytes);
-            self.finish(result)?;
-        }
+impl std::fmt::Write for Output<'_, '_> {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.values
+            .string_room(&mut self.text, text.len())
+            .ok_or(std::fmt::Error)?;
+        self.text.push_str(text);
         Ok(())
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn mechanical_work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.budget.work(units);
-        self.finish(result)
-    }
-}
-
-impl filament_exact::Reservation for Values<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.storage(bytes).ok_or(filament_exact::ReservationDenied)
-    }
-}
-
-impl IntegerDecimalBudget for Values<'_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        Values::work(self, units).ok_or(filament_exact::ReservationDenied)
-    }
-}
-
-impl crate::simulation::model::ModelKeyBudget for Values<'_> {
-    #[implements("FR-226-AC-13")]
-    fn preserve_key_failure(&mut self, original: ModelKeyError) -> ModelKeyError {
-        if self.stopped.is_none() {
-            self.stopped = Some(original.into());
-        }
-        ModelKeyError::Denied
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn permit_key_allocation(
-        &mut self,
-        requested: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.budget.permit_allocation(requested);
-        if result.is_err() {
-            self.fail(ModelKeyError::Denied);
-        }
-        result
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn initialize_key_storage(
-        &mut self,
-        initialized_bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.storage(initialized_bytes)
-            .ok_or(filament_exact::ReservationDenied)
-    }
-
-    fn integer(&mut self, value: &Integer) -> Result<(), filament_exact::ReservationDenied> {
-        use filament_exact::{Cancel, Charge, ChargePoint, LimitKind};
-        match self.meter.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        ) {
-            Ok(()) => Ok(()),
-            Err(record) => {
-                let cause = match self.meter.cancel().and_then(Cancel::tripped) {
-                    Some(cause) => {
-                        DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Cancelled(cause))
-                    }
-                    None => DiagnosticStop::KernelAccounting {
-                        configured_limit: fsl_foundation::budget::diagnostic_configured_limit(
-                            self.meter, &record,
-                        ),
-                        record: Box::new(record),
-                    },
-                };
-                self.scalar_stop(cause);
-                Err(filament_exact::ReservationDenied)
-            }
-        }
     }
 }

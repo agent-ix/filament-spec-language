@@ -2,9 +2,10 @@
 //! Borrow plan values and shape from the admitted package input.
 
 use super::{
-    BarePackage, CheckedNodeId, CheckedTimeSourceRef, Meter, NodeKey, PackageModelInput,
+    BarePackage, CheckedNodeId, CheckedTimeSourceRef, NodeKey, PackageModelInput,
     PendingPackageForm, StateClauseEntry, ValueType,
 };
+use crate::context::EvalContext;
 use crate::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
@@ -28,7 +29,7 @@ impl PackageModelInput<'_> {
         &self,
         declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_package_read::BareSynthesis, PendingPackageForm> {
         self.prepare_node_key(declaring, declaration)?;
         self.with_plan_projection("plan-synthesis", |preparation| {
@@ -37,7 +38,7 @@ impl PackageModelInput<'_> {
                 self.refinement_world(),
                 &self.timed_keys,
                 preparation,
-                meter,
+                ctx,
             )
         })
     }
@@ -75,11 +76,11 @@ impl PackageModelInput<'_> {
     pub fn plan_policy_parameter(
         &self,
         declaration: &CheckedNodeId,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<NodeKey, PendingPackageForm> {
         let parameter = self.with_plan_projection("plan-policy-over", |preparation| {
             self.package
-                .plan_temporal_parameter(declaration, &self.timed_keys, preparation, meter)
+                .plan_temporal_parameter(declaration, &self.timed_keys, preparation, ctx)
         })?;
         self.prepare_node_key(self.package, &parameter)
     }
@@ -128,12 +129,12 @@ impl PackageModelInput<'_> {
     pub(in crate::simulation::model) fn project_plan_postcondition(
         &self,
         clause: &StateClauseEntry,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_package_read::BareStateClause, PendingPackageForm> {
-        let cancel = meter.cancel().cloned();
+        let cancel = ctx.bounds().cancel().clone();
         self.with_plan_projection_on(
             "plan-result-postcondition",
-            cancel.as_ref().unwrap_or(&self.preparation_cancel),
+            &cancel,
             |preparation| {
                 self.package.project_plan_postcondition(
                     &clause.identity,
@@ -141,7 +142,7 @@ impl PackageModelInput<'_> {
                     self.refinement_world(),
                     &self.timed_keys,
                     preparation,
-                    meter,
+                    ctx,
                 )
             },
         )

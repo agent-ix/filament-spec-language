@@ -4,26 +4,23 @@
 //! product of domains one element at a time.
 
 use super::{ModelKeyError, ModelKeyExpansionError};
+use crate::context::EvalContext;
 use filament_exact::{
-    from_admitted, from_admitted_slots, ClockPlaceReference, CollectionKind, CollectionType,
-    EnumMember, FieldValue, Integer, MapType, NodeKey, ObjectId, ObjectReference, OptionValue,
-    Presence, TextType, UnionMember, UnionValue, Value, ValueType,
+    ClockPlaceReference, CollectionKind, CollectionType, EnumMember, FieldValue, Integer, MapType,
+    NodeKey, ObjectReference, OptionValue, Presence, TextType, UnionMember, UnionValue, Value,
+    ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, TypeEnvironment, UnionMemberDeclaration,
 };
 use filament_walk::drop_children;
-use fsl_foundation::walk::{fold, fold_with_funding, Entered, Fold, Kids};
-use fsl_semantics::model::object_environment::{
-    ReferenceOccurrence, ReferenceOriginProjectionError,
-};
+use fsl_foundation::walk::{fold_reserved, Entered, Fold, Kids, StorageReservation};
+use fsl_semantics::model::object_environment::ReferenceOccurrence;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::marker::PhantomData;
-use std::str::FromStr;
 use std::sync::Arc;
 
 #[path = "domain/arrangements.rs"]
@@ -50,37 +47,41 @@ pub use synthesis::{finite_record_domain, FiniteRecordDomain};
 mod tester_quantity;
 pub(super) use tester_quantity::{finite_tester_domain, supports_carried_quantity};
 #[cfg(test)]
+mod roomy;
+#[cfg(test)]
 mod value_tests;
 pub(super) mod values;
+pub(super) use values::admit_text_value;
 #[cfg(test)]
 mod work_tests;
 
 pub(super) use super::clock_domain::{ClockSelectorMaxima, ClockTuples};
 
-/// The original indexed native choices, with optional diagnostic provenance.
-/// Columns are filtered together when a reference domain is constructed.
+/// The indexed native choices, with optional diagnostic provenance. Columns
+/// are filtered together when a reference domain is constructed. Every copy
+/// and growth runs under the route's bounds through one [`values::Values`].
 pub(super) struct ReferenceDomains<'a> {
     objects: &'a [ObjectReference],
     clocks: &'a [ClockPlaceReference],
     populations: Option<&'a [NodeKey]>,
     clock_populations: Option<&'a [NodeKey]>,
     tester_quantities: bool,
-    fund: Option<&'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>>,
-    stopped: RefCell<Option<ModelKeyExpansionError>>,
-    values: RefCell<Option<values::Values<'a>>>,
+    values: RefCell<values::Values<'a>>,
 }
 
 impl<'a> ReferenceDomains<'a> {
-    pub(super) fn plain(objects: &'a [ObjectReference], clocks: &'a [ClockPlaceReference]) -> Self {
+    pub(super) fn plain(
+        objects: &'a [ObjectReference],
+        clocks: &'a [ClockPlaceReference],
+        ctx: &'a EvalContext<'_>,
+    ) -> Self {
         Self {
             objects,
             clocks,
             populations: None,
             clock_populations: None,
             tester_quantities: false,
-            fund: None,
-            stopped: RefCell::new(None),
-            values: RefCell::new(None),
+            values: RefCell::new(values::Values::new(ctx)),
         }
     }
 
@@ -90,158 +91,68 @@ impl<'a> ReferenceDomains<'a> {
         populations: &'a [NodeKey],
         clocks: &'a [ClockPlaceReference],
         clock_populations: &'a [NodeKey],
-        fund: &'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
+        ctx: &'a EvalContext<'_>,
     ) -> Self {
         Self {
-            objects,
-            clocks,
             populations: Some(populations),
             clock_populations: Some(clock_populations),
-            tester_quantities: false,
-            fund: Some(fund),
-            stopped: RefCell::new(None),
-            values: RefCell::new(None),
-        }
-    }
-
-    /// Fund the ORIGINAL unattributed domain inputs through the actual caller.
-    /// The native initial-state generator supplies no field population column;
-    /// an equal reference or its membership never creates one here.
-    #[implements("FR-226-AC-13")]
-    pub(super) fn unattributed_with_funding(
-        objects: &'a [ObjectReference],
-        clocks: &'a [ClockPlaceReference],
-        fund: &'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
-    ) -> Self {
-        Self {
-            fund: Some(fund),
-            ..Self::plain(objects, clocks)
+            ..Self::plain(objects, clocks, ctx)
         }
     }
 
     #[implements("FR-226-AC-13")]
-    fn charge(&self, bytes: usize, work: u64) -> Option<()> {
-        if self.stopped.borrow().is_some() {
-            return None;
-        }
-        if let Some(fund) = self.fund {
-            if let Err(error) = fund(bytes, work) {
-                *self.stopped.borrow_mut() = Some(ModelKeyError::Origins(error).into());
-                return None;
-            }
-        } else if let Some(values) = self.values.borrow_mut().as_mut() {
-            values.work(work)?;
-            values.storage(bytes)?;
-        }
-        Some(())
+    fn poll(&self) -> Option<()> {
+        self.values.borrow_mut().poll()
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn storage(&self, bytes: usize) -> Option<()> {
+        self.values.borrow_mut().storage(bytes)
     }
 
     #[implements("FR-226-AC-13")]
     fn capacity<T>(&self, len: usize) -> Option<Vec<T>> {
-        if self.values.borrow().is_none() && self.fund.is_none() {
-            return Some(Vec::with_capacity(len));
-        }
-        let Some(bytes) = len.checked_mul(std::mem::size_of::<T>()) else {
-            return self.stop(ModelKeyError::SizeOverflow.into());
-        };
-        self.charge(0, 1)?;
-        let mut values = Vec::new();
-        if len > values.capacity() {
-            self.allocation(bytes)?;
-            if values.try_reserve_exact(len).is_err() {
-                return self.stop(
-                    ModelKeyError::Origins(ReferenceOriginProjectionError::Allocation {
-                        requested: bytes,
-                    })
-                    .into(),
-                );
-            }
-        }
-        Some(values)
+        self.values.borrow_mut().capacity(len)
     }
 
     #[implements("FR-226-AC-13")]
     fn push<T>(&self, values: &mut Vec<T>, ready: T) -> Option<()> {
-        if self.values.borrow().is_none() && self.fund.is_none() {
-            values.push(ready);
-            return Some(());
-        }
-        self.room(values, 1)?;
-        values.push(ready);
-        Some(())
+        self.values.borrow_mut().push(values, ready)
     }
 
     #[implements("FR-226-AC-13")]
     fn stop<T>(&self, original: ModelKeyExpansionError) -> Option<T> {
-        let mut stopped = self.stopped.borrow_mut();
-        if stopped.is_none() {
-            *stopped = Some(original);
+        let mut values = self.values.borrow_mut();
+        if values.stopped.is_none() {
+            values.stopped = Some(original);
         }
         None
     }
 
     #[implements("FR-226-AC-13")]
     fn allocation(&self, requested: usize) -> Option<()> {
-        if self.stopped.borrow().is_some() {
-            return None;
-        }
-        match self.values.borrow_mut().as_mut() {
-            Some(values) => values.allocation(requested),
-            None if self.fund.is_none() => Some(()),
-            None => self.stop(ModelKeyExpansionError::Expansion(super::walk::stop(
-                super::BROKEN,
-            ))),
-        }
+        self.values.borrow_mut().allocation(requested)
     }
 
     #[implements("FR-226-AC-13")]
     fn field_step(&self, name: &str) -> Option<PathStep> {
-        let mut admission = self.values.borrow_mut();
-        match (self.fund, admission.as_mut()) {
-            (Some(fund), Some(values)) => match copy_origin_field(name, fund, values) {
-                Ok(step) => Some(step),
-                Err(original) => self.stop(original),
-            },
-            (None, Some(values)) => values.text(name).map(PathStep::Field),
-            // Original ordinary metadata cloning has no diagnostic callbacks.
-            // Keep the actual declaration's names for a later paid traversal.
-            (None, None) => Some(PathStep::Field(name.to_owned())),
-            (Some(_), None) => self.stop(ModelKeyExpansionError::Expansion(super::walk::stop(
-                super::BROKEN,
-            ))),
-        }
-    }
-
-    fn value_type_copy(&self, value_type: &ValueType) -> Option<()> {
-        if let Some(values) = self.values.borrow_mut().as_mut() {
-            values.type_copy(value_type)?;
-        }
-        Some(())
+        self.values.borrow_mut().text(name).map(PathStep::Field)
     }
 
     fn node_copy_room(&self, node: &NodeKey) -> Option<()> {
-        if let Some(values) = self.values.borrow_mut().as_mut() {
-            values.node_copy_room(node)?;
-        }
-        Some(())
+        self.values.borrow_mut().node_copy_room(node)
     }
 
     fn composite<'t>(
         &self,
         types: &'t TypeEnvironment,
         key: &NodeKey,
-    ) -> Option<&'t CompositeDeclaration> {
-        match self.values.borrow_mut().as_mut() {
-            Some(values) => values.composite(types, key)?,
-            None => types.composite(key.clone()),
-        }
+    ) -> Option<Option<&'t CompositeDeclaration>> {
+        self.values.borrow_mut().composite(types, key)
     }
 
     fn is_clock_type(&self, target: &filament_exact::EffectiveId) -> Option<bool> {
-        match self.values.borrow_mut().as_mut() {
-            Some(values) => values.is_clock_type(target),
-            None => Some(fsl_semantics::model::clock_reference::is_clock_type(target)),
-        }
+        self.values.borrow_mut().is_clock_type(target)
     }
 
     fn conforms(
@@ -250,60 +161,18 @@ impl<'a> ReferenceDomains<'a> {
         sub: &filament_exact::EffectiveId,
         sup: &filament_exact::EffectiveId,
     ) -> Option<bool> {
-        match self.values.borrow_mut().as_mut() {
-            Some(values) => values.conforms(types, sub, sup),
-            None => Some(types.conforms(sub.clone(), sup.clone())),
-        }
-    }
-
-    fn union_member_copy(&self, member: &UnionMember) -> Option<UnionMember> {
-        if let Some(values) = self.values.borrow_mut().as_mut() {
-            values.variant_copy(member.variant())?;
-            values.node_copy_room(member.declaration())?;
-            values.text_room(member.identifier())?;
-        }
-        Some(member.clone())
+        self.values.borrow_mut().conforms(types, sub, sup)
     }
 
     #[implements("FR-226-AC-13")]
     fn room<T>(&self, values: &mut Vec<T>, additional: usize) -> Option<()> {
-        if self.stopped.borrow().is_some() {
-            return None;
-        }
-        let Some(required) = values.len().checked_add(additional) else {
-            return self.stop(ModelKeyError::SizeOverflow.into());
-        };
-        // Keep the original ordinary spare-capacity path and poll policy.
-        if self.fund.is_none() && self.values.borrow().is_none() && required <= values.capacity() {
-            return Some(());
-        }
-        if additional == 0 {
-            return Some(());
-        }
-        let Some(initialized) = additional.checked_mul(std::mem::size_of::<T>()) else {
-            return self.stop(ModelKeyError::SizeOverflow.into());
-        };
-        let Some(requested) = required.checked_mul(std::mem::size_of::<T>()) else {
-            return self.stop(ModelKeyError::SizeOverflow.into());
-        };
-        self.charge(initialized, 1)?;
-        if required > values.capacity() {
-            self.allocation(requested)?;
-            if values.try_reserve_exact(additional).is_err() {
-                return self.stop(
-                    ModelKeyError::Origins(ReferenceOriginProjectionError::Allocation {
-                        requested,
-                    })
-                    .into(),
-                );
-            }
-        }
-        Some(())
+        self.values.borrow_mut().room(values, additional)
     }
 
+    /// The first stop the construction met, or the value when it met none.
     #[implements("FR-226-AC-13")]
     fn finish<T>(&self, value: Option<T>) -> Result<Option<T>, ModelKeyExpansionError> {
-        match self.stopped.borrow_mut().take() {
+        match self.values.borrow_mut().stopped.take() {
             Some(error) => Err(error),
             None => Ok(value),
         }
@@ -326,176 +195,87 @@ impl<'a> ReferenceDomains<'a> {
         for population in populations {
             self.node_copy_room(population)?;
             let ready = population.clone();
-            self.push(&mut origins, ready)?;
+            self.push(origins, ready)?;
         }
-        self.charge(std::mem::size_of::<Domain>(), 1)?;
-        self.allocation(std::mem::size_of::<Domain>())?;
-        let inner = Box::new(inner);
+        let inner = self.boxed(inner)?;
         Some(Domain::Attributed {
             inner,
             populations: origins,
         })
     }
-}
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn fold_event(
-    values: &mut values::Values<'_>,
-    request: filament_exact::ValueFundingRequest,
-) -> Result<(), ()> {
-    if values.stopped.is_some() {
-        return Err(());
+    /// Box `value` after its bytes are admitted.
+    fn boxed<T>(&self, value: T) -> Option<Box<T>> {
+        self.storage(std::mem::size_of::<T>())?;
+        self.allocation(std::mem::size_of::<T>())?;
+        Some(Box::new(value))
     }
-    fsl_foundation::budget::admit_value_funding_request(
-        request,
-        values.budget,
-        &mut || ModelKeyError::Denied,
-        &mut || ModelKeyError::SizeOverflow,
-    )
-    .map_err(|original| {
-        if values.stopped.is_none() {
-            values.stopped = Some(original.into());
+
+    /// Walk `root` with every walk, frame, result and queue growth admitted
+    /// from the route's builder storage before it happens.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn fold<F: Fold>(&self, site: &mut F, root: F::Node) -> Option<F::Out> {
+        let (bounds, storage) = {
+            let values = self.values.borrow();
+            (values.bounds(), values.budget())
+        };
+        match fold_stored(site, root, bounds, storage) {
+            Ok(result) => result.ok(),
+            Err(error) => self.stop(error),
         }
-    })
-}
+    }
 
-fn fold_overflow(values: &mut values::Values<'_>) {
-    if values.stopped.is_none() {
-        values.stopped = Some(ModelKeyError::SizeOverflow.into());
+    fn node_order(&self, left: &NodeKey, right: &NodeKey) -> Option<std::cmp::Ordering> {
+        self.values.borrow_mut().node_order(left, right)
+    }
+
+    fn text_order(&self, left: &str, right: &str) -> Option<std::cmp::Ordering> {
+        self.poll()?;
+        Some(left.cmp(right))
     }
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn fold_native_failure(
-    values: &mut values::Values<'_>,
-    original: filament_exact::ValueFundingError<()>,
-) {
-    use filament_exact::ValueFundingError;
-    let native = match original {
-        ValueFundingError::Policy(()) => {
-            debug_assert!(
-                values.stopped.is_some(),
-                "the original callback stores its error before unwind"
-            );
-            return;
-        }
-        ValueFundingError::Allocation { requested } => ValueFundingError::Allocation { requested },
-        ValueFundingError::Capacity { requested } => ValueFundingError::Capacity { requested },
-    };
-    if values.stopped.is_none() {
-        // ValueFundingError is the public neutral IdentityCopyError alias.
-        values.stopped = Some(values.budget.preserve_identity_copy_failure(native));
-    }
-}
-
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn fold_values<F: Fold>(
+/// Fold `root` under `bounds`, reserving the walk's own growth from
+/// `storage`. The outer error is the stop of a refused reservation.
+fn fold_stored<F: Fold>(
     site: &mut F,
     root: F::Node,
-    values: &RefCell<&mut values::Values<'_>>,
-) -> Option<F::Out> {
-    let result = fold_with_funding(
-        site,
-        root,
-        &|request| fold_event(&mut values.borrow_mut(), request),
-        &|| fold_overflow(&mut values.borrow_mut()),
-    );
-    match result {
-        Ok(result) => result.ok(),
-        Err(original) => {
-            fold_native_failure(&mut values.borrow_mut(), original);
-            None
-        }
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<F::Out, F::Err>, ModelKeyExpansionError> {
+    let mut reservation = StorageReservation::new(bounds, storage);
+    match fold_reserved(site, root, &mut reservation) {
+        Ok(result) => Ok(result),
+        Err(_) => Err(match reservation.take_stop() {
+            Some(stop) => ModelKeyError::Stopped(stop).into(),
+            None => ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN)),
+        }),
     }
 }
 
-impl ReferenceDomains<'_> {
-    fn fold<F: Fold>(&self, site: &mut F, root: F::Node) -> Option<F::Out> {
-        if self.values.borrow().is_none() && self.fund.is_none() {
-            return fold(site, root).ok();
-        }
-        if self.values.borrow().is_none() {
-            return self.stop(ModelKeyExpansionError::Expansion(super::walk::stop(
-                super::BROKEN,
-            )));
-        }
-        let result = fold_with_funding(
-            site,
-            root,
-            &|request| {
-                let mut values = self.values.borrow_mut();
-                fold_event(
-                    values
-                        .as_mut()
-                        .expect("the constructor installed its actual admission"),
-                    request,
-                )
-            },
-            &|| {
-                let mut values = self.values.borrow_mut();
-                fold_overflow(
-                    values
-                        .as_mut()
-                        .expect("the constructor installed its actual admission"),
-                )
-            },
-        );
-        match result {
-            Ok(result) => result.ok(),
-            Err(original) => {
-                let mut values = self.values.borrow_mut();
-                fold_native_failure(
-                    values
-                        .as_mut()
-                        .expect("the original constructor admission remains installed"),
-                    original,
-                );
-                None
-            }
-        }
-    }
-}
-
-/// Diagnostic paths are produced by the native chooser itself, before the
-/// chosen value is available. The ordinary chooser has no collector.
+/// What the native chooser keeps while it builds one value: the shared
+/// admission, and, for a diagnostic choice, the selector path and the
+/// reference occurrences it produced. A chooser that is not diagnostic
+/// collects neither.
 struct ChoiceOrigins<'a, 'b, 'v> {
     path: Vec<PathStep>,
     references: Vec<ReferenceOccurrence>,
-    fund: &'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
-    stopped: Option<ModelKeyExpansionError>,
+    collect: bool,
     values: &'a RefCell<&'b mut values::Values<'v>>,
 }
 
 impl<'a, 'b, 'v> ChoiceOrigins<'a, 'b, 'v> {
-    #[implements("FR-226-AC-13")]
-    fn charge(&mut self, bytes: usize, work: u64) -> Option<()> {
-        if self.stopped.is_some() {
-            return None;
-        }
-        match (self.fund)(bytes, work) {
-            Ok(()) => Some(()),
-            Err(error) => {
-                self.stopped = Some(ModelKeyError::Origins(error).into());
-                None
-            }
-        }
-    }
-
     #[implements("FR-226-AC-13", "FR-226-AC-9")]
     fn reference(&mut self, population: &NodeKey) -> Option<()> {
-        self.charge(0, 1)?;
-        self.charge(0, 1)?;
+        if !self.collect {
+            return Some(());
+        }
         let mut values = self.values.borrow_mut();
+        values.poll()?;
         let mut path = values.capacity(self.path.len())?;
         for step in &self.path {
-            values.work(1)?;
-            match copy_origin_step(step, self.fund, &mut values) {
-                Ok(step) => values.push(&mut path, step)?,
-                Err(error) => {
-                    self.stopped = Some(error);
-                    return None;
-                }
-            }
+            let step = copy_origin_step(step, &mut values)?;
+            values.push(&mut path, step)?;
         }
         values.node_copy_room(population)?;
         let ready = ReferenceOccurrence {
@@ -507,255 +287,206 @@ impl<'a, 'b, 'v> ChoiceOrigins<'a, 'b, 'v> {
     }
 }
 
-fn value_work(origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>, work: u64) -> Option<()> {
-    if let Some(mut values) = origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        values.work(work)?;
+/// Run `choose` with a chooser over a fresh admission under `ctx`; a stop the
+/// chooser met is the error, and `None` is absence.
+fn choosing<R>(
+    ctx: &EvalContext<'_>,
+    collect: bool,
+    choose: impl FnOnce(&mut ChoiceOrigins<'_, '_, '_>) -> Option<R>,
+) -> Result<Option<(R, Vec<ReferenceOccurrence>)>, ModelKeyExpansionError> {
+    let mut admission = values::Values::new(ctx);
+    let (chosen, references) = {
+        let cell = RefCell::new(&mut admission);
+        let mut origins = ChoiceOrigins {
+            path: Vec::new(),
+            references: Vec::new(),
+            collect,
+            values: &cell,
+        };
+        let chosen = choose(&mut origins);
+        (chosen, origins.references)
+    };
+    match admission.stopped.take() {
+        Some(error) => Err(error),
+        None => Ok(chosen.map(|chosen| (chosen, references))),
     }
-    Some(())
+}
+
+/// Walk `root` with every walk, frame, result and queue growth admitted from
+/// the chooser's builder storage.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn fold_values<F: Fold>(
+    site: &mut F,
+    root: F::Node,
+    values: &RefCell<&mut values::Values<'_>>,
+) -> Option<F::Out> {
+    let (bounds, storage) = {
+        let held = values.borrow();
+        (held.bounds(), held.budget())
+    };
+    match fold_stored(site, root, bounds, storage) {
+        Ok(result) => result.ok(),
+        Err(error) => {
+            values.borrow_mut().stopped.get_or_insert(error);
+            None
+        }
+    }
+}
+
+/// The chosen value, or the stop that ended the choice. A choice that ended
+/// without a stop has no value to give, which the chooser never does.
+fn chosen<R>(
+    result: Result<Option<(R, Vec<ReferenceOccurrence>)>, ModelKeyExpansionError>,
+) -> Result<R, ModelKeyExpansionError> {
+    match result? {
+        Some((chosen, _)) => Ok(chosen),
+        None => Err(ModelKeyExpansionError::Expansion(super::walk::stop(
+            super::BROKEN,
+        ))),
+    }
+}
+
+fn value_poll(origins: &mut ChoiceOrigins<'_, '_, '_>) -> Option<()> {
+    origins.values.borrow_mut().poll()
 }
 
 #[implements("FR-226-AC-13")]
-fn value_capacity<T>(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    len: usize,
-) -> Option<Vec<T>> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().capacity(len),
-        None => Some(Vec::new()),
-    }
+fn value_capacity<T>(origins: &mut ChoiceOrigins<'_, '_, '_>, len: usize) -> Option<Vec<T>> {
+    origins.values.borrow_mut().capacity(len)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_push<T>(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     values: &mut Vec<T>,
     ready: T,
 ) -> Option<()> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().push(values, ready),
-        None => {
-            values.push(ready);
-            Some(())
-        }
-    }
+    origins.values.borrow_mut().push(values, ready)
 }
 
 // The only bulk initializers here are known immediate primitive constants
 // (None, zero Integer/u64). No fallible child work follows grant before fill.
 #[implements("FR-226-AC-13")]
 fn value_bulk_resize<T>(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     values: &mut Vec<T>,
     len: usize,
     ready: fn() -> T,
 ) -> Option<()> {
     let new = len.saturating_sub(values.len());
-    value_work(origins, u64::try_from(new).ok()?)?;
     value_room(origins, values, new)?;
     values.resize_with(len, ready);
     Some(())
 }
 
-fn value_payload(origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>) -> Option<()> {
-    if let Some(mut values) = origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        values.payload()?;
-    }
-    Some(())
-}
-
-fn value_type_copy(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    value_type: &ValueType,
-) -> Option<()> {
-    if let Some(mut values) = origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        values.type_copy(value_type)?;
-    }
-    Some(())
-}
-
-fn value_copy(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    value: &Value,
-) -> Option<Value> {
-    match origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        Some(mut values) => values.copied_value(value),
-        None => Some(value.clone()),
-    }
+fn value_copy(origins: &mut ChoiceOrigins<'_, '_, '_>, value: &Value) -> Option<Value> {
+    origins.values.borrow_mut().copied_value(value)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_integer_add(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     left: &Integer,
     right: &Integer,
 ) -> Option<Integer> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().integer_add(left, right),
-        None => Some(left.add(right)),
-    }
+    origins.values.borrow_mut().integer_add(left, right)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_integer_mul(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     left: &Integer,
     right: &Integer,
 ) -> Option<Integer> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().integer_mul(left, right),
-        None => Some(left.mul(right)),
-    }
+    origins.values.borrow_mut().integer_mul(left, right)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_integer_sub(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     left: &Integer,
     right: &Integer,
 ) -> Option<Integer> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().integer_sub(left, right),
-        None => Some(left.sub(right)),
-    }
+    origins.values.borrow_mut().integer_sub(left, right)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_integer_pow(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     value: &Integer,
     exponent: &Integer,
 ) -> Option<Integer> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().integer_pow(value, exponent),
-        None => Some(value.pow(exponent)),
-    }
+    origins.values.borrow_mut().integer_pow(value, exponent)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_integer_div_mod_floor(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     value: &Integer,
     divisor: filament_exact::NonZeroInteger<'_>,
 ) -> Option<(Integer, Integer)> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins
-            .values
-            .borrow_mut()
-            .integer_div_mod_floor(value, divisor),
-        None => Some(value.div_mod_floor(divisor)),
-    }
+    origins
+        .values
+        .borrow_mut()
+        .integer_div_mod_floor(value, divisor)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_integer_order(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     left: &Integer,
     right: &Integer,
 ) -> Option<std::cmp::Ordering> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().integer_order(left, right),
-        None => Some(left.cmp(right)),
-    }
+    origins.values.borrow_mut().integer_order(left, right)
 }
 
 #[implements("FR-226-AC-13")]
 fn value_room<T>(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     values: &mut Vec<T>,
     additional: usize,
 ) -> Option<()> {
-    match origins.as_deref_mut() {
-        Some(origins) => origins.values.borrow_mut().room(values, additional),
-        None => Some(()),
-    }
+    origins.values.borrow_mut().room(values, additional)
 }
 
-fn value_integer_copy(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    value: &Integer,
-) -> Option<Integer> {
-    match origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        Some(mut values) => values.integer_copy(value),
-        None => Some(value.clone()),
-    }
+fn value_integer_copy(origins: &mut ChoiceOrigins<'_, '_, '_>, value: &Integer) -> Option<Integer> {
+    origins.values.borrow_mut().integer_copy(value)
 }
 
 fn value_push_char(
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
     text: &mut String,
     character: char,
 ) -> Option<()> {
-    match origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        Some(mut values) => values.push_char(text, character),
-        None => {
-            text.push(character);
-            Some(())
-        }
-    }
+    origins.values.borrow_mut().push_char(text, character)
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-9")]
-fn copy_origin_step(
-    step: &PathStep,
-    fund: &dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
-    values: &mut values::Values<'_>,
-) -> Result<PathStep, ModelKeyExpansionError> {
+fn copy_origin_step(step: &PathStep, values: &mut values::Values<'_>) -> Option<PathStep> {
     match step {
-        PathStep::Field(name) => copy_origin_field(name, fund, values),
-        PathStep::Index(index) => Ok(PathStep::Index(*index)),
-        PathStep::OptionValue => Ok(PathStep::OptionValue),
+        PathStep::Field(name) => values.text(name).map(PathStep::Field),
+        PathStep::Index(index) => Some(PathStep::Index(*index)),
+        PathStep::OptionValue => Some(PathStep::OptionValue),
     }
-}
-
-#[implements("FR-226-AC-13")]
-fn copy_origin_field(
-    name: &str,
-    fund: &dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
-    values: &mut values::Values<'_>,
-) -> Result<PathStep, ModelKeyExpansionError> {
-    let work = u64::try_from(name.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
-    fund(name.len(), work).map_err(ModelKeyError::Origins)?;
-    let mut copy = String::new();
-    if !name.is_empty() {
-        let result = values.allocation(name.len());
-        values.required(result)?;
-    }
-    copy.try_reserve_exact(name.len()).map_err(|_| {
-        ModelKeyError::Origins(ReferenceOriginProjectionError::Allocation {
-            requested: name.len(),
-        })
-    })?;
-    copy.push_str(name);
-    Ok(PathStep::Field(copy))
 }
 
 /// Adapt a validated clock-place value to the common Reference domain form.
+///
+/// # Errors
+///
+/// The stop of a construction that exceeded the route's bounds. `Ok(None)`
+/// is a place whose spelling is not an object identity.
 pub(super) fn clock_reference_as_object(
     reference: &ClockPlaceReference,
-) -> Option<ObjectReference> {
-    Some(ObjectReference::new(
-        reference.universe().clone(),
-        fsl_semantics::clock_reference_target(),
-        ObjectId::new(reference.text()).ok()?,
-    ))
+    ctx: &EvalContext<'_>,
+) -> Result<Option<ObjectReference>, ModelKeyExpansionError> {
+    let mut admission = values::Values::new(ctx);
+    let target = fsl_semantics::clock_reference_target();
+    let converted = admission.clock_as_object(reference, &target);
+    match admission.stopped.take() {
+        Some(error) => Err(error),
+        None => Ok(converted),
+    }
 }
 
 /// Each record type's slot indices in declaration order, the first the most
@@ -766,71 +497,64 @@ pub(crate) type RecordOrders = BTreeMap<NodeKey, Vec<usize>>;
 /// The slot indices of each record of `types` in the declaration order
 /// `declared` names its fields, then any slot it does not name in slot
 /// order.
+///
+/// # Errors
+///
+/// The stop of a lookup that exceeded the route's bounds.
 pub(crate) fn record_orders(
     types: &TypeEnvironment,
     declared: &BTreeMap<NodeKey, Vec<String>>,
-) -> RecordOrders {
-    declared
-        .iter()
-        .filter_map(|(declaration, names)| {
-            let CompositeShape::Record(fields) = types.composite(declaration.clone())?.shape()
-            else {
-                return None;
-            };
-            let mut order: Vec<usize> = names
-                .iter()
-                .filter_map(|name| fields.iter().position(|field| field.name() == name))
-                .collect();
-            let rest: Vec<usize> = (0..fields.len())
-                .filter(|slot| !order.contains(slot))
-                .collect();
-            order.extend(rest);
-            Some((declaration.clone(), order))
-        })
-        .collect()
+    ctx: &EvalContext<'_>,
+) -> Result<RecordOrders, ModelKeyExpansionError> {
+    let mut admission = values::Values::new(ctx);
+    let mut orders = RecordOrders::new();
+    for (declaration, names) in declared {
+        let Some(Some(declared)) = admission.composite(types, declaration) else {
+            if let Some(error) = admission.stopped.take() {
+                return Err(error);
+            }
+            continue;
+        };
+        let CompositeShape::Record(fields) = declared.shape() else {
+            continue;
+        };
+        let mut order: Vec<usize> = names
+            .iter()
+            .filter_map(|name| fields.iter().position(|field| field.name() == name))
+            .collect();
+        let rest: Vec<usize> = (0..fields.len())
+            .filter(|slot| !order.contains(slot))
+            .collect();
+        order.extend(rest);
+        orders.insert(declaration.clone(), order);
+    }
+    Ok(orders)
 }
 
 /// The composite declarations open on a walk's current path, innermost
-/// last, with a set for the membership test so a deep path costs no
-/// quadratic scan.
+/// last. Membership is a scan over the admitted path, so a deep path costs
+/// storage only for the path itself.
 #[derive(Default)]
 struct OpenDeclarations {
     path: Vec<NodeKey>,
-    members: std::collections::BTreeSet<NodeKey>,
-}
-
-impl OpenDeclarations {
-    fn contains(&self, declaration: &NodeKey) -> bool {
-        self.members.contains(declaration)
-    }
-
-    fn push(&mut self, declaration: NodeKey) {
-        self.members.insert(declaration.clone());
-        self.path.push(declaration);
-    }
-
-    fn pop(&mut self) {
-        if let Some(declaration) = self.path.pop() {
-            self.members.remove(&declaration);
-        }
-    }
 }
 
 /// Positions of clock-reference leaves from the SAME original Fold.
+///
+/// # Errors
+///
+/// The stop of a walk that exceeded the route's bounds.
 pub(super) fn clock_reference_paths(
     value_type: &ValueType,
     types: &TypeEnvironment,
-) -> Vec<Vec<u32>> {
-    let mut site = ClockReferencePaths {
-        types,
-        path: Vec::new(),
-        entered: OpenDeclarations::default(),
-        paths: Vec::new(),
-        values: None,
-    };
-    fold(&mut site, (value_type, None))
-        .unwrap_or_else(|_| unreachable!("ordinary path collection has no admission"));
-    site.paths
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Vec<u32>>, ModelKeyExpansionError> {
+    let mut admission = values::Values::new(ctx);
+    let paths = clock_reference_paths_with(value_type, types, &mut admission);
+    match admission.stopped.take() {
+        Some(error) => Err(error),
+        None => Ok(paths.unwrap_or_default()),
+    }
 }
 
 pub(super) fn clock_reference_paths_with(
@@ -840,15 +564,22 @@ pub(super) fn clock_reference_paths_with(
 ) -> Option<Vec<Vec<u32>>> {
     let path = admission.capacity(0)?;
     let paths = admission.capacity(0)?;
+    let (bounds, storage) = (admission.bounds(), admission.budget());
     let values = RefCell::new(admission);
     let mut site = ClockReferencePaths {
         types,
         path,
         entered: OpenDeclarations::default(),
         paths,
-        values: Some(&values),
+        values: &values,
     };
-    fold_values(&mut site, (value_type, None), &values)?;
+    match fold_stored(&mut site, (value_type, None), bounds, storage) {
+        Ok(result) => result.ok()?,
+        Err(error) => {
+            values.borrow_mut().stopped.get_or_insert(error);
+            return None;
+        }
+    }
     Some(site.paths)
 }
 
@@ -857,60 +588,30 @@ struct ClockReferencePaths<'t, 'a, 'b, 'v> {
     path: Vec<u32>,
     entered: OpenDeclarations,
     paths: Vec<Vec<u32>>,
-    values: Option<&'a RefCell<&'b mut values::Values<'v>>>,
+    values: &'a RefCell<&'b mut values::Values<'v>>,
 }
 
 impl ClockReferencePaths<'_, '_, '_, '_> {
-    fn work(&self) -> Option<()> {
-        match self.values {
-            Some(values) => values.borrow_mut().work(1),
-            None => Some(()),
-        }
+    fn poll(&self) -> Option<()> {
+        self.values.borrow_mut().poll()
     }
     fn push<T>(&self, list: &mut Vec<T>, ready: T) -> Option<()> {
-        match self.values {
-            Some(values) => values.borrow_mut().push(list, ready),
-            None => {
-                list.push(ready);
-                Some(())
-            }
-        }
+        self.values.borrow_mut().push(list, ready)
     }
     fn capacity<T>(&self, len: usize) -> Option<Vec<T>> {
-        match self.values {
-            Some(values) => values.borrow_mut().capacity(len),
-            None => Some(Vec::new()),
-        }
+        self.values.borrow_mut().capacity(len)
     }
     fn is_clock(&self, target: &filament_exact::EffectiveId) -> Option<bool> {
-        match self.values {
-            Some(values) => values.borrow_mut().is_clock_type(target),
-            None => Some(fsl_semantics::model::clock_reference::is_clock_type(target)),
-        }
+        self.values.borrow_mut().is_clock_type(target)
     }
     fn open(&self, key: &NodeKey) -> Option<bool> {
-        let Some(values) = self.values else {
-            return Some(self.entered.contains(key));
-        };
-        self.work()?;
-        let mut prior = self.entered.path.iter();
-        loop {
-            self.work()?;
-            let Some(prior) = prior.next() else {
-                return Some(false);
-            };
-            let mut values = values.borrow_mut();
-            let compared =
-                prior.compare_with_funding(key, &mut |event| fold_event(&mut values, event));
-            match compared {
-                Ok(order) if order.is_eq() => return Some(true),
-                Ok(_) => {}
-                Err(original) => {
-                    fold_native_failure(&mut values, original);
-                    return None;
-                }
+        let mut values = self.values.borrow_mut();
+        for prior in &self.entered.path {
+            if values.nodes_equal(prior, key)? {
+                return Some(true);
             }
         }
+        Some(false)
     }
 }
 
@@ -925,15 +626,12 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
         (value_type, index): Self::Node,
         kids: &mut Kids<'_, '_, Self::Node>,
     ) -> Result<Entered<Self::Frame, ()>, NoDomain> {
-        self.work().ok_or(NoDomain)?;
+        self.poll().ok_or(NoDomain)?;
         if let Some(index) = index {
-            match self.values {
-                Some(values) => values
-                    .borrow_mut()
-                    .push(&mut self.path, index)
-                    .ok_or(NoDomain)?,
-                None => self.path.push(index),
-            }
+            self.values
+                .borrow_mut()
+                .push(&mut self.path, index)
+                .ok_or(NoDomain)?;
         }
         let clock = match value_type {
             ValueType::ClockReference => true,
@@ -945,13 +643,10 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
             for at in &self.path {
                 self.push(&mut path, *at).ok_or(NoDomain)?;
             }
-            match self.values {
-                Some(values) => values
-                    .borrow_mut()
-                    .push(&mut self.paths, path)
-                    .ok_or(NoDomain)?,
-                None => self.paths.push(path),
-            }
+            self.values
+                .borrow_mut()
+                .push(&mut self.paths, path)
+                .ok_or(NoDomain)?;
         }
         let mut composite = false;
         let mut children = self.capacity(0).ok_or(NoDomain)?;
@@ -962,23 +657,18 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
                 .ok_or(NoDomain)?,
             ValueType::Map(map) => self.push(&mut children, map.values()).ok_or(NoDomain)?,
             ValueType::Composite(key) if !self.open(key).ok_or(NoDomain)? => {
-                match self.values {
-                    Some(values) => {
-                        let mut values = values.borrow_mut();
-                        values.node_copy_room(key).ok_or(NoDomain)?;
-                        let ready = key.clone();
-                        values.push(&mut self.entered.path, ready).ok_or(NoDomain)?;
-                    }
-                    None => self.entered.push(key.clone()),
+                {
+                    let mut values = self.values.borrow_mut();
+                    values.node_copy_room(key).ok_or(NoDomain)?;
+                    let ready = key.clone();
+                    values.push(&mut self.entered.path, ready).ok_or(NoDomain)?;
                 }
                 composite = true;
-                let descriptor = match self.values {
-                    Some(values) => values
-                        .borrow_mut()
-                        .composite(self.types, key)
-                        .ok_or(NoDomain)?,
-                    None => self.types.composite(key.clone()),
-                };
+                let descriptor = self
+                    .values
+                    .borrow_mut()
+                    .composite(self.types, key)
+                    .ok_or(NoDomain)?;
                 match descriptor.map(CompositeDeclaration::shape) {
                     Some(CompositeShape::Record(fields)) => {
                         for field in fields {
@@ -1011,13 +701,9 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
     }
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn exit(&mut self, (index, composite): Self::Frame, _: &mut [()]) -> Result<(), NoDomain> {
-        self.work().ok_or(NoDomain)?;
+        self.poll().ok_or(NoDomain)?;
         if composite {
-            if self.values.is_some() {
-                self.entered.path.pop();
-            } else {
-                self.entered.pop();
-            }
+            self.entered.path.pop();
         }
         if index.is_some() {
             self.path.pop();
@@ -1091,8 +777,9 @@ impl Space {
         objects: &[ObjectReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<Self> {
-        Self::of_with_clock_references(value_type, objects, &[], types, orders)
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
+        Self::of_with_clock_references(value_type, objects, &[], types, orders, ctx)
     }
 
     fn of_with_clock_references(
@@ -1101,8 +788,9 @@ impl Space {
         clock_references: &[ClockPlaceReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<Self> {
-        let references = ReferenceDomains::plain(objects, clock_references);
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
+        let references = ReferenceDomains::plain(objects, clock_references, ctx);
         Self::of_references(value_type, &references, types, orders)
     }
 
@@ -1112,17 +800,22 @@ impl Space {
         references: &ReferenceDomains<'_>,
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
         let mut builder = Builder::new(references, types, orders);
-        match references.fold(&mut builder, Want::Space(value_type))? {
-            Built::Space(space) => Some(space),
-            Built::Domain(_) => None,
-        }
+        let space = match references.fold(&mut builder, Want::Space(value_type)) {
+            Some(Built::Space(space)) => Some(space),
+            Some(Built::Domain(_)) | None => None,
+        };
+        references.finish(space)
     }
 
-    /// The value at `index`; `None` past the end.
-    fn nth(&self, index: u128) -> Option<Value> {
-        unrank(Ranked::Space(self, index), &mut TextCache::default())
+    /// The value at `index`; `Ok(None)` past the end.
+    fn nth(
+        &self,
+        index: u128,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Value>, ModelKeyExpansionError> {
+        unrank(Ranked::Space(self, index), &mut TextCache::default(), ctx)
     }
 }
 
@@ -1229,57 +922,6 @@ struct Builder<'a, 'r, 'v> {
     visiting: OpenDeclarations,
 }
 
-impl ReferenceDomains<'_> {
-    fn paid(&self) -> bool {
-        self.fund.is_some() || self.values.borrow().is_some()
-    }
-
-    fn node_order(&self, left: &NodeKey, right: &NodeKey) -> Option<std::cmp::Ordering> {
-        let mut held = self.values.borrow_mut();
-        match held.as_mut() {
-            Some(values) => {
-                let result =
-                    left.compare_with_funding(right, &mut |event| fold_event(values, event));
-                match result {
-                    Ok(order) => Some(order),
-                    Err(original) => {
-                        fold_native_failure(values, original);
-                        None
-                    }
-                }
-            }
-            None if self.fund.is_none() => Some(left.cmp(right)),
-            None => self.stop(ModelKeyExpansionError::Expansion(super::walk::stop(
-                super::BROKEN,
-            ))),
-        }
-    }
-
-    fn text_order(&self, left: &str, right: &str) -> Option<std::cmp::Ordering> {
-        let mut held = self.values.borrow_mut();
-        match held.as_mut() {
-            Some(values) => {
-                let result = filament_exact::compare_bytes_with_funding(
-                    left.as_bytes(),
-                    right.as_bytes(),
-                    &mut |event| fold_event(values, event),
-                );
-                match result {
-                    Ok(order) => Some(order),
-                    Err(original) => {
-                        fold_native_failure(values, original);
-                        None
-                    }
-                }
-            }
-            None if self.fund.is_none() => Some(left.cmp(right)),
-            None => self.stop(ModelKeyExpansionError::Expansion(super::walk::stop(
-                super::BROKEN,
-            ))),
-        }
-    }
-}
-
 impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
     fn new(
         references: &'r ReferenceDomains<'v>,
@@ -1295,47 +937,29 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
     }
 
     fn open(&self, declaration: &NodeKey) -> Option<bool> {
-        if !self.references.paid() {
-            return Some(self.visiting.contains(declaration));
-        }
-        self.references.charge(0, 1)?;
-        let mut open = self.visiting.path.iter();
-        loop {
-            self.references.charge(0, 1)?;
-            let Some(previous) = open.next() else {
-                return Some(false);
-            };
+        self.references.poll()?;
+        for previous in &self.visiting.path {
             if self.references.node_order(previous, declaration)?.is_eq() {
                 return Some(true);
             }
         }
+        Some(false)
     }
 
     fn push_open(&mut self, declaration: &NodeKey) -> Option<()> {
-        if self.references.paid() {
-            self.references.node_copy_room(declaration)?;
-            let ready = declaration.clone();
-            self.references.push(&mut self.visiting.path, ready)
-        } else {
-            self.visiting.push(declaration.clone());
-            Some(())
-        }
+        self.references.node_copy_room(declaration)?;
+        let ready = declaration.clone();
+        self.references.push(&mut self.visiting.path, ready)
     }
 
     fn pop_open(&mut self) -> Option<()> {
-        self.references.charge(0, 1)?;
-        if self.references.paid() {
-            self.visiting.path.pop();
-        } else {
-            self.visiting.pop();
-        }
+        self.references.poll()?;
+        self.visiting.path.pop();
         Some(())
     }
 
     fn boxed<T>(&self, value: T) -> Option<Box<T>> {
-        self.references.charge(std::mem::size_of::<T>(), 1)?;
-        self.references.allocation(std::mem::size_of::<T>())?;
-        Some(Box::new(value))
+        self.references.boxed(value)
     }
 
     fn domain<'t>(
@@ -1346,7 +970,7 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
     where
         'a: 't,
     {
-        self.references.charge(0, 1).ok_or(NoDomain)?;
+        self.references.poll().ok_or(NoDomain)?;
         let leaf = |domain| Ok(Entered::Done(Built::Domain(domain)));
         match value_type {
             ValueType::Boolean => leaf(Domain::Boolean),
@@ -1354,41 +978,29 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
             ValueType::CarriedQuantity(carried) => leaf(self.carried_quantity(carried)?),
             ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
             ValueType::Int(interval) => {
-                let (span, lower) = match self.references.values.borrow_mut().as_mut() {
-                    Some(values) => {
-                        let difference = values
-                            .integer_sub(interval.upper(), interval.lower())
-                            .ok_or(NoDomain)?;
-                        (
-                            values
-                                .integer_add(&difference, &Integer::one())
-                                .ok_or(NoDomain)?,
-                            values.integer_copy(interval.lower()).ok_or(NoDomain)?,
-                        )
-                    }
-                    None => (
-                        interval.upper().sub(interval.lower()).add(&Integer::one()),
-                        interval.lower().clone(),
-                    ),
+                let (span, lower, length) = {
+                    let mut values = self.references.values.borrow_mut();
+                    let difference = values
+                        .integer_sub(interval.upper(), interval.lower())
+                        .ok_or(NoDomain)?;
+                    let span = values
+                        .integer_add(&difference, &Integer::one())
+                        .ok_or(NoDomain)?;
+                    let lower = values.integer_copy(interval.lower()).ok_or(NoDomain)?;
+                    let length = values.integer_u64(&span).ok_or(NoDomain)?;
+                    (span, lower, length)
                 };
-                let length = match self.references.values.borrow_mut().as_mut() {
-                    Some(values) => values.integer_u64(&span).ok_or(NoDomain)?,
-                    None => span.to_u64(),
-                };
+                drop(span);
                 leaf(Domain::Int {
                     lower,
                     len: length.map_or(u128::MAX, u128::from),
                 })
             }
             ValueType::Option(payload) => {
-                let payload_type = if self.references.paid() {
-                    self.references
-                        .value_type_copy(value_type)
-                        .ok_or(NoDomain)?;
-                    std::borrow::Cow::Owned(Arc::clone(payload))
-                } else {
-                    std::borrow::Cow::Borrowed(payload)
-                };
+                self.references
+                    .storage(std::mem::size_of::<Arc<ValueType>>())
+                    .ok_or(NoDomain)?;
+                let payload_type = std::borrow::Cow::Borrowed(payload);
                 kids.try_push(Want::Domain(payload)).map_err(|_| NoDomain)?;
                 Ok(Entered::Open(Building::Option(payload_type)))
             }
@@ -1404,12 +1016,12 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                         .capacity(self.references.clocks.len())
                         .ok_or(NoDomain)?;
                     for reference in self.references.clocks {
-                        let copied = match self.references.values.borrow_mut().as_mut() {
-                            Some(values) => {
-                                values.clock_as_object(reference, target).ok_or(NoDomain)?
-                            }
-                            None => clock_reference_as_object(reference).ok_or(NoDomain)?,
-                        };
+                        let copied = self
+                            .references
+                            .values
+                            .borrow_mut()
+                            .clock_as_object(reference, target)
+                            .ok_or(NoDomain)?;
                         self.references.push(&mut objects, copied).ok_or(NoDomain)?;
                     }
                     let cardinality = objects.len();
@@ -1435,10 +1047,10 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                         ),
                         None => None,
                     };
-                    self.references.charge(0, 1).ok_or(NoDomain)?;
+                    self.references.poll().ok_or(NoDomain)?;
                     let mut rows = self.references.objects.iter().enumerate();
                     loop {
-                        self.references.charge(0, 1).ok_or(NoDomain)?;
+                        self.references.poll().ok_or(NoDomain)?;
                         let Some((at, object)) = rows.next() else {
                             break;
                         };
@@ -1449,10 +1061,12 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                         {
                             continue;
                         }
-                        let copied = match self.references.values.borrow_mut().as_mut() {
-                            Some(values) => values.reference_copy(object).ok_or(NoDomain)?,
-                            None => object.clone(),
-                        };
+                        let copied = self
+                            .references
+                            .values
+                            .borrow_mut()
+                            .reference_copy(object)
+                            .ok_or(NoDomain)?;
                         self.references.push(&mut objects, copied).ok_or(NoDomain)?;
                         if let Some(output) = &mut populations {
                             let population = self
@@ -1483,10 +1097,12 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                     .capacity(self.references.clocks.len())
                     .ok_or(NoDomain)?;
                 for clock in self.references.clocks {
-                    let copied = match self.references.values.borrow_mut().as_mut() {
-                        Some(values) => values.clock_copy(clock).ok_or(NoDomain)?,
-                        None => clock.clone(),
-                    };
+                    let copied = self
+                        .references
+                        .values
+                        .borrow_mut()
+                        .clock_copy(clock)
+                        .ok_or(NoDomain)?;
                     self.references.push(&mut clocks, copied).ok_or(NoDomain)?;
                 }
                 let cardinality = clocks.len();
@@ -1518,23 +1134,25 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
     where
         'a: 't,
     {
-        self.references.charge(0, 1).ok_or(NoDomain)?;
+        self.references.poll().ok_or(NoDomain)?;
         match value_type {
             ValueType::Enum(shape) => {
                 let mut values = self.references.capacity(0).ok_or(NoDomain)?;
-                self.references.charge(0, 1).ok_or(NoDomain)?;
+                self.references.poll().ok_or(NoDomain)?;
                 let mut variants = shape.variants();
                 let mut rank = 0usize;
                 loop {
-                    self.references.charge(0, 1).ok_or(NoDomain)?;
+                    self.references.poll().ok_or(NoDomain)?;
                     let Some(variant) = variants.next() else {
                         break;
                     };
-                    if let Some(admission) = self.references.values.borrow_mut().as_mut() {
-                        admission.variant_copy(variant).ok_or(NoDomain)?;
-                    }
                     let admitted_rank = u32::try_from(rank).map_err(|_| NoDomain)?;
-                    let ready = Value::Enum(EnumMember::new(variant.clone(), admitted_rank));
+                    let ready = self
+                        .references
+                        .values
+                        .borrow_mut()
+                        .enum_value(variant, admitted_rank)
+                        .ok_or(NoDomain)?;
                     self.references.push(&mut values, ready).ok_or(NoDomain)?;
                     rank = rank.checked_add(1).ok_or(NoDomain)?;
                 }
@@ -1547,6 +1165,7 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                 let shape = self
                     .references
                     .composite(self.types, declaration)
+                    .ok_or(NoDomain)?
                     .ok_or(NoDomain)?
                     .shape();
                 let selectors = match shape {
@@ -1601,30 +1220,19 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                         for member in declared {
                             self.references.push(&mut order, member).ok_or(NoDomain)?;
                         }
-                        if self.references.paid() {
-                            for position in 1..order.len() {
-                                let mut at = position;
-                                while at > 0
-                                    && self
-                                        .references
-                                        .text_order(
-                                            order[at - 1].identifier(),
-                                            order[at].identifier(),
-                                        )
-                                        .ok_or(NoDomain)?
-                                        .is_gt()
-                                {
-                                    self.references.charge(0, 1).ok_or(NoDomain)?;
-                                    order.swap(at - 1, at);
-                                    at -= 1;
-                                }
+                        for position in 1..order.len() {
+                            let mut at = position;
+                            while at > 0
+                                && self
+                                    .references
+                                    .text_order(order[at - 1].identifier(), order[at].identifier())
+                                    .ok_or(NoDomain)?
+                                    .is_gt()
+                            {
+                                self.references.poll().ok_or(NoDomain)?;
+                                order.swap(at - 1, at);
+                                at -= 1;
                             }
-                        } else {
-                            order.sort_by(|left, right| {
-                                left.identifier()
-                                    .as_bytes()
-                                    .cmp(right.identifier().as_bytes())
-                            });
                         }
                         let mut selected = self.references.capacity(order.len()).ok_or(NoDomain)?;
                         for member in order {
@@ -1698,10 +1306,13 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                     .boxed(built_domain(&mut first(kids)?)?)
                     .ok_or(NoDomain)?;
                 let bound = collection.bound().ok_or(NoDomain)?;
-                self.references
-                    .value_type_copy(collection.element())
+                let collection = self
+                    .references
+                    .values
+                    .borrow_mut()
+                    .copied_collection(collection)
                     .ok_or(NoDomain)?;
-                let (collection, min, max) = (collection.clone(), bound.minimum(), bound.maximum());
+                let (min, max) = (bound.minimum(), bound.maximum());
                 Built::Domain(match collection.kind() {
                     CollectionKind::Sequence => Domain::Sequence {
                         collection,
@@ -1742,18 +1353,12 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                         .push(&mut fields, (optional, space))
                         .ok_or(NoDomain)?;
                 }
-                let order = if !self.references.paid() {
-                    self.orders
-                        .get(declaration)
-                        .filter(|order| order.len() == fields.len())
-                        .cloned()
-                        .unwrap_or_else(|| (0..fields.len()).collect())
-                } else {
+                let order = {
                     let mut chosen = None;
-                    self.references.charge(0, 1).ok_or(NoDomain)?;
+                    self.references.poll().ok_or(NoDomain)?;
                     let mut rows = self.orders.iter();
                     loop {
-                        self.references.charge(0, 1).ok_or(NoDomain)?;
+                        self.references.poll().ok_or(NoDomain)?;
                         let Some((key, order)) = rows.next() else {
                             break;
                         };
@@ -1860,7 +1465,7 @@ enum Counting {
 struct Counter<'c, 'd, 'o, 'a, 'b, 'v> {
     cache: &'c mut TextCache,
     counts: &'c mut Counts,
-    origins: Option<&'o mut ChoiceOrigins<'a, 'b, 'v>>,
+    origins: &'o mut ChoiceOrigins<'a, 'b, 'v>,
     counted: PhantomData<Counted<'d>>,
 }
 
@@ -1878,17 +1483,18 @@ impl Counted<'_> {
 
 impl Counter<'_, '_, '_, '_, '_, '_> {
     fn remember(&mut self, key: (bool, usize), count: u128) -> Result<u128, NoDomain> {
-        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+        value_poll(&mut self.origins).ok_or(NoDomain)?;
         if let Some(held) = self.counts.get_mut(&key) {
             *held = count;
             return Ok(count);
         }
-        // The ready primitive key/count owns no buffers. This is the same
-        // fixed metadata-map entry unit as CallerKey::add_index; native hash
-        // allocation is still the original infallible HashMap contract.
-        if let Some(origins) = self.origins.as_deref_mut() {
-            origins.values.borrow_mut().storage(256).ok_or(NoDomain)?;
-        }
+        // The key and count own no buffers; each map entry is admitted as one
+        // fixed-size unit before it is inserted.
+        self.origins
+            .values
+            .borrow_mut()
+            .storage(256)
+            .ok_or(NoDomain)?;
         self.counts.insert(key, count);
         Ok(count)
     }
@@ -1906,7 +1512,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
         counted: Counted<'d>,
         kids: &mut Kids<'_, '_, Counted<'d>>,
     ) -> Result<Entered<Self::Frame, u128>, NoDomain> {
-        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+        value_poll(&mut self.origins).ok_or(NoDomain)?;
         let key = counted.key();
         if let Some(count) = self.counts.get(&key) {
             return Ok(Entered::Done(*count));
@@ -1975,22 +1581,14 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                             let count = text_domain_count_selected(
                                 text_type,
                                 self.cache,
-                                self.origins.as_deref_mut(),
-                            );
-                            if let Some(origins) = self.origins.as_deref_mut() {
-                                let Some(count) = count else {
-                                    return Err(NoDomain);
-                                };
-                                origins
-                                    .values
-                                    .borrow_mut()
-                                    .count_u128(&count)
-                                    .ok_or(NoDomain)?
-                            } else {
-                                count
-                                    .and_then(|count| count.to_string().parse().ok())
-                                    .unwrap_or(u128::MAX)
-                            }
+                                &mut *self.origins,
+                            )
+                            .ok_or(NoDomain)?;
+                            self.origins
+                                .values
+                                .borrow_mut()
+                                .count_u128(&count)
+                                .ok_or(NoDomain)?
                         }
                         Domain::Attributed { .. }
                         | Domain::Space(_)
@@ -2014,11 +1612,11 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                 Space::Union(members) => {
                     let mut lengths =
                         value_capacity(&mut self.origins, members.len()).ok_or(NoDomain)?;
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     for (_, positions) in members {
-                        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                        value_poll(&mut self.origins).ok_or(NoDomain)?;
                         for space in positions {
-                            value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                            value_poll(&mut self.origins).ok_or(NoDomain)?;
                             kids.try_push(Counted::Space(space)).map_err(|_| NoDomain)?;
                         }
                         value_push(&mut self.origins, &mut lengths, positions.len())
@@ -2029,9 +1627,9 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                 Space::Composite { fields, .. } => {
                     let mut optional =
                         value_capacity(&mut self.origins, fields.len()).ok_or(NoDomain)?;
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     for (present, space) in fields {
-                        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                        value_poll(&mut self.origins).ok_or(NoDomain)?;
                         kids.try_push(Counted::Space(space)).map_err(|_| NoDomain)?;
                         value_push(&mut self.origins, &mut optional, *present).ok_or(NoDomain)?;
                     }
@@ -2044,7 +1642,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn exit(&mut self, (key, counting): Self::Frame, kids: &mut [u128]) -> Result<u128, NoDomain> {
-        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+        value_poll(&mut self.origins).ok_or(NoDomain)?;
         let first = kids.first().copied().unwrap_or(0);
         let count = match counting {
             Counting::Same => first,
@@ -2052,7 +1650,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Sequence { min, max } => {
                 let mut total = 0u128;
                 for length in min..=max {
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     total = total.saturating_add(
                         power_selected(first, length, &mut self.origins).ok_or(NoDomain)?,
                     );
@@ -2062,7 +1660,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Combinations { min, max, repeat } => {
                 let mut total = 0u128;
                 for count in min..=max {
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     total = total.saturating_add(
                         combinations_selected(first, u128::from(count), repeat, &mut self.origins)
                             .ok_or(NoDomain)?,
@@ -2073,7 +1671,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Arrangements { min, max } => {
                 let mut total = 0u128;
                 for length in min..=max {
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     total = total.saturating_add(
                         arrangements_selected(first, u128::from(length), &mut self.origins)
                             .ok_or(NoDomain)?,
@@ -2085,10 +1683,10 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                 let mut total = 0u128;
                 let mut kids = kids.iter();
                 for positions in members {
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     let mut product = 1u128;
                     for count in kids.by_ref().take(positions) {
-                        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                        value_poll(&mut self.origins).ok_or(NoDomain)?;
                         product = product.saturating_mul(*count);
                     }
                     total = total.saturating_add(product);
@@ -2098,7 +1696,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Composite(optional) => {
                 let mut total = 1u128;
                 for (optional, count) in optional.iter().zip(kids.iter()) {
-                    value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+                    value_poll(&mut self.origins).ok_or(NoDomain)?;
                     total = total.saturating_mul(count.saturating_add(u128::from(*optional)));
                 }
                 total
@@ -2108,15 +1706,24 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
     }
 }
 
-fn count(counted: Counted<'_>, cache: &mut TextCache) -> u128 {
-    count_with(counted, cache, &mut Counts::new())
+/// How many values `counted` holds, saturating at `u128::MAX`.
+fn count(
+    counted: Counted<'_>,
+    cache: &mut TextCache,
+    ctx: &EvalContext<'_>,
+) -> Result<u128, ModelKeyExpansionError> {
+    count_with(counted, cache, &mut Counts::new(), ctx)
 }
 
-fn count_with(counted: Counted<'_>, cache: &mut TextCache, counts: &mut Counts) -> u128 {
-    match count_selected(counted, cache, counts, None) {
-        Some(count) => count,
-        None => unreachable!("ordinary counting has no refusal policy"),
-    }
+fn count_with(
+    counted: Counted<'_>,
+    cache: &mut TextCache,
+    counts: &mut Counts,
+    ctx: &EvalContext<'_>,
+) -> Result<u128, ModelKeyExpansionError> {
+    chosen(choosing(ctx, false, |origins| {
+        count_selected(counted, cache, counts, origins)
+    }))
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -2124,19 +1731,16 @@ fn count_selected(
     counted: Counted<'_>,
     cache: &mut TextCache,
     counts: &mut Counts,
-    origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<u128> {
-    let funding = origins.as_deref().map(|origins| origins.values);
+    let values = origins.values;
     let mut counter = Counter {
         cache,
         counts,
         origins,
         counted: PhantomData,
     };
-    match funding {
-        Some(values) => fold_values(&mut counter, counted, values),
-        None => fold(&mut counter, counted).ok(),
-    }
+    fold_values(&mut counter, counted, values)
 }
 
 /// A domain or a space, and the index of the value [`unrank`] is asked for.
@@ -2210,50 +1814,38 @@ struct Unranker<'c, 'd, 'o, 'a, 'b, 'v> {
     /// The counts of the nodes below the root, all borrowed for `'d`.
     counts: Counts,
     ranked: PhantomData<Ranked<'d>>,
-    origins: Option<&'o mut ChoiceOrigins<'a, 'b, 'v>>,
+    origins: &'o mut ChoiceOrigins<'a, 'b, 'v>,
 }
 
 impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
     fn counted(&mut self, counted: Counted<'d>) -> Result<u128, PastEnd> {
-        count_selected(
-            counted,
-            self.cache,
-            &mut self.counts,
-            self.origins.as_deref_mut(),
-        )
-        .ok_or(PastEnd)
+        count_selected(counted, self.cache, &mut self.counts, &mut *self.origins).ok_or(PastEnd)
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-9")]
     fn enter_path(&mut self, path: RankPath<'d>) -> Result<usize, PastEnd> {
-        let Some(origins) = self.origins.as_deref_mut() else {
+        if !self.origins.collect {
             return Ok(0);
-        };
+        }
+        let origins = &mut *self.origins;
         let mut pushed = 0;
         if let Some(step) = path.step {
-            origins.charge(0, 1).ok_or(PastEnd)?;
+            value_poll(origins).ok_or(PastEnd)?;
             let mut values = origins.values.borrow_mut();
             let step = match step {
-                RankStep::Borrowed(step) => match copy_origin_step(step, origins.fund, &mut values)
-                {
-                    Ok(step) => step,
-                    Err(original) => {
-                        origins.stopped = Some(original);
-                        return Err(PastEnd);
-                    }
-                },
+                RankStep::Borrowed(step) => copy_origin_step(step, &mut values).ok_or(PastEnd)?,
                 RankStep::Index(index) => PathStep::Index(index),
                 RankStep::Option => PathStep::OptionValue,
             };
-            values.push(&mut origins.path, step).ok_or(PastEnd)?;
+            values.push(origins.path, step).ok_or(PastEnd)?;
             pushed += 1;
         }
         if path.option {
-            origins.charge(0, 1).ok_or(PastEnd)?;
+            value_poll(origins).ok_or(PastEnd)?;
             origins
                 .values
                 .borrow_mut()
-                .push(&mut origins.path, PathStep::OptionValue)
+                .push(origins.path, PathStep::OptionValue)
                 .ok_or(PastEnd)?;
             pushed += 1;
         }
@@ -2261,10 +1853,8 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
     }
 
     fn leave_path(&mut self, pushed: usize) {
-        if let Some(origins) = self.origins.as_deref_mut() {
-            for _ in 0..pushed {
-                origins.path.pop();
-            }
+        for _ in 0..pushed {
+            self.origins.path.pop();
         }
     }
 
@@ -2276,14 +1866,12 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
     ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
         let leaf = |value: Option<Value>| value.map(Entered::Done).ok_or(PastEnd);
         let index_usize = || usize::try_from(index).map_err(|_| PastEnd);
-        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+        value_poll(&mut self.origins).ok_or(PastEnd)?;
         match domain {
             Domain::Attributed { inner, populations } => {
-                if let Some(origins) = self.origins.as_deref_mut() {
-                    origins
-                        .reference(populations.get(index_usize()?).ok_or(PastEnd)?)
-                        .ok_or(PastEnd)?;
-                }
+                self.origins
+                    .reference(populations.get(index_usize()?).ok_or(PastEnd)?)
+                    .ok_or(PastEnd)?;
                 kids.try_push((Ranked::Domain(inner, index), RankPath::none()))
                     .map_err(|_| PastEnd)?;
                 Ok(Entered::Open(Ranking::Same))
@@ -2294,14 +1882,8 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 _ => None,
             }),
             Domain::SizeInteger { bits } => {
-                let value = match self.origins.as_deref_mut() {
-                    Some(origins) => size_integer_nth_selected(
-                        *bits,
-                        index,
-                        Some(&mut origins.values.borrow_mut()),
-                    ),
-                    None => size_integer_nth(*bits, index),
-                };
+                let value =
+                    size_integer_nth_selected(*bits, index, &mut self.origins.values.borrow_mut());
                 leaf(value)
             }
             Domain::Int { lower, len } => {
@@ -2318,32 +1900,29 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
             Domain::Option {
                 payload_type,
                 inner,
-            } => {
-                value_type_copy(&mut self.origins, payload_type).ok_or(PastEnd)?;
-                value_payload(&mut self.origins).ok_or(PastEnd)?;
-                match index.checked_sub(1) {
-                    None => leaf(Some(OptionValue::none(payload_type.as_ref().clone()))),
-                    Some(payload) => {
-                        kids.try_push((Ranked::Domain(inner, payload), RankPath::option()))
-                            .map_err(|_| PastEnd)?;
-                        Ok(Entered::Open(Ranking::Option(payload_type)))
-                    }
+            } => match index.checked_sub(1) {
+                None => {
+                    let none = self
+                        .origins
+                        .values
+                        .borrow_mut()
+                        .option_value(payload_type, None);
+                    leaf(none)
                 }
-            }
+                Some(payload) => {
+                    kids.try_push((Ranked::Domain(inner, payload), RankPath::option()))
+                        .map_err(|_| PastEnd)?;
+                    Ok(Entered::Open(Ranking::Option(payload_type)))
+                }
+            },
             Domain::Reference(objects) => {
                 let original = objects.get(index_usize()?).ok_or(PastEnd)?;
-                let copied = match self.origins.as_deref_mut() {
-                    Some(origins) => origins.values.borrow_mut().reference_copy(original),
-                    None => Some(original.clone()),
-                };
+                let copied = self.origins.values.borrow_mut().reference_copy(original);
                 leaf(copied.map(Value::Reference))
             }
             Domain::ClockReference(references) => {
                 let original = references.get(index_usize()?).ok_or(PastEnd)?;
-                let copied = match self.origins.as_deref_mut() {
-                    Some(origins) => origins.values.borrow_mut().clock_copy(original),
-                    None => Some(original.clone()),
-                };
+                let copied = self.origins.values.borrow_mut().clock_copy(original);
                 leaf(copied.map(Value::ClockReference))
             }
             Domain::Listed(values) => leaf(value_copy(
@@ -2364,7 +1943,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let base = self.counted(Counted::Domain(element))?;
                 let mut remaining = index;
                 for length in *min..=*max {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     let count = power_selected(base, length, &mut self.origins).ok_or(PastEnd)?;
                     if remaining < count {
                         let mut digits = value_capacity(
@@ -2373,19 +1952,15 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         )
                         .ok_or(PastEnd)?;
                         for _ in 0..length {
-                            value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                            value_poll(&mut self.origins).ok_or(PastEnd)?;
                             value_push(&mut self.origins, &mut digits, remaining % base)
                                 .ok_or(PastEnd)?;
                             remaining /= base;
                         }
-                        value_work(
-                            &mut self.origins,
-                            u64::try_from(digits.len()).map_err(|_| PastEnd)?,
-                        )
-                        .ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         digits.reverse();
                         for (position, digit) in digits.into_iter().enumerate() {
-                            value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                            value_poll(&mut self.origins).ok_or(PastEnd)?;
                             kids.try_push((
                                 Ranked::Domain(element, digit),
                                 RankPath::index(position),
@@ -2408,7 +1983,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let base = self.counted(Counted::Domain(element))?;
                 let mut remaining = index;
                 for count in *min..=*max {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     let count = u128::from(count);
                     let total = combinations_selected(base, count, *repeat, &mut self.origins)
                         .ok_or(PastEnd)?;
@@ -2426,11 +2001,11 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     .ok_or(PastEnd)?;
                     let mut least = 0u128;
                     for position in 0..count {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         let left = count - position - 1;
                         let mut candidate = least;
                         loop {
-                            value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                            value_poll(&mut self.origins).ok_or(PastEnd)?;
                             if candidate >= base {
                                 return Err(PastEnd);
                             }
@@ -2452,7 +2027,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         least = if *repeat { candidate } else { candidate + 1 };
                     }
                     for (position, digit) in indices.into_iter().enumerate() {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         kids.try_push((Ranked::Domain(element, digit), RankPath::index(position)))
                             .map_err(|_| PastEnd)?;
                     }
@@ -2469,7 +2044,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let base = self.counted(Counted::Domain(element))?;
                 let mut remaining = index;
                 for length in *min..=*max {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     let length = u128::from(length);
                     let total =
                         arrangements_selected(base, length, &mut self.origins).ok_or(PastEnd)?;
@@ -2485,7 +2060,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     )
                     .ok_or(PastEnd)?;
                     for position in 0..length {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         let block = arrangements_selected(
                             base - position - 1,
                             length - position - 1,
@@ -2497,30 +2072,23 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         let mut digit = remaining / block;
                         remaining %= block;
                         for taken in &used {
-                            value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                            value_poll(&mut self.origins).ok_or(PastEnd)?;
                             if *taken <= digit {
                                 digit += 1;
                             }
                         }
-                        if self.origins.is_some() {
+                        {
                             let mut insertion = used.len();
                             while insertion != 0 {
-                                value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                                value_poll(&mut self.origins).ok_or(PastEnd)?;
                                 if used[insertion - 1] <= digit {
                                     break;
                                 }
                                 insertion -= 1;
                             }
-                            value_work(
-                                &mut self.origins,
-                                u64::try_from(used.len() - insertion).map_err(|_| PastEnd)?,
-                            )
-                            .ok_or(PastEnd)?;
+                            value_poll(&mut self.origins).ok_or(PastEnd)?;
                             value_room(&mut self.origins, &mut used, 1).ok_or(PastEnd)?;
                             used.insert(insertion, digit);
-                        } else {
-                            used.push(digit);
-                            used.sort_unstable();
                         }
                         kids.try_push((
                             Ranked::Domain(element, digit),
@@ -2533,22 +2101,21 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 Err(PastEnd)
             }
             Domain::Text(text_type) => {
-                let index = match self.origins.as_deref_mut() {
-                    Some(origins) => origins.values.borrow_mut().index_integer(index),
-                    None => Integer::from_str(&index.to_string()).ok(),
-                }
-                .ok_or(PastEnd)?;
-                let text = text_unrank_selected(
-                    text_type,
-                    &index,
-                    self.cache,
-                    self.origins.as_deref_mut(),
-                )
-                .ok_or(PastEnd)?;
-                leaf(match self.origins.as_deref_mut() {
-                    Some(origins) => origins.values.borrow_mut().admitted_text(text_type, &text),
-                    None => admitted_text_value(text_type, &text),
-                })
+                let index = self
+                    .origins
+                    .values
+                    .borrow_mut()
+                    .index_integer(index)
+                    .ok_or(PastEnd)?;
+                let text = text_unrank_selected(text_type, &index, self.cache, &mut *self.origins)
+                    .ok_or(PastEnd)?;
+                let value = self
+                    .origins
+                    .values
+                    .borrow_mut()
+                    .admitted_text(text_type, &text)
+                    .ok_or(PastEnd)?;
+                leaf(value)
             }
         }
     }
@@ -2560,7 +2127,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
         index: u128,
         kids: &mut Kids<'_, '_, (Ranked<'d>, RankPath<'d>)>,
     ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
-        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+        value_poll(&mut self.origins).ok_or(PastEnd)?;
         match space {
             Space::Plain(domain) => {
                 kids.try_push((Ranked::Domain(domain, index), RankPath::none()))
@@ -2578,17 +2145,17 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
             Space::Union(members) => {
                 let mut remaining = index;
                 for (member, positions) in members {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     let mut counts =
                         value_capacity(&mut self.origins, positions.len()).ok_or(PastEnd)?;
                     for space in positions {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         let count = self.counted(Counted::Space(space))?;
                         value_push(&mut self.origins, &mut counts, count).ok_or(PastEnd)?;
                     }
                     let mut total = 1u128;
                     for count in &counts {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         total = total.saturating_mul(*count);
                     }
                     if remaining >= total {
@@ -2599,7 +2166,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         product_digits_selected(remaining, counts.into_iter(), &mut self.origins)
                             .ok_or(PastEnd)?;
                     for (position, (space, digit)) in positions.iter().zip(digits).enumerate() {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         kids.try_push((Ranked::Space(space, digit), RankPath::index(position)))
                             .map_err(|_| PastEnd)?;
                     }
@@ -2624,7 +2191,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 value_bulk_resize(&mut self.origins, &mut slots, fields.len(), || None)
                     .ok_or(PastEnd)?;
                 for slot in order.iter().rev() {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     let (optional, space) = fields.get(*slot).ok_or(PastEnd)?;
                     let radix = self
                         .counted(Counted::Space(space))?
@@ -2641,18 +2208,18 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let mut ready_slots =
                     value_capacity(&mut self.origins, slots.len()).ok_or(PastEnd)?;
                 for slot in slots {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     value_push(&mut self.origins, &mut ready_slots, slot.ok_or(PastEnd)?)
                         .ok_or(PastEnd)?;
                 }
                 let mut present =
                     value_capacity(&mut self.origins, ready_slots.len()).ok_or(PastEnd)?;
                 for (slot, selected) in ready_slots.into_iter().enumerate() {
-                    value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                    value_poll(&mut self.origins).ok_or(PastEnd)?;
                     value_push(&mut self.origins, &mut present, selected.is_some())
                         .ok_or(PastEnd)?;
                     if let Some((space, index)) = selected {
-                        let path = if self.origins.is_some() {
+                        let path = if self.origins.collect {
                             RankPath {
                                 step: Some(RankStep::Borrowed(
                                     selectors
@@ -2721,36 +2288,39 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                 .map(|kid| std::mem::replace(kid, Value::Boolean(false)));
             Ok(match ranking {
                 Ranking::Same => values.next().ok_or(PastEnd)?,
-                Ranking::Option(payload_type) => OptionValue::from_admitted(
-                    payload_type.clone(),
-                    Some(values.next().ok_or(PastEnd)?),
-                ),
+                Ranking::Option(payload_type) => {
+                    let payload = values.next().ok_or(PastEnd)?;
+                    self.origins
+                        .values
+                        .borrow_mut()
+                        .option_value(payload_type, Some(payload))
+                        .ok_or(PastEnd)?
+                }
                 Ranking::Collection(collection) => {
                     let mut elements =
                         value_capacity(&mut self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         value_push(&mut self.origins, &mut elements, value).ok_or(PastEnd)?;
                     }
-                    value_type_copy(&mut self.origins, collection.element()).ok_or(PastEnd)?;
-                    value_payload(&mut self.origins).ok_or(PastEnd)?;
-                    from_admitted(collection.clone(), elements)
+                    self.origins
+                        .values
+                        .borrow_mut()
+                        .collection_value(collection, elements)
+                        .ok_or(PastEnd)?
                 }
                 Ranking::Union(member) => {
                     let mut payload =
                         value_capacity(&mut self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         value_push(&mut self.origins, &mut payload, value).ok_or(PastEnd)?;
                     }
-                    if let Some(origins) = self.origins.as_deref_mut() {
-                        let mut values = origins.values.borrow_mut();
-                        values.variant_copy(member.variant()).ok_or(PastEnd)?;
-                        values.node_copy_room(member.declaration()).ok_or(PastEnd)?;
-                        values.text_room(member.identifier()).ok_or(PastEnd)?;
-                    }
-                    value_payload(&mut self.origins).ok_or(PastEnd)?;
-                    UnionValue::from_admitted(member.clone(), payload)
+                    self.origins
+                        .values
+                        .borrow_mut()
+                        .union_value(member, payload)
+                        .ok_or(PastEnd)?
                 }
                 Ranking::Composite {
                     declaration,
@@ -2759,7 +2329,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                     let mut slots =
                         value_capacity(&mut self.origins, present.len()).ok_or(PastEnd)?;
                     for present in present {
-                        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+                        value_poll(&mut self.origins).ok_or(PastEnd)?;
                         let ready = if present {
                             FieldValue::Present(values.next().ok_or(PastEnd)?)
                         } else {
@@ -2767,15 +2337,11 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         };
                         value_push(&mut self.origins, &mut slots, ready).ok_or(PastEnd)?;
                     }
-                    if let Some(origins) = self.origins.as_deref_mut() {
-                        origins
-                            .values
-                            .borrow_mut()
-                            .node_copy_room(declaration)
-                            .ok_or(PastEnd)?;
-                    }
-                    value_payload(&mut self.origins).ok_or(PastEnd)?;
-                    from_admitted_slots(declaration.clone(), slots.into_boxed_slice())
+                    self.origins
+                        .values
+                        .borrow_mut()
+                        .composite_value(declaration, slots)
+                        .ok_or(PastEnd)?
                 }
             })
         })();
@@ -2784,43 +2350,55 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
     }
 }
 
-fn unrank(ranked: Ranked<'_>, cache: &mut TextCache) -> Option<Value> {
-    unrank_selected(ranked, cache, None)
+fn unrank(
+    ranked: Ranked<'_>,
+    cache: &mut TextCache,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, ModelKeyExpansionError> {
+    Ok(choosing(ctx, false, |origins| {
+        unrank_selected(ranked, cache, origins)
+    })?
+    .map(|(value, _)| value))
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn unrank_selected(
     ranked: Ranked<'_>,
     cache: &mut TextCache,
-    origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Value> {
-    let funding = origins.as_deref().map(|origins| origins.values);
+    let values = origins.values;
     let mut site = Unranker {
         cache,
         counts: Counts::new(),
         ranked: PhantomData,
         origins,
     };
-    match funding {
-        Some(values) => fold_values(&mut site, (ranked, RankPath::none()), values),
-        None => fold(&mut site, (ranked, RankPath::none())).ok(),
-    }
+    fold_values(&mut site, (ranked, RankPath::none()), values)
 }
 
 /// Whether `value_type` has a finite FR-120 value domain ([`Domain::of`]).
-pub(crate) fn finite(value_type: &ValueType, types: &TypeEnvironment) -> bool {
-    Domain::of(value_type, &[], types, &RecordOrders::new()).is_some()
+pub(crate) fn finite(
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ModelKeyExpansionError> {
+    Ok(Domain::of(value_type, &[], types, &RecordOrders::new(), ctx)?.is_some())
 }
 
 /// Whether [`composite_values`] and [`Domain`] together enumerate `value_type`:
 /// a type FR-120 enumerates, or an enum, record, tuple or union of finite
 /// fields (ADR-027 ST-11: the records of a template's attempt type).
-pub(crate) fn enumerable_in(value_type: &ValueType, types: &TypeEnvironment) -> bool {
+pub(crate) fn enumerable_in(
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ModelKeyExpansionError> {
     match value_type {
         ValueType::Composite(_) | ValueType::Enum(_) => {
-            Space::of(value_type, &[], types, &RecordOrders::new()).is_some()
+            Ok(Space::of(value_type, &[], types, &RecordOrders::new(), ctx)?.is_some())
         }
-        other => enumerable(other),
+        other => Ok(enumerable(other)),
     }
 }
 
@@ -2828,78 +2406,150 @@ pub(crate) fn enumerable_in(value_type: &ValueType, types: &TypeEnvironment) -> 
 /// flattened union payload position, each from 0) of the leaves of
 /// `value_type` this module cannot enumerate; the type's own path when no
 /// leaf is to blame.
-pub(crate) fn unenumerable_paths(value_type: &ValueType, types: &TypeEnvironment) -> Vec<Vec<u32>> {
+///
+/// # Errors
+///
+/// The stop of a walk or a domain construction that exceeded the route's
+/// bounds.
+pub(crate) fn unenumerable_paths(
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Vec<u32>>, ModelKeyExpansionError> {
     let mut paths = UnenumerablePaths {
         types,
+        ctx,
+        admission: values::Values::new(ctx),
         path: Vec::new(),
         visiting: OpenDeclarations::default(),
         found: Vec::new(),
     };
-    let Ok(()) = fold(&mut paths, (value_type, None));
+    fold_stored(&mut paths, (value_type, None), ctx.bounds(), ctx.builder())??;
     let mut found = paths.found;
-    if found.is_empty() && !enumerable_in(value_type, types) {
+    if found.is_empty() && !enumerable_in(value_type, types, ctx)? {
         found.push(Vec::new());
     }
-    found
+    Ok(found)
 }
 
 /// The pre-order walk of [`unenumerable_paths`] on the heap stack of
 /// [`fold`]: a node is a member type and its child index in its composite
 /// (none for the root); `path` and `visiting` hold the current path.
-struct UnenumerablePaths<'t> {
+struct UnenumerablePaths<'t, 'c> {
     types: &'t TypeEnvironment,
+    ctx: &'c EvalContext<'c>,
+    admission: values::Values<'c>,
     path: Vec<u32>,
     visiting: OpenDeclarations,
     found: Vec<Vec<u32>>,
 }
 
-impl UnenumerablePaths<'_> {
+impl UnenumerablePaths<'_, '_> {
+    /// The stop the admission recorded, or a fault when it recorded none.
+    fn stopped(&mut self) -> ModelKeyExpansionError {
+        self.admission
+            .stopped
+            .take()
+            .unwrap_or_else(|| ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN)))
+    }
+
+    fn require<T>(&mut self, value: Option<T>) -> Result<T, ModelKeyExpansionError> {
+        value.ok_or_else(|| self.stopped())
+    }
+
     /// Leave a node entered at child `index`.
     fn leave(&mut self, index: Option<u32>) {
         if index.is_some() {
             self.path.pop();
         }
     }
+
+    /// Record the current path as one that cannot be enumerated.
+    fn record_path(&mut self) -> Result<(), ModelKeyExpansionError> {
+        let copy = self.admission.capacity(self.path.len());
+        let mut copy = self.require(copy)?;
+        for at in &self.path {
+            let pushed = self.admission.push(&mut copy, *at);
+            self.require(pushed)?;
+        }
+        let pushed = self.admission.push(&mut self.found, copy);
+        self.require(pushed)
+    }
+
+    fn is_open(&mut self, declaration: &NodeKey) -> Result<bool, ModelKeyExpansionError> {
+        for open in &self.visiting.path {
+            match self.admission.nodes_equal(open, declaration) {
+                Some(true) => return Ok(true),
+                Some(false) => {}
+                None => return Err(self.stopped()),
+            }
+        }
+        Ok(false)
+    }
 }
 
-impl<'t> Fold for UnenumerablePaths<'t> {
+impl<'t> Fold for UnenumerablePaths<'t, '_> {
     type Node = (&'t ValueType, Option<u32>);
     /// The child index the open composite was entered at.
     type Frame = Option<u32>;
     type Out = ();
-    type Err = Infallible;
+    type Err = ModelKeyExpansionError;
 
     fn enter(
         &mut self,
         (value_type, index): (&'t ValueType, Option<u32>),
         kids: &mut Kids<'_, '_, (&'t ValueType, Option<u32>)>,
-    ) -> Result<Entered<Option<u32>, ()>, Infallible> {
+    ) -> Result<Entered<Option<u32>, ()>, ModelKeyExpansionError> {
         if let Some(index) = index {
-            self.path.push(index);
+            let pushed = self.admission.push(&mut self.path, index);
+            self.require(pushed)?;
         }
         match value_type {
             ValueType::Enum(_) => {}
             ValueType::Composite(declaration) => {
-                if self.visiting.contains(declaration) {
+                if self.is_open(declaration)? {
                     self.leave(index);
                     return Ok(Entered::Done(()));
                 }
-                let Some(declared) = self.types.composite(declaration.clone()) else {
-                    self.found.push(self.path.clone());
+                let declared = self.admission.composite(self.types, declaration);
+                let Some(declared) = self.require(declared)? else {
+                    self.record_path()?;
                     self.leave(index);
                     return Ok(Entered::Done(()));
                 };
-                let members: Vec<&ValueType> = match declared.shape() {
-                    CompositeShape::Record(fields) => {
-                        fields.iter().map(|field| field.value_type()).collect()
-                    }
-                    CompositeShape::Tuple(positions) => positions.iter().collect(),
-                    CompositeShape::Union(members) => members
-                        .iter()
-                        .flat_map(UnionMemberDeclaration::positions)
-                        .collect(),
+                let mut members: Vec<&ValueType> = {
+                    let room = self.admission.capacity(0);
+                    self.require(room)?
                 };
-                self.visiting.push(declaration.clone());
+                match declared.shape() {
+                    CompositeShape::Record(fields) => {
+                        for field in fields {
+                            let pushed = self.admission.push(&mut members, field.value_type());
+                            self.require(pushed)?;
+                        }
+                    }
+                    CompositeShape::Tuple(positions) => {
+                        for position in positions {
+                            let pushed = self.admission.push(&mut members, position);
+                            self.require(pushed)?;
+                        }
+                    }
+                    CompositeShape::Union(declared_members) => {
+                        for member in declared_members
+                            .iter()
+                            .flat_map(UnionMemberDeclaration::positions)
+                        {
+                            let pushed = self.admission.push(&mut members, member);
+                            self.require(pushed)?;
+                        }
+                    }
+                }
+                let copied = self.admission.node_copy_room(declaration);
+                self.require(copied)?;
+                let pushed = self
+                    .admission
+                    .push(&mut self.visiting.path, declaration.clone());
+                self.require(pushed)?;
                 for (at, member) in members.into_iter().enumerate() {
                     let Ok(at) = u32::try_from(at) else {
                         break;
@@ -2909,8 +2559,8 @@ impl<'t> Fold for UnenumerablePaths<'t> {
                 return Ok(Entered::Open(index));
             }
             other => {
-                if Domain::of(other, &[], self.types, &RecordOrders::new()).is_none() {
-                    self.found.push(self.path.clone());
+                if Domain::of(other, &[], self.types, &RecordOrders::new(), self.ctx)?.is_none() {
+                    self.record_path()?;
                 }
             }
         }
@@ -2918,8 +2568,8 @@ impl<'t> Fold for UnenumerablePaths<'t> {
         Ok(Entered::Done(()))
     }
 
-    fn exit(&mut self, index: Option<u32>, _: &mut [()]) -> Result<(), Infallible> {
-        self.visiting.pop();
+    fn exit(&mut self, index: Option<u32>, _: &mut [()]) -> Result<(), ModelKeyExpansionError> {
+        self.visiting.path.pop();
         self.leave(index);
         Ok(())
     }
@@ -2927,58 +2577,58 @@ impl<'t> Fold for UnenumerablePaths<'t> {
 
 /// Every value of the composite type `value_type`, in index order; `charge`
 /// is called once per value. `None` when the type has no finite space.
+///
+/// # Errors
+///
+/// The error of `charge`, or the stop of a construction that exceeded the
+/// route's bounds.
 #[cfg(test)]
-pub(super) fn composite_values<E>(
+pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
     value_type: &ValueType,
     objects: &[ObjectReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
+    ctx: &EvalContext<'_>,
     charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    composite_values_with_clock_references(value_type, objects, &[], types, orders, charge)
+    composite_values_with_clock_references(value_type, objects, &[], types, orders, ctx, charge)
 }
 
-pub(super) fn composite_values_with_clock_references<E>(
+pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionError>>(
     value_type: &ValueType,
     objects: &[ObjectReference],
     clock_references: &[ClockPlaceReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
+    ctx: &EvalContext<'_>,
     mut charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
     let Some(space) =
-        Space::of_with_clock_references(value_type, objects, clock_references, types, orders)
+        Space::of_with_clock_references(value_type, objects, clock_references, types, orders, ctx)?
     else {
         return Ok(None);
     };
+    let mut admission = values::Values::new(ctx);
     let mut values = Vec::new();
     let mut index = 0u128;
-    while let Some(value) = space.nth(index) {
+    while let Some(value) = space.nth(index, ctx)? {
         charge()?;
-        values.push(value);
+        let pushed = admission.push(&mut values, value);
+        admission.required(pushed)?;
         index = index.saturating_add(1);
     }
     Ok(Some(values))
-}
-
-/// A product's component indices, the last component moving fastest.
-#[cfg(test)]
-fn product_digits(
-    index: u128,
-    radices: impl DoubleEndedIterator<Item = u128>,
-) -> Option<Vec<u128>> {
-    product_digits_selected(index, radices, &mut None)
 }
 
 #[implements("FR-226-AC-13")]
 fn product_digits_selected(
     mut index: u128,
     radices: impl DoubleEndedIterator<Item = u128>,
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Vec<u128>> {
     let mut digits = value_capacity(origins, 0)?;
     for radix in radices.rev() {
-        value_work(origins, 1)?;
+        value_poll(origins)?;
         let ready = index.checked_rem(radix)?;
         value_push(origins, &mut digits, ready)?;
         index = index.checked_div(radix)?;
@@ -2986,7 +2636,7 @@ fn product_digits_selected(
     if index != 0 {
         return None;
     }
-    value_work(origins, u64::try_from(digits.len()).ok()?)?;
+    value_poll(origins)?;
     digits.reverse();
     Some(digits)
 }
@@ -3068,14 +2718,16 @@ impl Drop for Domain {
 impl Domain {
     /// The domain of `value_type`, where a `Reference<T>` ranges over the
     /// members of `objects` whose most-specific type conforms to `T`.
-    /// `None` when `value_type` is not [`enumerable`].
+    /// `Ok(None)` when `value_type` is not [`enumerable`]; an error is a stop
+    /// of the construction under the route's bounds.
     pub(super) fn of(
         value_type: &ValueType,
         objects: &[ObjectReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<Self> {
-        Self::of_with_clock_references(value_type, objects, &[], types, orders)
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
+        Self::of_with_clock_references(value_type, objects, &[], types, orders, ctx)
     }
 
     pub(super) fn of_with_clock_references(
@@ -3084,8 +2736,9 @@ impl Domain {
         clock_references: &[ClockPlaceReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<Self> {
-        let references = ReferenceDomains::plain(objects, clock_references);
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
+        let references = ReferenceDomains::plain(objects, clock_references, ctx);
         Self::of_references(value_type, &references, types, orders)
     }
 
@@ -3095,12 +2748,13 @@ impl Domain {
         references: &ReferenceDomains<'_>,
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
         let mut builder = Builder::new(references, types, orders);
-        match references.fold(&mut builder, Want::Domain(value_type))? {
-            Built::Domain(domain) => Some(domain),
-            Built::Space(_) => None,
-        }
+        let domain = match references.fold(&mut builder, Want::Domain(value_type)) {
+            Some(Built::Domain(domain)) => Some(domain),
+            Some(Built::Space(_)) | None => None,
+        };
+        references.finish(domain)
     }
 
     /// The domain of `value_type` under FR-190's size bound for an otherwise
@@ -3112,111 +2766,52 @@ impl Domain {
         types: &TypeEnvironment,
         orders: &RecordOrders,
         max_value_bits: Option<u8>,
-    ) -> Option<Self> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
         Self::of_bounded_with_references(
             value_type,
-            &ReferenceDomains::plain(objects, &[]),
+            &ReferenceDomains::plain(objects, &[], ctx),
             types,
             orders,
             max_value_bits,
         )
     }
 
+    /// [`Self::of_bounded`] over the choices of `references`, which carry the
+    /// admission the construction runs under, and any population columns.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-226-AC-9")]
     pub(super) fn of_bounded_with_references(
         value_type: &ValueType,
         references: &ReferenceDomains<'_>,
         types: &TypeEnvironment,
         orders: &RecordOrders,
         max_value_bits: Option<u8>,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, ModelKeyExpansionError> {
         match value_type {
-            ValueType::Integer => Some(Self::SizeInteger {
-                bits: max_value_bits?,
-            }),
+            ValueType::Integer => {
+                references.finish(max_value_bits.map(|bits| Self::SizeInteger { bits }))
+            }
             _ => Self::of_references(value_type, references, types, orders),
         }
     }
 
+    /// A random parameter's support as a listed domain.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn listed_with_origins(
         support: &super::probabilistic::RandomSupport,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-        record: &dyn Fn(fsl_foundation::budget::DiagnosticStop),
-    ) -> Result<Self, crate::simulation::expansion::ExpansionStop> {
-        let mut domain = None;
-        construct(&mut |meter, _session, budget| {
-            let mut admission = values::Values {
-                meter,
-                budget,
-                record,
-                stopped: None,
-            };
-            let selected = (|| {
-                let mut values = admission.capacity(support.items.len())?;
-                for item in &support.items {
-                    let ready = admission.copied_value(&item.value)?;
-                    admission.push(&mut values, ready)?;
-                }
-                Some(Self::Listed(values))
-            })();
-            if let Some(error) = admission.stopped.take() {
-                return Err(error);
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ModelKeyExpansionError> {
+        let mut admission = values::Values::new(ctx);
+        let selected = (|| {
+            let mut values = admission.capacity(support.items.len())?;
+            for item in &support.items {
+                let ready = admission.copied_value(&item.value)?;
+                admission.push(&mut values, ready)?;
             }
-            domain = selected;
-            Ok(None)
-        })?;
-        domain.ok_or_else(|| super::walk::stop(super::BROKEN))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    #[implements("FR-226-AC-9")]
-
-    pub(super) fn of_attributed(
-        value_type: &ValueType,
-        references: &ReferenceDomains<'_>,
-        types: &TypeEnvironment,
-        orders: &RecordOrders,
-        max_value_bits: Option<u8>,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-        record: &dyn Fn(fsl_foundation::budget::DiagnosticStop),
-    ) -> Result<Option<Self>, crate::simulation::expansion::ExpansionStop> {
-        let mut domain = None;
-        construct(&mut |meter, _session, budget| {
-            let choices = ReferenceDomains {
-                objects: references.objects,
-                clocks: references.clocks,
-                populations: references.populations,
-                clock_populations: references.clock_populations,
-                tester_quantities: references.tester_quantities,
-                fund: references.fund,
-                stopped: RefCell::new(None),
-                values: RefCell::new(Some(values::Values {
-                    meter,
-                    budget,
-                    record,
-                    stopped: None,
-                })),
-            };
-            let chosen = match value_type {
-                ValueType::Integer => max_value_bits.map(|bits| Self::SizeInteger { bits }),
-                _ => Self::of_references(value_type, &choices, types, orders),
-            };
-            if let Some(error) = choices
-                .values
-                .borrow_mut()
-                .as_mut()
-                .and_then(|values| values.stopped.take())
-            {
-                return Err(error);
-            }
-            match choices.finish(chosen) {
-                Ok(chosen) => domain = chosen,
-                Err(error) => return Err(error),
-            }
-            // This stage constructs only the original temporary domain.
-            Ok(None)
-        })?;
-        Ok(domain)
+            Some(Self::Listed(values))
+        })();
+        admission.required(selected)
     }
 
     /// How many values a `Map<K, V>[min, max]` of FR-120 holds without
@@ -3233,8 +2828,9 @@ impl Domain {
         objects: &[ObjectReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<u128> {
-        Self::map_size_with_clock_references(value_type, objects, &[], types, orders)
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u128>, ModelKeyExpansionError> {
+        Self::map_size_with_clock_references(value_type, objects, &[], types, orders, ctx)
     }
 
     /// [`Self::map_size`] over `clock_references` as well. A map nested as
@@ -3247,235 +2843,161 @@ impl Domain {
         clock_references: &[ClockPlaceReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-    ) -> Option<u128> {
-        let size = |member: &ValueType| {
-            Self::of_with_clock_references(member, objects, clock_references, types, orders)
-                .map(|domain| domain.len())
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u128>, ModelKeyExpansionError> {
+        let size = |member: &ValueType| -> Result<Option<u128>, ModelKeyExpansionError> {
+            match Self::of_with_clock_references(
+                member,
+                objects,
+                clock_references,
+                types,
+                orders,
+                ctx,
+            )? {
+                Some(domain) => Ok(Some(domain.len(ctx)?)),
+                None => Ok(None),
+            }
         };
         let ValueType::Map(map) = value_type else {
-            return None;
+            return Ok(None);
         };
         let mut map: &MapType = map;
         // Per map from the outermost: its key count and its entry bound.
         let mut levels = Vec::new();
         let values = loop {
-            let bound = map.bound()?;
-            levels.push((size(map.key())?, bound.minimum(), bound.maximum()));
+            let Some(bound) = map.bound() else {
+                return Ok(None);
+            };
+            let Some(keys) = size(map.key())? else {
+                return Ok(None);
+            };
+            levels.push((keys, bound.minimum(), bound.maximum()));
             match map.values() {
                 ValueType::Map(inner) => map = inner,
-                other => break size(other)?,
+                other => {
+                    let Some(values) = size(other)? else {
+                        return Ok(None);
+                    };
+                    break values;
+                }
             }
         };
-        Some(
+        Ok(Some(
             levels
                 .into_iter()
                 .rev()
                 .fold(values, |values, (keys, min, max)| {
                     entries_size(keys, values, min, max)
                 }),
-        )
+        ))
     }
 
     /// How many values the domain holds, saturating at `u128::MAX`.
-    pub(super) fn len(&self) -> u128 {
-        self.len_with_cache(&mut TextCache::default())
+    pub(super) fn len(&self, ctx: &EvalContext<'_>) -> Result<u128, ModelKeyExpansionError> {
+        self.len_with_cache(&mut TextCache::default(), ctx)
     }
 
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
-    pub(super) fn len_with_cache(&self, cache: &mut TextCache) -> u128 {
-        count(Counted::Domain(self), cache)
+    pub(super) fn len_with_cache(
+        &self,
+        cache: &mut TextCache,
+        ctx: &EvalContext<'_>,
+    ) -> Result<u128, ModelKeyExpansionError> {
+        count(Counted::Domain(self), cache, ctx)
     }
 
-    /// The value at `index`; `None` past the end.
-    pub(super) fn nth(&self, index: u128) -> Option<Value> {
-        self.nth_with_cache(index, &mut TextCache::default())
+    /// The value at `index`; `Ok(None)` past the end.
+    pub(super) fn nth(
+        &self,
+        index: u128,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Value>, ModelKeyExpansionError> {
+        self.nth_with_cache(index, &mut TextCache::default(), ctx)
     }
 
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
-    pub(super) fn nth_with_cache(&self, index: u128, cache: &mut TextCache) -> Option<Value> {
-        unrank(Ranked::Domain(self, index), cache)
+    pub(super) fn nth_with_cache(
+        &self,
+        index: u128,
+        cache: &mut TextCache,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Value>, ModelKeyExpansionError> {
+        unrank(Ranked::Domain(self, index), cache, ctx)
     }
 
+    /// How many values the domain holds, counted through the chooser that
+    /// records the reference occurrences of its walk.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn len_with_origins(
         &self,
-        fund: &dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-        record: &dyn Fn(fsl_foundation::budget::DiagnosticStop),
-    ) -> Result<u128, crate::simulation::expansion::ExpansionStop> {
-        let mut count = None;
-        construct(&mut |meter, _session, budget| {
-            let mut admission = values::Values {
-                meter,
-                budget,
-                record,
-                stopped: None,
-            };
-            let (selected, stopped, selected_references) = {
-                let values = RefCell::new(&mut admission);
-                let mut origins = ChoiceOrigins {
-                    path: Vec::new(),
-                    references: Vec::new(),
-                    fund,
-                    stopped: None,
-                    values: &values,
-                };
-                let selected = self.len_selected(&mut TextCache::default(), Some(&mut origins));
-                (selected, origins.stopped, origins.references)
-            };
-            count = selected;
-            drop(selected_references);
-            if let Some(error) = admission.stopped.take() {
-                return Err(error);
-            }
-            if let Some(error) = stopped {
-                return Err(error);
-            }
-            Ok(None)
-        })?;
-        count.ok_or_else(|| super::walk::stop(super::BROKEN))
+        ctx: &EvalContext<'_>,
+    ) -> Result<u128, ModelKeyExpansionError> {
+        chosen(choosing(ctx, true, |origins| {
+            count_selected(
+                Counted::Domain(self),
+                &mut TextCache::default(),
+                &mut Counts::new(),
+                origins,
+            )
+        }))
     }
 
+    /// The value at `index` with the reference occurrences its choice passed
+    /// through; `Ok(None)` past the end.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     #[implements("FR-226-AC-9")]
     pub(super) fn nth_with_origins(
         &self,
         index: u128,
-        fund: &dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-        record: &dyn Fn(fsl_foundation::budget::DiagnosticStop),
-        _origin_failure: &dyn Fn(
-            ReferenceOriginProjectionError,
-        ) -> crate::simulation::expansion::ExpansionStop,
-    ) -> Result<
-        Option<(Value, Vec<ReferenceOccurrence>)>,
-        crate::simulation::expansion::ExpansionStop,
-    > {
-        let mut references = None;
-        let value = construct(&mut |meter, _session, budget| {
-            let mut admission = values::Values {
-                meter,
-                budget,
-                record,
-                stopped: None,
-            };
-            let (selected, stopped, selected_references) = {
-                let values = RefCell::new(&mut admission);
-                let mut origins = ChoiceOrigins {
-                    path: Vec::new(),
-                    references: Vec::new(),
-                    fund,
-                    stopped: None,
-                    values: &values,
-                };
-                let selected =
-                    self.nth_selected(index, &mut TextCache::default(), Some(&mut origins));
-                (selected, origins.stopped, origins.references)
-            };
-            if let Some(error) = admission.stopped.take() {
-                return Err(error);
-            }
-            if let Some(error) = stopped {
-                return Err(error);
-            }
-            references = Some(selected_references);
-            Ok(selected)
-        })?;
-        match value {
-            None => Ok(None),
-            Some(value) => {
-                let references = references.ok_or_else(|| super::walk::stop(super::BROKEN))?;
-                Ok(Some((value, references)))
-            }
-        }
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<(Value, Vec<ReferenceOccurrence>)>, ModelKeyExpansionError> {
+        choosing(ctx, true, |origins| {
+            unrank_selected(
+                Ranked::Domain(self, index),
+                &mut TextCache::default(),
+                origins,
+            )
+        })
     }
 
-    fn len_selected(
+    /// The zero-based FR-120/FR-190 domain index of `value`; `Ok(None)` when
+    /// the domain does not hold it.
+    pub(super) fn index_of(
         &self,
-        cache: &mut TextCache,
-        origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    ) -> Option<u128> {
-        count_selected(Counted::Domain(self), cache, &mut Counts::new(), origins)
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-9")]
-    fn nth_selected(
-        &self,
-        index: u128,
-        cache: &mut TextCache,
-        origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    ) -> Option<Value> {
-        unrank_selected(Ranked::Domain(self, index), cache, origins)
-    }
-
-    /// The zero-based FR-120/FR-190 domain index of `value`.
-    pub(super) fn index_of(&self, value: &Value) -> Option<u128> {
-        self.index_of_with_cache(value, &mut TextCache::default())
+        value: &Value,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u128>, ModelKeyExpansionError> {
+        self.index_of_with_cache(value, &mut TextCache::default(), ctx)
     }
 
     #[implements("FR-752-AC-9", "FR-752-AC-10")]
-    pub(super) fn index_of_with_cache(&self, value: &Value, cache: &mut TextCache) -> Option<u128> {
-        self.index_of_selected(value, cache, None)
-            .expect("ordinary indexing has no diagnostic admission")
-    }
-
-    pub(super) fn diagnostic_index_of(
-        &self,
-        value: &Value,
-        walk: &super::walk::Walk<'_, '_>,
-    ) -> Result<Option<u128>, crate::simulation::ExpansionStop> {
-        self.index_of_selected(value, &mut TextCache::default(), Some(walk))
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn index_of_selected(
+    pub(super) fn index_of_with_cache(
         &self,
         value: &Value,
         cache: &mut TextCache,
-        walk: Option<&super::walk::Walk<'_, '_>>,
-    ) -> Result<Option<u128>, crate::simulation::ExpansionStop> {
-        if let Some(walk) = walk {
-            walk.prepare_native_values(&mut |admission| {
-                let result = admission.work(1);
-                result.ok_or_else(|| {
-                    admission.stopped.take().unwrap_or_else(|| {
-                        super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                    })
-                })
-            })?;
-        }
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u128>, ModelKeyExpansionError> {
+        let mut admission = values::Values::new(ctx);
+        let polled = admission.poll();
+        admission.required(polled)?;
         match (self, value) {
-            (Self::Attributed { inner, .. }, value) => inner.index_of_selected(value, cache, walk),
-            (Self::CarriedQuantity(domain), Value::Quantity(value)) => domain.index_of(value, walk),
+            (Self::Attributed { inner, .. }, value) => inner.index_of_with_cache(value, cache, ctx),
+            (Self::CarriedQuantity(domain), Value::Quantity(value)) => domain.index_of(value, ctx),
             (Self::Boolean, Value::Boolean(false)) => Ok(Some(0)),
             (Self::Boolean, Value::Boolean(true)) => Ok(Some(1)),
             (Self::Int { lower, len }, Value::Integer(value)) => {
-                let offset = match walk {
-                    Some(walk) => walk.prepare_native_values(&mut |admission| {
-                        let difference = admission.integer_sub(value, lower);
-                        let difference = admission.required(difference)?;
-                        let text = admission.integer_text(&difference);
-                        let text = admission.required(text)?;
-                        let work = u64::try_from(text.len())
-                            .map_err(|_| super::ModelKeyError::SizeOverflow)?;
-                        let ready = admission.work(work);
-                        admission.required(ready)?;
-                        Ok(text.parse::<u128>().ok())
-                    })?,
-                    None => value.sub(lower).to_string().parse::<u128>().ok(),
-                };
+                let difference = admission.integer_sub(value, lower);
+                let difference = admission.required(difference)?;
+                let text = admission.integer_text(&difference);
+                let text = admission.required(text)?;
+                let offset = text.parse::<u128>().ok();
                 Ok(offset.filter(|offset| *offset < *len))
             }
             (Self::SizeInteger { bits }, Value::Integer(value)) => {
-                let magnitude = match walk {
-                    Some(walk) => walk.prepare_native_values(&mut |admission| {
-                        let magnitude = admission.integer_abs(value);
-                        let magnitude = admission.required(magnitude)?;
-                        let magnitude = admission.integer_u64(&magnitude);
-                        admission.required(magnitude)
-                    })?,
-                    None => value.abs().to_u64(),
-                };
+                let magnitude = admission.integer_abs(value);
+                let magnitude = admission.required(magnitude)?;
+                let magnitude = admission.integer_u64(&magnitude);
+                let magnitude = admission.required(magnitude)?;
                 Ok((|| {
                     if value.is_zero() {
                         return Some(0);
@@ -3498,25 +3020,16 @@ impl Domain {
             _ => {
                 let mut index = 0_u128;
                 loop {
-                    let candidate = match walk {
-                        Some(walk) => walk.chosen_origins(self, index)?.map(|(value, _)| value),
-                        None => self.nth_with_cache(index, cache),
-                    };
-                    let Some(candidate) = candidate else {
+                    let Some(candidate) = self.nth_with_cache(index, cache, ctx)? else {
                         return Ok(None);
                     };
                     let equal = match (&candidate, value) {
-                        (Value::Quantity(left), Value::Quantity(right)) => {
-                            if let Some(walk) = walk {
-                                walk.prepare_native_values(&mut |admission| {
-                                    let ready =
-                                        admission.same_quantity_comparison_work(left, right);
-                                    admission.required(ready)
-                                })?;
-                            }
+                        (Value::Quantity(_), Value::Quantity(_)) => {
+                            let polled = admission.poll();
+                            admission.required(polled)?;
                             super::probabilistic::same_value(&candidate, value)
                         }
-                        _ => super::encode::values_equal_selected(&candidate, value, walk)?,
+                        _ => super::encode::values_equal_selected(&candidate, value, Some(ctx))?,
                     };
                     if equal {
                         return Ok(Some(index));
@@ -3532,15 +3045,11 @@ impl Domain {
 }
 
 /// `Integer` at the zero-based index in FR-190's size order.
-fn text_domain_count(text_type: &TextType, cache: &mut TextCache) -> Option<Integer> {
-    text_domain_count_selected(text_type, cache, None)
-}
-
 #[implements("FR-226-AC-13")]
 fn text_domain_count_selected(
     text_type: &TextType,
     cache: &mut TextCache,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Integer> {
     let min = text_type.min();
     let max = text_type.max();
@@ -3550,17 +3059,17 @@ fn text_domain_count_selected(
             let alphabet = Integer::from(1_112_064_u64);
             let mut total = Integer::zero();
             for length in min..=max {
-                value_work(&mut origins, 1)?;
-                let power = value_integer_pow(&mut origins, &alphabet, &Integer::from(length))?;
-                total = value_integer_add(&mut origins, &total, &power)?;
+                value_poll(origins)?;
+                let power = value_integer_pow(origins, &alphabet, &Integer::from(length))?;
+                total = value_integer_add(origins, &total, &power)?;
             }
             Some(total)
         }
         filament_exact::TextProfile::BinaryUtf8 => {
             let max = usize::try_from(max).ok()?;
-            let mut weights = value_capacity(&mut origins, max.checked_add(1)?)?;
+            let mut weights = value_capacity(origins, max.checked_add(1)?)?;
             for length in 0..=max {
-                value_work(&mut origins, 1)?;
+                value_poll(origins)?;
                 let count = match length {
                     0 => Integer::one(),
                     _ => {
@@ -3570,11 +3079,11 @@ fn text_domain_count_selected(
                         {
                             if let Some(previous) = length.checked_sub(width + 1) {
                                 let term = value_integer_mul(
-                                    &mut origins,
+                                    origins,
                                     &Integer::from(alphabet),
                                     &weights[previous],
                                 )?;
-                                total = value_integer_add(&mut origins, &total, &term)?;
+                                total = value_integer_add(origins, &total, &term)?;
                             }
                         }
                         total
@@ -3582,43 +3091,39 @@ fn text_domain_count_selected(
                 };
                 {
                     let ready = count;
-                    value_push(&mut origins, &mut weights, ready)?;
+                    value_push(origins, &mut weights, ready)?;
                 };
             }
             let mut total = Integer::zero();
             for length in usize::try_from(min).ok()?..=max {
-                value_work(&mut origins, 1)?;
-                total = value_integer_add(&mut origins, &total, weights.get(length)?)?;
+                value_poll(origins)?;
+                total = value_integer_add(origins, &total, weights.get(length)?)?;
             }
             Some(total)
         }
         filament_exact::TextProfile::Nfd | filament_exact::TextProfile::Nfkd => {
-            let table = nfd_suffix_counts(cache, profile, max, origins.as_deref_mut())?;
+            let table = nfd_suffix_counts(cache, profile, max, &mut *origins)?;
             let first = usize::try_from(min).ok()?;
             let last = usize::try_from(max).ok()?;
             let mut total = Integer::zero();
             for length in first..=last {
-                value_work(&mut origins, 1)?;
-                total = value_integer_add(&mut origins, &total, &table[length][0])?;
+                value_poll(origins)?;
+                total = value_integer_add(origins, &total, &table[length][0])?;
             }
             Some(total)
         }
         filament_exact::TextProfile::Nfc | filament_exact::TextProfile::Nfkc => {
-            let table = composed_suffix_counts(cache, profile, max, origins.as_deref_mut())?;
+            let table = composed_suffix_counts(cache, profile, max, &mut *origins)?;
             let first = usize::try_from(min).ok()?;
             let last = usize::try_from(max).ok()?;
             let mut total = Integer::zero();
             for length in first..=last {
-                value_work(&mut origins, 1)?;
-                total = value_integer_add(&mut origins, &total, &table[length][0][0])?;
+                value_poll(origins)?;
+                total = value_integer_add(origins, &total, &table[length][0][0])?;
             }
             Some(total)
         }
     }
-}
-
-fn text_unrank(text_type: &TextType, index: &Integer, cache: &mut TextCache) -> Option<String> {
-    text_unrank_selected(text_type, index, cache, None)
 }
 
 #[implements("FR-226-AC-13")]
@@ -3626,7 +3131,7 @@ fn text_unrank_selected(
     text_type: &TextType,
     index: &Integer,
     cache: &mut TextCache,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<String> {
     if index.is_negative() {
         return None;
@@ -3638,62 +3143,53 @@ fn text_unrank_selected(
         let count = usize::try_from(text_type.min()).ok()?;
         let mut text = String::new();
         for _ in 0..count {
-            value_push_char(&mut origins, &mut text, '\0')?;
+            value_push_char(origins, &mut text, '\0')?;
         }
         return Some(text);
     }
-    let count = text_domain_count_selected(text_type, cache, origins.as_deref_mut())?;
-    if value_integer_order(&mut origins, index, &count)?.is_ge() {
+    let count = text_domain_count_selected(text_type, cache, &mut *origins)?;
+    if value_integer_order(origins, index, &count)?.is_ge() {
         return None;
     }
     match text_type.profile() {
         filament_exact::TextProfile::UnicodeScalars => {
             let mut prefix = String::new();
-            let mut remaining = value_integer_copy(&mut origins, index)?;
+            let mut remaining = value_integer_copy(origins, index)?;
             loop {
-                value_work(&mut origins, 1)?;
-                value_work(&mut origins, u64::try_from(prefix.len()).ok()?)?;
+                value_poll(origins)?;
+                value_poll(origins)?;
                 let length = u64::try_from(prefix.chars().count()).ok()?;
                 if (text_type.min()..=text_type.max()).contains(&length) {
                     if remaining.is_zero() {
                         return Some(prefix);
                     }
-                    remaining = value_integer_sub(&mut origins, &remaining, &Integer::one())?;
+                    remaining = value_integer_sub(origins, &remaining, &Integer::one())?;
                 }
-                let child_count = unicode_prefix_count(
-                    length.checked_add(1)?,
-                    text_type,
-                    origins.as_deref_mut(),
-                )?;
+                let child_count =
+                    unicode_prefix_count(length.checked_add(1)?, text_type, &mut *origins)?;
                 let alphabet = Integer::from(1_112_064_u64);
                 let scalar_index = value_integer_div_mod_floor(
-                    &mut origins,
+                    origins,
                     &remaining,
                     filament_exact::NonZeroInteger::try_from(&child_count).ok()?,
                 )?;
-                let scalar_rank = match origins
-                    .as_deref_mut()
-                    .map(|origins| origins.values.borrow_mut())
-                {
-                    Some(mut values) => values.integer_u64(&scalar_index.0)??,
-                    None => scalar_index.0.to_u64()?,
-                };
+                let scalar_rank = origins.values.borrow_mut().integer_u64(&scalar_index.0)??;
                 let scalar_rank = u32::try_from(scalar_rank).ok()?;
                 if scalar_rank >= 1_112_064 {
                     return None;
                 }
                 let _ = alphabet;
                 remaining = scalar_index.1;
-                value_push_char(&mut origins, &mut prefix, scalar_from_rank(scalar_rank)?)?;
+                value_push_char(origins, &mut prefix, scalar_from_rank(scalar_rank)?)?;
             }
         }
         filament_exact::TextProfile::BinaryUtf8 => {
             let mut prefix = String::new();
-            let mut remaining = value_integer_copy(&mut origins, index)?;
+            let mut remaining = value_integer_copy(origins, index)?;
             let max = usize::try_from(text_type.max()).ok()?;
-            let mut weights = value_capacity(&mut origins, max.checked_add(1)?)?;
+            let mut weights = value_capacity(origins, max.checked_add(1)?)?;
             for length in 0..=max {
-                value_work(&mut origins, 1)?;
+                value_poll(origins)?;
                 let count = match length {
                     0 => Integer::one(),
                     _ => {
@@ -3703,11 +3199,11 @@ fn text_unrank_selected(
                         {
                             if let Some(previous) = length.checked_sub(width + 1) {
                                 let term = value_integer_mul(
-                                    &mut origins,
+                                    origins,
                                     &Integer::from(alphabet),
                                     &weights[previous],
                                 )?;
-                                total = value_integer_add(&mut origins, &total, &term)?;
+                                total = value_integer_add(origins, &total, &term)?;
                             }
                         }
                         total
@@ -3715,17 +3211,17 @@ fn text_unrank_selected(
                 };
                 {
                     let ready = count;
-                    value_push(&mut origins, &mut weights, ready)?;
+                    value_push(origins, &mut weights, ready)?;
                 };
             }
             loop {
-                value_work(&mut origins, 1)?;
+                value_poll(origins)?;
                 let byte_length = u64::try_from(prefix.len()).ok()?;
                 if (text_type.min()..=text_type.max()).contains(&byte_length) {
                     if remaining.is_zero() {
                         return Some(prefix);
                     }
-                    remaining = value_integer_sub(&mut origins, &remaining, &Integer::one())?;
+                    remaining = value_integer_sub(origins, &remaining, &Integer::one())?;
                 }
                 let mut found = None;
                 for (width, start, end) in [
@@ -3740,8 +3236,7 @@ fn text_unrank_selected(
                     let mut child_count = Integer::zero();
                     for length in usize::try_from(text_type.min()).ok()?.max(next_bytes)..=max {
                         let left = length.checked_sub(next_bytes)?;
-                        child_count =
-                            value_integer_add(&mut origins, &child_count, weights.get(left)?)?;
+                        child_count = value_integer_add(origins, &child_count, weights.get(left)?)?;
                     }
                     if child_count.is_zero() {
                         continue;
@@ -3752,23 +3247,17 @@ fn text_unrank_selected(
                         u64::from(end - start + 1)
                     };
                     let group_count =
-                        value_integer_mul(&mut origins, &child_count, &Integer::from(width_count))?;
-                    if value_integer_order(&mut origins, &remaining, &group_count)?.is_ge() {
-                        remaining = value_integer_sub(&mut origins, &remaining, &group_count)?;
+                        value_integer_mul(origins, &child_count, &Integer::from(width_count))?;
+                    if value_integer_order(origins, &remaining, &group_count)?.is_ge() {
+                        remaining = value_integer_sub(origins, &remaining, &group_count)?;
                         continue;
                     }
                     let (rank, suffix) = value_integer_div_mod_floor(
-                        &mut origins,
+                        origins,
                         &remaining,
                         filament_exact::NonZeroInteger::try_from(&child_count).ok()?,
                     )?;
-                    let rank = match origins
-                        .as_deref_mut()
-                        .map(|origins| origins.values.borrow_mut())
-                    {
-                        Some(mut values) => values.integer_u64(&rank)??,
-                        None => rank.to_u64()?,
-                    };
+                    let rank = origins.values.borrow_mut().integer_u64(&rank)??;
                     let rank = u32::try_from(rank).ok()?;
                     let surrogate_gap = 0xd800 - start;
                     let scalar = if width == 3 && rank >= surrogate_gap {
@@ -3780,39 +3269,34 @@ fn text_unrank_selected(
                     break;
                 }
                 let (character, suffix) = found?;
-                value_push_char(&mut origins, &mut prefix, character)?;
+                value_push_char(origins, &mut prefix, character)?;
                 remaining = suffix;
             }
         }
         filament_exact::TextProfile::Nfd | filament_exact::TextProfile::Nfkd => {
             let mut prefix = String::new();
-            let mut remaining = value_integer_copy(&mut origins, index)?;
+            let mut remaining = value_integer_copy(origins, index)?;
             let max = usize::try_from(text_type.max()).ok()?;
-            let table = nfd_suffix_counts(
-                cache,
-                text_type.profile(),
-                text_type.max(),
-                origins.as_deref_mut(),
-            )?;
-            let alphabet =
-                normalized_scalar_alphabet(cache, text_type.profile(), origins.as_deref_mut())?;
+            let table =
+                nfd_suffix_counts(cache, text_type.profile(), text_type.max(), &mut *origins)?;
+            let alphabet = normalized_scalar_alphabet(cache, text_type.profile(), &mut *origins)?;
             let mut last_ccc = 0_u8;
             loop {
-                value_work(&mut origins, 1)?;
-                value_work(&mut origins, u64::try_from(prefix.len()).ok()?)?;
+                value_poll(origins)?;
+                value_poll(origins)?;
                 let length = prefix.chars().count();
                 if (usize::try_from(text_type.min()).ok()?..=max).contains(&length) {
                     if remaining.is_zero() {
                         return Some(prefix);
                     }
-                    remaining = value_integer_sub(&mut origins, &remaining, &Integer::one())?;
+                    remaining = value_integer_sub(origins, &remaining, &Integer::one())?;
                 }
                 if length >= max {
                     return None;
                 }
                 let mut selected = None;
                 for (character, ccc) in alphabet.iter() {
-                    value_work(&mut origins, 1)?;
+                    value_poll(origins)?;
                     if *ccc != 0 && last_ccc > *ccc {
                         continue;
                     }
@@ -3820,9 +3304,9 @@ fn text_unrank_selected(
                     let first = usize::try_from(text_type.min()).ok()?.max(new_length);
                     let mut child_count = Integer::zero();
                     for target in first..=max {
-                        value_work(&mut origins, 1)?;
+                        value_poll(origins)?;
                         child_count = value_integer_add(
-                            &mut origins,
+                            origins,
                             &child_count,
                             &table[target - new_length][usize::from(*ccc)],
                         )?;
@@ -3830,47 +3314,42 @@ fn text_unrank_selected(
                     if child_count.is_zero() {
                         continue;
                     }
-                    if value_integer_order(&mut origins, &remaining, &child_count)?.is_lt() {
+                    if value_integer_order(origins, &remaining, &child_count)?.is_lt() {
                         selected = Some((*character, *ccc));
                         break;
                     }
-                    remaining = value_integer_sub(&mut origins, &remaining, &child_count)?;
+                    remaining = value_integer_sub(origins, &remaining, &child_count)?;
                 }
                 let (character, ccc) = selected?;
-                value_push_char(&mut origins, &mut prefix, character)?;
+                value_push_char(origins, &mut prefix, character)?;
                 last_ccc = ccc;
             }
         }
         filament_exact::TextProfile::Nfc | filament_exact::TextProfile::Nfkc => {
-            let table = composed_suffix_counts(
-                cache,
-                text_type.profile(),
-                text_type.max(),
-                origins.as_deref_mut(),
-            )?;
-            let alphabet =
-                composed_scalar_alphabet(cache, text_type.profile(), origins.as_deref_mut())?;
+            let table =
+                composed_suffix_counts(cache, text_type.profile(), text_type.max(), &mut *origins)?;
+            let alphabet = composed_scalar_alphabet(cache, text_type.profile(), &mut *origins)?;
             let mut prefix = String::new();
-            let mut remaining = value_integer_copy(&mut origins, index)?;
+            let mut remaining = value_integer_copy(origins, index)?;
             let mut starter = 0_usize;
             let mut last_ccc = 0_u8;
             let max = usize::try_from(text_type.max()).ok()?;
             loop {
-                value_work(&mut origins, 1)?;
-                value_work(&mut origins, u64::try_from(prefix.len()).ok()?)?;
+                value_poll(origins)?;
+                value_poll(origins)?;
                 let length = prefix.chars().count();
                 if (usize::try_from(text_type.min()).ok()?..=max).contains(&length) {
                     if remaining.is_zero() {
                         return Some(prefix);
                     }
-                    remaining = value_integer_sub(&mut origins, &remaining, &Integer::one())?;
+                    remaining = value_integer_sub(origins, &remaining, &Integer::one())?;
                 }
                 if length >= max {
                     return None;
                 }
                 let mut selected = None;
                 for (character, ccc, next_starter) in &alphabet.alphabet {
-                    value_work(&mut origins, 1)?;
+                    value_poll(origins)?;
                     if *ccc != 0 && last_ccc > *ccc {
                         continue;
                     }
@@ -3884,9 +3363,9 @@ fn text_unrank_selected(
                     let ccc_index = alphabet.ccc_indexes[usize::from(*ccc)];
                     let mut child_count = Integer::zero();
                     for target in first..=max {
-                        value_work(&mut origins, 1)?;
+                        value_poll(origins)?;
                         child_count = value_integer_add(
-                            &mut origins,
+                            origins,
                             &child_count,
                             &table[target - new_length][*next_starter][ccc_index],
                         )?;
@@ -3894,14 +3373,14 @@ fn text_unrank_selected(
                     if child_count.is_zero() {
                         continue;
                     }
-                    if value_integer_order(&mut origins, &remaining, &child_count)?.is_lt() {
+                    if value_integer_order(origins, &remaining, &child_count)?.is_lt() {
                         selected = Some((*character, *ccc, *next_starter));
                         break;
                     }
-                    remaining = value_integer_sub(&mut origins, &remaining, &child_count)?;
+                    remaining = value_integer_sub(origins, &remaining, &child_count)?;
                 }
                 let (character, ccc, next_starter) = selected?;
-                value_push_char(&mut origins, &mut prefix, character)?;
+                value_push_char(origins, &mut prefix, character)?;
                 if ccc == 0 {
                     starter = next_starter;
                 }
@@ -3915,7 +3394,7 @@ fn text_unrank_selected(
 fn unicode_prefix_count(
     prefix_length: u64,
     text_type: &TextType,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Integer> {
     if prefix_length > text_type.max() {
         return Some(Integer::zero());
@@ -3924,13 +3403,9 @@ fn unicode_prefix_count(
     let first = prefix_length.max(text_type.min());
     let mut total = Integer::zero();
     for length in first..=text_type.max() {
-        value_work(&mut origins, 1)?;
-        let power = value_integer_pow(
-            &mut origins,
-            &alphabet,
-            &Integer::from(length - prefix_length),
-        )?;
-        total = value_integer_add(&mut origins, &total, &power)?;
+        value_poll(origins)?;
+        let power = value_integer_pow(origins, &alphabet, &Integer::from(length - prefix_length))?;
+        total = value_integer_add(origins, &total, &power)?;
     }
     Some(total)
 }
@@ -3972,7 +3447,7 @@ pub(super) struct TextCache {
 fn normalized_scalar_alphabet(
     cache: &mut TextCache,
     profile: filament_exact::TextProfile,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Arc<NormalizedAlphabet>> {
     let slot = match profile {
         filament_exact::TextProfile::Nfd => 0,
@@ -3984,7 +3459,7 @@ fn normalized_scalar_alphabet(
     }
     let mut alphabet = Vec::new();
     for rank in 0..1_112_064_u32 {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         let character = scalar_from_rank(rank)?;
         let mut encoded = [0; 4];
         if is_normalized(profile, character.encode_utf8(&mut encoded)) {
@@ -3992,10 +3467,9 @@ fn normalized_scalar_alphabet(
                 character,
                 unicode_normalization::char::canonical_combining_class(character),
             );
-            value_push(&mut origins, &mut alphabet, ready)?;
+            value_push(origins, &mut alphabet, ready)?;
         }
     }
-    value_payload(&mut origins)?;
     let alphabet = Arc::new(alphabet);
     cache.normalized[slot] = Some(Arc::clone(&alphabet));
     Some(alphabet)
@@ -4006,7 +3480,7 @@ fn nfd_suffix_counts(
     cache: &mut TextCache,
     profile: filament_exact::TextProfile,
     max: u64,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Arc<DecomposedCounts>> {
     let slot = match profile {
         filament_exact::TextProfile::Nfd => 0,
@@ -4017,52 +3491,49 @@ fn nfd_suffix_counts(
     if let Some(counts) = cache.decomposed_counts[slot].get(&max) {
         return Some(Arc::clone(counts));
     }
-    let alphabet = normalized_scalar_alphabet(cache, profile, origins.as_deref_mut())?;
+    let alphabet = normalized_scalar_alphabet(cache, profile, &mut *origins)?;
     let mut by_ccc = [0_u64; 256];
     for (_, ccc) in alphabet.iter() {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         by_ccc[usize::from(*ccc)] = by_ccc[usize::from(*ccc)].saturating_add(1);
     }
-    let mut counts = value_capacity(&mut origins, max.checked_add(1)?)?;
+    let mut counts = value_capacity(origins, max.checked_add(1)?)?;
     for _ in 0..=max {
-        value_work(&mut origins, 1)?;
-        let mut row = value_capacity(&mut origins, 256)?;
-        value_bulk_resize(&mut origins, &mut row, 256, Integer::zero)?;
+        value_poll(origins)?;
+        let mut row = value_capacity(origins, 256)?;
+        value_bulk_resize(origins, &mut row, 256, Integer::zero)?;
         {
             let ready = row;
-            value_push(&mut origins, &mut counts, ready)?;
+            value_push(origins, &mut counts, ready)?;
         };
     }
-    value_work(&mut origins, u64::try_from(counts[0].len()).ok()?)?;
+    value_poll(origins)?;
     counts[0].fill(Integer::one());
     for remaining in 1..=max {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         for previous in 0..=u8::MAX {
-            value_work(&mut origins, 1)?;
+            value_poll(origins)?;
             let mut total = value_integer_mul(
-                &mut origins,
+                origins,
                 &Integer::from(by_ccc[0]),
                 &counts[remaining - 1][0],
             )?;
             for ccc in 1..=u8::MAX {
                 if previous <= ccc {
-                    value_work(&mut origins, 1)?;
+                    value_poll(origins)?;
                     let term = value_integer_mul(
-                        &mut origins,
+                        origins,
                         &Integer::from(by_ccc[usize::from(ccc)]),
                         &counts[remaining - 1][usize::from(ccc)],
                     )?;
-                    total = value_integer_add(&mut origins, &total, &term)?;
+                    total = value_integer_add(origins, &total, &term)?;
                 }
             }
             counts[remaining][usize::from(previous)] = total;
         }
     }
-    value_payload(&mut origins)?;
     let counts = Arc::new(counts);
-    if let Some(mut values) = origins.map(|origins| origins.values.borrow_mut()) {
-        values.storage(256)?;
-    }
+    origins.values.borrow_mut().storage(256)?;
     cache.decomposed_counts[slot].insert(max, Arc::clone(&counts));
     Some(counts)
 }
@@ -4081,7 +3552,7 @@ struct ComposedTextTables {
 fn composed_scalar_alphabet(
     cache: &mut TextCache,
     profile: filament_exact::TextProfile,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Arc<ComposedTextTables>> {
     use unicode_normalization::char::{canonical_combining_class, compose, decompose_canonical};
     let slot = match profile {
@@ -4094,23 +3565,22 @@ fn composed_scalar_alphabet(
     }
     let mut alphabet = Vec::new();
     for rank in 0..1_112_064_u32 {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         let character = scalar_from_rank(rank)?;
         let mut encoded = [0; 4];
         if is_normalized(profile, character.encode_utf8(&mut encoded)) {
             let ready = (character, canonical_combining_class(character));
-            value_push(&mut origins, &mut alphabet, ready)?;
+            value_push(origins, &mut alphabet, ready)?;
         }
     }
     let mut compositions = BTreeMap::<char, Vec<char>>::new();
     for (output, _) in &alphabet {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         let mut decomposition = Vec::new();
         let mut funded = Some(());
         decompose_canonical(*output, |character| {
             if funded.is_some() {
-                funded = value_work(&mut origins, 1)
-                    .and_then(|()| value_push(&mut origins, &mut decomposition, character));
+                funded = value_push(origins, &mut decomposition, character);
             }
         });
         funded?;
@@ -4118,7 +3588,7 @@ fn composed_scalar_alphabet(
             continue;
         };
         for character in decomposition.into_iter().skip(1) {
-            value_work(&mut origins, 1)?;
+            value_poll(origins)?;
             if let Some(composed) = compose(starter, character) {
                 // The scalar alphabet is already in scalar order. The
                 // native membership test borrows that same original row.
@@ -4126,7 +3596,7 @@ fn composed_scalar_alphabet(
                 let mut last = alphabet.len();
                 let mut member = false;
                 while first < last {
-                    value_work(&mut origins, 1)?;
+                    value_poll(origins)?;
                     let middle = first + (last - first) / 2;
                     match alphabet[middle].0.cmp(&character) {
                         std::cmp::Ordering::Less => first = middle + 1,
@@ -4138,17 +3608,12 @@ fn composed_scalar_alphabet(
                     }
                 }
                 if member {
-                    value_work(&mut origins, 1)?;
+                    value_poll(origins)?;
                     if !compositions.contains_key(&starter) {
-                        if let Some(mut values) = origins
-                            .as_deref_mut()
-                            .map(|origins| origins.values.borrow_mut())
-                        {
-                            values.storage(256)?;
-                        }
+                        origins.values.borrow_mut().storage(256)?;
                     }
                     let choices = compositions.entry(starter).or_default();
-                    value_push(&mut origins, choices, character)?;
+                    value_push(origins, choices, character)?;
                 }
                 starter = composed;
             } else if canonical_combining_class(character) == 0 {
@@ -4160,18 +3625,18 @@ fn composed_scalar_alphabet(
         for at in 1..candidates.len() {
             let mut next = at;
             while next != 0 {
-                value_work(&mut origins, 1)?;
+                value_poll(origins)?;
                 if candidates[next - 1] <= candidates[next] {
                     break;
                 }
-                value_work(&mut origins, 1)?;
+                value_poll(origins)?;
                 candidates.swap(next - 1, next);
                 next -= 1;
             }
         }
         let mut kept = 0;
         for read in 0..candidates.len() {
-            value_work(&mut origins, 1)?;
+            value_poll(origins)?;
             if kept == 0 || candidates[kept - 1] != candidates[read] {
                 candidates[kept] = candidates[read];
                 kept += 1;
@@ -4180,28 +3645,28 @@ fn composed_scalar_alphabet(
         candidates.truncate(kept);
     }
     // Every inserted row has a genuine composition candidate.
-    let mut starters = value_capacity(&mut origins, compositions.len())?;
+    let mut starters = value_capacity(origins, compositions.len())?;
     for starter in compositions.keys() {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         {
             let ready = *starter;
-            value_push(&mut origins, &mut starters, ready)?;
+            value_push(origins, &mut starters, ready)?;
         };
     }
     let mut by_ccc = [0_u64; 256];
-    let mut by_starter = value_capacity(&mut origins, starters.len().checked_add(1)?)?;
+    let mut by_starter = value_capacity(origins, starters.len().checked_add(1)?)?;
     value_bulk_resize(
-        &mut origins,
+        origins,
         &mut by_starter,
         starters.len().checked_add(1)?,
         || 0u64,
     )?;
-    let mut attributed = value_capacity(&mut origins, alphabet.len())?;
+    let mut attributed = value_capacity(origins, alphabet.len())?;
     for (character, ccc) in alphabet {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         by_ccc[usize::from(ccc)] = by_ccc[usize::from(ccc)].saturating_add(1);
         let next_starter = if ccc == 0 {
-            text_starter_index(&starters, character, &mut origins)?
+            text_starter_index(&starters, character, origins)?
         } else {
             0
         };
@@ -4210,22 +3675,21 @@ fn composed_scalar_alphabet(
         }
         {
             let ready = (character, ccc, next_starter);
-            value_push(&mut origins, &mut attributed, ready)?;
+            value_push(origins, &mut attributed, ready)?;
         };
     }
     let mut ccc_values = Vec::new();
     for ccc in 0..=u8::MAX {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         if by_ccc[usize::from(ccc)] > 0 {
-            value_push(&mut origins, &mut ccc_values, ccc)?;
+            value_push(origins, &mut ccc_values, ccc)?;
         }
     }
     let mut ccc_indexes = [0_usize; 256];
     for (index, ccc) in ccc_values.iter().copied().enumerate() {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         ccc_indexes[usize::from(ccc)] = index;
     }
-    value_payload(&mut origins)?;
     let tables = Arc::new(ComposedTextTables {
         alphabet: attributed,
         starters,
@@ -4242,12 +3706,12 @@ fn composed_scalar_alphabet(
 fn text_starter_index(
     starters: &[char],
     character: char,
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<usize> {
     let mut first = 0;
     let mut last = starters.len();
     while first < last {
-        value_work(origins, 1)?;
+        value_poll(origins)?;
         let middle = first + (last - first) / 2;
         match starters[middle].cmp(&character) {
             std::cmp::Ordering::Less => first = middle + 1,
@@ -4272,7 +3736,7 @@ fn composed_suffix_counts(
     cache: &mut TextCache,
     profile: filament_exact::TextProfile,
     max: u64,
-    mut origins: Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<Arc<ComposedCounts>> {
     let slot = match profile {
         filament_exact::TextProfile::Nfc => 0,
@@ -4283,51 +3747,46 @@ fn composed_suffix_counts(
     if let Some(counts) = cache.composed_counts[slot].get(&max) {
         return Some(Arc::clone(counts));
     }
-    let tables = composed_scalar_alphabet(cache, profile, origins.as_deref_mut())?;
+    let tables = composed_scalar_alphabet(cache, profile, &mut *origins)?;
     let states = tables.starters.len().checked_add(1)?;
-    let mut counts = value_capacity(&mut origins, max.checked_add(1)?)?;
+    let mut counts = value_capacity(origins, max.checked_add(1)?)?;
     for _ in 0..=max {
-        value_work(&mut origins, 1)?;
-        let mut row = value_capacity(&mut origins, states)?;
+        value_poll(origins)?;
+        let mut row = value_capacity(origins, states)?;
         for _ in 0..states {
-            value_work(&mut origins, 1)?;
-            let mut values = value_capacity(&mut origins, tables.ccc_values.len())?;
-            value_bulk_resize(
-                &mut origins,
-                &mut values,
-                tables.ccc_values.len(),
-                Integer::zero,
-            )?;
+            value_poll(origins)?;
+            let mut values = value_capacity(origins, tables.ccc_values.len())?;
+            value_bulk_resize(origins, &mut values, tables.ccc_values.len(), Integer::zero)?;
             {
                 let ready = values;
-                value_push(&mut origins, &mut row, ready)?;
+                value_push(origins, &mut row, ready)?;
             };
         }
         {
             let ready = row;
-            value_push(&mut origins, &mut counts, ready)?;
+            value_push(origins, &mut counts, ready)?;
         };
     }
     for starter in &mut counts[0] {
-        value_work(&mut origins, u64::try_from(starter.len()).ok()?)?;
+        value_poll(origins)?;
         starter.fill(Integer::one());
     }
     for remaining in 1..=max {
-        value_work(&mut origins, 1)?;
+        value_poll(origins)?;
         let mut zero_total = Integer::zero();
         for (next_starter, amount) in tables.by_starter.iter().enumerate() {
-            value_work(&mut origins, 1)?;
+            value_poll(origins)?;
             let term = value_integer_mul(
-                &mut origins,
+                origins,
                 &Integer::from(*amount),
                 &counts[remaining - 1][next_starter][0],
             )?;
-            zero_total = value_integer_add(&mut origins, &zero_total, &term)?;
+            zero_total = value_integer_add(origins, &zero_total, &term)?;
         }
         for starter in 0..states {
             for (previous_index, previous_ccc) in tables.ccc_values.iter().copied().enumerate() {
-                value_work(&mut origins, 1)?;
-                let mut total = value_integer_copy(&mut origins, &zero_total)?;
+                value_poll(origins)?;
+                let mut total = value_integer_copy(origins, &zero_total)?;
                 if previous_ccc == 0 && starter > 0 {
                     let character = tables.starters[starter - 1];
                     if let Some(composing) = tables.compositions.get(&character) {
@@ -4336,10 +3795,10 @@ fn composed_suffix_counts(
                                 == 0
                             {
                                 let following_starter =
-                                    text_starter_index(&tables.starters, *following, &mut origins)?;
+                                    text_starter_index(&tables.starters, *following, origins)?;
                                 let ccc_zero = tables.ccc_indexes[0];
                                 total = value_integer_sub(
-                                    &mut origins,
+                                    origins,
                                     &total,
                                     &counts[remaining - 1][following_starter][ccc_zero],
                                 )?;
@@ -4367,55 +3826,26 @@ fn composed_suffix_counts(
                         }
                     }
                     let term = value_integer_mul(
-                        &mut origins,
+                        origins,
                         &Integer::from(allowed),
                         &counts[remaining - 1][starter][tables.ccc_indexes[usize::from(ccc)]],
                     )?;
-                    total = value_integer_add(&mut origins, &total, &term)?;
+                    total = value_integer_add(origins, &total, &term)?;
                 }
                 counts[remaining][starter][previous_index] = total;
             }
         }
     }
-    value_payload(&mut origins)?;
     let counts = Arc::new(counts);
-    if let Some(mut values) = origins.map(|origins| origins.values.borrow_mut()) {
-        values.storage(256)?;
-    }
+    origins.values.borrow_mut().storage(256)?;
     cache.composed_counts[slot].insert(max, Arc::clone(&counts));
     Some(counts)
-}
-
-pub(super) fn admitted_text_value(text_type: &TextType, text: &str) -> Option<Value> {
-    use filament_exact::{admit_text, Meter, Outcome, TextPayload};
-    let payload = TextPayload::from_utf8(text.as_bytes()).ok()?;
-    let unlimited = filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    match admit_text(&payload, text_type, &mut Meter::new(unlimited)) {
-        Outcome::Completed(value) => Some(Value::Text(value)),
-        Outcome::Undefined(_) | Outcome::Refused(_) | Outcome::Incomplete(_) => None,
-    }
-}
-
-fn size_integer_nth(bits: u8, index: u128) -> Option<Value> {
-    size_integer_nth_selected(bits, index, None)
 }
 
 fn size_integer_nth_selected(
     bits: u8,
     index: u128,
-    admission: Option<&mut values::Values<'_>>,
+    admission: &mut values::Values<'_>,
 ) -> Option<Value> {
     if index == 0 {
         return Some(Value::Integer(Integer::from(0_i64)));
@@ -4434,10 +3864,7 @@ fn size_integer_nth_selected(
     };
     let magnitude = Integer::from(u64::try_from(magnitude).ok()?);
     let value = if offset < half {
-        match admission {
-            Some(admission) => admission.integer_mul(&magnitude, &Integer::from(-1_i64))?,
-            None => magnitude.mul(&Integer::from(-1_i64)),
-        }
+        admission.integer_mul(&magnitude, &Integer::from(-1_i64))?
     } else {
         magnitude
     };
@@ -4532,13 +3959,13 @@ impl Odometer {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(super) fn new_funded(
+    pub(super) fn new_admitted(
         radices: Vec<u128>,
         admission: &mut values::Values<'_>,
     ) -> Option<Self> {
         let mut digits = admission.capacity(radices.len())?;
         for _ in &radices {
-            admission.work(1)?;
+            admission.poll()?;
             admission.push(&mut digits, 0)?;
         }
         Some(Self {
@@ -4550,16 +3977,16 @@ impl Odometer {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(super) fn next_funded(
+    pub(super) fn next_admitted(
         &mut self,
         admission: &mut values::Values<'_>,
     ) -> Option<Option<Vec<u128>>> {
-        if !self.advance(&mut || admission.work(1))? {
+        if !self.advance(&mut || admission.poll())? {
             return Some(None);
         }
         let mut digits = admission.capacity(self.digits.len())?;
         for digit in &self.digits {
-            admission.work(1)?;
+            admission.poll()?;
             admission.push(&mut digits, *digit)?;
         }
         Some(Some(digits))
@@ -4570,15 +3997,10 @@ impl Odometer {
 fn arrangements_selected(
     base: u128,
     length: u128,
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<u128> {
-    match origins {
-        Some(_) => arrangements_impl::arrangements_with_work(base, length, &mut || {
-            value_work(origins, 1).ok_or(())
-        })
-        .ok(),
-        None => Some(arrangements(base, length)),
-    }
+    arrangements_impl::arrangements_with_work(base, length, &mut || value_poll(origins).ok_or(()))
+        .ok()
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -4586,35 +4008,24 @@ fn combinations_selected(
     base: u128,
     count: u128,
     repeat: bool,
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<u128> {
-    match origins {
-        Some(_) => combinations_impl::combinations_with_work(base, count, repeat, &mut || {
-            value_work(origins, 1).ok_or(())
-        })
-        .ok(),
-        None => Some(combinations(base, count, repeat)),
-    }
+    combinations_impl::combinations_with_work(base, count, repeat, &mut || {
+        value_poll(origins).ok_or(())
+    })
+    .ok()
 }
 
 /// `base` to the `exponent`, saturating at `u128::MAX`.
-#[cfg(test)]
-fn power(base: u128, exponent: u64) -> u128 {
-    match power_selected(base, exponent, &mut None) {
-        Some(value) => value,
-        None => unreachable!("ordinary power has no refusal policy"),
-    }
-}
-
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn power_selected(
     base: u128,
     exponent: u64,
-    origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+    origins: &mut ChoiceOrigins<'_, '_, '_>,
 ) -> Option<u128> {
     let mut product = 1u128;
     for _ in 0..exponent {
-        value_work(origins, 1)?;
+        value_poll(origins)?;
         product = product.saturating_mul(base);
     }
     Some(product)
@@ -4622,15 +4033,20 @@ fn power_selected(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CardinalityBound, IntegerInterval};
+    use filament_exact::CardinalityBound;
     use ix_trace_rs::trace;
     use unicode_normalization::UnicodeNormalization;
 
     use super::super::encode::{value_enc, Enc, Typing};
+    use super::roomy::{
+        self, clock_reference_as_object, composite, composite_values, copy, copy_reference,
+        effective, enumerable_in, environment, finite, interval, member, object_reference, of,
+        of_bounded, of_with_clocks, sum, unenumerable_paths, Enumerated,
+    };
     use super::*;
 
     fn types() -> TypeEnvironment {
-        TypeEnvironment::new([], []).expect("an empty environment admits")
+        environment([], []).expect("an empty environment admits")
     }
 
     /// `value`'s typed canonical form over the declarations `types`.
@@ -4639,9 +4055,7 @@ mod tests {
     }
 
     fn int(lower: i64, upper: i64) -> ValueType {
-        ValueType::Int(
-            IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("nonempty"),
-        )
+        ValueType::Int(interval(Integer::from(lower), Integer::from(upper)))
     }
 
     fn integer(value: &Value) -> String {
@@ -4731,7 +4145,7 @@ mod tests {
         let c2 = model
             .object_reference(owner_type, "c2")
             .expect("second owner");
-        let references = [c1.clone(), c2.clone()];
+        let references = [copy_reference(&c1), copy_reference(&c2)];
         let target = graph
             .scope()
             .types()
@@ -4742,7 +4156,7 @@ mod tests {
             .expect("checked native clock reference target")
             .key();
         let value_type = ValueType::Reference(target);
-        let owners_only = Domain::of_with_clock_references(
+        let owners_only = of_with_clocks(
             &value_type,
             &references,
             &[],
@@ -4751,7 +4165,7 @@ mod tests {
         )
         .expect("a clock reference domain is finite");
         assert_eq!(
-            owners_only.len(),
+            owners_only.size(),
             0,
             "an owner object is never a clock-place identity"
         );
@@ -4761,15 +4175,18 @@ mod tests {
             else {
                 panic!("a canonical clock-place fixture")
             };
-            ClockPlaceReference::new(
-                c1.universe().clone(),
-                fixture.text(),
-                &mut fsl_foundation::native_allocation::NoQuotaReservation,
-            )
-            .expect("a supplied canonical clock-place identity")
+            roomy::run(|ctx| {
+                ClockPlaceReference::new(
+                    c1.universe().clone(),
+                    fixture.text(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("a supplied canonical clock-place identity")
+            })
         });
-        let candidates = [c1.clone(), c2.clone()];
-        let supplied = Domain::of_with_clock_references(
+        let candidates = [copy_reference(&c1), copy_reference(&c2)];
+        let supplied = of_with_clocks(
             &value_type,
             &candidates,
             &clock_places,
@@ -4777,32 +4194,32 @@ mod tests {
             &RecordOrders::new(),
         )
         .expect("a clock reference domain is finite");
-        assert_eq!(supplied.len(), 2);
+        assert_eq!(supplied.size(), 2);
         for (index, expected) in [(0, &clock_places[0]), (1, &clock_places[1])] {
-            let Some(Value::Reference(actual)) = supplied.nth(index) else {
+            let Some(Value::Reference(actual)) = supplied.at(index) else {
                 panic!("a clock reference candidate");
             };
             assert_eq!(
                 actual,
-                super::clock_reference_as_object(expected).expect("place adapts")
+                clock_reference_as_object(expected).expect("place adapts")
             );
         }
-        assert!(supplied.nth(2).is_none());
-        let ordinary = Domain::of(
+        assert!(supplied.at(2).is_none());
+        let ordinary = of(
             &ValueType::Reference(collection.owner().clone()),
             &references,
             graph.scope().types(),
             &RecordOrders::new(),
         )
         .expect("ordinary references remain enumerable");
-        assert_eq!(ordinary.len(), 2);
+        assert_eq!(ordinary.size(), 2);
         for (index, expected) in [(0, c1), (1, c2)] {
-            let Some(Value::Reference(actual)) = ordinary.nth(index) else {
+            let Some(Value::Reference(actual)) = ordinary.at(index) else {
                 panic!("the ordinary reference domain retains both real owners");
             };
             assert_eq!(actual, expected);
         }
-        assert!(ordinary.nth(2).is_none());
+        assert!(ordinary.at(2).is_none());
     }
 
     /// A supplied clock identity enumerates through optional values, collections,
@@ -4812,57 +4229,57 @@ mod tests {
     fn clock_reference_domains_enumerate_through_nested_carriers() {
         use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
 
-        let target = filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
-        );
+        let target = effective("filament/native", "Clock");
         let clock = ValueType::Reference(target.clone());
-        let place = ObjectReference::new(
+        let place = object_reference(
             crate::test_ids::universe_id(b"clock-owner"),
-            target.clone(),
-            filament_exact::ObjectId::new("place-a").expect("place id"),
+            &target,
+            "place-a",
         );
         let Value::ClockReference(fixture) =
             crate::test_clock_reference::clock_reference_of("place-a")
         else {
             panic!("a canonical clock-place fixture")
         };
-        let clock_place = ClockPlaceReference::new(
-            place.universe().clone(),
-            fixture.text(),
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-        )
-        .expect("a supplied canonical clock-place identity");
-        let expected_place = super::clock_reference_as_object(&clock_place).expect("place adapts");
+        let clock_place = roomy::run(|ctx| {
+            ClockPlaceReference::new(
+                place.universe().clone(),
+                fixture.text(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("a supplied canonical clock-place identity")
+        });
+        let expected_place = clock_reference_as_object(&clock_place).expect("place adapts");
         let record = crate::test_ids::node_key([21]);
         let tuple = crate::test_ids::node_key([22]);
         let union = crate::test_ids::node_key([23]);
-        let types = TypeEnvironment::new(
+        let types = environment(
             [
                 CompositeDeclaration::new(
                     record.clone(),
                     "Record",
                     CompositeShape::Record(vec![
-                        FieldDeclaration::new("clock", clock.clone(), Presence::Optional),
+                        FieldDeclaration::new("clock", copy(&clock), Presence::Optional),
                         FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required),
                     ]),
                 ),
                 CompositeDeclaration::new(
                     tuple.clone(),
                     "Tuple",
-                    CompositeShape::Tuple(vec![ValueType::Boolean, clock.clone()]),
+                    CompositeShape::Tuple(vec![ValueType::Boolean, copy(&clock)]),
                 ),
                 CompositeDeclaration::new(
                     union.clone(),
                     "Choice",
                     CompositeShape::Union(vec![
                         UnionMemberDeclaration::from_verified(
-                            UnionMember::from_admitted(union.clone(), "Flag").expect("case name"),
+                            member(&union, "Flag"),
                             vec![ValueType::Boolean],
                         ),
                         UnionMemberDeclaration::from_verified(
-                            UnionMember::from_admitted(union.clone(), "Clock").expect("case name"),
-                            vec![clock.clone()],
+                            member(&union, "Clock"),
+                            vec![copy(&clock)],
                         ),
                     ]),
                 ),
@@ -4876,7 +4293,7 @@ mod tests {
         .expect("carrier declarations admit");
         let sequence = ValueType::collection(CollectionType::new(
             CollectionKind::Sequence,
-            clock.clone(),
+            copy(&clock),
             Some(CardinalityBound::new(0, 2).expect("bounded collection")),
         ));
         // One identity: a bare clock holds it, an option adds absence, a
@@ -4884,15 +4301,15 @@ mod tests {
         // record multiplies its optional clock (2) by its flag (2), a tuple
         // its flag by the clock, and a union sums its two cases.
         for (value_type, size) in [
-            (clock.clone(), 1),
+            (copy(&clock), 1),
             (ValueType::option(clock), 2),
-            (ValueType::option(sequence.clone()), 4),
+            (ValueType::option(copy(&sequence)), 4),
             (sequence, 3),
             (ValueType::Composite(record), 4),
             (ValueType::Composite(tuple), 2),
             (ValueType::Composite(union), 3),
         ] {
-            let domain = Domain::of_with_clock_references(
+            let domain = of_with_clocks(
                 &value_type,
                 &[],
                 std::slice::from_ref(&clock_place),
@@ -4900,10 +4317,10 @@ mod tests {
                 &RecordOrders::new(),
             )
             .unwrap_or_else(|| panic!("a clock domain for {value_type:?}"));
-            assert_eq!(domain.len(), size, "domain size of {value_type:?}");
-            assert!(domain.nth(size).is_none());
+            assert_eq!(domain.size(), size, "domain size of {value_type:?}");
+            assert!(domain.at(size).is_none());
             let mut seen = 0;
-            while let Some(value) = domain.nth(seen) {
+            while let Some(value) = domain.at(seen) {
                 seen += 1;
                 if let Value::Reference(reference) = value {
                     assert_eq!(reference, expected_place);
@@ -4918,23 +4335,23 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-2")]
     #[test]
     fn integers_ascend_and_an_option_starts_absent() {
-        let domain = Domain::of(&int(-1, 1), &[], &types(), &RecordOrders::new())
-            .expect("Int is enumerable");
-        let values: Vec<String> = (0..domain.len())
-            .map(|index| integer(&domain.nth(index).expect("in range")))
+        let domain =
+            of(&int(-1, 1), &[], &types(), &RecordOrders::new()).expect("Int is enumerable");
+        let values: Vec<String> = (0..domain.size())
+            .map(|index| integer(&domain.at(index).expect("in range")))
             .collect();
         assert_eq!(values, ["-1", "0", "1"]);
-        assert!(domain.nth(3).is_none());
+        assert!(domain.at(3).is_none());
 
-        let option = Domain::of(
+        let option = of(
             &ValueType::option(int(0, 1)),
             &[],
             &types(),
             &RecordOrders::new(),
         )
         .expect("enumerable");
-        assert_eq!(option.len(), 3);
-        let Some(Value::Option(none)) = option.nth(0) else {
+        assert_eq!(option.size(), 3);
+        let Some(Value::Option(none)) = option.at(0) else {
             panic!("index 0 is an option")
         };
         assert!(none.payload().is_none());
@@ -4945,7 +4362,7 @@ mod tests {
     #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-9")]
     #[test]
     fn size_bounded_integer_uses_the_pinned_size_order() {
-        let domain = Domain::of_bounded(
+        let domain = of_bounded(
             &ValueType::Integer,
             &[],
             &types(),
@@ -4953,15 +4370,15 @@ mod tests {
             Some(3),
         )
         .expect("max_value_bits bounds Integer");
-        let values: Vec<String> = (0..domain.len())
-            .map(|index| integer(&domain.nth(index).expect("in range")))
+        let values: Vec<String> = (0..domain.size())
+            .map(|index| integer(&domain.at(index).expect("in range")))
             .collect();
         assert_eq!(
             values,
             ["0", "-1", "1", "-3", "-2", "2", "3", "-7", "-6", "-5", "-4", "4", "5", "6", "7"]
         );
-        assert_eq!(domain.len(), 15);
-        assert!(domain.nth(15).is_none());
+        assert_eq!(domain.size(), 15);
+        assert!(domain.at(15).is_none());
     }
 
     /// FR-120: a sequence with a declared maximum ranges over every length
@@ -4975,11 +4392,10 @@ mod tests {
             int(0, 1),
             Some(CardinalityBound::new(0, 2).expect("bound")),
         ));
-        let domain =
-            Domain::of(&sequence, &[], &types(), &RecordOrders::new()).expect("enumerable");
-        assert_eq!(domain.len(), 7);
+        let domain = of(&sequence, &[], &types(), &RecordOrders::new()).expect("enumerable");
+        assert_eq!(domain.size(), 7);
         let lengths: Vec<usize> = (0..7)
-            .map(|index| match domain.nth(index) {
+            .map(|index| match domain.at(index) {
                 Some(Value::Collection(collection)) => collection.elements().len(),
                 other => panic!("expected a sequence, got {other:?}"),
             })
@@ -5009,7 +4425,7 @@ mod tests {
     #[test]
     fn an_unenumerable_type_has_no_domain() {
         assert!(!enumerable(&ValueType::Integer));
-        assert!(Domain::of(&ValueType::String, &[], &types(), &RecordOrders::new()).is_none());
+        assert!(of(&ValueType::String, &[], &types(), &RecordOrders::new()).is_none());
     }
 
     /// The type environment of `Inner { e: Boolean, o?: Boolean }` and
@@ -5041,7 +4457,7 @@ mod tests {
             ),
         ];
         (
-            TypeEnvironment::new(declarations, []).expect("the declarations admit"),
+            environment(declarations, []).expect("the declarations admit"),
             inner,
             outer,
         )
@@ -5089,10 +4505,7 @@ mod tests {
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([5]);
         let member = |name: &str, _key: u8, positions: Vec<ValueType>| {
-            UnionMemberDeclaration::from_verified(
-                UnionMember::from_admitted(union.clone(), name).expect("a member name"),
-                positions,
-            )
+            UnionMemberDeclaration::from_verified(member(&union, name), positions)
         };
         let declaration = CompositeDeclaration::new(
             union.clone(),
@@ -5103,7 +4516,7 @@ mod tests {
                 member("Nothing", 8, vec![]),
             ]),
         );
-        let types = TypeEnvironment::new([declaration], []).expect("the declaration admits");
+        let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(union.clone()), &types));
         let values = composite_values::<()>(
             &ValueType::Composite(union),
@@ -5135,9 +4548,7 @@ mod tests {
         use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([12]);
-        let case = |_byte: u8, name: &str| {
-            UnionMember::from_admitted(union.clone(), name).expect("a member name")
-        };
+        let case = |_byte: u8, name: &str| member(&union, name);
         let (zed, alpha) = (case(13, "Zed"), case(14, "Alpha"));
         let declaration = CompositeDeclaration::new(
             union.clone(),
@@ -5147,16 +4558,16 @@ mod tests {
                 UnionMemberDeclaration::from_verified(alpha.clone(), vec![]),
             ]),
         );
-        let types = TypeEnvironment::new([declaration], []).expect("the declaration admits");
-        let domain = Domain::of(
+        let types = environment([declaration], []).expect("the declaration admits");
+        let domain = of(
             &ValueType::Composite(union),
             &[],
             &types,
             &RecordOrders::new(),
         )
         .expect("a finite domain");
-        let names: Vec<String> = (0..domain.len())
-            .map(|index| match domain.nth(index) {
+        let names: Vec<String> = (0..domain.size())
+            .map(|index| match domain.at(index) {
                 Some(Value::Union(value)) => value.member().identifier().to_owned(),
                 other => panic!("a union value: {other:?}"),
             })
@@ -5172,8 +4583,8 @@ mod tests {
         use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([9]);
-        let empty = UnionMember::from_admitted(union.clone(), "Empty").expect("a member name");
-        let enabled = UnionMember::from_admitted(union.clone(), "Enabled").expect("a member name");
+        let empty = member(&union, "Empty");
+        let enabled = member(&union, "Enabled");
         let declaration = CompositeDeclaration::new(
             union.clone(),
             "Choice",
@@ -5182,7 +4593,7 @@ mod tests {
                 UnionMemberDeclaration::from_verified(enabled.clone(), vec![ValueType::Boolean]),
             ]),
         );
-        let types = TypeEnvironment::new([declaration], []).expect("the declaration admits");
+        let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(union.clone()), &types));
         let values = composite_values::<()>(
             &ValueType::Composite(union),
@@ -5222,7 +4633,7 @@ mod tests {
             "Pair",
             CompositeShape::Tuple(vec![ValueType::Boolean, int(0, 1)]),
         );
-        let types = TypeEnvironment::new([declaration], []).expect("the declaration admits");
+        let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(tuple.clone()), &types));
         let values = composite_values::<()>(
             &ValueType::Composite(tuple),
@@ -5303,12 +4714,12 @@ mod tests {
             ))
         };
         let render = |value_type: &ValueType| -> Vec<String> {
-            let domain = Domain::of(value_type, &[], &types(), &RecordOrders::new())
-                .expect("a finite domain");
-            let values: Vec<String> = (0..domain.len())
-                .map(|index| format!("{:?}", domain.nth(index).expect("in range")))
+            let domain =
+                of(value_type, &[], &types(), &RecordOrders::new()).expect("a finite domain");
+            let values: Vec<String> = (0..domain.size())
+                .map(|index| format!("{:?}", domain.at(index).expect("in range")))
                 .collect();
-            assert!(domain.nth(domain.len()).is_none());
+            assert!(domain.at(domain.size()).is_none());
             values
         };
         let booleans = render(&ordered(ValueType::Boolean, 2));
@@ -5359,25 +4770,23 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-28")]
     #[test]
     fn an_overflowing_ordered_set_size_saturates() {
-        let huge = Integer::from(u64::MAX).add(&Integer::from(u64::MAX));
-        let element =
-            ValueType::Int(IntegerInterval::new(Integer::from(0_i64), huge).expect("nonempty"));
+        let huge = sum(&Integer::from(u64::MAX), &Integer::from(u64::MAX));
+        let element = ValueType::Int(interval(Integer::from(0_i64), huge));
         let ordered = ValueType::collection(CollectionType::new(
             CollectionKind::OrderedSet,
             element,
             Some(CardinalityBound::new(0, 4).expect("bound")),
         ));
-        let domain =
-            Domain::of(&ordered, &[], &types(), &RecordOrders::new()).expect("a finite domain");
-        assert_eq!(domain.len(), u128::MAX);
+        let domain = of(&ordered, &[], &types(), &RecordOrders::new()).expect("a finite domain");
+        assert_eq!(domain.size(), u128::MAX);
         // Within 128 bits the sum is exact: 1 + 3 + 3 * 2 + 3 * 2 * 1.
         let small = ValueType::collection(CollectionType::new(
             CollectionKind::OrderedSet,
             int(0, 2),
             Some(CardinalityBound::new(0, 4).expect("bound")),
         ));
-        let exact = Domain::of(&small, &[], &types(), &RecordOrders::new()).expect("finite");
-        assert_eq!(exact.len(), 16);
+        let exact = of(&small, &[], &types(), &RecordOrders::new()).expect("finite");
+        assert_eq!(exact.size(), 16);
     }
 
     /// FR-120-AC-26 / TC-1270: a multiset count whose pool addition exceeds
@@ -5424,7 +4833,7 @@ mod tests {
                 .expect("a leaf key"),
             )
         };
-        let size = |value: &ValueType| Domain::map_size(value, &[], &types(), &RecordOrders::new());
+        let size = |value: &ValueType| map_size(value, &[], &types(), &RecordOrders::new());
         // |K| = 3, |V| = 2: 1 + 3*2 + 3*4 = 19.
         assert_eq!(size(&map(int(0, 2), ValueType::Boolean, 0, 2)), Some(19));
         // A lower bound drops the smaller entry counts: 6 + 12.
@@ -5438,10 +4847,8 @@ mod tests {
         );
         assert_eq!(size(&ValueType::Boolean), None);
         // Overflow saturates.
-        let wide = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(u64::MAX)).expect("nonempty"),
-        );
-        assert_eq!(size(&map(wide.clone(), wide, 0, 40)), Some(u128::MAX));
+        let wide = ValueType::Int(interval(Integer::from(0_i64), Integer::from(u64::MAX)));
+        assert_eq!(size(&map(copy(&wide), wide, 0, 40)), Some(u128::MAX));
         // A declared bound far above the key count costs no more than the keys:
         // 1 + 2*2 + 1*4 = 9 for two Boolean keys and two values.
         let started = std::time::Instant::now();
@@ -5451,10 +4858,8 @@ mod tests {
                 Some(9)
             );
         }
-        let wide_keys = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_999_999_i64))
-                .expect("nonempty"),
-        );
+        let wide_keys =
+            ValueType::Int(interval(Integer::from(0_i64), Integer::from(9_999_999_i64)));
         assert_eq!(
             size(&map(wide_keys, ValueType::Boolean, 0, u64::MAX)),
             Some(u128::MAX)
@@ -5463,14 +4868,10 @@ mod tests {
         // A bound that excludes the large terms does not saturate: 200 keys
         // and one value held to exactly 200 entries is one map, and a lower
         // bound above the key count leaves none.
-        let keys200 = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(199_i64)).expect("nonempty"),
-        );
-        let one_value = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(0_i64)).expect("nonempty"),
-        );
+        let keys200 = ValueType::Int(interval(Integer::from(0_i64), Integer::from(199_i64)));
+        let one_value = ValueType::Int(interval(Integer::from(0_i64), Integer::from(0_i64)));
         assert_eq!(
-            size(&map(keys200.clone(), one_value.clone(), 200, 200)),
+            size(&map(copy(&keys200), copy(&one_value), 200, 200)),
             Some(1)
         );
         assert_eq!(size(&map(keys200, one_value, 201, 300)), Some(0));
@@ -5482,7 +4883,7 @@ mod tests {
     #[test]
     fn text_domains_unrank_unicode_and_binary_utf8_prefixes() {
         let text = |max, profile| {
-            Domain::of(
+            of(
                 &ValueType::Text(TextType::new(0, max, profile).expect("Text bounds")),
                 &[],
                 &types(),
@@ -5491,8 +4892,8 @@ mod tests {
             .expect("finite Text domain")
         };
         let unicode = text(2, filament_exact::TextProfile::UnicodeScalars);
-        assert_eq!(unicode.len(), 1_236_687_452_161);
-        let text_at = |domain: &Domain, index| match domain.nth(index) {
+        assert_eq!(unicode.size(), 1_236_687_452_161);
+        let text_at = |domain: &Domain, index| match domain.at(index) {
             Some(Value::Text(text)) => text.retained().to_owned(),
             value => panic!("expected Text at {index}, got {value:?}"),
         };
@@ -5506,14 +4907,14 @@ mod tests {
         assert_eq!(text_at(&unicode, 968_414_557_300), "\u{d51a9}\u{87ac9}");
 
         let binary = text(3, filament_exact::TextProfile::BinaryUtf8);
-        assert_eq!(binary.len(), 2_668_545);
+        assert_eq!(binary.size(), 2_668_545);
         assert_eq!(text_at(&binary, 18_434), "\u{1}");
         assert_eq!(text_at(&binary, 2_359_425), "\u{80}");
         assert_eq!(text_at(&binary, 2_607_105), "\u{800}");
         assert_eq!(text_at(&binary, 2_668_544), "\u{ffff}");
 
         let single = |profile| {
-            Domain::of(
+            of(
                 &ValueType::Text(TextType::new(0, 1, profile).expect("Text bounds")),
                 &[],
                 &types(),
@@ -5543,7 +4944,7 @@ mod tests {
         );
 
         let nfc = text(2, filament_exact::TextProfile::Nfc);
-        for index in [0, 1, 2, 3, 4, nfc.len() / 2, nfc.len() - 1] {
+        for index in [0, 1, 2, 3, 4, nfc.size() / 2, nfc.size() - 1] {
             let value = text_at(&nfc, index);
             assert!(value.chars().eq(value.chars().nfc()));
         }
@@ -5552,7 +4953,8 @@ mod tests {
 
 #[cfg(test)]
 mod clock_reference_tests {
-    use super::{clock_reference_paths, enumerable, Domain, RecordOrders};
+    use super::roomy::{clock_reference_paths, environment, of_with_clocks, Enumerated};
+    use super::{enumerable, RecordOrders};
     use filament_exact::{Value, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
@@ -5575,8 +4977,8 @@ mod clock_reference_tests {
         else {
             panic!("a clock-reference fixture");
         };
-        let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-        let domain = Domain::of_with_clock_references(
+        let types = environment([], []).expect("an empty environment admits");
+        let domain = of_with_clocks(
             &ValueType::ClockReference,
             &[],
             std::slice::from_ref(&expected),
@@ -5584,12 +4986,12 @@ mod clock_reference_tests {
             &RecordOrders::new(),
         )
         .expect("the model supplies a finite ClockReference domain");
-        assert_eq!(domain.len(), 1);
-        let Some(Value::ClockReference(actual)) = domain.nth(0) else {
+        assert_eq!(domain.size(), 1);
+        let Some(Value::ClockReference(actual)) = domain.at(0) else {
             panic!("the candidate is a kernel ClockReference value");
         };
         assert_eq!(actual, expected);
-        assert!(domain.nth(1).is_none());
+        assert!(domain.at(1).is_none());
         assert_eq!(
             clock_reference_paths(&ValueType::option(ValueType::ClockReference), &types),
             vec![vec![0]],
@@ -5605,6 +5007,10 @@ mod oracle_tests;
 
 #[cfg(test)]
 mod deep_tests {
+    use super::roomy::{
+        clock_reference_paths, composite_values, copy, enumerable_in, environment, finite,
+        map_size, map_size_with_clocks, member as union_member, of, unenumerable_paths, Enumerated,
+    };
     use super::*;
     use filament_exact::{CardinalityBound, CollectionType};
     use filament_semantic_value::declaration::FieldDeclaration;
@@ -5651,7 +5057,7 @@ mod deep_tests {
     fn record_chain(depth: usize, leaf: ValueType) -> TypeEnvironment {
         let declarations = (0..depth).map(|at| {
             let field = if at + 1 == depth {
-                FieldDeclaration::new("leaf", leaf.clone(), Presence::Optional)
+                FieldDeclaration::new("leaf", copy(&leaf), Presence::Optional)
             } else {
                 FieldDeclaration::new(
                     "next",
@@ -5661,7 +5067,7 @@ mod deep_tests {
             };
             CompositeDeclaration::new(key(at), "R", CompositeShape::Record(vec![field]))
         });
-        TypeEnvironment::new(declarations, []).expect("the declarations admit")
+        environment(declarations, []).expect("the declarations admit")
     }
 
     /// FR-752-AC-9/10 (TC-902): a 100,000-level option and sequence chain
@@ -5671,22 +5077,21 @@ mod deep_tests {
     #[test]
     fn a_deep_option_and_sequence_domain_runs_on_a_small_stack() {
         on_small_stack(|| {
-            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let types = environment([], []).expect("an empty environment admits");
             let value_type = option_and_sequence_chain(DEPTH, ValueType::Boolean);
             assert!(enumerable(&value_type));
             assert!(finite(&value_type, &types));
             assert!(unenumerable_paths(&value_type, &types).is_empty());
-            let domain =
-                Domain::of(&value_type, &[], &types, &RecordOrders::new()).expect("a domain");
-            let len = domain.len();
+            let domain = of(&value_type, &[], &types, &RecordOrders::new()).expect("a domain");
+            let len = domain.size();
             assert_eq!(len, 2 + DEPTH as u128);
-            assert!(domain.nth(len - 1).is_some(), "the deepest value unranks");
-            assert!(domain.nth(len).is_none(), "past the end");
+            assert!(domain.at(len - 1).is_some(), "the deepest value unranks");
+            assert!(domain.at(len).is_none(), "past the end");
             drop(domain);
 
             let unbounded = option_and_sequence_chain(DEPTH, ValueType::Integer);
             assert!(!enumerable(&unbounded));
-            assert!(Domain::of(&unbounded, &[], &types, &RecordOrders::new()).is_none());
+            assert!(of(&unbounded, &[], &types, &RecordOrders::new()).is_none());
             assert_eq!(
                 unenumerable_paths(&unbounded, &types),
                 vec![Vec::<u32>::new()]
@@ -5711,11 +5116,11 @@ mod deep_tests {
             let types = record_chain(DEPTH, ValueType::Boolean);
             assert!(enumerable_in(&root, &types));
             assert!(unenumerable_paths(&root, &types).is_empty());
-            let domain = Domain::of(&root, &[], &types, &RecordOrders::new()).expect("a domain");
+            let domain = of(&root, &[], &types, &RecordOrders::new()).expect("a domain");
             // The optional Boolean leaf: absent, false, true.
-            assert_eq!(domain.len(), 3);
-            assert!(domain.nth(2).is_some());
-            assert!(domain.nth(3).is_none());
+            assert_eq!(domain.size(), 3);
+            assert!(domain.at(2).is_some());
+            assert!(domain.at(3).is_none());
             let values =
                 composite_values::<()>(&root, &[], &types, &RecordOrders::new(), || Ok(()))
                     .expect("no stop")
@@ -5726,7 +5131,7 @@ mod deep_tests {
 
             let types = record_chain(DEPTH, ValueType::Integer);
             assert!(!enumerable_in(&root, &types));
-            assert!(Domain::of(&root, &[], &types, &RecordOrders::new()).is_none());
+            assert!(of(&root, &[], &types, &RecordOrders::new()).is_none());
             assert_eq!(unenumerable_paths(&root, &types), vec![vec![0_u32; DEPTH]]);
         });
     }
@@ -5742,15 +5147,15 @@ mod deep_tests {
                 MapType::new(ValueType::Boolean, values, Some(bound(0, 1))).expect("a leaf key"),
             )
         };
-        let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+        let types = environment([], []).expect("an empty environment admits");
         // No entry, or one of 2 keys with one of 2 values.
         assert_eq!(
-            Domain::map_size(&map(ValueType::Boolean), &[], &types, &RecordOrders::new()),
+            map_size(&map(ValueType::Boolean), &[], &types, &RecordOrders::new()),
             Some(5)
         );
         // 1 + 2 * 5.
         assert_eq!(
-            Domain::map_size(
+            map_size(
                 &map(map(ValueType::Boolean)),
                 &[],
                 &types,
@@ -5759,7 +5164,7 @@ mod deep_tests {
             Some(11)
         );
         assert_eq!(
-            Domain::map_size(
+            map_size(
                 &map(map(ValueType::Integer)),
                 &[],
                 &types,
@@ -5768,16 +5173,10 @@ mod deep_tests {
             None
         );
         on_small_stack(move || {
-            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let types = environment([], []).expect("an empty environment admits");
             let deep = (0..DEPTH).fold(ValueType::Boolean, |inner, _| map(inner));
             assert_eq!(
-                Domain::map_size_with_clock_references(
-                    &deep,
-                    &[],
-                    &[],
-                    &types,
-                    &RecordOrders::new()
-                ),
+                map_size_with_clocks(&deep, &[], &[], &types, &RecordOrders::new()),
                 Some(u128::MAX)
             );
         });
@@ -5809,10 +5208,7 @@ mod deep_tests {
             drop(domain);
             let mut space = Space::Enum(Vec::new());
             for _ in 0..DROP_DEPTH {
-                space = Space::Union(vec![(
-                    UnionMember::from_admitted(declaration.clone(), "Next").expect("a member"),
-                    vec![space],
-                )]);
+                space = Space::Union(vec![(union_member(&declaration, "Next"), vec![space])]);
             }
             drop(space);
         });
@@ -5822,7 +5218,7 @@ mod deep_tests {
     /// the declaration is met again below itself through the option.
     #[test]
     fn a_record_nested_in_itself_through_an_option_has_no_domain() {
-        let types = TypeEnvironment::new(
+        let types = environment(
             [CompositeDeclaration::new(
                 key(0),
                 "Loop",
@@ -5836,7 +5232,7 @@ mod deep_tests {
         )
         .expect("the declaration admits");
         let root = ValueType::Composite(key(0));
-        assert!(Domain::of(&root, &[], &types, &RecordOrders::new()).is_none());
+        assert!(of(&root, &[], &types, &RecordOrders::new()).is_none());
         assert!(!enumerable_in(&root, &types));
         assert_eq!(unenumerable_paths(&root, &types), vec![vec![0_u32]]);
     }
@@ -5855,7 +5251,7 @@ mod deep_tests {
                 if visiting.contains(declaration) {
                     return;
                 }
-                let Some(declared) = types.composite(declaration.clone()) else {
+                let Some(declared) = composite(types, declaration) else {
                     found.push(path.clone());
                     return;
                 };
@@ -5881,7 +5277,7 @@ mod deep_tests {
                 visiting.pop();
             }
             other => {
-                if Domain::of(other, &[], types, &RecordOrders::new()).is_none() {
+                if of(other, &[], types, &RecordOrders::new()).is_none() {
                     found.push(path.clone());
                 }
             }
@@ -5927,10 +5323,7 @@ mod deep_tests {
                 ValueType::Map(map) => vec![map.values()],
                 ValueType::Composite(key) if !entered.contains(key) => {
                     entered.push(key.clone());
-                    match types
-                        .composite(key.clone())
-                        .map(CompositeDeclaration::shape)
-                    {
+                    match composite(types, key).map(CompositeDeclaration::shape) {
                         Some(CompositeShape::Record(fields)) => {
                             fields.iter().map(|field| field.value_type()).collect()
                         }
@@ -5993,7 +5386,7 @@ mod deep_tests {
         let mut clock_paths = 0;
         for _ in 0..2_000 {
             let declarations = 1 + rng.below(6);
-            let environment = (0..declarations).map(|at| {
+            let declared = (0..declarations).map(|at| {
                 let width = rng.below(4);
                 let members: Vec<ValueType> =
                     (0..width).map(|_| member(&mut rng, declarations)).collect();
@@ -6013,19 +5406,16 @@ mod deep_tests {
                     ),
                     1 => CompositeShape::Tuple(members),
                     _ => CompositeShape::Union(vec![
+                        UnionMemberDeclaration::from_verified(union_member(&key(at), "A"), members),
                         UnionMemberDeclaration::from_verified(
-                            UnionMember::from_admitted(key(at), "A").expect("a member"),
-                            members,
-                        ),
-                        UnionMemberDeclaration::from_verified(
-                            UnionMember::from_admitted(key(at), "B").expect("a member"),
+                            union_member(&key(at), "B"),
                             vec![member(&mut rng, declarations)],
                         ),
                     ]),
                 };
                 CompositeDeclaration::new(key(at), "T", shape)
             });
-            let Ok(types) = TypeEnvironment::new(environment.collect::<Vec<_>>(), []) else {
+            let Ok(types) = environment(declared.collect::<Vec<_>>(), []) else {
                 continue;
             };
             let root = member(&mut rng, declarations);
