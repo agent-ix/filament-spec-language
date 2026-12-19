@@ -8,7 +8,12 @@ relationships:
 ---
 # TC-1315: Evaluate state and compensation expressions through checked-package entry points
 
-## Procedure
+## Description
+
+Verify that state and compensation expressions preserve typed results,
+bounded stops and registration captures through checked-package entry points.
+
+## Test Procedure
 
 1. Over recipe R, evaluate true and false `trigger.guard`, `retry.relation`
    and `recovery.predicate` expressions. Also supply an unavailable binder,

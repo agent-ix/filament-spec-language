@@ -154,8 +154,10 @@ emits the checked-package/v2 artifact that carries the admitted model graph.
 The graph evaluator depends on that package and the FR-056 domain declaration
 identity, not on the retired native protocol-artifact path. [FR-049](FR-049-admit-composed-evaluation-inputs.md) owns
 the immutable storage/input admission boundary and
-[NFR-009](../non-functional/NFR-009-bound-composed-evaluation.md) owns the
-versioned work identity, default limits and charge order. The immutable standard's
+[FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md) and
+[FR-277](FR-277-bound-every-lifecycle-operation-by-caller-limits.md) own the
+named defaults and caller limits; each stage keeps its own discrete count,
+and evaluation has no shared work identity or charge order. The immutable standard's
 FR-043 supplies the selected graph meaning. Concrete object membership and
 closure are independently supplied runtime inputs. This retrospective cycle under
 [#66](https://github.com/agent-ix/filament-spec-language/issues/66) records that

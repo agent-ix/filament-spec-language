@@ -45,8 +45,8 @@ identity selected by its owning entry point (`CheckedPackageEvaluation::call`,
 function such as `evaluate_closed_with_frame`, `evaluate_state_predicate` or
 `evaluate_refinement_row`). Family evaluation receives its
 typed checked family form and family-specific immutable inputs. Protocol-node
-evaluation receives the `ProtocolSlot`, `ProtocolSupply` and caller-supplied
-`Meter` specified by FR-390. Clause execution obtains its model environment
+evaluation receives the `ProtocolSlot`, `ProtocolSupply` and effective
+caller limits specified by FR-277. Clause execution obtains its model environment
 through the clause-run contract, never from a free-standing artifact graph. Model authority remains owned by
 [FR-056](FR-056-admit-domain-package-model-declarations.md), and snapshot and
 invocation authority remains owned by

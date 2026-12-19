@@ -1,20 +1,20 @@
 ---
 id: TC-1073
-title: "Bound protocol-slot evaluation and preserve deterministic results"
+title: "Bound protocol-slot evaluation under owner limits"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-390
     type: verifies
 ---
-# TC-1073: Bound protocol-slot evaluation and preserve deterministic results
+# TC-1073: Bound protocol-slot evaluation under owner limits
 
-## Purpose
+## Description
 
 Verify that protocol-slot calls obey named value, storage, live-frame,
-search and deadline bounds and preserve deterministic results across repeated
+search and deadline bounds and preserve completed semantics across repeated
 and reader-backed calls.
 
-## Procedure
+## Test Procedure
 
 1. Evaluate T twice with the default limits, then at a value/storage/live-frame
    bound exactly sufficient for the result and one unit below the needed size.

@@ -20,10 +20,10 @@ relationships:
 
 EN-4's cost SHALL be bounded only by caller-set budgets,
 `StatisticalLimits{max_samples, max_draws, max_cycle_steps}`, each an
-ADR-014 B-5 budget with a published default, plus time, the clause meter,
-[FR-120](FR-120-simulate-a-checked-package-s-state-family.md)'s cumulative
-candidate and clause work allowance, the local expansion ceiling and
-cancellation (ADR-024 ST-8). Reaching a budget SHALL stop the run and name
+ADR-014 B-5 budget with a published default, plus the finite deadline,
+cancellation, and any separate model-subject expansion bounds from FR-120.
+Expansion counts remain owned by each expansion and are not cumulative EN-4
+work allowances (ADR-024 ST-8). Reaching a budget SHALL stop the run and name
 the budget, its value and the request setting that raises it, `max_cycle_steps` included (FR-190). EN-4 SHALL
 identify a statistical run by its provenance, from which the run reproduces
 exactly (ADR-024 RP-1 to RP-3).
@@ -53,8 +53,8 @@ pub enum StatisticalLimit { MaxSamples, MaxDraws, MaxCycleSteps }  // setting() 
 - `StatisticalOutcome::Stopped{stop, partial, provenance}` (FR-189), where
   `stop` is `Limit{limit, value}` for a budget (with `statistical.<member>`
   as the request setting that raises it), `Expansion(ExpansionStop)` for a
-  stopped sample expansion such as the clause meter, whose own limit, value
-  and setting FR-192 reports (ADR-024 SV-4), or `Cancelled(cause)` for a
+  stopped sample expansion whose own named FR-120 limit, bound and setting
+  FR-192 reports (ADR-024 SV-4), or `Cancelled(cause)` for a
   cancelled `Cancel` handle; and `partial`, the aggregate `samples`, `draws`
   and test count reached across the run.
 - On every outcome (a `Completed` verdict, a `Stopped` and an `Unsupported`,
@@ -92,7 +92,7 @@ pub enum StatisticalLimit { MaxSamples, MaxDraws, MaxCycleSteps }  // setting() 
   setting name (`statistical.max_samples`, `statistical.max_draws`,
   `statistical.max_cycle_steps`) and the counts reached, and settles
   `incomplete`, `limit-reached{limit, value, setting}` (FSpec FR-408). A
-  stopped sample expansion (the clause meter) and a cancelled `Cancel` handle
+  stopped sample expansion and a cancelled `Cancel` handle
   (FR-276) SHALL stop the run the same way with their own stops.
 - SPRT and regenerative runs, whose stopping sample count is not fixed by
   the request before sampling, SHALL retain stop-at-limit behavior. A stopped
@@ -147,25 +147,18 @@ parallel execution.
   discarded and SHALL appear in no count, estimate, witness or provenance
   range; the "before it draws the next sample" of Budgets is a statement
   about the merge, not about the number of physical draws.
-- For every `workers >= 1` a run SHALL return the same decision, counts,
-  estimates, witnesses, provenance and stop (limit and value) as the
-  one-worker run.
-- For a model subject, admission of candidate and clause work against
-  [FR-120](FR-120-simulate-a-checked-package-s-state-family.md)'s cumulative
-  allowance SHALL follow the one-worker logical order: tests in ascending
-  test index, samples in trace-index order within each test, and each
-  sample's existing deterministic expansion and clause-charge order.
-  Earlier tests may exhaust the shared allowance before a later test
-  begins; the run SHALL NOT divide it into fresh per-test quotas.
-- Workers SHALL admit or reserve cumulative work before performing it,
-  preserving the entitlement of every earlier logical charge and the same
-  first unpaid charge as the one-worker run. Speculative samples SHALL
-  NOT consume that entitlement or perform candidate or clause work outside
-  the physical run allowance, even when later discarded under the sample
-  merge rule above. Worker scheduling SHALL NOT choose the exhausted
-  bound or change the stop, counts or provenance. These rules SHALL retain
-  every supported positive worker count and the existing cancellation
-  semantics, without prescribing a locking or scheduling mechanism.
+- For every `workers >= 1`, runs that complete their method under the same
+  seed and effective limits SHALL return the same decision, statistical
+  counts, estimates, witnesses and provenance as the one-worker run. A run
+  that stops at a finite deadline or cancellation may reach a different
+  trace-index prefix; it carries the direct `deadline` or `cancelled` stop
+  and no verdict.
+- Each model-subject sample SHALL invoke FR-120's expansion with the caller's
+  `expansion.max_trials`, `expansion.max_candidates` and
+  `expansion.max_clause_invocations`. Those counters start fresh for that
+  expansion, including when samples run concurrently. They do not share or
+  consume an EN-4 budget, and speculative samples cannot change another
+  expansion's bounds or stop.
 - A run stopped by `Cancel` MAY stop at a different trace index from one
   run to the next, and its result SHALL be the one-worker result at some
   trace index, with every sample before it counted and none after it.
@@ -192,9 +185,9 @@ parallel execution.
 | FR-191-AC-3 | `P95` with SPRT and seed 7 run twice gives byte-equal results: provenance, per-test counts, estimates and decision. The run stopped by `max_samples` 100 and the rerun with the default limit draw equal samples at trace indices 0 to 99. A run with seed 8 records seed 8, the same obligation identity, and a different sample at some trace index. | Test (TC-626) |
 | FR-191-AC-4 | A two-test run records per test its initial state index, binding and trace-index range, with test 1's first trace index equal to 1 and its step 2. Changing the method from Okamoto to SPRT changes the result's method and leaves its obligation identity unchanged. | Test (TC-626) |
 | FR-191-AC-5 | `NoFault` with Okamoto and `max_samples` 9,210,341 completes; with 9,210,340 it returns `PreflightLimit{MaxSamples, value: 9,210,340, required: 9,210,341}` with zero samples and draws. An activation variant with fixed `N` above `max_draws` returns the corresponding `PreflightLimit` with the same required N and zero counts. A `Stopped` and an `Unsupported` outcome (FR-189-AC-7's `Wide`) each carry the run's `StatisticalProvenance`, and a cancelled handle stops `Cancelled`. | Test (TC-626) |
-| FR-191-AC-6 | `P95` with SPRT and seed 7, and `NoFault` with Okamoto and `max_samples` 1,000 (below its `N`), each run with `workers` 1, 2, 4 and 64, give results byte-equal to the one-worker run's. The Okamoto run is a `PreflightLimit{MaxSamples, value: 1,000, required: 9,210,341}` with zero samples and draws. A sampler test double that makes a higher trace-index sample finish first changes no SPRT result. For `P95` with SPRT and the same test double held undecided through 100 counted samples, the run stopped by `max_samples` 100 with `workers` 4 draws samples at trace indices 0 to 99 equal to the one-worker run's samples at those indices and counts none beyond 99; the double records at most 103 draws. | Test (TC-1417) |
+| FR-191-AC-6 | `P95` with SPRT and seed 7, and `NoFault` with Okamoto and `max_samples` 1,000 (below its `N`), each run with `workers` 1, 2, 4 and 64, give results byte-equal to the one-worker run's when the method completes or reaches its statistical sample/draw bound. The Okamoto run is a `PreflightLimit{MaxSamples, value: 1,000, required: 9,210,341}` with zero samples and draws. A sampler test double that makes a higher trace-index sample finish first changes no SPRT result. For `P95` with SPRT and the same test double held undecided through 100 counted samples, the run stopped by `max_samples` 100 with `workers` 4 draws samples at trace indices 0 to 99 equal to the one-worker run's samples at those indices and counts none beyond 99; the double records at most 103 draws. A deadline stop may occur at any valid merged prefix and carries cause `deadline`. | Test (TC-1417) |
 | FR-191-AC-7 | A run with `workers` 4 whose `Cancel` handle is cancelled after a delay returns `Cancelled` with counts and estimates equal to the one-worker run stopped at the same trace index, for the index it reached; the result carries no sample of a higher trace index. `workers` 0 returns `StatisticalRefusal::Workers` (`invalid_runtime_input`/`invalid-value`) and draws no sample. | Test (TC-1417) |
-| FR-191-AC-8 | A two-test model-subject run with cumulative candidate and clause bound B, sufficient for each test alone but insufficient for both in ascending test order, spends the remainder on the later test and stops at the same first unpaid charge with workers 1, 2, 4 and 64. Reversing completion order of speculative samples changes no stop, counts, provenance, estimates or witnesses. Instrumented admitted candidate and clause work never exceeds B across all workers, including discarded samples; no later sample consumes an earlier sample's entitlement. If the first test alone exhausts B, the later test performs no work. Cancellation retains AC-7's prefix semantics. | Test |
+| FR-191-AC-8 | Two model-subject samples each receive the same `expansion.max_trials`, `expansion.max_candidates` and `expansion.max_clause_invocations` settings. Each sample's expansion starts its own counters at zero; exhausting one sample's named bound returns its `Expansion` stop without reducing another sample's allowance. With workers 1, 2, 4 and 64, reordering speculative completion changes neither completed statistical results nor the setting and bound of the first expansion stop merged by trace index. Cancellation and deadline retain only the admitted trace-index prefix and carry their direct cause. | Test |
 
 ## Dependencies
 

@@ -192,7 +192,8 @@ obsolete or belongs to another owner. Only `Current` exposes an outcome.
 
 The queries implement FSpec FR-303-AC-4 and FR-303-AC-5 through the existing
 parser and check. Each query may observe one check. An ordinary check with
-no query performs and charges no authoring observation. Navigation from a
+no query creates no output projection and uses no output-admission bound.
+Navigation from a
 bound declaration or use returns the checked declaration's occurrence, its
 definition span and its authored reference spans in the requested document,
 deduplicated and ordered by source offset. Definition and reference spans
@@ -235,10 +236,12 @@ Recovering syntax or an unavailable semantic view returns `NoCheckedView`
 with the diagnostics for that snapshot, if present. A prior checker refusal,
 limit or fault retains its original `FrontEndFailure`. Completion requires
 a fully admitted view with settled identities and types. A cancelled query
-preserves the original cancellation cause. A query whose output owner
-denies a charge returns `OutputLimit` with the original
-`OutputAdmissionFailure` and its request point under FR-255. These stopped
-queries expose no partial navigation or completion payload. Analysis
+preserves the original cancellation cause. A query whose per-request
+`output.projected_nodes` or `emit.output_bytes` bound would be exceeded
+returns `OutputLimit` with the setting, bound, needed amount and request
+point under FR-255. These stopped queries expose no partial navigation or
+completion payload. The bounds do not accumulate reservation or charge
+records. Analysis
 continues to return diagnostics and outline symbols.
 
 Formatting reaches the same `fsl_cst::format::format_with_limits` function

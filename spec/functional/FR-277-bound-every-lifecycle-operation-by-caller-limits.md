@@ -89,8 +89,8 @@ stopped before completion establishes nothing.
 ### Diagnostic step counter (S1)
 
 One `u64` counter is shared by an execution across nested evaluator loops,
-calls and resumes. It starts at 1 and increments once immediately before each
-evaluator task or node is dispatched. It may be shown in progress output and
+calls and resumes. It starts at 1 and increments once immediately before
+each evaluator task or node is dispatched. It may be shown in progress output and
 as build-specific diagnostic data, and may support an optional
 `--stop-at-step N` control. That control injects a stop before task N's
 effects; a stop observed inside a kernel operation replays from that
@@ -98,7 +98,21 @@ operation's entry. The counter is diagnostic only: it is not a limit,
 contract, verdict input or parity requirement, and no other behavior may
 depend on its value. A common `StopRecord` may carry its value in the optional
 build-specific `steps` field; `steps` is excluded from standard portable
-fields and cross-build stop comparisons.
+fields and every contract comparison, including certificates, identity and
+parity. The same-build stop-at-N behavior is a diagnostic capability, not a
+CI assertion; CI tests that need a stable stop use named bounds, fake clocks
+or injected cancellation instead.
+
+The optional `--stop-at-step N` control is available only on a single-threaded
+route or one whose dispatch order is deterministic by construction. Under the
+same build, input, effective bounds and route, repeating N SHALL inject the
+stop before dispatch N's effects, reproduce the same completed prefix and
+return the same-build diagnostic `steps` value. A stop observed inside a
+kernel operation replays from that operation's entry. Parallel routes SHALL
+make no stable task-number or stop-at-N reproducibility assertion. Exact step values and stop-at-N prefixes
+are same-build diagnostic evidence only: they SHALL NOT be protocol assertions
+across builds or enter certificates, identity, parity or portable result
+comparisons (QSL-4936 §7 R6; QSL-4937 design ruling).
 
 ## Supplied-value phase contract
 
@@ -472,6 +486,7 @@ retain its original typed cause rather than becoming helper-unavailable.
 | FR-277-AC-14 | For each standalone reference-aware transition, task template, task-product certificate and zone certificate writer, let N be the canonical UTF-8 byte length of its complete expected carrier. At the caller scope byte bound N the writer returns that carrier; at N−1 it returns the existing typed `identity.input_bytes` refusal carrying the configured bound and attempted count, with no carrier. Controls include scalar-only certificates, escaped/non-ASCII metadata, supplied identity and nested task-product/template/transition members whose individual encodings fit but whose complete carrier exceeds the bound. Nested builders share one outer-root byte check without resetting its allowance or separately charging nested roots; reusing the scope for another top-level carrier reapplies the same byte ceiling and preserves cumulative actual work/storage. | Test |
 | FR-277-AC-15 | With the nominated Exact cohort, reference-aware restoration of canonical `1/2` and a canonical non-integer rational with a multi-limb part returns the distinct rational-construction helper-unavailable cause citing QSL-3916 at the full scalar member pointer. Canonical `3/1` and a multi-limb integer over denominator `1` restore successfully. A missing/wrong-kind member, zero or negative denominator, and `2/4` preserve the existing malformed/noncanonical scalar refusal instead. A work/storage denial or original cancellation before the next reserved parse/canonicality operation retains that cause. Scalar integer and integer-rational certificate routes, unrelated members and rational encoding remain supported; no unreserved Rational construction, copied arithmetic or replacement numeric cap is used. | Test, Inspection |
 | FR-277-AC-16 | A genuine checked unit with a missing temporal clock selection reaches graph-only emission and builds its declaration/occurrence identity indexes on the same original emission metadata ledger. Observed work and storage increase during the index phase after producer work has already been charged. Fresh exact total work/storage ceilings retain the complete original canonical graph and the same available/unavailable identities; work one short, storage one short and zero deny before the next operation with the original typed setting, bound, attempted count and first unpaid locus, and publish no partial graph. The earlier missing-clock cause cannot replace this resource denial. Cancellation retains its original cause; adding further graph declarations increases accounted index work/storage rather than bypassing the original allowance. | Test |
+| FR-277-AC-17 | When provided on a single-threaded route or where dispatch order is deterministic by construction, `--stop-at-step N` injects before dispatch N's effects; repeating N under the same build, input, effective bounds and route reproduces the same stopped prefix. A stop inside a kernel operation replays from that operation's entry. Parallel routes make no stable task-number or stop-at-N reproducibility assertion. Changing the build may change the task number or prefix. `steps` and stop-at-N evidence are excluded from portable comparisons, certificates, identity, parity and cross-build assertions. CI does not assert N or stop-at-N prefixes; it uses named bounds, fake clocks or injected cancellation for stable stops (QSL-4936 §7 R6; QSL-4937 design ruling). | Inspection |
 
 ## Dependencies
 

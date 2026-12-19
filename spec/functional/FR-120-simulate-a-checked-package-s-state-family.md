@@ -89,7 +89,8 @@ A `ModelSimulationRequest` (`fsl_eval::simulation::model`):
 - `universes: Vec<PopulationUniverse>`: for each simulated population, its
   declaration key and its finite key set `keys: Vec<String>`;
 - `ObservationLimits` (FR-106);
-- `ExpansionLimits { max_candidates: u64 }`;
+- `ExpansionLimits { max_candidates: u64, max_trials: u64,
+  max_clause_invocations: u64 }`;
 - the value, storage, live-frame and engine search bounds. Clause evaluation
   shares the run's finite deadline and cancellation handle. Reaching a caller
   bound returns its common stop record; clause evaluation has no shared
@@ -806,15 +807,18 @@ value; a domain of more than 65,536 values cannot be ordered and stops the
 expansion the same way. When the count would exceed `max_candidates`, the expansion
 stops with the common search-limit record naming `expansion.max_candidates`.
 
-**Discrete engine counts.** An EN-4 or EN-5 run SHALL count attempted
-argument vectors, trials and clause invocations against the owning engine's
-stage-local search bounds. Each bound counts only the discrete work of its
-stage; it is never derived from kernel charges, shared across unrelated
-stages, or replenished from evaluation activity. A candidate generation
-checks its local `max_candidates` before admitting the candidate and stops
-with the shared search-limit record when that count is reached. Candidate
-generation polls cancellation directly. No partial successor set is a
-completed expansion, and no stopped run returns a verdict.
+**Discrete expansion counts.** One model-subject expansion has three
+independent caller bounds: `expansion.max_trials` counts one trial immediately
+before each argument vector is attempted; `expansion.max_candidates` counts
+each candidate immediately before it is admitted; and
+`expansion.max_clause_invocations` counts one invocation immediately before
+each clause evaluator call. Each counter starts at zero for that expansion,
+spans all its applications and objects, and is never derived from evaluator
+charges or shared with another stage or expansion. A denied next increment
+returns FR-286's common `StopRecord` with cause `search-limit`, its setting,
+bound and needed count, before the trial, candidate or clause call occurs.
+Candidate generation polls cancellation directly. No partial successor set
+is a completed expansion, and no stopped run returns a verdict.
 
 **Directly solved assignments.** An operation that writes several fields
 has a candidate set that is the product of their domains (two `Int[0, 99]`
@@ -1040,8 +1044,8 @@ identity text of operation `op`.
 | FR-120-AC-32 | Over AC-29's `Cell`, the false precondition remains `Undefined` and the application is not solved. If equation evaluation stops at its own search bound, the enumerated reference form records `ContractUndetermined` at the candidate state and the run returns the search-limit stop with its position. | Test (TC-1418) |
 | FR-120-AC-33 | The `mc/frame_candidates` axis of `fsl-bench`, which QSL-1906 creates and which does not exist before it, builds AC-29's `swap` and AC-30's `step` models, each with its one operation, in a solved form and in the ineligible reference form. Its smallest-size test asserts, for the same state, discrete visit counts of AC-29 and AC-30 (2 and 101 solved, 10,001 enumerated for each) and equal successor sets of state keys; it asserts counts, not times. A speed claim rests on the A/B comparison of BENCHMARKING.md, and no stored figure is a threshold. | Test (TC-1418) |
 | FR-120-AC-34 | A `Cell` with a `Float64` field `a` and an operation whose frame is `modifies a` and whose clause is `post F { self.a = e }` has, as the solved candidates of `a`: the one candidate `3ff0000000000000` for `e` `float64(bits: 0x3ff0000000000000)`; the two candidates `0000000000000000` then `8000000000000000` for `e` `float64(bits: 0x8000000000000000)` or `float64(bits: 0x0000000000000000)`; and none for `e` `float64(bits: 0x7ff8000000000000)`, an application with no successor and no finding. Each count equals the enumeration's for the same application, and the enumerated domain of `a` is never generated. A field typed by a record holding a `Float64` member is enumerated. | Test (TC-3006) |
-| FR-120-AC-35 | A model-subject run enforces stage-local counts for expansions, clause invocations, samples and tests. Each stage stops at its own bound and a later stage does not inherit or replenish another stage's count. A separate run starts fresh. | Test |
-| FR-120-AC-36 | Argument vectors, candidates, evaluated result pairs and clause invocations each increment their owning stage's discrete count exactly once; an operation with no result adds no result-pair visit. Candidate bounds take precedence when simultaneous with another stage limit. Cancellation is polled directly, and no stopped expansion supplies a completed partial successor set. | Test |
+| FR-120-AC-35 | A model-subject expansion with `max_trials` exactly equal to its argument-vector count and `max_clause_invocations` exactly equal to its reached clause calls completes. Lowering either by one stops before the next corresponding operation with cause `search-limit`, naming `expansion.max_trials` or `expansion.max_clause_invocations`, the configured bound and needed count; a new expansion starts both counts at zero. | Test |
+| FR-120-AC-36 | Argument vectors, candidates, evaluated result pairs and clause invocations increment their owning discrete counter exactly once. An operation with no result adds no result-pair visit. Candidate admission uses `expansion.max_candidates`; the trial and clause boundaries use their respective settings, even when limits coincide. Cancellation is polled directly, and no stopped expansion supplies a completed partial successor set. | Test |
 | FR-120-AC-37 | For package `test/no-initial`, whose successful `NoInitial` model declares only population `cells` of object type `ix://test/no-initial/Cell` with `value: Int[0,1]`, the Cell declaration's model node key is `{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/Cell"],ordinal:0}` by FR-322. A current `universe_snapshot` with `cells` complete and keys `{c1,c2}`, and an empty initial-snapshot list, defines exactly the four complete initial states `((c1,0),(c2,0))`, `((c1,0),(c2,1))`, `((c1,1),(c2,0))` and `((c1,1),(c2,1))`; it creates no other key or population. | Test (TC-3018) |
 | FR-120-AC-38 | In a separate `test/no-initial` refusal fixture whose model declares `cells` of object type `ix://test/no-initial/Cell` followed by `unbounded_cells` of distinct object type `ix://test/no-initial/UnboundedCell`, both with `value: Int[0,1]`, a current snapshot with `cells` complete for `{c1,c2}` and `unbounded_cells` `complete: false` leaves only the latter root as `Population(None)`. Its declaration node id is `{package:"test/no-initial",path:["relation","population","ix://test/no-initial/unbounded_cells"],ordinal:0}` and its `DomainKey::Population` is `{member_type:{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0},ordinal:1}`. `explore_model` and `sample_model` return `NotSimulated::RequiresBound` naming that key before any state is expanded. | Test (TC-3018) |
 | FR-120-AC-39 | Each reader of an operation string that has no checked package (the observed model step of a clause request, the certificate source-transition reader and the native run result's model arm), and the reference codec's transition restore and the temporal counterexample reader over no package, read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |
