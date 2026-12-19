@@ -248,7 +248,6 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 overrides,
                 export,
                 cancel: Some(&cancel),
-                execution_cancel: Some(&cancel),
                 ..command::RunRequest::new(path, negotiation)
             };
             // Only a JIT source call consumes prepare limits.

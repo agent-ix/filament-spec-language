@@ -4,6 +4,10 @@
 
 use std::cell::Cell;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{
+    atomic::{AtomicU8, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause};
@@ -60,6 +64,17 @@ enum TimerMessage {
     Finished,
 }
 
+const ACTIVE: u8 = 0;
+const EXPIRED: u8 = 1;
+const FINISHED: u8 = 2;
+
+fn expire(state: &AtomicU8, cancel: &Cancel) {
+    let old = state.compare_exchange(ACTIVE, EXPIRED, Ordering::AcqRel, Ordering::Acquire);
+    if old.is_ok() || old == Err(EXPIRED) {
+        cancel.cancel(CancelCause::Deadline);
+    }
+}
+
 /// The time allowance of one operation, measured from its intake. Learning
 /// a shorter request deadline changes the expiry of the existing timer.
 pub(in crate::command) struct RouteDeadline<'a> {
@@ -67,6 +82,7 @@ pub(in crate::command) struct RouteDeadline<'a> {
     limit: Cell<Duration>,
     cancel: &'a Cancel,
     timer: Sender<TimerMessage>,
+    state: Arc<AtomicU8>,
 }
 
 impl RouteDeadline<'_> {
@@ -84,8 +100,8 @@ impl RouteDeadline<'_> {
     }
 
     pub(in crate::command) fn poll(&self) {
-        if self.remaining().is_zero() {
-            self.cancel.cancel(CancelCause::Deadline);
+        if self.state.load(Ordering::Acquire) == EXPIRED || self.remaining().is_zero() {
+            expire(&self.state, self.cancel);
         }
     }
 
@@ -98,8 +114,19 @@ impl RouteDeadline<'_> {
     /// from the arrival of the record rather than the opening of the stream.
     pub(in crate::command) fn finish_window(&self) -> Duration {
         self.poll();
-        let _ = self.timer.send(TimerMessage::Finished);
+        self.finish();
         self.limit.get()
+    }
+
+    fn finish(&self) {
+        if self
+            .state
+            .compare_exchange(ACTIVE, FINISHED, Ordering::AcqRel, Ordering::Acquire)
+            == Err(EXPIRED)
+        {
+            self.cancel.cancel(CancelCause::Deadline);
+        }
+        let _ = self.timer.send(TimerMessage::Finished);
     }
 }
 
@@ -114,11 +141,13 @@ pub(in crate::command) fn with_route_deadline<T>(
     let started = Instant::now();
     std::thread::scope(|scope| {
         let (timer, messages) = channel();
+        let state = Arc::new(AtomicU8::new(ACTIVE));
         let deadline = RouteDeadline {
             started,
             limit: Cell::new(limit),
             cancel,
             timer,
+            state: state.clone(),
         };
         let handle = cancel.clone();
         scope.spawn(move || {
@@ -126,13 +155,13 @@ pub(in crate::command) fn with_route_deadline<T>(
             loop {
                 let wait = limit.saturating_sub(started.elapsed());
                 if wait.is_zero() {
-                    handle.cancel(CancelCause::Deadline);
+                    expire(&state, &handle);
                     break;
                 }
                 match messages.recv_timeout(wait) {
                     Ok(TimerMessage::Shorten(earlier)) => limit = limit.min(earlier),
                     Err(RecvTimeoutError::Timeout) => {
-                        handle.cancel(CancelCause::Deadline);
+                        expire(&state, &handle);
                         break;
                     }
                     Ok(TimerMessage::Finished) | Err(RecvTimeoutError::Disconnected) => break,
@@ -143,7 +172,7 @@ pub(in crate::command) fn with_route_deadline<T>(
         let value = work(&deadline);
         // Once work has published its outcome, a late cancellation cannot
         // replace it. A dropped deadline also disconnects the timer on panic.
-        let _ = deadline.timer.send(TimerMessage::Finished);
+        deadline.finish();
         value
     })
 }
@@ -194,6 +223,7 @@ mod tests {
             limit: std::cell::Cell::new(Duration::from_secs(10)),
             cancel: &cancel,
             timer,
+            state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(super::ACTIVE)),
         };
         deadline.shorten(Some(20_000));
         assert_eq!(deadline.limit.get(), Duration::from_secs(10));
@@ -309,6 +339,15 @@ mod tests {
 
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
             if let syn::Expr::Path(function) = &*call.func {
+                if function
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|last| last.ident == "expire")
+                {
+                    self.body.names_deadline = true;
+                    self.body.cancels = true;
+                }
                 self.body.waits |= function.path.segments.last().is_some_and(|last| {
                     ["sleep", "sleep_until", "park_timeout"]
                         .iter()

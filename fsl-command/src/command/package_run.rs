@@ -17,8 +17,8 @@ use fsl_replay::CertificationPolicy;
 
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
-mod model_test;
 mod frame;
+mod model_test;
 mod plan;
 
 /// The FR-517 files a `{directory}` selection reads.
@@ -165,7 +165,9 @@ impl PreparedPackageRun {
         match self.work {
             Work::Plan(_) => fsl_replay::Operation::Analyze,
             Work::Clause(_) | Work::State(_) | Work::Claim(_) => fsl_replay::Operation::Monitor,
-            Work::Call(..) | Work::Lowering(_) | Work::ModelTest(_) => fsl_replay::Operation::Execute,
+            Work::Call(..) | Work::Lowering(_) | Work::ModelTest(_) => {
+                fsl_replay::Operation::Execute
+            }
         }
     }
 
@@ -189,7 +191,8 @@ impl PreparedPackageRun {
                 bind(&mut work.call.wire_arguments)?;
                 match &mut work.selection {
                     fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
-                        arguments, ..
+                        arguments,
+                        ..
                     } => bind(arguments),
                     _ => Ok(()),
                 }
@@ -369,7 +372,14 @@ pub(super) fn prepare(
         return plan::prepare(directory, request, package, dependent_bytes, overrides);
     }
     if request.model_based_test.is_some() {
-        return model_test::prepare(directory, request, package, dependent_bytes, overrides, cache);
+        return model_test::prepare(
+            directory,
+            request,
+            package,
+            dependent_bytes,
+            overrides,
+            cache,
+        );
     }
     if let Some(clause) = &request.clause {
         return prepare_clause(
@@ -622,7 +632,10 @@ fn prepare_clause(
             selection: state,
             snapshot_path,
         } => Some((StateSelection::Clause(state.clone()), snapshot_path.clone())),
-        ClauseRunSelection::Frame { operation, invocation } => Some((
+        ClauseRunSelection::Frame {
+            operation,
+            invocation,
+        } => Some((
             StateSelection::Frame {
                 operation: operation.clone(),
                 invocation: invocation.clone(),
@@ -742,7 +755,10 @@ fn execute_clause(
         sources,
     } = inputs;
     let not_read = |reason: String| invalid("clause.selection", reason);
-    let model = if matches!(work.trace, fsl_replay_spine::spine::TraceInput::Timed { .. }) {
+    let model = if matches!(
+        work.trace,
+        fsl_replay_spine::spine::TraceInput::Timed { .. }
+    ) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(bare, packages, model_limits)
     } else {
         fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
@@ -828,13 +844,15 @@ fn execute_state(
         return output::clause_report(result, &work.run_selection, &mut owner);
     };
     let model = fsl_eval::simulation::model::PackageModelInput::of(
-        bare, inputs.packages, inputs.model_limits,
+        bare,
+        inputs.packages,
+        inputs.model_limits,
     )
-        .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
-        .with_reference_budget(
-            std::sync::Arc::new(std::sync::Mutex::new(budget)),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
+    .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
     let report = fsl_replay::spine::run_package_state_clause(
         &fsl_replay::spine::PackageStateClauseRequest {
@@ -868,7 +886,9 @@ fn package_binding(
 }
 
 #[implements("FR-531-AC-69")]
-pub(super) fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
+pub(super) fn clause_form_not_read(
+    refusal: fsl_eval::simulation::model::PendingClauseForm,
+) -> RunCause {
     use fsl_eval::simulation::model::PendingClauseForm;
     let error = match refusal {
         PendingClauseForm::Use(refusal) => {
@@ -1074,8 +1094,16 @@ pub(super) fn admit_files(
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedCommandPackage> {
-    admit_files_retaining_intake(directory, request, package, dependent_bytes, files, stage, cache)
-        .map(|(admitted, _)| admitted)
+    admit_files_retaining_intake(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        files,
+        stage,
+        cache,
+    )
+    .map(|(admitted, _)| admitted)
 }
 
 /// Keep the same cumulative file allowance for inputs selected by the checked declaration.
@@ -1089,7 +1117,13 @@ pub(super) fn admit_files_retaining_intake<'d>(
     cache: Option<&AdmissionCache>,
 ) -> Result<(AdmittedCommandPackage, super::Intake<'d>)> {
     let (core, budget, mut intake) = admit_core_cached(
-        directory, request, package, dependent_bytes, files.len(), stage, cache,
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        files.len(),
+        stage,
+        cache,
     )?;
     let admitted = finish_admit_files(core, budget, &mut intake, request, files, stage)?;
     Ok((admitted, intake))
@@ -1104,7 +1138,11 @@ fn admit_core_cached<'d>(
     observations: usize,
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
-) -> Result<(AdmissionCore, filament_contract_model::NativeJoinBudget, super::Intake<'d>)> {
+) -> Result<(
+    AdmissionCore,
+    filament_contract_model::NativeJoinBudget,
+    super::Intake<'d>,
+)> {
     let cached = cache.and_then(AdmissionCache::get);
     let (core, budget, intake) = match cached {
         Some(core) => {
@@ -1565,9 +1603,8 @@ pub(super) fn execute(prepared: PreparedPackageRun) -> Result<RunResult> {
 pub(super) fn execute_with_settle(
     prepared: PreparedPackageRun,
     settle: &super::settle::Settle<'_>,
-    execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    execute_inner(prepared, Some(settle), execution_cancel)
+    execute_inner(prepared, Some(settle), settle.cancel)
 }
 
 #[ix_trace_rs::string_edge]
@@ -1619,30 +1656,55 @@ fn execute_inner(
             let identity_bytes = identities.to_bytes(bare.package()).map_err(|original| {
                 RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
-                        "package-plan", "admitted-identity-witness-is-encodable",
-                    ).with_named(vec![("source", format!("{original:?}"))]),
+                        "package-plan",
+                        "admitted-identity-witness-is-encodable",
+                    )
+                    .with_named(vec![("source", format!("{original:?}"))]),
                 )))
             })?;
-            let equality_bytes = equality.as_ref().map(|rows| rows.to_bytes(bare.package()))
-                .transpose().map_err(|original| {
+            let equality_bytes = equality
+                .as_ref()
+                .map(|rows| rows.to_bytes(bare.package()))
+                .transpose()
+                .map_err(|original| {
                     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
-                            "package-plan", "admitted-equality-witness-is-encodable",
-                        ).with_named(vec![("source", format!("{original:?}"))]),
+                            "package-plan",
+                            "admitted-equality-witness-is-encodable",
+                        )
+                        .with_named(vec![("source", format!("{original:?}"))]),
                     )))
                 })?;
             let settle = settle.ok_or(RunCause::AnalyzeFault)?;
-            let mut result = plan::execute(&bare, &package_bytes, fsl_replay::HandoffSupply {
-                dependencies: &dependencies, identities: &identity_bytes,
-                equality: equality_bytes.as_deref(), definition_catalog: &definition_catalog,
-            }, &packages, budget, item_limits, certification, *work, settle)?;
+            let mut result = plan::execute(
+                &bare,
+                &package_bytes,
+                fsl_replay::HandoffSupply {
+                    dependencies: &dependencies,
+                    identities: &identity_bytes,
+                    equality: equality_bytes.as_deref(),
+                    definition_catalog: &definition_catalog,
+                },
+                &packages,
+                budget,
+                item_limits,
+                certification,
+                *work,
+                settle,
+            )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }
         Work::ModelTest(work) => {
             let cancel = filament_exact::Cancel::new();
-            let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work,
-                settle.map_or(&cancel, |settle| settle.cancel))?;
+            let mut result = model_test::execute(
+                &bare,
+                &packages,
+                model_limits,
+                budget,
+                *work,
+                settle.map_or(&cancel, |settle| settle.cancel),
+            )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }

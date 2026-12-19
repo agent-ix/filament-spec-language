@@ -191,7 +191,7 @@ fn execution_deadline_wins() {
                 cancel.cancel(first);
                 cancel.cancel(CancelCause::Requested);
                 let mut request = RunRequest::new(&path, &Fr290);
-                request.execution_cancel = Some(&cancel);
+                request.cancel = Some(&cancel);
                 arithmetic();
                 let error = linked(request, choice).unwrap_err();
                 let doc = refusal(&error, 22, "cancelled", cause);

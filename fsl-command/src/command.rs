@@ -2972,18 +2972,14 @@ pub struct RunRequest<'a> {
     /// The starting registry and the limits every provider request carries.
     /// Read by a run only.
     pub options: ProviderOptions,
-    /// Governs the settlement: once it fires no further request is sent and
-    /// every unsettled item settles `incomplete`. `None` never cancels. Read by
-    /// a run only: it does not stop [`prepare_run`] or an export.
+    /// Cancels intake, preparation, execution, settlement and publication.
+    /// When absent, the route creates its own handle for the finite deadline.
     pub cancel: Option<&'a filament_exact::Cancel>,
     /// The sole backend selection for [`run`]. Use [`preflight_execution`]
     /// before provider setup or [`RunExecution::supplied`] for an explicit
     /// implementation. Omission selects the interpreter. Exports and other
     /// interpreter-only routes refuse a different selection.
     pub execution: Option<RunExecution<'a>>,
-    /// Cancels function execution independently of requirement settlement.
-    /// A missing handle leaves the call uncancelled.
-    pub execution_cancel: Option<&'a filament_exact::Cancel>,
     /// Require this export selection and execute the export in place of the
     /// run. Read by [`run`] only; [`prepare_run`] ignores it.
     pub export: Option<ExportSelection>,
@@ -3006,7 +3002,6 @@ impl<'a> RunRequest<'a> {
             options: ProviderOptions::default(),
             cancel: None,
             execution: None,
-            execution_cancel: None,
             export: None,
             #[cfg(feature = "test-support")]
             plan_fault: None,
@@ -3042,22 +3037,77 @@ impl<'a> RunRequest<'a> {
 #[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
 #[implements("FR-287-AC-15")]
 pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
-    let cancel = request
-        .cancel
-        .or(request.execution_cancel)
-        .cloned()
-        .unwrap_or_default();
+    run_with_caller_deadline(request, false)
+}
+
+/// Run a specifically trusted local source evaluation without its default
+/// execution deadline. Its bounded intake is still checked and an authored
+/// finite deadline still applies. Replay, checked packages, independent
+/// checks, and provider-routed requests cannot opt out through this entry.
+pub fn run_trusted_local(
+    request: &RunRequest<'_>,
+    deadline: fsl_analyze::analyze::DeadlineSupply,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    match deadline {
+        fsl_analyze::analyze::DeadlineSupply::Unbounded => run_with_caller_deadline(request, true),
+        fsl_analyze::analyze::DeadlineSupply::Milliseconds(milliseconds) => {
+            let cancel = request.cancel.cloned().unwrap_or_default();
+            analyze::deadline::with_route_deadline(
+                &cancel,
+                std::time::Duration::from_millis(milliseconds.min(request.overrides.deadline_ms())),
+                |deadline| run_with_deadline(request, &cancel, deadline, false),
+            )
+        }
+    }
+}
+
+fn run_with_caller_deadline(
+    request: &RunRequest<'_>,
+    trusted_unbounded: bool,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    let cancel = request.cancel.cloned().unwrap_or_default();
     analyze::deadline::with_route_deadline(
         &cancel,
         std::time::Duration::from_millis(request.overrides.deadline_ms()),
-        |deadline| run_with_deadline(request, &cancel, deadline),
+        |deadline| run_with_deadline(request, &cancel, deadline, trusted_unbounded),
     )
+}
+
+fn trusted_local_source(bytes: &[u8]) -> Result<Option<u64>> {
+    let refused = || {
+        RunCause::ClauseRequest {
+        member: "deadline_ms".to_owned(),
+        reason: "only an explicitly trusted local source call or clause can disable its default deadline".to_owned(),
+    }
+    };
+    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+    if envelope.format != WireFormat::RunRequest.as_str() {
+        return Err(refused());
+    }
+    let request: wire::Request = request(bytes)?;
+    if request.program.is_none()
+        || request.package.is_some()
+        || request.requirements.is_some()
+        || request.require_certified.is_some()
+        || request
+            .call
+            .as_ref()
+            .is_some_and(|call| call.requirements.is_some())
+        || !matches!(
+            selected_route(&request),
+            Some(overrides::RunRoute::Call | overrides::RunRoute::Clause)
+        )
+    {
+        return Err(refused());
+    }
+    Ok(request.deadline_ms)
 }
 
 fn run_with_deadline(
     request: &RunRequest<'_>,
     cancel: &filament_exact::Cancel,
     deadline: &analyze::deadline::RouteDeadline<'_>,
+    trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let RunRequest {
         path,
@@ -3068,7 +3118,6 @@ fn run_with_deadline(
         ref options,
         cancel: _,
         execution,
-        execution_cancel: _,
         export,
         #[cfg(feature = "test-support")]
         plan_fault,
@@ -3079,6 +3128,12 @@ fn run_with_deadline(
         fsl_replay::Operation::Execute
     };
     let unlocated = |cause| RunError::unlocated(entry, cause);
+    if trusted_unbounded && export.is_some() {
+        return Err(unlocated(RunCause::ClauseRequest {
+            member: "deadline_ms".to_owned(),
+            reason: "export requires a finite deadline".to_owned(),
+        }));
+    }
     if let Some(selected) = execution {
         selected.check_supply().map_err(unlocated)?;
     }
@@ -3106,8 +3161,8 @@ fn run_with_deadline(
             options,
             cancel,
             execution,
-            execution_cancel: cancel,
             deadline,
+            trusted_unbounded,
             #[cfg(feature = "test-support")]
             plan_fault,
         },
@@ -3121,8 +3176,8 @@ struct Settlement<'a> {
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
     execution: Option<RunExecution<'a>>,
-    execution_cancel: &'a filament_exact::Cancel,
     deadline: &'a analyze::deadline::RouteDeadline<'a>,
+    trusted_unbounded: bool,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3143,8 +3198,8 @@ fn run_configured(
         options,
         cancel,
         execution,
-        execution_cancel,
         deadline,
+        trusted_unbounded,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -3157,13 +3212,21 @@ fn run_configured(
     // FR-865: the sources an items request admitted locate its refusal.
     let mut item_sources = crate::Sources::default();
     let maximum = limits.request_bytes;
-    let special_request_outcome = execution::with_input(
+    execution::with_input(
         execution,
         path,
         maximum,
         cancel,
         |directory, bytes, operation| {
-            deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
+            let requested = if trusted_unbounded {
+                trusted_local_source(bytes)?
+            } else {
+                analyze::deadline::request_milliseconds(bytes)?
+            };
+            deadline.shorten(requested);
+            if trusted_unbounded && requested.is_none() {
+                deadline.finish_window();
+            }
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
                 negotiate,
@@ -3182,12 +3245,10 @@ fn run_configured(
                     cancel,
                 )?;
                 item_sources = prepared.admitted_sources();
-                return execute_prepared(prepared, &settle, execution, execution_cancel)
-                    .map(|result| (Some(result), engines));
+                return execute_prepared(prepared, &settle, execution);
             }
             if monitor::is_monitor_request(bytes) {
                 monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
-                    .map(|result| (Some(result), engines))
             } else if replay::is_replay_request(bytes) {
                 // FR-862: a `native-replay/1` request replays its FR-336 request.
                 let caller = overrides::command_limits(
@@ -3203,7 +3264,6 @@ fn run_configured(
                     &caller,
                     cancel,
                 )
-                .map(|result| (Some(result), engines))
             } else {
                 // FR-1045 closes the relationship selection. Check duplicate
                 // names before special request readers (notably export's unique
@@ -3220,15 +3280,15 @@ fn run_configured(
                 if let Some(result) =
                     export::run_bytes(directory, bytes, limits, overrides, cancel)?
                 {
-                    return Ok((Some(result), engines));
+                    return Ok(result);
                 }
                 plan::check_member(bytes)?;
                 if let Some(result) = plan::run_bytes(directory, bytes, limits, overrides, &settle)?
                 {
-                    return Ok((Some(result), engines));
+                    return Ok(result);
                 }
                 if let Some(result) = check_argv(directory, bytes, overrides, operation)? {
-                    Ok((Some(result), engines))
+                    Ok(result)
                 } else if let Some(result) = synthesis::run_bytes(
                     directory,
                     bytes,
@@ -3238,7 +3298,7 @@ fn run_configured(
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {
-                    Ok((Some(result), engines))
+                    Ok(result)
                 } else if let Some(result) = items::run_bytes(
                     directory,
                     bytes,
@@ -3248,7 +3308,7 @@ fn run_configured(
                     execution_backend,
                     &mut item_sources,
                 )? {
-                    Ok((Some(result), engines))
+                    Ok(result)
                 } else {
                     #[cfg(feature = "filament-extraction")]
                     if let Some(result) = run_extracted_clause_bytes(
@@ -3257,33 +3317,33 @@ fn run_configured(
                         limits.dependent_bytes,
                         overrides,
                         execution_backend,
+                        cancel,
                     )? {
-                        return Ok((Some(result), engines));
+                        return Ok(result);
                     }
-                    Ok((None, engines))
+                    let prepared = prepare_run_bytes_with_sources(
+                        directory,
+                        bytes,
+                        limits.dependent_bytes,
+                        overrides,
+                        &mut item_sources,
+                        None,
+                        fsl_replay::ExecutionBackendChoice::Interpreter,
+                        cancel,
+                    )?;
+                    *operation = prepared.operation();
+                    item_sources = prepared.admitted_sources();
+                    execute_prepared(prepared, &settle, execution)
                 }
             }
         },
-    );
-    let (special, engines) = special_request_outcome.map_err(|mut error| {
+    )
+    .map_err(|mut error| {
         if !item_sources.is_empty() {
             error.sources = item_sources;
         }
         error
-    })?;
-    if let Some(result) = special {
-        return Ok(result);
-    }
-    let settle = Settle {
-        negotiate,
-        engines: &engines,
-        cancel,
-    };
-    let prepared = prepare_selected(path, limits, overrides, cancel)?;
-    let operation = prepared.operation();
-    let sources = prepared.admitted_sources();
-    execute_prepared(prepared, &settle, execution, execution_cancel)
-        .map_err(|cause| Box::new(RunError::new(operation, cause, sources)))
+    })
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -3294,6 +3354,7 @@ fn run_extracted_clause_bytes(
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<RunResult>> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     if !value
@@ -3303,7 +3364,7 @@ fn run_extracted_clause_bytes(
         return Ok(None);
     }
     let request =
-        read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides)?;
+        read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides, cancel)?;
     require_interpreter(execution_backend)?;
     let (extraction, map) = extraction_record(&request.source, &value)?;
     let selection = request.selection.clone();
@@ -3316,11 +3377,12 @@ fn run_extracted_clause_bytes(
             .0,
         },
     );
-    let report =
-        fsl_replay::spine::run_clause(request).map_err(|error| RunCause::ClauseRequest {
+    let report = fsl_replay::spine::run_clause_with_cancel(request, cancel).map_err(|error| {
+        RunCause::ClauseRequest {
             member: "clause".to_owned(),
             reason: error.to_string(),
-        })?;
+        }
+    })?;
     output::clause_report_with_extraction(report, &selection, extraction, &map, &mut output_owner)
         .map(Some)
 }
@@ -4006,15 +4068,19 @@ fn inspect_handoff_position(
 /// request file, and its selected files without executing it (FR-640). Only
 /// `path`, `limits` and `overrides` are read.
 pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun, Box<RunError>> {
-    let cancel = request
-        .cancel
-        .or(request.execution_cancel)
-        .cloned()
-        .unwrap_or_default();
+    let cancel = request.cancel.cloned().unwrap_or_default();
     analyze::deadline::with_route_deadline(
         &cancel,
         std::time::Duration::from_millis(request.overrides.deadline_ms()),
-        |_| prepare_selected(request.path, request.limits, &request.overrides, &cancel),
+        |deadline| {
+            prepare_selected(
+                request.path,
+                request.limits,
+                &request.overrides,
+                &cancel,
+                deadline,
+            )
+        },
     )
 }
 
@@ -4024,6 +4090,7 @@ fn prepare_selected(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
+    deadline: &analyze::deadline::RouteDeadline<'_>,
 ) -> std::result::Result<PreparedRun, Box<RunError>> {
     let mut sources = crate::Sources::default();
     execution::with_run_input(
@@ -4032,6 +4099,7 @@ fn prepare_selected(
         request_shape::Family::RunReader,
         cancel,
         |directory, bytes, _| {
+            deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
             prepare_run_bytes_with_sources(
                 directory,
                 bytes,
@@ -4058,10 +4126,24 @@ pub type ClauseRunRequestRefusal = Box<RunError>;
 pub fn read_clause_run_request(
     path: &Path,
 ) -> std::result::Result<fsl_replay::spine::ClauseRunRequest, ClauseRunRequestRefusal> {
-    with_request(path, |directory, bytes| {
-        request_shape::admit(request_shape::Family::RunReader, bytes)?;
-        read_clause_run_request_bytes(directory, bytes, None, &RequestOverrides::default())
-    })
+    let cancel = filament_exact::Cancel::new();
+    analyze::deadline::with_route_deadline(
+        &cancel,
+        std::time::Duration::from_millis(analyze::deadline::DEFAULT_DEADLINE_MS),
+        |deadline| {
+            with_request(path, &cancel, |directory, bytes| {
+                deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
+                request_shape::admit(request_shape::Family::RunReader, bytes)?;
+                read_clause_run_request_bytes(
+                    directory,
+                    bytes,
+                    None,
+                    &RequestOverrides::default(),
+                    &cancel,
+                )
+            })
+        },
+    )
 }
 
 fn read_clause_run_request_bytes(
@@ -4069,6 +4151,7 @@ fn read_clause_run_request_bytes(
     bytes: &[u8],
     dependent_bytes: Option<usize>,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
     let observation_override = overrides.observation_limits();
     overrides::admit(overrides::RunRoute::Clause, overrides)?;
@@ -4123,7 +4206,8 @@ fn read_clause_run_request_bytes(
     let mut intake = match dependent_bytes {
         Some(maximum) => intake_with_bytes(directory, counts, maximum)?,
         None => intake(directory, counts)?,
-    };
+    }
+    .with_cancel(cancel);
     reject_current_parameters_before_sources(&mut intake, request.clause.as_ref())?;
     let source = intake.source(&program.source, "program.source")?;
     #[cfg(feature = "filament-extraction")]
@@ -5159,7 +5243,7 @@ fn complete_sources(
         integer_division,
         None,
         SourceClockSelections::Complete,
-        |_intake,
+        |intake,
          checked,
          selections,
          points,
@@ -5170,7 +5254,7 @@ fn complete_sources(
          inventory,
          _extension_catalog,
          failure| {
-            let cancel = filament_exact::Cancel::new();
+            let cancel = intake.cancel.clone();
             #[cfg(feature = "test-support")]
             let result = if let Some(probe) = probe.as_mut() {
                 fsl_replay::spine::package_with_temporal_selections_and_probe(
@@ -5805,13 +5889,14 @@ impl std::fmt::Display for LibrarySelection {
 #[implements("FR-287-AC-15")]
 fn with_request<T>(
     path: &Path,
+    cancel: &filament_exact::Cancel,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
     with_request_limits(
         fsl_replay::Operation::Monitor,
         path,
         REQUEST_BYTES,
-        &filament_exact::Cancel::new(),
+        cancel,
         action,
     )
     .map_err(|mut error| {
@@ -6970,9 +7055,8 @@ fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_>,
     execution: Option<RunExecution<'_>>,
-    execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    poll_cancel(execution_cancel)?;
+    poll_cancel(settle.cancel)?;
     let execution_backend = execution.map(|selected| selected.backend);
     if !matches!(prepared, PreparedRun::Function(_)) {
         require_interpreter(execution_backend)?;
@@ -6981,7 +7065,7 @@ fn execute_prepared(
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
         PreparedRun::Package(prepared) => {
-            return package_run::execute_with_settle(*prepared, settle, execution_cancel);
+            return package_run::execute_with_settle(*prepared, settle);
         }
         PreparedRun::ModelBasedTest(prepared) => {
             return Ok(RunResult {
@@ -7016,7 +7100,7 @@ fn execute_prepared(
                     source_map: Some(&mut source_map),
                     ..fsl_replay::spine::ClauseRun::from(*request)
                 },
-                execution_cancel,
+                settle.cancel,
             )
             .map_err(|error| RunCause::ClauseRequest {
                 member: "clause".to_owned(),
@@ -7067,7 +7151,7 @@ fn execute_prepared(
             prepared.limits,
             &prepared.call,
             &objects,
-            execution_cancel,
+            settle.cancel,
         )
     };
     let Some(selection) = &prepared.requirements else {
