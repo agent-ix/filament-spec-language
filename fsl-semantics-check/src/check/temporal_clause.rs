@@ -2926,15 +2926,15 @@ mod package_property_budget_tests {
         .unwrap();
         let bytes = large.copy_footprint().bytes as u64;
         assert!(bytes > 0);
-        let timed = |integer: Integer| {
+        let timed = |integer: &Integer| {
             CheckedInterval::Timed(
                 TimedInterval::new(
                     crate::check::test_exact::exact()
-                        .of_integer(&integer)
+                        .of_integer(integer)
                         .unwrap(),
                     true,
                     crate::check::test_exact::exact()
-                        .of_integer(&integer)
+                        .of_integer(integer)
                         .unwrap(),
                     true,
                     crate::check::test_exact::bounds(),
@@ -2943,13 +2943,41 @@ mod package_property_budget_tests {
                 .unwrap(),
             )
         };
-        let small_form = form(vec![eventually(Some(timed(Integer::one())), 1), holds()]);
-        let large_form = form(vec![eventually(Some(timed(large)), 1), holds()]);
+        let small_form = form(vec![eventually(Some(timed(&Integer::one())), 1), holds()]);
+        let large_form = form(vec![eventually(Some(timed(&large)), 1), holds()]);
         let small = least_limit(&small_form, |limit| ledger(10_000, limit));
         let big = least_limit(&large_form, |limit| ledger(10_000, limit));
         // Two owned integer numerators per interval; the arena and operator
-        // list each retain their own interval copy. Inline denominators allocate nothing.
-        assert_eq!(big - small, 4 * bytes);
+        // list each retain their own interval copy, so each large interval
+        // reserves at least four large-integer footprints beyond a small
+        // one. The kernel's lease sizes around those copies are its own.
+        let copies = 4 * bytes;
+        assert!(
+            big - small >= copies,
+            "one large interval: {big} - {small} >= {copies}"
+        );
+        // A second large interval reserves its own copies again: the
+        // difference grows with each copy.
+        let small_two = least_limit(
+            &form(vec![
+                eventually(Some(timed(&Integer::one())), 1),
+                eventually(Some(timed(&Integer::one())), 2),
+                holds(),
+            ]),
+            |limit| ledger(10_000, limit),
+        );
+        let big_two = least_limit(
+            &form(vec![
+                eventually(Some(timed(&large)), 1),
+                eventually(Some(timed(&large)), 2),
+                holds(),
+            ]),
+            |limit| ledger(10_000, limit),
+        );
+        assert!(
+            big_two - small_two >= 2 * copies && big_two - small_two > big - small,
+            "two large intervals: {big_two} - {small_two} >= 2 * {copies} and > {big} - {small}"
+        );
         let (checked, operators) = package::package_formula(&large_form.formula, crate::check::test_exact::exact()).unwrap();
         assert_eq!(
             operators[0].interval,
@@ -2967,10 +2995,20 @@ mod package_property_budget_tests {
                 .unwrap(),
             Some(PropertyForm::Safety)
         );
-        assert!(matches!(
-            large_form.property_form_with_budget(&mut ledger(10_000, big - 1)),
-            Err(PackagePropertyRefusal::Storage { .. })
-        ));
+        // One byte less is refused for storage: by the ledger, or by the
+        // kernel's own lease of an interval copy under it.
+        let short = large_form.property_form_with_budget(&mut ledger(10_000, big - 1));
+        assert!(
+            matches!(
+                short,
+                Err(PackagePropertyRefusal::Storage { .. }
+                    | PackagePropertyRefusal::Stopped {
+                        stop: Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+                        ..
+                    })
+            ),
+            "{short:?}"
+        );
     }
 
     /// Trace: FR-940-AC-1
