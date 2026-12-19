@@ -17,8 +17,8 @@ Scope: FR-107-AC-1, FR-107-AC-2, FR-107-AC-3.
 
 ## Test Procedure
 
-Admit FR-108's case documents (FR-106) and call `evaluate_clause` with the
-default meter.
+Admit FR-108's case documents (FR-106) and call `evaluate_clause` with
+explicit caller bounds and a direct `Cancel` handle.
 
 1. `ParentOrder` over healthy-parent, absent-parent and violating-parent;
    `NoCycle` over healthy-parent, cycle and self-loop; `VersionAdvances` over
@@ -41,8 +41,9 @@ default meter.
 
 Tag the tests `#[trace("TC-466", "FR-107-AC-n")]`.
 
-The tests read evaluation's typed stopped outcome directly. The Boolean is
-absent when a search bound stops traversal.
+The tests read evaluation's typed outcome and common stop record directly.
+The Boolean is absent when a search bound stops traversal. A pre-cancelled
+control returns cancellation at the defined poll point without a Boolean.
 
 ## Expected Results
 
