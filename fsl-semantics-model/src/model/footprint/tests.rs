@@ -3,11 +3,8 @@ use super::*;
 #[cfg(test)]
 mod funded_population_tests {
     use super::*;
-    use filament_exact::{
-        Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, ReservationDenied, ScalarLimits,
-    };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
-    use fsl_foundation::Setting;
+    use filament_exact::{CancelCause, StorageClass};
+    use fsl_semantics_value::test_context::context;
     use ix_trace_rs::trace;
 
     /// A native semantic-IR model with deliberately unsorted population rows.
@@ -46,97 +43,6 @@ mod funded_population_tests {
         StateModel::from_views([view], &types, limits)
     }
 
-    fn limits(work: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: work,
-            result_units: 64,
-            projection_bytes: 1_000_000,
-        }
-    }
-
-    /// Borrows this test's actual request owner; no synthetic success meter.
-    struct Admission<'owner> {
-        owner: &'owner DiagnosticBudget,
-        first: Option<BudgetStop>,
-    }
-
-    impl Admission<'_> {
-        fn admitted(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            if self.first.is_some() {
-                return Err(ReservationDenied);
-            }
-            match result {
-                Ok(()) => Ok(()),
-                Err(stop) => {
-                    self.first = Some(stop);
-                    Err(ReservationDenied)
-                }
-            }
-        }
-    }
-
-    impl filament_exact::Reservation for Admission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            if self.first.is_some() {
-                return Err(ReservationDenied);
-            }
-            let result = self
-                .owner
-                .retain(u64::try_from(bytes).expect("native fixture length fits u64"));
-            self.admitted(result)
-        }
-    }
-
-    impl IntegerDecimalBudget for Admission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            if self.first.is_some() {
-                return Err(ReservationDenied);
-            }
-            let result = self
-                .owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)));
-            self.admitted(result)
-        }
-    }
-
-    impl FootprintBudget for Admission<'_> {
-        fn admit_node_comparisons(
-            &mut self,
-            _left: &NodeKey,
-            _right: &NodeKey,
-            _count: usize,
-        ) -> Result<(), ReservationDenied> {
-            unreachable!("population metadata uses actual declaration text, not opaque nodes")
-        }
-    }
-
-    fn collect<'model>(
-        model: &'model StateModel,
-        retained: u64,
-        work: u64,
-    ) -> (
-        Result<Vec<PopulationTypes<'model>>, FootprintDerivationError>,
-        DiagnosticUsage,
-        Option<BudgetStop>,
-    ) {
-        let request = Cancel::new();
-        let owner = DiagnosticBudget::new(retained, limits(work), &request);
-        let mut admission = Admission {
-            owner: &owner,
-            first: None,
-        };
-        let result = populations_with_budget(model, &FootprintAdmission::new(&mut admission));
-        (result, owner.usage(), admission.first)
-    }
-
     fn assert_owner_rows(model: &StateModel, actual: &[PopulationTypes<'_>]) {
         let expected = model.populations();
         assert_eq!(actual.len(), expected.len());
@@ -164,77 +70,76 @@ mod funded_population_tests {
         }
     }
 
-    /// Metadata component control, not complete producer/H acceptance.
+    /// Under generous bounds the bounded population metadata is the
+    /// unbounded derivation's, keeps the model's own identities in
+    /// declaration-key order, and releases its storage with the admission.
     #[trace("FR-226-AC-13", "FR-155-AC-7")]
     #[test]
-    fn population_metadata_retains_original_ids_and_ordinary_order_at_exact_storage_bound() {
+    fn population_metadata_under_bounds_matches_the_unbounded_derivation() {
         let model = model();
-        let (result, usage, stopped) = collect(&model, 1_000_000, 1_000_000);
-        let actual = result.expect("sufficient real diagnostic owner");
-        assert!(stopped.is_none());
+        let (bounds, storage) = context();
+        let admission = FootprintAdmission::new(&bounds, &storage);
+        let actual = populations_with_budget(&model, &admission).expect("generous bounds");
+        assert!(storage.live() > 0, "the copied rows are reserved");
+        drop(admission);
+        assert_eq!(storage.live(), 0, "the admission releases its lease");
         assert_owner_rows(&model, &actual);
         assert!(actual[0].key.node.ends_with("/config_history"));
         assert!(actual[1].key.node.ends_with("/z_history"));
-        assert!(usage.retained_bytes > 0);
-        for bound in [
-            0,
-            usage.retained_bytes - 1,
-            usage.retained_bytes,
-            usage.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = collect(&model, bound, 1_000_000);
-            if bound < usage.retained_bytes {
-                assert!(matches!(result, Err(FootprintDerivationError::Denied)));
-                let Some(BudgetStop::Limit(stop)) = stopped else {
-                    panic!("original retained-byte stop");
-                };
-                assert_eq!(stop.setting(), Setting::AnalysisRetainedBytes);
-                assert_eq!(stop.configured_bound(), bound);
-                assert!(used.retained_bytes <= bound);
-            } else {
-                assert_owner_rows(
-                    &model,
-                    &result.expect("exact storage admits native metadata"),
-                );
-                assert!(stopped.is_none());
-                assert_eq!(used, usage);
-            }
+        let legacy = populations(&model).expect("the unbounded derivation");
+        assert_eq!(actual.len(), legacy.len());
+        for (actual, legacy) in actual.iter().zip(&legacy) {
+            assert!(std::ptr::eq(actual.key, legacy.key));
+            assert_eq!(actual.members, legacy.members);
         }
     }
 
-    /// Work is independently bounded on the same native metadata derivation.
+    /// Cancellation stops the derivation with the cancellation stop itself,
+    /// never a footprint refusal.
     #[trace("FR-226-AC-13", "FR-155-AC-7")]
     #[test]
-    fn population_metadata_work_denial_preserves_the_original_owner_record() {
+    fn population_metadata_stops_on_cancellation() {
         let model = model();
-        let (_, usage, _) = collect(&model, 1_000_000, 1_000_000);
-        assert!(usage.work_units > 0);
-        for bound in [
-            0,
-            usage.work_units - 1,
-            usage.work_units,
-            usage.work_units + 1,
-        ] {
-            let (result, used, stopped) = collect(&model, 1_000_000, bound);
-            if bound < usage.work_units {
-                assert!(matches!(result, Err(FootprintDerivationError::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original native work denial");
-                };
-                assert_eq!(original.limit, bound);
-                assert!(used.work_units <= bound);
-            } else {
-                assert_owner_rows(&model, &result.expect("exact work admits native metadata"));
-                assert!(stopped.is_none());
-                assert_eq!(used, usage);
-            }
-        }
+        let (bounds, storage) = context();
+        bounds.cancel().cancel(CancelCause::Requested);
+        let result = populations_with_budget(&model, &FootprintAdmission::new(&bounds, &storage));
+        assert!(matches!(
+            result,
+            Err(FootprintDerivationError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ));
+        assert_eq!(storage.live(), 0);
     }
+
+    /// A storage owner too small for the copied rows stops the derivation
+    /// with its workspace limit and holds no bytes afterwards.
+    #[trace("FR-226-AC-13", "FR-155-AC-7")]
+    #[test]
+    fn population_metadata_stops_at_the_storage_bound() {
+        let model = model();
+        let (bounds, _) = context();
+        let storage = StorageBudget::new(StorageClass::Builder, 8);
+        let result = populations_with_budget(&model, &FootprintAdmission::new(&bounds, &storage));
+        assert!(matches!(
+            result,
+            Err(FootprintDerivationError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Builder,
+                    bound: 8,
+                    ..
+                }
+            )))
+        ));
+        assert_eq!(storage.live(), 0);
+    }
+
     /// Native expression-location equality is checked independently from its
-    /// old Ord implementation, including distinct but equal parent chains.
+    /// Ord implementation, including distinct but equal parent chains, and
+    /// each step polls the caller's cancellation.
     #[trace("FR-226-AC-13", "FR-155-AC-5")]
     #[test]
-    fn native_observation_location_lookup_is_funded_without_path_materialization() {
+    fn native_observation_location_lookup_polls_without_path_materialization() {
         use filament_semantic_value::location::ExpressionOwner;
         let owner = || ExpressionOwner::StateClause {
             clause: "step/post".repeat(8),
@@ -244,41 +149,20 @@ mod funded_population_tests {
         let equal = Location::at(owner(), &[4, 2, 9, 1]);
         let unequal = Location::at(owner(), &[4, 2, 8, 1]);
         assert!(!left.shares_chain_with(&equal));
-        let run = |right: &Location, bound| {
-            let request = Cancel::new();
-            let budget = DiagnosticBudget::new(1_000_000, limits(bound), &request);
-            let mut admission = Admission {
-                owner: &budget,
-                first: None,
-            };
-            let result = location_equal_with_work(&left, right, &mut |units| admission.work(units));
-            (result, budget.usage(), admission.first)
-        };
-        let (actual, usage, stopped) = run(&equal, 1_000_000);
-        assert_eq!(actual, Ok(left == equal));
-        assert!(stopped.is_none());
-        assert!(usage.work_units > 0);
-        assert_eq!(run(&unequal, 1_000_000).0, Ok(left == unequal));
-        for bound in [
-            0,
-            usage.work_units - 1,
-            usage.work_units,
-            usage.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(&equal, bound);
-            if bound < usage.work_units {
-                assert!(result.is_err());
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original native diagnostic work denial");
-                };
-                assert_eq!(original.limit, bound);
-                assert!(used.work_units <= bound);
-            } else {
-                assert_eq!(result, Ok(true));
-                assert!(stopped.is_none());
-                assert_eq!(used, usage);
-            }
-        }
+        let (bounds, _) = context();
+        let mut poll = |_| bounds.poll();
+        assert_eq!(location_equal_with_work(&left, &equal, &mut poll), Ok(true));
+        assert_eq!(
+            location_equal_with_work(&left, &unequal, &mut poll),
+            Ok(false)
+        );
+        bounds.cancel().cancel(CancelCause::Deadline);
+        assert_eq!(
+            location_equal_with_work(&left, &equal, &mut |_| bounds.poll()),
+            Err(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })
+        );
     }
 }
 /// FR-356-AC-9, FR-356-AC-11, TC-902: the callee-body walks of the footprint
@@ -866,22 +750,51 @@ mod stack_safe {
     }
 
     fn object(name: &str) -> EffectiveId {
-        EffectiveId::new(None, filament_exact::OriginalDeclarationKey::new("p", name))
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "p".to_owned(),
+            name.to_owned(),
+            &bounds,
+            &storage,
+        )
+        .expect("a test declaration key");
+        EffectiveId::construct(None, original, &bounds, &storage).expect("a test identity")
+    }
+
+    /// Bounds and a storage owner large enough for `DEPTH` nested type
+    /// descriptors.
+    fn deep_context() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let (bounds, _) = fsl_semantics_value::test_context::context();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, u64::MAX);
+        (bounds, storage)
     }
 
     /// `wrapper` (0 option, 1 sequence, 2 map) around `inner`.
-    fn wrap(wrapper: usize, inner: ValueType) -> ValueType {
+    fn wrap(
+        wrapper: usize,
+        inner: ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> ValueType {
         match wrapper {
-            0 => ValueType::Option(std::sync::Arc::new(inner)),
-            1 => ValueType::collection(filament_exact::CollectionType::new(
-                filament_exact::CollectionKind::Sequence,
-                inner,
-                None,
-            )),
-            _ => ValueType::Map(std::sync::Arc::new(
+            0 => ValueType::option(inner, bounds, storage),
+            1 => ValueType::collection(
+                filament_exact::CollectionType::new(
+                    filament_exact::CollectionKind::Sequence,
+                    inner,
+                    None,
+                ),
+                bounds,
+                storage,
+            ),
+            _ => ValueType::map(
                 filament_exact::MapType::new(ValueType::String, inner, None).expect("a leaf key"),
-            )),
+                bounds,
+                storage,
+            ),
         }
+        .expect("a test type descriptor")
     }
 
     /// The old recursive body of `referenced_types`.
@@ -909,12 +822,15 @@ mod stack_safe {
     /// Every wrapper stack up to four levels over a reference and over a
     /// non-reference base.
     fn shapes() -> Vec<ValueType> {
+        let (bounds, storage) = deep_context();
         let mut found = vec![ValueType::Reference(object("A")), ValueType::Integer];
         let mut frontier = found.clone();
         for _ in 0..4 {
             frontier = frontier
                 .iter()
-                .flat_map(|inner| (0..3).map(|wrapper| wrap(wrapper, inner.clone())))
+                .flat_map(|inner| {
+                    (0..3).map(|wrapper| wrap(wrapper, inner.clone(), &bounds, &storage))
+                })
                 .collect();
             found.extend(frontier.iter().cloned());
         }
@@ -942,9 +858,10 @@ mod stack_safe {
     #[test]
     fn stack_safe_referenced_types_deep() {
         on_small_stack(|| {
+            let (bounds, storage) = deep_context();
             let mut deep = ValueType::Reference(object("A"));
             for level in 0..DEPTH {
-                deep = wrap(level % 3, deep);
+                deep = wrap(level % 3, deep, &bounds, &storage);
             }
             let mut found = Vec::new();
             referenced_types(&deep, &mut found);
@@ -968,9 +885,10 @@ mod stack_safe {
     #[test]
     fn stack_safe_parameter_target_deep() {
         on_small_stack(|| {
+            let (bounds, storage) = deep_context();
             let mut deep = ValueType::Reference(object("A"));
             for _ in 0..DEPTH {
-                deep = wrap(0, deep);
+                deep = wrap(0, deep, &bounds, &storage);
             }
             assert_eq!(parameter_target(&deep), Some(object("A")));
         });
