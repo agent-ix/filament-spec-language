@@ -122,7 +122,7 @@ impl OrbitMember {
     }
 }
 
-impl HyperProduct<'_, '_> {
+impl HyperProduct<'_, '_, '_> {
     /// The canonical form of `state` under the product of the copy group and
     /// the key symmetry the product was built with, and the permutation that
     /// maps `state` to it (FR-174 "Canonicalisation"): the member of the
@@ -318,9 +318,6 @@ impl HyperProduct<'_, '_> {
             }
             AutomatonError::Cancelled(cause) => {
                 self.joint.record(HyperProductHalt::Cancelled(*cause))
-            }
-            AutomatonError::Work { limit_kind, .. } => {
-                self.joint.record(HyperProductHalt::Meter(*limit_kind))
             }
             _ => self.fault("a-reached-automaton-state-exchanges"),
         }

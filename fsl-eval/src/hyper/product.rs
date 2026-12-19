@@ -37,7 +37,7 @@ use std::rc::Rc;
 
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
+use filament_exact::{CancelCause, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -47,6 +47,7 @@ use crate::automaton::{
     translate_itself, translate_negation, AtomSymmetry, AutomatonError, AutomatonStateKey,
     PropertyAutomaton, StateId,
 };
+use crate::context::EvalContext;
 use crate::hyper::copy_swap::{CopySwap, CopySwapInputs};
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepLabel, StepMatch};
@@ -644,13 +645,14 @@ pub enum HyperProductHalt {
         /// Why its expansion stopped.
         stop: ExpansionStop,
     },
-    /// An atom's evaluation exhausted the meter.
-    Meter(filament_exact::LimitKind),
+    /// The kernel stopped an atom's evaluation: a value limit, a storage
+    /// limit or a physical failure. A cancellation is [`Self::Cancelled`].
+    Stopped(Stop),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.
     ConstraintFamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
-    /// An atom gave no reading but an exhausted meter: it was refused, its
+    /// An atom gave no reading but a kernel stop: it was refused, its
     /// state cannot be observed or the evaluator faulted (FR-487).
     Atom(crate::model_subject::AtomStop),
     /// HP-3: a witness set would hold more members than `max_witness_set`
@@ -670,6 +672,16 @@ pub enum HyperProductHalt {
     Fault(InternalFault),
 }
 
+impl From<Stop> for HyperProductHalt {
+    /// A cancellation keeps its cause; any other stop is carried unchanged.
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => Self::Stopped(other),
+        }
+    }
+}
+
 /// Which automaton of the body a [`HyperProduct`] follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BodySense {
@@ -682,7 +694,7 @@ pub enum BodySense {
 }
 
 /// What [`HyperProduct::new`] reads.
-pub struct HyperInputs<'r, 's> {
+pub struct HyperInputs<'r, 's, 'b> {
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order; two variables of one alias name the same system.
     pub systems: Vec<&'r ModelSystem<'s>>,
@@ -700,10 +712,9 @@ pub struct HyperInputs<'r, 's> {
     pub matcher: Option<&'r dyn StepMatch>,
     /// FR-184's `max_automaton_states`.
     pub max_automaton_states: u64,
-    /// The budget of each atom or `μ_U` evaluation.
-    pub meter: ScalarLimits,
-    /// The run's cancellation handle.
-    pub cancel: &'r Cancel,
+    /// The route's execution context, which every atom and `μ_U` evaluation
+    /// and the automaton translation run under.
+    pub ctx: &'r mut EvalContext<'b>,
     /// The clause's copy group when the product canonicalises under it
     /// (FR-174): the body's automaton is then built in normal form. Only a
     /// product of the [`BodySense::Negated`] body canonicalises: a possibility
@@ -731,8 +742,8 @@ enum Before {
 
 /// The self-composition of a hyper clause's subjects as a
 /// [`TransitionSystem`] (ADR-023 HC-1).
-pub struct HyperProduct<'r, 's> {
-    pub(super) joint: Joint<'r, 's>,
+pub struct HyperProduct<'r, 's, 'b> {
+    pub(super) joint: Joint<'r, 's, 'b>,
     pub(super) automaton: RefCell<PropertyAutomaton>,
     pub(super) copy_swap: Option<CopySwap>,
     pub(super) key_generators: Vec<Permutation>,
@@ -748,7 +759,7 @@ pub struct HyperProduct<'r, 's> {
     reads_no_run: bool,
 }
 
-impl<'r, 's> HyperProduct<'r, 's> {
+impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
     /// Compact reconstruction metadata for an admitted product state.
     pub fn reconstruction_data(
         &self,
@@ -778,7 +789,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     ///
     /// [`AutomatonError`] when the body has no property automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: HyperInputs<'r, 's>) -> Result<Self, AutomatonError> {
+    pub fn new(inputs: HyperInputs<'r, 's, 'b>) -> Result<Self, AutomatonError> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
@@ -794,13 +805,13 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 inputs.profile,
                 inputs.max_automaton_states,
                 symmetry.as_ref(),
-                Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+                inputs.ctx.bounds().cancel().clone(),
             )?,
             BodySense::Itself => translate_itself(
                 inputs.body,
                 inputs.profile,
                 inputs.max_automaton_states,
-                Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+                inputs.ctx.bounds().cancel().clone(),
             )?,
         };
         let start = automaton.initial()?;
@@ -815,8 +826,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
                     existential: None,
                 },
                 automaton.atoms().to_vec(),
-                inputs.meter,
-                inputs.cancel,
+                inputs.ctx,
             ),
             automaton: RefCell::new(automaton),
             copy_swap: inputs
@@ -996,9 +1006,6 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 AutomatonError::Cancelled(cause) => {
                     self.joint.record(HyperProductHalt::Cancelled(cause))
                 }
-                AutomatonError::Work { limit_kind, .. } => {
-                    self.joint.record(HyperProductHalt::Meter(limit_kind))
-                }
                 _ => self
                     .joint
                     .record(HyperProductHalt::Fault(InternalFault::new(
@@ -1014,7 +1021,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     }
 }
 
-impl TransitionSystem for HyperProduct<'_, '_> {
+impl TransitionSystem for HyperProduct<'_, '_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
     type Key = HyperKey;

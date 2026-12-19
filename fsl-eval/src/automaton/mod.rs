@@ -10,7 +10,6 @@ mod timed_window;
 
 pub use capture_vector::{capture_value_json, is_step_capture};
 pub use fsl_eval_kernel::automaton::capture_vector::capture_lanes_supported;
-pub(crate) use fsl_eval_kernel::automaton::translate::UNMETERED;
 pub use fsl_eval_kernel::automaton::{
     bounded_shape, closure_shape, has_timed_interval, invariant_atom, is_safety_translated,
     is_safety_translated_from_source, position_automaton, translate, translate_body,
@@ -36,10 +35,9 @@ pub use timed_window::{
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
 pub(crate) use policy_native::subtract_policy_times;
 pub use policy_native::{
-    append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_integer, copy_policy_stamps,
-    copy_policy_trace, fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_scale, plan_clock_ratio,
-    retain_complete_plan_actions,
-    plan_stamps, policy_plan_quiescence, policy_states_equal, policy_tick_duration, policy_tick_trace,
-    policy_number, policy_timed_initial, retain_policy_trace,
-    PolicyTraceIndex,
+    append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_integer,
+    copy_policy_stamps, copy_policy_trace, grow_policy_storage, plan_clock_bound,
+    plan_clock_ratio, plan_clock_scale, plan_stamps, policy_plan_quiescence, policy_states_equal,
+    policy_tick_duration, policy_tick_trace, policy_timed_initial, retain_complete_plan_actions,
+    retain_policy_trace, PolicyTraceIndex,
 };

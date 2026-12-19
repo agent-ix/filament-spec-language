@@ -63,8 +63,8 @@
 //! checked expression, its parameter values and its `ObjectEnvironment`.
 //!
 //! `ExecuteLimits` has no `Default`, because the caller states the prepare
-//! and evaluator-session bounds. The caller supplies the live `Meter` to
-//! `execute` separately.
+//! and evaluator-session bounds. The caller supplies the live
+//! `&mut EvalContext` to `execute` separately.
 //!
 //! ```compile_fail,E0063
 //! use fsl_eval::execution::ExecuteLimits;
@@ -82,7 +82,7 @@
 //! }
 //! ```
 //!
-//! The control supplies the live meter explicitly:
+//! The control supplies the live execution context explicitly:
 //!
 //! ```
 //! use fsl_eval::execution::{ExecuteLimits, PrepareLimits};
@@ -117,6 +117,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 
@@ -385,7 +386,7 @@ pub struct CallLimits {
 }
 
 /// Inputs for one prepared function call.
-pub struct PreparedCall<'a> {
+pub struct PreparedCall<'a, 'b> {
     /// The selected function name.
     pub entry: &'a QualifiedName,
     /// Arguments supplied by the caller.
@@ -394,8 +395,8 @@ pub struct PreparedCall<'a> {
     pub environment: &'a ObjectEnvironment,
     /// Session limits for this call.
     pub limits: &'a CallLimits,
-    /// The call's original evaluation meter.
-    pub meter: &'a mut filament_exact::Meter,
+    /// The execution context of the route the call belongs to.
+    pub ctx: &'a mut EvalContext<'b>,
     /// The caller's cumulative supplied-value run.
     pub run: &'a mut SuppliedRun,
     /// The cancellation handle shared with the caller.
@@ -410,16 +411,16 @@ pub trait PreparedEntries {
 
     /// Call the function `entry` with the contract of
     /// [`CheckedPackageEvaluation::call_supplied`] under the caller's existing
-    /// supplied-value `run`, metered by the request's original `meter`
+    /// supplied-value `run`, over the route's execution context `ctx`
     /// and bounded by `limits.session`. An entry listed
     /// by [`Self::unsupported`] returns [`CallFailure::Unsupported`] with its
     /// [`UnsupportedEntry`].
     ///
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure>;
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate the state clause `clause` over `input` with the contract of
-    /// [`CheckedPackageEvaluation::evaluate_clause`], metered by
-    /// the caller's existing `meter`, and return that evaluation's `evaluation` member. The
+    /// [`CheckedPackageEvaluation::evaluate_clause`], over
+    /// the caller's existing `ctx`, and return that evaluation's `evaluation` member. The
     /// input is already admitted, so no supplied-value phase applies. A
     /// clause listed by [`Self::unsupported`] returns
     /// [`CallFailure::Unsupported`] with its [`UnsupportedEntry`].
@@ -427,12 +428,12 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate a checked expression over its parameter values and object
-    /// environment, metered by the caller's existing `meter` and bounded by
+    /// environment, over the caller's existing `ctx` and bounded by
     /// `limits.session`. Backends that prepare the selected expression during
     /// `prepare` can retain it by its [`EntrySelection::Expression`] root.
     /// Every backend implements this route explicitly; one that cannot run
@@ -443,7 +444,7 @@ pub trait PreparedEntries {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
 }
@@ -651,13 +652,13 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &[]
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry: function,
             arguments,
             environment,
             limits,
-            meter,
+            ctx,
             run,
             cancel,
         } = request;
@@ -669,7 +670,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
             function,
             arguments.to_vec(),
             environment,
-            meter,
+            ctx,
             run,
             limits.session,
         );
@@ -683,13 +684,13 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let evaluated = self.package.evaluate_clause(clause, input, meter);
+        let evaluated = self.package.evaluate_clause(clause, input, ctx);
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
         }
@@ -703,7 +704,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
@@ -716,7 +717,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
                 arguments.to_vec(),
                 environment,
                 limits.session,
-                meter,
+                ctx,
             );
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
@@ -772,7 +773,7 @@ pub struct ExecuteRequest {
 }
 
 /// FR-279: preparation and session limits `execute` runs under. The caller
-/// supplies the cumulative live accounting Meter separately.
+/// supplies the route's `&mut EvalContext` separately.
 #[derive(Clone, Copy, Debug)]
 pub struct ExecuteLimits {
     /// The one `PrepareLimits` that applies to whichever backend is chosen.
@@ -806,7 +807,7 @@ pub fn execute(
     request: &ExecuteRequest,
     backends: &SuppliedBackends<'_>,
     limits: &ExecuteLimits,
-    meter: &mut filament_exact::Meter,
+    ctx: &mut EvalContext<'_>,
     run: &mut SuppliedRun,
     cancel: &Cancel,
 ) -> Result<Executed, CallFailure> {
@@ -853,12 +854,12 @@ pub fn execute(
             limits: &CallLimits {
                 session: limits.session,
             },
-            meter,
+            ctx,
             run,
             cancel,
         }),
         ExecuteSelection::Clause { clause, input } => {
-            prepared.evaluate(clause, input, meter, cancel)
+            prepared.evaluate(clause, input, ctx, cancel)
         }
         ExecuteSelection::Expression {
             expression,
@@ -871,7 +872,7 @@ pub fn execute(
             &CallLimits {
                 session: limits.session,
             },
-            meter,
+            ctx,
             cancel,
         ),
     }?;

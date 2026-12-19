@@ -8,13 +8,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::Stop;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use crate::automaton::{Atom, Letter};
+use crate::context::EvalContext;
 use crate::hyper::product::{ComponentStep, HyperProductHalt, HyperTransition};
 use crate::hyper::seam::{
     HyperLetters, MatchIncomplete, MatchReading, ParameterBinding, StepLabel, StepMatch,
@@ -26,7 +27,7 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::{AtomReading, UndefinedCause};
 
 /// `resource_exhausted`/`insufficient-next-charge`, the code of an expansion
-/// that stopped; [`HyperProductHalt`] records which budget it was.
+/// that stopped; [`HyperProductHalt`] records which stop it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
 
 /// One joint position's letter, or the first atom that has no value there.
@@ -78,25 +79,23 @@ pub(super) struct Seams<'r> {
 
 /// The components' systems and the seams a product reads a joint position
 /// through.
-pub(super) struct Joint<'r, 's> {
+pub(super) struct Joint<'r, 's, 'b> {
     pub(super) systems: Vec<&'r ModelSystem<'s>>,
     instance: &'r [ParameterBinding],
     seams: Seams<'r>,
     atoms: Vec<FormulaNodeId>,
     readings: RefCell<BTreeMap<Vec<crate::simulation::StateKey>, Reading>>,
-    meter: ScalarLimits,
-    cancel: &'r Cancel,
+    ctx: RefCell<&'r mut EvalContext<'b>>,
     halt: RefCell<Option<HyperProductHalt>>,
 }
 
-impl<'r, 's> Joint<'r, 's> {
+impl<'r, 's, 'b> Joint<'r, 's, 'b> {
     pub(super) fn new(
         systems: Vec<&'r ModelSystem<'s>>,
         instance: &'r [ParameterBinding],
         seams: Seams<'r>,
         atoms: Vec<FormulaNodeId>,
-        meter: ScalarLimits,
-        cancel: &'r Cancel,
+        ctx: &'r mut EvalContext<'b>,
     ) -> Self {
         Self {
             systems,
@@ -104,8 +103,7 @@ impl<'r, 's> Joint<'r, 's> {
             seams,
             atoms,
             readings: RefCell::new(BTreeMap::new()),
-            meter,
-            cancel,
+            ctx: RefCell::new(ctx),
             halt: RefCell::new(None),
         }
     }
@@ -150,12 +148,11 @@ impl<'r, 's> Joint<'r, 's> {
     }
 
     pub(super) fn poll(&self) -> Result<(), ExpansionStop> {
-        if self.cancel.poll() {
-            if let Some(source) = self.cancel.cause() {
-                return Err(self.record(HyperProductHalt::Cancelled(source)));
-            }
-        }
-        Ok(())
+        self.ctx
+            .borrow()
+            .bounds()
+            .poll()
+            .map_err(|stop| self.record(HyperProductHalt::from(stop)))
     }
 
     /// The FR-101 state key of each component.
@@ -191,15 +188,12 @@ impl<'r, 's> Joint<'r, 's> {
         let mut reading = None;
         for (index, atom) in self.atoms.iter().enumerate() {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
             let value = self
                 .seams
                 .letters
-                .atom(*atom, self.instance, &states, &mut meter)
+                .atom(*atom, self.instance, &states, &mut **self.ctx.borrow_mut())
                 .map_err(|stop| match stop {
-                    AtomStop::Incomplete(incomplete) => {
-                        self.record(HyperProductHalt::Meter(incomplete.limit_kind))
-                    }
+                    AtomStop::Stopped(stop) => self.record(HyperProductHalt::from(stop)),
                     other => self.record(HyperProductHalt::Atom(other)),
                 })?;
             match value {
@@ -236,8 +230,8 @@ impl<'r, 's> Joint<'r, 's> {
         };
         self.poll()?;
         let labels = self.labels(step)?;
-        let mut meter = Meter::new(self.meter);
-        self.read(matcher.universal(self.instance, &labels, &mut meter))
+        let reading = matcher.universal(self.instance, &labels, &mut **self.ctx.borrow_mut());
+        self.read(reading)
     }
 
     /// `μ_E` over the joint step `step` of every component.
@@ -250,8 +244,8 @@ impl<'r, 's> Joint<'r, 's> {
         };
         self.poll()?;
         let labels = self.labels(step)?;
-        let mut meter = Meter::new(self.meter);
-        self.read(matcher.existential(self.instance, &labels, &mut meter))
+        let reading = matcher.existential(self.instance, &labels, &mut **self.ctx.borrow_mut());
+        self.read(reading)
     }
 
     /// What `μ` made of a reading; a broken evaluator invariant stops the run
@@ -277,6 +271,10 @@ impl<'r, 's> Joint<'r, 's> {
                     self.record(HyperProductHalt::Atom(AtomStop::Refused(Box::new(outcome))))
                 )
             }
+            Err(MatchIncomplete {
+                stop: stop @ Stop::Cancelled { .. },
+                ..
+            }) => return Err(self.record(HyperProductHalt::from(stop))),
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }
