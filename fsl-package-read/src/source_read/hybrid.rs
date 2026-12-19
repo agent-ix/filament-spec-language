@@ -155,7 +155,7 @@ impl HybridReadError {
             | Self::CaptureTypeNotCarried { .. }
             | Self::Callable { .. }
             | Self::OccurrenceCount(_) => None,
-            Self::Preparation => None,
+            Self::Preparation | Self::Stopped(_) => None,
         }
     }
 }

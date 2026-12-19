@@ -189,7 +189,7 @@ impl BarePackage<'_> {
                     let keys: Vec<NodeKey> =
                         parameter.iter().map(&key).collect::<Result<_, _>>()?;
                     let node = self
-                        .node_by_key(&key(&row.node)?)?
+                        .node_by_key(&key(&row.node)?, bounds, storage)?
                         .ok_or_else(|| fault("terminal-node"))?;
                     let index = declaration_index(package, &node.node_id, "terminal")
                         .map_err(|_| fault("original-terminal-declaration-index-fits"))?

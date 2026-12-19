@@ -416,7 +416,7 @@ impl BarePackage<'_> {
         let package = self.package();
         let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
         let node = self
-            .node_by_key(claim.node())
+            .node_by_key(claim.node(), bounds, storage)
             .map_err(BareClauseRefusal::from)?
             .ok_or_else(|| malformed(claim))?;
         let row = package
@@ -437,7 +437,7 @@ impl BarePackage<'_> {
             .collect();
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)
+            .node_by_key(wrapper_key, bounds, storage)
             .map_err(BareClauseRefusal::from)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { arguments, .. } = &wrapper.body else {
@@ -566,7 +566,9 @@ impl BarePackage<'_> {
             .map_err(|_| malformed(claim))?;
         let mut formula = Vec::with_capacity(uses.len());
         let mut atoms = Vec::new();
-        let graph = crate::read::wire_graph(package).map_err(|_| malformed(claim))?;
+        let (bounds, owner) = (budget.bounds, budget.owner);
+        let graph =
+            crate::read::wire_graph(package, bounds, owner).map_err(hyper_key(claim))?;
         let mut reachable = BTreeSet::new();
         let mut work = vec![reference(over).ok_or_else(|| malformed(claim))?];
         for (index, entry) in uses.iter().enumerate() {
@@ -608,7 +610,9 @@ impl BarePackage<'_> {
                     work.push(expression);
                     atoms.push((
                         index,
-                        graph.key(expression).map_err(|_| malformed(claim))?,
+                        graph
+                            .key(expression, bounds, owner)
+                            .map_err(hyper_key(claim))?,
                         0,
                     ));
                     PackageFormulaNode::Holds { span }
@@ -774,11 +778,13 @@ impl BarePackage<'_> {
             };
             let mut binders = Vec::new();
             let (input, reads) = selection.conjunct(root, &mode, budget, |id| {
-                binders.push(graph.key(id).map_err(|_| malformed(claim))?);
+                binders.push(graph.key(id, bounds, owner).map_err(hyper_key(claim))?);
                 Ok(())
             })?;
             conjunct_inputs.push(input);
-            let condition = graph.key(root).map_err(|_| malformed(claim))?;
+            let condition = graph
+                .key(root, bounds, owner)
+                .map_err(hyper_key(claim))?;
             if matches!(mode, Mode::Projection) {
                 projected.push(ProjectionConjunct { condition, binders });
             } else {
@@ -871,6 +877,17 @@ impl BarePackage<'_> {
 }
 
 /// Builds the typed refusal for a missing hyper-clause identity.
+/// A structural-key failure of the hyper read of `claim`: a stop stays a
+/// stop, any other failure is a malformed claim.
+pub(super) fn hyper_key(
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> impl Fn(crate::wire_id::WireIdError) -> crate::BareClauseRefusal + '_ {
+    move |error| match error {
+        crate::wire_id::WireIdError::Stopped(stop) => crate::BareClauseRefusal::Stopped(stop),
+        _ => malformed(claim),
+    }
+}
+
 fn malformed(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> crate::BareClauseRefusal {

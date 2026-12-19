@@ -143,7 +143,7 @@ impl BarePackage<'_> {
                 .node_key(&id)
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
             let node = self
-                .node_by_key(&key)?
+                .node_by_key(&key, bounds, storage)?
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
             if self.package().node_kind(&id) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
                 if group_member(&node.body, "name")
@@ -264,7 +264,7 @@ impl BarePackage<'_> {
         let mut runtime_binders = Vec::with_capacity(binders.len());
         for (binder, value_type) in binders.iter().zip(parameter_types) {
             let node = self
-                .node_by_key(binder)?
+                .node_by_key(binder, bounds, storage)?
                 .ok_or_else(|| fault("timed-predicate-binder-is-admitted"))?;
             let name = group_member(&node.body, "name")
                 .and_then(text)

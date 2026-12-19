@@ -24,9 +24,15 @@ use crate::read::wire_graph;
 use crate::BarePackage;
 
 /// The package's `probabilistic` nodes do not read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("an admitted probabilistic node does not read: {0}")]
-pub struct ProbabilisticReadFault(pub &'static str);
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ProbabilisticReadFault {
+    /// An admitted node's body does not have the named form.
+    #[error("an admitted probabilistic node does not read: {0}")]
+    Malformed(&'static str),
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    #[error("the probabilistic read stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
+}
 
 fn bound(term: &CheckedTerm, position: usize) -> Option<&CheckedTerm> {
     match term {
@@ -112,13 +118,23 @@ fn read(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
-    let fault = ProbabilisticReadFault;
-    let graph = wire_graph(package, bounds, storage).map_err(crate::BareSelectionFailure::wire(
-        "node-ids-rebuild-structural-keys",
-    ))?;
-    let key = |term: &CheckedTerm| match term {
-        CheckedTerm::Reference { target } => graph.key(target).ok(),
-        _ => None,
+    let fault = ProbabilisticReadFault::Malformed;
+    let stopped = |error| match error {
+        crate::wire_id::WireIdError::Stopped(stop) => ProbabilisticReadFault::Stopped(stop),
+        _ => fault("node-ids-rebuild-structural-keys"),
+    };
+    let graph = wire_graph(package, bounds, storage).map_err(stopped)?;
+    let key = |term: Option<&CheckedTerm>| {
+        let Some(CheckedTerm::Reference { target }) = term else {
+            return Ok(None);
+        };
+        match graph.key(target, bounds, storage) {
+            Ok(key) => Ok(Some(key)),
+            Err(crate::wire_id::WireIdError::Stopped(stop)) => {
+                Err(ProbabilisticReadFault::Stopped(stop))
+            }
+            Err(_) => Ok(None),
+        }
     };
     let mut read = PackageProbabilistic::default();
     for (node, kind) in package
@@ -142,8 +158,7 @@ fn read(
                     .collect::<Option<Vec<_>>>()
                     .ok_or(fault("random-parameter-support-row"))?;
                 read.random_parameters.push(PackageRandomParameter {
-                    declaring: bound(body, 0)
-                        .and_then(key)
+                    declaring: key(bound(body, 0))?
                         .ok_or(fault("random-parameter-declaring"))?,
                     operation: bound(body, 1)
                         .and_then(text)
@@ -161,29 +176,32 @@ fn read(
                     .ok_or(fault("workload-weights"))?
                     .iter()
                     .map(|row| {
-                        Some(PackageWeight {
-                            declaring: key(bound(row, 0)?)?,
-                            operation: text(bound(row, 1)?)?.to_owned(),
-                            weight: rational(bound(row, 2)?)?,
-                        })
+                        let Some(declaring) = key(bound(row, 0))? else {
+                            return Ok(None);
+                        };
+                        Ok((|| {
+                            Some(PackageWeight {
+                                declaring,
+                                operation: text(bound(row, 1)?)?.to_owned(),
+                                weight: rational(bound(row, 2)?)?,
+                            })
+                        })())
                     })
-                    .collect::<Option<Vec<_>>>()
+                    .collect::<Result<Option<Vec<_>>, ProbabilisticReadFault>>()?
                     .ok_or(fault("workload-weight-row"))?;
                 read.workloads.push(PackageWorkload {
                     name: bound(body, 1)
                         .and_then(text)
                         .ok_or(fault("workload-name"))?
                         .to_owned(),
-                    model: bound(body, 0)
-                        .and_then(key)
+                    model: key(bound(body, 0))?
                         .ok_or(fault("workload-model"))?,
                     weights,
                 });
             }
             CheckedNodeKind::Probabilistic(ProbabilisticForm::DelayDistribution) => {
                 read.delays.push(PackageDelay {
-                    declaring: bound(body, 0)
-                        .and_then(key)
+                    declaring: key(bound(body, 0))?
                         .ok_or(fault("delay-declaring"))?,
                     operation: bound(body, 1)
                         .and_then(text)
@@ -194,8 +212,7 @@ fn read(
             }
             CheckedNodeKind::Probabilistic(ProbabilisticForm::Reward) => {
                 read.rewards.push(PackageReward {
-                    declaring: bound(body, 0)
-                        .and_then(key)
+                    declaring: key(bound(body, 0))?
                         .ok_or(fault("reward-declaring"))?,
                     operation: bound(body, 1)
                         .and_then(text)
@@ -205,11 +222,9 @@ fn read(
                         .and_then(text)
                         .ok_or(fault("reward-name"))?
                         .to_owned(),
-                    value_type: bound(body, 3)
-                        .and_then(key)
+                    value_type: key(bound(body, 3))?
                         .ok_or(fault("reward-value-type"))?,
-                    function: bound(body, 4)
-                        .and_then(key)
+                    function: key(bound(body, 4))?
                         .ok_or(fault("reward-expression"))?,
                 });
             }

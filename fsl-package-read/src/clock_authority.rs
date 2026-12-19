@@ -181,8 +181,9 @@ impl BarePackage<'_> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<ClockDeclarations, BareSelectionFailure> {
-        let graph = crate::read::wire_graph(self.package())
-            .map_err(|_| fault("admitted-clock-graph-has-structural-keys"))?;
+        let graph = crate::read::wire_graph(self.package(), bounds, storage).map_err(
+            BareSelectionFailure::wire("admitted-clock-graph-has-structural-keys"),
+        )?;
         let mut nodes = BTreeMap::new();
         for node in &self.package().resolved_graph().nodes {
             let key = graph.key(&node.node_id, bounds, storage).map_err(

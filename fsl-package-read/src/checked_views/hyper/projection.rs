@@ -126,18 +126,19 @@ impl BarePackage<'_> {
             .find(|(index, _, _)| *index == atom)
             .ok_or_else(|| malformed(claim))?;
         let node = self
-            .node_by_key(claim.node())?
+            .node_by_key(claim.node(), bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let hyper =
             crate::resolve_hyper_root(self.package(), claim).map_err(|_| malformed(claim))?;
         let wrapper = self
-            .node_by_key(hyper.body().ok_or_else(|| malformed(claim))?)?
+            .node_by_key(hyper.body().ok_or_else(|| malformed(claim))?, bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let filament_contract_model::CheckedTerm::Application { arguments, .. } = &wrapper.body
         else {
             return Err(malformed(claim));
         };
-        let graph = crate::read::wire_graph(self.package()).map_err(|_| malformed(claim))?;
+        let graph = crate::read::wire_graph(self.package(), bounds, storage)
+            .map_err(super::hyper_key(claim))?;
         let nodes: BTreeMap<_, _> = self
             .package()
             .resolved_graph()
@@ -149,7 +150,7 @@ impl BarePackage<'_> {
             .atoms
             .iter()
             .map(|(_, key, _)| {
-                self.node_by_key(key)
+                self.node_by_key(key, bounds, storage)
                     .map_err(BareClauseRefusal::from)?
                     .map(|node| &node.node_id)
                     .ok_or_else(|| malformed(claim))
@@ -182,7 +183,12 @@ impl BarePackage<'_> {
                 let level = group_member(&found.body, "level")
                     .and_then(integer)
                     .ok_or_else(|| malformed(claim))?;
-                keys.insert(level, graph.key(id).map_err(|_| malformed(claim))?);
+                keys.insert(
+                    level,
+                    graph
+                        .key(id, bounds, storage)
+                        .map_err(super::hyper_key(claim))?,
+                );
             } else {
                 pending.extend(found.body.reference_targets());
             }

@@ -856,12 +856,11 @@ impl<'p> BarePackage<'p> {
         if matches.next().is_some() {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key).into());
         }
-        let function_key = graph.key(&function.node_id).map_err(|_| {
-            SlotSelectionFailure::Fault(InternalFault::new(
-                "FR-531",
+        let function_key = graph
+            .key(&function.node_id, ledger.bounds(), ledger.owner())
+            .map_err(BareSelectionFailure::wire(
                 "source-operation-clause-has-structural-key",
-            ))
-        })?;
+            ))?;
         Ok(self.project_source_clause_function(&function_key, ledger.bounds(), ledger.owner())?)
     }
 
@@ -982,6 +981,7 @@ impl<'p> BarePackage<'p> {
                 )))
             }
             Err(TypeError::Fault(failure)) => Err(SlotSelectionFailure::Fault(failure).into()),
+            Err(TypeError::Stopped(stop)) => Err(BareSelectionFailure::stopped("bare-binder-type")(stop)),
             Err(TypeError::Preparation) => {
                 unreachable!("the ordinary type reader has no diagnostic caller")
             }
