@@ -25,6 +25,8 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         selections,
         &checked.packages,
         ModelNormalizationLimits::default(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("original selected models and their Clock authority admit");
     let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
@@ -40,7 +42,13 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
             fields: Vec::new(),
         }],
     }];
-    let mut references = References::over_for_test(&views, graph.scope().types(), &populations)
+    let mut references = References::over_for_test(
+        &views,
+        graph.scope().types(),
+        &populations,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    )
         .expect("the original owner is indexed by its declared population");
     let owner = references
         .admitted
@@ -61,7 +69,13 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
             graph
                 .scope()
                 .types()
-                .conforms(owner.object_type().clone(), place.owner.clone())
+                .conforms(
+                    owner.object_type(),
+                    &place.owner,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                )
+                .expect("within the fixture limits")
         })
         .expect("an actual declared Clock place on the admitted owner");
     let identity = PlaceIdentity {
@@ -76,6 +90,8 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         filament_canonical::Limits::new(
             filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
         ),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("the original native codec produces the admitted identity");
     let input = SnapshotValue::reference(SelectedObject {
@@ -101,7 +117,13 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
     let retry = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
         .expect("the retry returns the same authenticated native value");
     assert_eq!(
-        filament_exact::compare_keys(&retry, &expected),
+        filament_exact::compare_keys(
+            &retry,
+            &expected,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage()
+        )
+        .expect("within the fixture limits"),
         Some(std::cmp::Ordering::Equal)
     );
 }
