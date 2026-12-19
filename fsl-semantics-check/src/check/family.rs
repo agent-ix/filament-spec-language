@@ -2927,7 +2927,7 @@ pub(crate) mod checking_tests {
     /// and one-parameter helpers over `Integer`, `Int[0, 2000]`,
     /// `Int[0, 1000]` and `Int[0, 10]`.
     fn widening_signatures() -> Signatures {
-        use filament_exact::{Integer, IntegerInterval};
+        use filament_exact::Integer;
         let bounded = |upper: i64| {
             ValueType::Int(
                 crate::check::test_exact::exact()

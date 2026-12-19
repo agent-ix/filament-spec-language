@@ -4320,7 +4320,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::check::test_exact::{self as fixture, copied};
+    use crate::check::test_exact::{self as fixture};
 
     fn node(index: u8) -> NodeKey {
         fixture::node_key_of("test", vec![PathSegment::Text(format!("Node{index}"))], 0)

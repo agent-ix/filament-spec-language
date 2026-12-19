@@ -665,7 +665,7 @@ fn child<'t>(
 mod tests {
     use super::*;
     use filament_exact::{
-        CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, Presence,
+        CardinalityBound, CollectionKind, CollectionType, Integer, Presence,
     };
     use filament_semantic_value::declaration::{CompositeDeclaration, FieldDeclaration};
     use fsl_foundation::bound::FiniteBoundKind;
