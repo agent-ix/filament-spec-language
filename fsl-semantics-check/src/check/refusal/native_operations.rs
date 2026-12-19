@@ -118,8 +118,7 @@ CheckCause::MissingSelection{role role_left role_right (leaf),},
 CheckCause::UnsupportedFeature{loci loci_left loci_right (leaf),},
 }
 tuples {
-CheckCause::TypeCheckAllocation(f0 f0_left f0_right (leaf),),
-CheckCause::TypeCheckCapacity(f0 f0_left f0_right (leaf),),
+CheckCause::TypeCheckStorage(f0 f0_left f0_right (leaf),),
 CheckCause::ProfileProhibitedOperator(f0 f0_left f0_right (leaf),),
 CheckCause::StateModel(f0 f0_left f0_right (node StateModelRefusal edge),),
 CheckCause::TypeInvariant(f0 f0_left f0_right (node TypeInvariantRefusal edge),),

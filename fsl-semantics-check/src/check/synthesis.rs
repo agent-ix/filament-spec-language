@@ -624,7 +624,7 @@ fn check_expression(
             input_bytes: context.limits.input_bytes(),
             node_count: context.limits.nodes(),
         },
-        &mut meter,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     ));

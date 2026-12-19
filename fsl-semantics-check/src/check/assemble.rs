@@ -31,9 +31,10 @@ use filament_checked::node::AuthoredBound;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
-    Cancel, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
+    Bounds, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
     EnumShape, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, InvalidNodeKey, NodeKey,
-    Presence, QuantityCarrier, RoundingMode, ValueType,
+    LimitKind, Needed, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBudget,
+    ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -57,6 +58,7 @@ use super::layer::LayerAdmission;
 use super::lowering::{strongly_connected, AdmittedModel};
 use super::model_gate::{self, ModelGateRefusal};
 use super::model_spelling::{package_names, ModelName, ModelSpellings, PackageNames, Spelled};
+use super::declaration_copy;
 use super::node_key::{NodeKeyRefusal, SourceOwner};
 use super::operation_body::OperationBodyDeclaration;
 use super::operation_clause::OperationClauseDeclaration;
@@ -106,15 +108,14 @@ use crate::value::enumeration::{
 use crate::value::environment_stage::stage_limit;
 use crate::value::layer::{HeaderLayer, LayerForm};
 use crate::value::member::TypeArgumentAlias;
-use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection};
+use crate::value::semantic_node::{NominalRefusal, OwnerSelection};
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_exact::UnitId;
-use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentFailure, FieldDeclaration,
-    FieldRef, InvalidDeclaration, ObjectTypeDeclaration, StorageUnit, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentError, EnvironmentFailure, FieldDeclaration,
+    FieldRef, InvalidDeclaration, ObjectTypeDeclaration, TypeEnvironment,
     TypeEnvironmentLimits, UnionMemberDeclaration,
 };
 use filament_semantic_value::semantic_node::{
@@ -127,8 +128,11 @@ use units::Assembled;
 /// handle and the accepted execution points keyed by exact authored
 /// state-clause name (FR-104-AC-15).
 pub struct AssemblyRun<'a> {
-    /// The caller's cancel handle, polled at every type-environment charge.
-    pub cancel: &'a Cancel,
+    /// The caller's value limits and cancellation handle, polled at every
+    /// type-environment step.
+    pub bounds: &'a Bounds,
+    /// The live storage owner every type-environment reservation draws on.
+    pub storage: &'a StorageBudget,
     /// Accepted execution points by state-clause name.
     pub execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
 }
@@ -385,31 +389,9 @@ pub enum AssemblyCause {
     /// Admitting the unit's records and tuples reached a
     /// `TypeEnvironmentLimits` ceiling (FR-082, ADR-014 B-3).
     TypeLimit(LimitExceeded),
-    /// A nominal preimage's identity encoding reached the
-    /// `identity.input_bytes` limit (FR-259 Behavior 4).
-    IdentityLimit(LimitExceeded),
-    /// A heap reservation for a nominal preimage's canonical bytes failed
-    /// (FR-259 Behavior 6): `resource_exhausted`/`allocation-failed`.
-    IdentityAllocation {
-        /// The size in bytes of the reservation that failed.
-        requested: usize,
-    },
-    /// A shared type-environment storage reservation failed. Preserve the
-    /// kernel's native unit: an element count is not a byte measurement.
-    StorageAllocation {
-        /// The amount passed to the kernel's reservation boundary.
-        requested: usize,
-        /// The unit passed to that boundary.
-        unit: StorageUnit,
-    },
-    /// The type registry could not compute or represent the requested
-    /// reservation size. Preserve the kernel's native unit and amount.
-    StorageCapacity {
-        /// The amount passed to the kernel's reservation boundary.
-        requested: usize,
-        /// The unit passed to that boundary.
-        unit: StorageUnit,
-    },
+    /// The bounded kernel stopped an admission: cancellation, a value limit,
+    /// a storage bound or a failed or unrepresentable reservation.
+    Stopped(Stop),
     /// A declared type's handle could not be encoded: a broken invariant,
     /// never a property of the source.
     Handle(NodeKeyRefusal),
@@ -718,10 +700,11 @@ impl AssemblyCause {
                 | DeclarationCause::UnknownDeclaration(_)
                 | DeclarationCause::UnknownObjectType(_) => Code::RuntimeInvariant,
             },
-            Self::TypeLimit(_) | Self::IdentityLimit(_) => Code::StageLimitExceeded,
-            Self::IdentityAllocation { .. }
-            | Self::StorageAllocation { .. }
-            | Self::StorageCapacity { .. } => Code::ResourceExhausted,
+            Self::TypeLimit(_) => Code::StageLimitExceeded,
+            Self::Stopped(Stop::Cancelled { .. }) => Code::Cancelled,
+            Self::Stopped(Stop::ValueLimit { .. }) => Code::StageLimitExceeded,
+            Self::Stopped(Stop::Physical(_)) => Code::ResourceExhausted,
+            Self::Stopped(Stop::Semantic(_)) => Code::RuntimeInvariant,
             Self::Handle(_) | Self::NominalAdmission(_) | Self::DimensionClassProjection(_) => {
                 Code::RuntimeInvariant
             }
@@ -732,27 +715,46 @@ impl AssemblyCause {
     }
 
     /// The cause of a declared type handle that could not be encoded: a
-    /// reached identity byte limit or a failed reservation as such, and
-    /// anything else a broken invariant.
+    /// reached identity byte limit or a failed reservation as the stop it is,
+    /// and anything else a broken invariant.
     pub(crate) fn handle(refusal: NodeKeyRefusal) -> Self {
         match refusal {
             NodeKeyRefusal::Identity(IdentityRefusal::InputBytes { bound, required }) => {
-                Self::IdentityLimit(identity_limit(bound, required))
+                Self::Stopped(Stop::ValueLimit {
+                    limit: LimitKind::TextInputBytes,
+                    bound,
+                    needed: Needed::Exact(required),
+                })
             }
             NodeKeyRefusal::Identity(IdentityRefusal::Allocation { requested }) => {
-                Self::IdentityAllocation { requested }
+                Self::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: requested,
+                }))
             }
             other => Self::Handle(other),
         }
     }
 
-    /// The cause of a refused nominal admission: a reached identity byte
-    /// limit, or a broken invariant of `check`.
+    /// The cause of a refused nominal admission: a kernel stop, or a broken
+    /// invariant of `check`.
     pub(crate) fn nominal(refusal: NominalRefusal) -> Self {
         match refusal {
             NominalRefusal::Graph(invalid) => Self::NominalAdmission(invalid),
-            NominalRefusal::Limit(limit) => Self::IdentityLimit(limit),
-            NominalRefusal::Allocation { requested } => Self::IdentityAllocation { requested },
+            NominalRefusal::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+
+    /// The cause of a type-environment admission that produced no
+    /// environment: a refusal, a structural ceiling or the kernel's stop.
+    pub(crate) fn from_environment(error: EnvironmentError) -> Self {
+        match error {
+            EnvironmentError::Failure(EnvironmentFailure::Refused(invalid)) => {
+                Self::InvalidTypeDeclaration(invalid)
+            }
+            EnvironmentError::Failure(EnvironmentFailure::Limit(limit)) => {
+                Self::TypeLimit(stage_limit(limit))
+            }
+            EnvironmentError::Stopped(stop) => Self::Stopped(stop),
         }
     }
 
@@ -836,9 +838,16 @@ impl AssemblyCause {
                 | DeclarationCause::UnknownDeclaration(_)
                 | DeclarationCause::UnknownObjectType(_) => "established-invariant-broken",
             },
-            Self::TypeLimit(limit) | Self::IdentityLimit(limit) => limit.kind().catalog_cause(),
-            Self::IdentityAllocation { .. } | Self::StorageAllocation { .. } => "allocation-failed",
-            Self::StorageCapacity { .. } => "reservation-size-overflow",
+            Self::TypeLimit(limit) => limit.kind().catalog_cause(),
+            Self::Stopped(Stop::Physical(PhysicalStop::Allocation { .. })) => "allocation-failed",
+            Self::Stopped(Stop::Physical(PhysicalStop::Capacity { .. })) => {
+                "reservation-size-overflow"
+            }
+            Self::Stopped(
+                Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
+            ) => "insufficient-next-charge",
+            Self::Stopped(Stop::Cancelled { .. }) => "cancelled",
+            Self::Stopped(Stop::Semantic(_)) => "established-invariant-broken",
             Self::Handle(_) | Self::NominalAdmission(_) | Self::DimensionClassProjection(_) => {
                 "established-invariant-broken"
             }
@@ -849,36 +858,22 @@ impl AssemblyCause {
         CatalogCode::new(self.code().as_str(), cause)
     }
 
-    /// The exact native storage request for a type-environment storage cause.
-    pub fn storage_request(&self) -> Option<(usize, StorageUnit)> {
-        match self {
-            Self::StorageAllocation { requested, unit }
-            | Self::StorageCapacity { requested, unit } => Some((*requested, *unit)),
-            _ => None,
-        }
-    }
-
-    /// The typed catalog payload for a registry storage refusal. Capacity
-    /// overflow uses FSpec's `upstream` field with the exact request object.
+    /// The typed catalog payload for a kernel storage refusal: the bytes of
+    /// a denied allocation, or the unrepresentable request of a size
+    /// overflow.
     pub fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
-            Self::StorageAllocation { requested, unit } => Some(BTreeMap::from([(
-                "requested",
-                format!("{}:{requested}", storage_unit_name(*unit)),
-            )])),
-            Self::StorageCapacity { requested, unit } => Some(BTreeMap::from([(
-                "upstream",
-                format!("{}:{requested}", storage_unit_name(*unit)),
-            )])),
+            Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
+                Some(BTreeMap::from([(
+                    "requested",
+                    format!("bytes:{requested_bytes}"),
+                )]))
+            }
+            Self::Stopped(Stop::Physical(PhysicalStop::Capacity { requested })) => {
+                Some(BTreeMap::from([("upstream", format!("{requested:?}"))]))
+            }
             _ => None,
         }
-    }
-}
-
-fn storage_unit_name(unit: StorageUnit) -> &'static str {
-    match unit {
-        StorageUnit::Bytes => "bytes",
-        StorageUnit::AdditionalElements => "additional-elements",
     }
 }
 
@@ -4115,7 +4110,8 @@ struct AssemblyStage0<'a> {
     source_owners: BTreeMap<String, RawSourceRef>,
     source_order: Vec<SourceOwner>,
     authoring: Option<super::AuthoringObservation>,
-    cancel: &'a Cancel,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
     model_selection_units: Vec<usize>,
     repeated_model_selection_units: Vec<(usize, usize)>,
@@ -4186,7 +4182,7 @@ struct AssemblyStage3 {
 /// Values stage 4 hands to the later stages.
 struct AssemblyStage4 {
     types: TypeEnvironment,
-    pending: Option<PendingTypeEnvironment<'static>>,
+    staged: Option<super::check::StagedTypes>,
     admitted: Vec<AdmittedModel>,
     operation_references: Vec<(usize, Span)>,
     state_clauses: Vec<StateClauseDeclaration>,
@@ -4226,21 +4222,23 @@ fn admit_types(
     object_types: &[ObjectTypeDeclaration],
     spans: &BTreeMap<String, Span>,
     environment: TypeEnvironmentLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedTypes, AssemblyRefusal> {
     admit_types_with(
         declarations,
         object_types,
         spans,
         environment,
-        cancel,
-        |declarations, object_types, environment, cancel| {
+        bounds,
+        storage,
+        |declarations, object_types, environment, bounds, storage| {
             // The environment the clause typer reads. A redefinition the
             // model's conformance stage must judge (a widened type) is not
             // this admission's refusal, so the widening field is typed as the
-            // declaration it is and the staged admission below keeps the
+            // declaration it is and the staged admission keeps the
             // redefinition for the stage and for `complete`.
-            let mut typed = object_types.to_vec();
+            let mut typed = declaration_copy::objects(object_types, bounds, storage)?;
             // `Reference<Clock>` is the checker's synthetic clock-place
             // handle. TypeEnvironment admits references only to an object
             // declaration, so provide its canonical native target only to
@@ -4258,51 +4256,52 @@ fn admit_types(
                     Vec::new(),
                 ));
             }
-            declare_cardinality_narrowing(&mut typed);
+            declare_cardinality_narrowing(&mut typed, bounds, storage)?;
             let mut rounds = typed.iter().map(|ty| ty.attributes().len()).sum::<usize>() + 1;
             let types = loop {
-                match TypeEnvironment::bounded_with_cancel(
-                    declarations.iter().cloned(),
-                    typed.iter().cloned(),
+                match TypeEnvironment::bounded(
+                    declaration_copy::composites(declarations, bounds, storage)?,
+                    declaration_copy::objects(&typed, bounds, storage)?,
                     environment,
-                    cancel,
+                    bounds,
+                    storage,
                 ) {
-                    Err(EnvironmentFailure::Refused(invalid)) => {
+                    Err(EnvironmentError::Failure(EnvironmentFailure::Refused(invalid))) => {
                         let DeclarationCause::RedefinitionWidens(widened) = &invalid.cause else {
-                            return Err(EnvironmentFailure::Refused(invalid));
+                            return Err(EnvironmentFailure::Refused(invalid).into());
                         };
                         rounds -= 1;
-                        if rounds == 0 || !relax_widening(&mut typed, &invalid.declaration, widened)
+                        if rounds == 0
+                            || !relax_widening(&mut typed, &invalid.declaration, widened, bounds, storage)?
                         {
-                            return Err(EnvironmentFailure::Refused(invalid));
+                            return Err(EnvironmentFailure::Refused(invalid).into());
                         }
                     }
                     other => break other?,
                 }
             };
-            let mut staged = object_types.to_vec();
-            if !staged
-                .iter()
-                .any(|object_type| object_type.key() == clock_reference_target.clone())
-            {
-                staged.push(ObjectTypeDeclaration::new(
-                    clock_reference_target,
-                    "ClockReference",
-                    Vec::new(),
-                ));
-            }
-            declare_cardinality_narrowing(&mut staged);
-            let pending = if object_types.is_empty() {
+            let staged = if object_types.is_empty() {
                 None
             } else {
-                Some(TypeEnvironment::stage_model_with_cancel(
-                    declarations.iter().cloned(),
+                let mut staged = declaration_copy::objects(object_types, bounds, storage)?;
+                if !staged
+                    .iter()
+                    .any(|object_type| object_type.key() == clock_reference_target.clone())
+                {
+                    staged.push(ObjectTypeDeclaration::new(
+                        clock_reference_target,
+                        "ClockReference",
+                        Vec::new(),
+                    ));
+                }
+                declare_cardinality_narrowing(&mut staged, bounds, storage)?;
+                Some(super::check::StagedTypes::new(
+                    declaration_copy::composites(declarations, bounds, storage)?,
                     staged,
                     environment,
-                    cancel,
-                )?)
+                ))
             };
-            Ok(AdmittedTypes { types, pending })
+            Ok(AdmittedTypes { types, staged })
         },
     )
 }
@@ -4314,6 +4313,8 @@ fn admit_types(
 pub fn model_type_environment(
     alias: &str,
     view: &crate::model::normalize::EffectiveView,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let span = Span { start: 0, end: 0 };
     let model = crate::model::intake::SelectedModel {
@@ -4342,7 +4343,8 @@ pub fn model_type_environment(
         &types.objects,
         &spans,
         TypeEnvironmentLimits::default(),
-        &Cancel::new(),
+        bounds,
+        storage,
     )
     .map(|admitted| admitted.types)
 }
@@ -4396,6 +4398,14 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
         })
 }
 
+/// The refusal of an assembly step the bounded kernel stopped.
+fn stopped(span: Span, stop: Stop) -> AssemblyRefusal {
+    AssemblyRefusal::one(AssemblyError {
+        span,
+        cause: AssemblyCause::Stopped(stop),
+    })
+}
+
 mod union_environment;
 pub use union_environment::admit_with_original_union_keys;
 use union_environment::readmit_package_environment;
@@ -4407,7 +4417,8 @@ pub(crate) fn dense_model_data_environment(
     existing: &TypeEnvironment,
     units: &BTreeMap<String, filament_exact::UnitId>,
     limits: TypeEnvironmentLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let alias = view.domain_package().model_selection.identity.clone();
     let selected = SelectedModel {
@@ -4435,14 +4446,20 @@ pub(crate) fn dense_model_data_environment(
             },
         })
     };
-    let mut composites: BTreeMap<_, _> = existing
-        .composites()
-        .map(|declaration| (declaration.key(), declaration.clone()))
-        .collect();
-    let mut objects: BTreeMap<_, _> = existing
-        .object_types()
-        .map(|declaration| (declaration.key(), declaration.clone()))
-        .collect();
+    let mut composites = BTreeMap::new();
+    for declaration in existing.composites() {
+        composites.insert(
+            declaration.key(),
+            declaration_copy::composite(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+        );
+    }
+    let mut objects = BTreeMap::new();
+    for declaration in existing.object_types() {
+        objects.insert(
+            declaration.key(),
+            declaration_copy::object(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+        );
+    }
     for declaration in declared.composites {
         if let Some(held) = composites.get(&declaration.key()) {
             if held.shape() != declaration.shape() {
@@ -4473,7 +4490,9 @@ pub(crate) fn dense_model_data_environment(
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
-    readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
+    readmit_package_environment(
+        composites, objects, &spans, limits, bounds, storage, existing,
+    )
 }
 
 /// `existing` extended with the selected native object data types of the
@@ -4483,7 +4502,7 @@ pub(crate) fn dense_model_data_environment(
 /// Every other declaration of `existing` is kept, and a declaration already
 /// present must agree with the native model.
 ///
-/// Admission runs under the caller's `limits` and `cancel`; this function
+/// Admission runs under the caller's `limits`, `bounds` and `storage`; this function
 /// grants no allowance of its own.
 ///
 /// # Errors
@@ -4500,7 +4519,8 @@ pub(crate) fn state_object_environment(
     selected_objects: &BTreeSet<filament_exact::EffectiveId>,
     units: &BTreeMap<String, filament_exact::UnitId>,
     limits: TypeEnvironmentLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let alias = view.domain_package().model_selection.identity.clone();
     let selected = SelectedModel {
@@ -4528,10 +4548,13 @@ pub(crate) fn state_object_environment(
             },
         })
     };
-    let mut objects: BTreeMap<_, _> = existing
-        .object_types()
-        .map(|declaration| (declaration.key(), declaration.clone()))
-        .collect();
+    let mut objects = BTreeMap::new();
+    for declaration in existing.object_types() {
+        objects.insert(
+            declaration.key(),
+            declaration_copy::object(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+        );
+    }
     for declaration in declared
         .objects
         .into_iter()
@@ -4545,10 +4568,13 @@ pub(crate) fn state_object_environment(
         }
         objects.insert(declaration.key(), declaration);
     }
-    let mut composites: BTreeMap<_, _> = existing
-        .composites()
-        .map(|declaration| (declaration.key(), declaration.clone()))
-        .collect();
+    let mut composites = BTreeMap::new();
+    for declaration in existing.composites() {
+        composites.insert(
+            declaration.key(),
+            declaration_copy::composite(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+        );
+    }
     for declaration in declared.composites {
         if let Some(held) = composites.get(&declaration.key()) {
             if held.shape() != declaration.shape() {
@@ -4566,32 +4592,16 @@ pub(crate) fn state_object_environment(
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
-    readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
+    readmit_package_environment(
+        composites, objects, &spans, limits, bounds, storage, existing,
+    )
 }
 
 /// The type environment the unit's clauses are typed against, with the staged
 /// model admission whose completion waits for the conformance stage.
 pub(crate) struct AdmittedTypes {
     pub(crate) types: TypeEnvironment,
-    pub(crate) pending:
-        Option<filament_semantic_value::declaration::PendingTypeEnvironment<'static>>,
-}
-
-/// `failure` as the assembly cause a refused or exhausted type admission
-/// reports.
-pub(crate) fn environment_cause(failure: EnvironmentFailure) -> AssemblyCause {
-    match failure {
-        EnvironmentFailure::Refused(invalid) => AssemblyCause::InvalidTypeDeclaration(invalid),
-        EnvironmentFailure::Limit(limit) => AssemblyCause::TypeLimit(stage_limit(limit)),
-        EnvironmentFailure::Allocation(request) => AssemblyCause::StorageAllocation {
-            requested: request.amount(),
-            unit: request.unit(),
-        },
-        EnvironmentFailure::Capacity(request) => AssemblyCause::StorageCapacity {
-            requested: request.amount(),
-            unit: request.unit(),
-        },
-    }
+    pub(crate) staged: Option<super::check::StagedTypes>,
 }
 
 /// Gives equivalent widening fields in descendants of `widened.owner` the
@@ -4605,7 +4615,9 @@ fn relax_widening(
     object_types: &mut [ObjectTypeDeclaration],
     declaration: &str,
     widened: &FieldRef,
-) -> bool {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let Some((value_type, presence)) = object_types
         .iter()
         .find(|ty| ty.key() == widened.owner)
@@ -4614,9 +4626,15 @@ fn relax_widening(
                 .iter()
                 .find(|field| field.name() == widened.name)
         })
-        .map(|field| (field.value_type().clone(), field.presence()))
+        .map(|field| {
+            field
+                .value_type()
+                .checked_copy(bounds, storage)
+                .map(|value_type| (value_type, field.presence()))
+        })
+        .transpose()?
     else {
-        return false;
+        return Ok(false);
     };
     let mut chain = vec![widened.clone()];
     while let Some(next) = chain
@@ -4632,16 +4650,21 @@ fn relax_widening(
     {
         chain.push(next);
     }
-    let source_shapes: Vec<_> = object_types
+    let source_shapes = object_types
         .iter()
         .filter(|ty| ty.name() == declaration)
         .flat_map(|ty| ty.attributes())
         .filter(|field| field.redefines().is_some_and(|link| chain.contains(link)))
         .filter(|field| field.value_type() != &value_type || field.presence() != presence)
-        .map(|field| (field.value_type().clone(), field.presence()))
-        .collect();
+        .map(|field| {
+            field
+                .value_type()
+                .checked_copy(bounds, storage)
+                .map(|value_type| (value_type, field.presence()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if source_shapes.is_empty() {
-        return false;
+        return Ok(false);
     }
 
     let mut children_by_parent = BTreeMap::<EffectiveId, Vec<EffectiveId>>::new();
@@ -4685,18 +4708,22 @@ fn relax_widening(
                         })
                 }) {
                     changed = true;
-                    FieldDeclaration::new(field.name(), value_type.clone(), presence)
-                        .with_redefines(link.clone())
+                    Ok(FieldDeclaration::new(
+                        field.name(),
+                        value_type.checked_copy(bounds, storage)?,
+                        presence,
+                    )
+                    .with_redefines(link.clone()))
                 } else {
-                    field.clone()
+                    declaration_copy::field(field, bounds, storage)
                 }
             })
-            .collect();
+            .collect::<Result<Vec<_>, Stop>>()?;
         *object_type =
             ObjectTypeDeclaration::new(object_type.key(), object_type.name(), attributes)
                 .with_supertypes(object_type.supertypes().to_vec());
     }
-    changed
+    Ok(changed)
 }
 
 /// Whether `child` differs from `target` only in collection cardinality: the
@@ -4725,11 +4752,15 @@ fn differs_only_in_cardinality(child: &ValueType, target: &ValueType) -> bool {
 /// declared multiplicity, which the domain package keeps. An element,
 /// presence or reference widening stays declared and still refuses. The
 /// target is matched by the key of the redefined member.
-fn declare_cardinality_narrowing(object_types: &mut [ObjectTypeDeclaration]) {
+fn declare_cardinality_narrowing(
+    object_types: &mut [ObjectTypeDeclaration],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     let mut fields = object_types
         .iter()
-        .map(|object_type| object_type.attributes().to_vec())
-        .collect::<Vec<_>>();
+        .map(|object_type| declaration_copy::fields(object_type.attributes(), bounds, storage))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut first_field_by_key = HashMap::new();
     for (owner, object_type) in object_types.iter().enumerate() {
         for (field, declaration) in object_type.attributes().iter().enumerate() {
@@ -4774,7 +4805,7 @@ fn declare_cardinality_narrowing(object_types: &mut [ObjectTypeDeclaration]) {
         if differs_only_in_cardinality(declaration.value_type(), target.value_type()) {
             let mut retargeted = FieldDeclaration::new(
                 declaration.name(),
-                target.value_type().clone(),
+                target.value_type().checked_copy(bounds, storage)?,
                 declaration.presence(),
             );
             if let Some(link) = declaration.redefines() {
@@ -4794,6 +4825,7 @@ fn declare_cardinality_narrowing(object_types: &mut [ObjectTypeDeclaration]) {
             *object_type = updated;
         }
     }
+    Ok(())
 }
 
 /// The admission loop with its registry constructor injected. Production
@@ -4804,23 +4836,24 @@ fn admit_types_with<T>(
     object_types: &[ObjectTypeDeclaration],
     spans: &BTreeMap<String, Span>,
     environment: TypeEnvironmentLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     mut construct: impl FnMut(
         &[CompositeDeclaration],
         &[ObjectTypeDeclaration],
         TypeEnvironmentLimits,
-        &Cancel,
-    ) -> Result<T, EnvironmentFailure>,
+        &Bounds,
+        &StorageBudget,
+    ) -> Result<T, EnvironmentError>,
 ) -> Result<T, AssemblyRefusal> {
     let mut errors = Vec::new();
     let mut set_aside_keys = Vec::new();
     loop {
-        match construct(&declarations, object_types, environment, cancel) {
+        match construct(&declarations, object_types, environment, bounds, storage) {
             Ok(types) if errors.is_empty() => return Ok(types),
             Ok(_) => return refuse(errors),
-            Err(EnvironmentFailure::Limit(limit)) => {
-                // A ceiling, or the caller's cancellation, which the caller
-                // that owns the handle reads from it. A ceiling names no
+            Err(EnvironmentError::Failure(EnvironmentFailure::Limit(limit))) => {
+                // A ceiling. A ceiling names no
                 // declaration and has no locus (FR-082, FR-096): the span is empty and
                 // names no region, and the compile reports none.
                 errors.push(AssemblyError {
@@ -4829,7 +4862,7 @@ fn admit_types_with<T>(
                 });
                 return refuse(errors);
             }
-            Err(EnvironmentFailure::Refused(invalid)) => {
+            Err(EnvironmentError::Failure(EnvironmentFailure::Refused(invalid))) => {
                 // The recursion rule refuses every declaration on the cycle,
                 // once each, in the order the cycle names them (FR-316);
                 // any other cause is its one declaration's.
@@ -4883,22 +4916,9 @@ fn admit_types_with<T>(
                     return refuse(errors);
                 }
             }
-            Err(EnvironmentFailure::Allocation(request)) => {
+            Err(EnvironmentError::Stopped(stop)) => {
                 errors.push(AssemblyError {
-                    cause: AssemblyCause::StorageAllocation {
-                        requested: request.amount(),
-                        unit: request.unit(),
-                    },
-                    span: Span { start: 0, end: 0 },
-                });
-                return refuse(errors);
-            }
-            Err(EnvironmentFailure::Capacity(request)) => {
-                errors.push(AssemblyError {
-                    cause: AssemblyCause::StorageCapacity {
-                        requested: request.amount(),
-                        unit: request.unit(),
-                    },
+                    cause: AssemblyCause::Stopped(stop),
                     span: Span { start: 0, end: 0 },
                 });
                 return refuse(errors);
@@ -4939,7 +4959,8 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AssemblyRefusal> {
         let models = models.into();
         let mut canonical_units = units.clone();
@@ -4955,7 +4976,8 @@ impl PackageDeclarations {
             models.clone(),
             imports.clone(),
             limits,
-            cancel,
+            bounds,
+            storage,
         );
 
         // The aggregate quantity walk can contain independent defects in
@@ -4979,7 +5001,8 @@ impl PackageDeclarations {
                     models,
                     imports,
                     limits,
-                    cancel,
+                    bounds,
+                    storage,
                 ) {
                     Err(ordered_refusal) => Err(ordered_refusal),
                     Ok(_) => Err(canonical_refusal),
@@ -4996,7 +5019,8 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AssemblyRefusal> {
         let Some((source, _)) = units.first() else {
             return Err(AssemblyRefusal::one(AssemblyError {
@@ -5108,7 +5132,8 @@ impl PackageDeclarations {
             imports,
             limits,
             AssemblyRun {
-                cancel,
+                bounds,
+            storage,
                 execution_points: BTreeMap::new(),
             },
             SourceUnits {
@@ -5137,6 +5162,8 @@ impl PackageDeclarations {
         unit: ParsedUnit,
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AssemblyRefusal> {
         Self::assemble_with_limits(
             source,
@@ -5145,6 +5172,8 @@ impl PackageDeclarations {
             models,
             imports,
             AssemblyLimits::default(),
+            bounds,
+            storage,
         )
     }
 
@@ -5156,6 +5185,8 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AssemblyRefusal> {
         Self::assemble_with_cancel(
             source,
@@ -5164,15 +5195,15 @@ impl PackageDeclarations {
             models,
             imports,
             limits,
-            &Cancel::new(),
+            bounds,
+            storage,
         )
     }
 
-    /// [`Self::assemble_with_limits`] under the caller's [`Cancel`] handle,
-    /// polled at every type-environment work charge (FR-276). A cancelled
-    /// handle stops the assembly with a type-environment limit refusal; the
-    /// caller that owns the handle reads [`Cancel::tripped`] to tell the two
-    /// apart.
+    /// [`Self::assemble_with_limits`] under the caller's `bounds`, whose
+    /// cancellation handle is polled at every type-environment step
+    /// (FR-276), and live `storage`. A cancelled handle stops the assembly
+    /// with the kernel's cancellation stop.
     pub fn assemble_with_cancel(
         source: RawSourceRef,
         package_name: String,
@@ -5180,7 +5211,8 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AssemblyRefusal> {
         Self::assemble_with_execution_points_and_cancel(
             source,
@@ -5190,7 +5222,8 @@ impl PackageDeclarations {
             imports,
             limits,
             AssemblyRun {
-                cancel,
+                bounds,
+            storage,
                 execution_points: BTreeMap::new(),
             },
         )
@@ -5319,7 +5352,8 @@ impl PackageDeclarations {
         } = source_units;
         let source_order: Vec<SourceOwner> = sources.iter().map(SourceOwner::from).collect();
         let AssemblyRun {
-            cancel,
+            bounds,
+            storage,
             execution_points,
         } = run;
         let mut model_selection_units = unit.model_selection_units().to_vec();
@@ -5463,7 +5497,8 @@ impl PackageDeclarations {
             source_owners,
             source_order,
             authoring,
-            cancel,
+            bounds,
+            storage,
             execution_points,
             model_selection_units,
             repeated_model_selection_units,
@@ -6820,12 +6855,13 @@ impl PackageDeclarations {
         stage_1: &mut AssemblyStage1,
         stage_3: &mut AssemblyStage3,
     ) -> Result<AssemblyStage4, AssemblyRefusal> {
-        let AdmittedTypes { types, pending } = admit_types(
+        let AdmittedTypes { types, staged } = admit_types(
             std::mem::take(&mut stage_3.declarations),
             &stage_1.object_types,
             &stage_3.type_spans,
             stage_0.limits.environment,
-            stage_0.cancel,
+            stage_0.bounds,
+            stage_0.storage,
         )?;
         // SR-770 FND-006: both resolved before either refuses, so a unit
         // with a bad state clause and a bad attempt reports both in one
@@ -6984,7 +7020,7 @@ impl PackageDeclarations {
         }
         Ok(AssemblyStage4 {
             types,
-            pending,
+            staged,
             admitted,
             operation_references,
             state_clauses,
@@ -7061,7 +7097,7 @@ impl PackageDeclarations {
             operation_bodies,
             operation_body_sources,
             operation_references,
-            pending,
+            staged,
             protocol_attempts,
             refinements,
             selected_views,
@@ -7097,7 +7133,7 @@ impl PackageDeclarations {
         package.model_spellings = model_spellings;
         package.model_inputs = Some((models, model_versions, model_meter));
         package.selected_rows = rows;
-        package.pending_types = pending.map(super::check::StagedTypes);
+        package.staged_types = staged;
         package.model_type_aliases = model_aliases.into_iter().collect();
         package.unit_alias_names = unit
             .aliases

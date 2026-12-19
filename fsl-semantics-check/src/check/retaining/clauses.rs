@@ -7,6 +7,7 @@ use super::super::*;
 use super::environment::{ClauseInputs, Declarations, Environment, Remaining, Spans};
 use super::functions::Functions;
 use super::{Budget, CheckRun};
+use crate::check::check::StagedReads;
 use crate::check::timed_model::{TimedDrafts, TimedModelDraft};
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use fsl_foundation::Span;
@@ -42,6 +43,9 @@ struct Halt;
 /// What every step of the stage types against and adds to.
 struct Typing<'a, 'r> {
     environment: &'a Environment,
+    /// The staged model type admission the clauses read through their
+    /// immediate parents.
+    staged: Option<&'a dyn StagedReads>,
     run: &'a CheckRun<'r>,
     budget: &'a mut Budget,
     /// The stage's refusals, in the order they are reported.
@@ -69,6 +73,7 @@ pub(in crate::check) fn check(
     inputs: ClauseInputs,
     remaining: &Remaining,
     environment: &Environment,
+    staged: Option<&dyn StagedReads>,
     functions: &Functions,
     spans: &mut Spans,
     budget: &mut Budget,
@@ -76,6 +81,7 @@ pub(in crate::check) fn check(
 ) -> Result<(Clauses, Vec<SemanticCheckRefusal>), Vec<SemanticCheckRefusal>> {
     let mut typing = Typing {
         environment,
+        staged,
         run,
         budget,
         refusals: Vec::new(),
@@ -139,6 +145,7 @@ fn type_state_clauses(
 ) -> Result<StateClauses, Halt> {
     let Typing {
         environment,
+        staged,
         run,
         budget,
         refusals,
@@ -216,7 +223,7 @@ fn type_state_clauses(
                 location: &location,
                 nodes_used: budget.nodes_used,
                 cancel: Some(&run.cancel),
-                staged: environment.pending_types.as_ref(),
+                staged: *staged,
                 preconditions,
             };
             let mut contract_cx = crate::family::CheckContext::new(

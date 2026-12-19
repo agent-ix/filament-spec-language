@@ -180,9 +180,52 @@ impl ResolvedSignatures {
     }
 }
 
-/// The staged model type admission, held until the conformance stage has
-/// judged every redefinition.
-pub struct StagedTypes(pub filament_semantic_value::declaration::PendingTypeEnvironment<'static>);
+/// The declarations of the staged model type admission, held until the
+/// check stage stages them under its own bounds and storage.
+pub struct StagedTypes {
+    composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
+    objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
+    limits: filament_semantic_value::declaration::TypeEnvironmentLimits,
+}
+
+impl StagedTypes {
+    pub(crate) fn new(
+        composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
+        objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
+        limits: filament_semantic_value::declaration::TypeEnvironmentLimits,
+    ) -> Self {
+        Self {
+            composites,
+            objects,
+            limits,
+        }
+    }
+
+    /// Begin the model admission under `bounds` and `storage`. The pending
+    /// admission keeps both until the conformance stage completes it.
+    pub(crate) fn stage<'a>(
+        self,
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
+    ) -> filament_semantic_value::declaration::Admission<
+        filament_semantic_value::declaration::PendingTypeEnvironment<'a>,
+    > {
+        TypeEnvironment::stage_model(self.composites, self.objects, self.limits, bounds, storage)
+    }
+}
+
+/// Read access to a pending model admission whose bounds and storage
+/// lifetime the reader does not name.
+pub trait StagedReads {
+    /// Run `read` over the pending admission.
+    fn read(&self, read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>));
+}
+
+impl StagedReads for std::cell::RefCell<filament_semantic_value::declaration::PendingTypeEnvironment<'_>> {
+    fn read(&self, read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>)) {
+        read(&mut self.borrow_mut());
+    }
+}
 
 impl std::fmt::Debug for StagedTypes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -196,7 +239,7 @@ pub struct PackageDeclarations {
     pub(crate) authoring: Option<super::AuthoringObservation>,
     /// The staged model admission, completed once the conformance stage has
     /// judged every model redefinition.
-    pub pending_types: Option<StagedTypes>,
+    pub staged_types: Option<StagedTypes>,
     /// The models and the meter their admission counted on, which the
     /// conformance stage continues.
     pub model_inputs: Option<(
@@ -610,13 +653,6 @@ impl PackageDeclarations {
         self
     }
 
-    /// The work units the staged model type admission has spent so far
-    /// (structural admission plus its metered reads), when one is staged.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn staged_work_units(&self) -> Option<u64> {
-        self.pending_types.as_ref().map(|staged| staged.0.spent())
-    }
-
     /// Test fixture declarations retaining the genuine admission operation.
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture_with_selected_models(
@@ -653,7 +689,7 @@ impl PackageDeclarations {
             authoring: None,
             model_inputs: None,
             selected_rows: Default::default(),
-            pending_types: None,
+            staged_types: None,
             source: source.clone(),
             sources: vec![source],
             source_owners: BTreeMap::new(),
@@ -2687,6 +2723,9 @@ pub(crate) struct Typer<'a> {
     /// The caller's cancellation handle, polled at every node charge
     /// (FR-276).
     cancel: Option<&'a Cancel>,
+    /// The bounds and storage this pass copies and builds kernel values
+    /// under; the cancellation handle is the one set by [`Self::with_cancel`].
+    exec: super::stage_exec::StageExec,
     locals: Vec<Local>,
     /// The index in `locals` of the local each name is bound to. A name is
     /// bound at most once at a time ([`Self::bind`] refuses a second
@@ -3450,6 +3489,7 @@ impl<'a> Typer<'a> {
             min_max_fold_step: false,
             integer_lowered_locals: BTreeSet::new(),
             cancel: None,
+            exec: super::stage_exec::StageExec::checking(&limits, Cancel::new()),
             locals: Vec::new(),
             local_names: HashMap::new(),
             slots: 0,
@@ -3668,7 +3708,22 @@ impl<'a> Typer<'a> {
     #[must_use]
     pub(crate) fn with_cancel(mut self, cancel: Option<&'a Cancel>) -> Self {
         self.cancel = cancel;
+        if let Some(cancel) = cancel {
+            self.exec = super::stage_exec::StageExec::checking(&self.limits, cancel.clone());
+        }
         self
+    }
+
+    /// `value_type` copied under this pass's bounds and storage, a stop
+    /// refused at `location`.
+    pub(crate) fn copy_type(
+        &self,
+        value_type: &ValueType,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
+        value_type
+            .checked_copy(self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop, "typer-copy"))
     }
 
     pub(crate) fn with_complete_value(mut self, complete_value: bool) -> Self {

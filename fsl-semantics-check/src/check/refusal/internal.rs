@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! [`SemanticCheckRefusal`]'s constructors, with the located internal faults.
 
-use filament_exact::{IllTyped, IllTypedCause};
+use filament_exact::{IllTyped, IllTypedCause, Stop};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use super::{CheckCause, KeyFault, SemanticCheckRefusal};
@@ -15,8 +15,10 @@ impl SemanticCheckRefusal {
         use filament_semantic_value::declaration::TypeCheckError;
         let cause = match failure {
             TypeCheckError::Refused(refusal) => return Self::from_ill_typed(location, refusal),
-            TypeCheckError::Allocation(request) => CheckCause::TypeCheckAllocation(request),
-            TypeCheckError::Capacity(request) => CheckCause::TypeCheckCapacity(request),
+            TypeCheckError::Stopped(Stop::Physical(stop)) => CheckCause::TypeCheckStorage(stop),
+            TypeCheckError::Stopped(stop) => {
+                return crate::check::stage_exec::stop_refusal(location, &stop, "type-check-stop")
+            }
         };
         Self {
             location: location.clone(),

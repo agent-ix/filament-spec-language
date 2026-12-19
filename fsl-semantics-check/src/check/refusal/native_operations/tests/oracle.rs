@@ -10,8 +10,7 @@ use crate::check::type_form::TypeFormFault;
 use filament_checked::key::DeclarationKey;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum CheckCause {
-    TypeCheckAllocation(filament_semantic_value::declaration::StorageRequest),
-    TypeCheckCapacity(filament_semantic_value::declaration::StorageRequest),
+    TypeCheckStorage(filament_exact::PhysicalStop),
     ProfileProhibitedOperator(fsl_forms::BinaryOperator),
     LayerEquality {
         selected: crate::value::layer::HeaderLayer,
@@ -210,8 +209,7 @@ pub enum CheckCause {
 impl From<&native::CheckCause> for CheckCause {
     fn from(value: &native::CheckCause) -> Self {
         match value {
-            native::CheckCause::TypeCheckAllocation(f0) => Self::TypeCheckAllocation(*f0),
-            native::CheckCause::TypeCheckCapacity(f0) => Self::TypeCheckCapacity(*f0),
+            native::CheckCause::TypeCheckStorage(f0) => Self::TypeCheckStorage(f0.clone()),
             native::CheckCause::ProfileProhibitedOperator(f0) => {
                 Self::ProfileProhibitedOperator(*f0)
             }

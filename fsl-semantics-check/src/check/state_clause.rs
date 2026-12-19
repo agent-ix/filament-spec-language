@@ -473,11 +473,7 @@ pub struct ClauseDeclarations<'a> {
     pub(crate) cancel: Option<&'a filament_exact::Cancel>,
     /// The staged model type admission, which the clause reads through its
     /// immediate parents while the conformance stage has not yet judged them.
-    pub(crate) staged: Option<
-        &'a std::cell::RefCell<
-            filament_semantic_value::declaration::PendingTypeEnvironment<'static>,
-        >,
-    >,
+    pub(crate) staged: Option<&'a dyn super::check::StagedReads>,
     /// The unit that declares the clause, for a unit-level state clause: a
     /// source population is named in its own unit only.
     pub(crate) unit: Option<&'a fsl_foundation::source::provenance::RawSourceRef>,
@@ -909,12 +905,20 @@ fn check_clause_typed(
         input.staged,
         form.context.clone(),
     ) {
-        let mut staged = staged.borrow_mut();
-        for model in input.models {
-            let projected = model
-                .parent_projections(context.clone(), operation, &mut staged, u64::MAX)
-                .map_err(|failure| parent_slot_refusal(failure, location))?;
-            parent_projections.extend(projected);
+        let mut failed = None;
+        staged.read(&mut |staged| {
+            for model in input.models {
+                match model.parent_projections(context.clone(), operation, staged, u64::MAX) {
+                    Ok(projected) => parent_projections.extend(projected),
+                    Err(failure) => {
+                        failed = Some(parent_slot_refusal(failure, location));
+                        return;
+                    }
+                }
+            }
+        });
+        if let Some(refusal) = failed {
+            return Err(refusal);
         }
     }
     typer.enter_state_clause(StateContext {

@@ -324,13 +324,13 @@ pub(in crate::check) fn check(
     (clauses, refusals): (Clauses, Vec<SemanticCheckRefusal>),
     remaining: &Remaining,
     environment: &mut Environment,
+    pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'_>>>,
     functions: &Functions,
     budget: &mut Budget,
     run: &CheckRun<'_>,
     protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
 ) -> Result<CheckedStage, Vec<SemanticCheckRefusal>> {
     let model_inputs = environment.model_inputs.take();
-    let pending_types = environment.pending_types.take();
     let mut typing = Typing {
         unit: &remaining.declarations,
         environment,
@@ -499,7 +499,7 @@ type ModelInputs = (
 /// Run the model conformance stage, then complete the staged type admission.
 fn admit_model_types(
     model_inputs: Option<ModelInputs>,
-    mut pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>,
+    mut pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'_>>>,
     models: &[AdmittedModel],
     clauses: &Clauses,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {

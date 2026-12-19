@@ -3227,10 +3227,9 @@ impl std::hash::Hash for PlanParameterOrigin {
 
 /// The typed cause of a checking refusal.
 pub enum CheckCause {
-    /// The owner's declared-type traversal could not allocate its native request.
-    TypeCheckAllocation(filament_semantic_value::declaration::StorageRequest),
-    /// The owner's declared-type traversal could not represent its native request.
-    TypeCheckCapacity(filament_semantic_value::declaration::StorageRequest),
+    /// The owner's declared-type traversal could not acquire or represent
+    /// its storage.
+    TypeCheckStorage(filament_exact::PhysicalStop),
     /// A value operator prohibited by the declaration's selected profile.
     ProfileProhibitedOperator(fsl_forms::BinaryOperator),
     /// A typed equality whose operand families exceed its selected layer.
@@ -4305,7 +4304,7 @@ impl CheckCause {
         let mut current = self;
         loop {
             current = match current {
-                Self::TypeCheckAllocation(_) | Self::TypeCheckCapacity(_) => return Some(current),
+                Self::TypeCheckStorage(_) => return Some(current),
                 Self::StateModel(refusal) => &refusal.cause,
                 Self::TypeInvariant(refusal) => &refusal.cause,
                 Self::Terminal(refusal) => &refusal.cause,
@@ -4342,23 +4341,26 @@ impl CheckCause {
         self.type_check_failure().map(|_| CheckingStage::Typing)
     }
 
-    /// Catalog fields for an owner's declared-type storage failure, in its
-    /// native unit; these requests are not configured limits.
+    /// Catalog fields for an owner's declared-type storage failure: the
+    /// bytes of a denied allocation or the unrepresentable request of a size
+    /// overflow; these requests are not configured limits.
     pub fn type_check_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
-        use filament_semantic_value::declaration::StorageUnit;
-        let (field, request) = match self.type_check_failure()? {
-            Self::TypeCheckAllocation(request) => ("requested", request),
-            Self::TypeCheckCapacity(request) => ("upstream", request),
-            _ => return None,
-        };
-        let unit = match request.unit() {
-            StorageUnit::Bytes => "bytes",
-            StorageUnit::AdditionalElements => "additional-elements",
-        };
-        Some(std::collections::BTreeMap::from([(
-            field,
-            format!("{unit}:{}", request.amount()),
-        )]))
+        use filament_exact::PhysicalStop;
+        match self.type_check_failure()? {
+            Self::TypeCheckStorage(PhysicalStop::Allocation { requested_bytes }) => {
+                Some(std::collections::BTreeMap::from([(
+                    "requested",
+                    format!("bytes:{requested_bytes}"),
+                )]))
+            }
+            Self::TypeCheckStorage(PhysicalStop::Capacity { requested }) => {
+                Some(std::collections::BTreeMap::from([(
+                    "upstream",
+                    format!("{requested:?}"),
+                )]))
+            }
+            _ => None,
+        }
     }
 
     /// This cause without the type-level invariant it was found in (FR-366):
@@ -4521,7 +4523,7 @@ impl CheckCause {
             Self::ModelIncomplete(_) => Code::ResourceExhausted,
             Self::TypeAdmission { code, .. } => *code,
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
-            Self::TypeCheckAllocation(_) | Self::TypeCheckCapacity(_) => Code::ResourceExhausted,
+            Self::TypeCheckStorage(_) => Code::ResourceExhausted,
             Self::IllTyped(_)
             | Self::StepReadTargetKind { .. }
             | Self::DuplicateMapKey
@@ -4629,8 +4631,15 @@ impl CheckCause {
             Self::ModelIncomplete(_) => Some("insufficient-next-charge"),
             Self::TypeAdmission { cause, .. } => Some(cause),
             Self::EmptyPackage { .. } => Some("empty-package"),
-            Self::TypeCheckAllocation(_) => Some("allocation-failed"),
-            Self::TypeCheckCapacity(_) => Some("reservation-size-overflow"),
+            Self::TypeCheckStorage(filament_exact::PhysicalStop::Allocation { .. }) => {
+                Some("allocation-failed")
+            }
+            Self::TypeCheckStorage(filament_exact::PhysicalStop::Capacity { .. }) => {
+                Some("reservation-size-overflow")
+            }
+            Self::TypeCheckStorage(filament_exact::PhysicalStop::WorkspaceLimit { .. }) => {
+                Some("insufficient-next-charge")
+            }
             Self::IllTyped(cause) => cause.tag(),
             Self::StepReadTargetKind { .. } => Some("operator-ineligible"),
             Self::DuplicateMapKey => Some("duplicate-member"),

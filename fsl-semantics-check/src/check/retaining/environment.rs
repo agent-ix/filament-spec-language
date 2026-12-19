@@ -6,6 +6,7 @@ use super::super::stage_exec::StageExec;
 use super::super::*;
 use super::admission::Admitted;
 use super::CheckRun;
+use crate::check::check::StagedTypes;
 use crate::check::abstraction::ModelNames;
 use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
@@ -13,7 +14,6 @@ use crate::model::normalize::EffectiveView;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_exact::{EffectiveId, NodeKey};
-use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::unit::UnitGraph;
 use fsl_forms::{
@@ -43,7 +43,7 @@ pub(in crate::check) struct Environment<S = Scope> {
     /// The selected version of each model, by identity.
     pub(in crate::check) model_versions: BTreeMap<String, String>,
     pub(in crate::check) dispatch_tables: Vec<DispatchTable>,
-    pub(in crate::check) pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>,
+    pub(in crate::check) staged_types: Option<StagedTypes>,
     pub(in crate::check) checked_syntheses: Vec<CheckedSynthesis>,
     /// The nodes the synthesis claim bodies used.
     pub(in crate::check) synthesis_nodes: u64,
@@ -92,7 +92,7 @@ impl<S> Environment<S> {
             model_inputs,
             model_versions,
             dispatch_tables,
-            pending_types,
+            staged_types,
             checked_syntheses,
             synthesis_nodes,
             operation_bodies,
@@ -129,7 +129,7 @@ impl<S> Environment<S> {
             model_inputs,
             model_versions,
             dispatch_tables,
-            pending_types,
+            staged_types,
             checked_syntheses,
             synthesis_nodes,
             operation_bodies,
@@ -462,10 +462,7 @@ pub(in crate::check) fn build(
         .as_ref()
         .map(|(_, versions, _)| versions.clone())
         .unwrap_or_default();
-    let pending_types = declarations
-        .pending_types
-        .take()
-        .map(|staged| std::cell::RefCell::new(staged.0));
+    let staged_types = declarations.staged_types.take();
     // FSpec FR-490: the model alias of each temporal clause's subject, and
     // the unit's `predicate` declarations.
     let temporal_subject_aliases = declarations
@@ -512,7 +509,7 @@ pub(in crate::check) fn build(
         model_inputs,
         model_versions,
         dispatch_tables,
-        pending_types,
+        staged_types,
         checked_syntheses,
         synthesis_nodes,
         operation_bodies,
@@ -569,7 +566,7 @@ fn later_declarations(
 ) -> (Declarations, FunctionInputs, ClauseInputs) {
     let PackageDeclarations {
         authoring: _,
-        pending_types: _,
+        staged_types: _,
         model_inputs: _,
         selected_rows,
         source: _,

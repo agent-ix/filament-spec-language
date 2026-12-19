@@ -21,7 +21,6 @@ use filament_checked::node::{
     CheckedLiteral, Connective, ConnectiveOrigin, IndexedKind, IntegerDivisionOperator, NodeKind,
     RecordSlot, Visit,
 };
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::native_literal::NativeConstructor;
@@ -65,14 +64,35 @@ use ix_trace_rs::{implements, string_edge};
 
 /// An operand's expected type or hint: borrowed from the declarations or
 /// the caller, or owned when an operand typed before it formed it.
-type Want<'r> = Cow<'r, ValueType>;
+#[derive(Clone, Debug)]
+enum Want<'r> {
+    Borrowed(&'r ValueType),
+    Shared(std::sync::Arc<ValueType>),
+}
+
+impl Want<'_> {
+    fn owned(value_type: ValueType) -> Self {
+        Self::Shared(std::sync::Arc::new(value_type))
+    }
+}
+
+impl std::ops::Deref for Want<'_> {
+    type Target = ValueType;
+
+    fn deref(&self) -> &ValueType {
+        match self {
+            Self::Borrowed(value_type) => value_type,
+            Self::Shared(value_type) => value_type,
+        }
+    }
+}
 
 /// The type a condition, a connective's operand, a filter, a quantifier or
 /// a count predicate is checked against.
 static BOOLEAN: ValueType = ValueType::Boolean;
 
 fn boolean<'r>() -> Want<'r> {
-    Cow::Borrowed(&BOOLEAN)
+    Want::Borrowed(&BOOLEAN)
 }
 
 /// The type of the binder of `seq(i in low .. high: e)` and the declared
@@ -201,9 +221,21 @@ enum Expected<'r> {
 }
 
 impl Expected<'_> {
-    fn into_type(self) -> ValueType {
+    fn into_type(
+        self,
+        typer: &Typer<'_>,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
         match self {
-            Self::Checked(required) | Self::Argument(required) => required.into_owned(),
+            Self::Checked(Want::Shared(required)) | Self::Argument(Want::Shared(required)) => {
+                match std::sync::Arc::try_unwrap(required) {
+                    Ok(value_type) => Ok(value_type),
+                    Err(shared) => typer.copy_type(&shared, location),
+                }
+            }
+            Self::Checked(Want::Borrowed(required)) | Self::Argument(Want::Borrowed(required)) => {
+                typer.copy_type(required, location)
+            }
         }
     }
 }
@@ -1197,7 +1229,7 @@ impl<'a> Typer<'a> {
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Expect(
             expression.root(),
-            Expected::Checked(Cow::Borrowed(required)),
+            Expected::Checked(Want::Borrowed(required)),
             location.clone(),
         ))?;
         let root = self.push(root);
@@ -1236,7 +1268,7 @@ impl<'a> Typer<'a> {
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.root(),
-            hint.map(Cow::Borrowed),
+            hint.map(Want::Borrowed),
             location.clone(),
         ))?;
         Ok(std::mem::take(&mut self.body).finish(root, &self.scope.facts))
@@ -1255,7 +1287,7 @@ impl<'a> Typer<'a> {
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.root(),
-            hint.map(Cow::Borrowed),
+            hint.map(Want::Borrowed),
             location.clone(),
         ))?;
         let root = self.push(root);
@@ -1280,7 +1312,7 @@ impl<'a> Typer<'a> {
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.root(),
-            hint.map(Cow::Borrowed),
+            hint.map(Want::Borrowed),
             location.clone(),
         ))?;
         let root = self.push(root);
@@ -1364,7 +1396,7 @@ impl<'a> Typer<'a> {
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.at(root),
-            hint.map(Cow::Borrowed),
+            hint.map(Want::Borrowed),
             location.clone(),
         ))?;
         Ok(std::mem::take(&mut self.body).finish(root, &self.scope.facts))
@@ -1816,7 +1848,7 @@ impl<'a> Typer<'a> {
         let value_goal = match &annotation {
             Some(annotation) => Goal::Expect(
                 value,
-                Expected::Checked(Cow::Owned(annotation.clone())),
+                Expected::Checked(Want::owned(annotation.clone())),
                 value_location,
             ),
             None => Goal::Infer(value, None, value_location),
@@ -1873,7 +1905,7 @@ impl<'a> Typer<'a> {
             frames.push(Frame::ClockRef(frame));
             return Ok(Step::Descend(match expected {
                 Some(expected) => {
-                    Goal::Expect(selector, Expected::Checked(Cow::Owned(expected)), at)
+                    Goal::Expect(selector, Expected::Checked(Want::owned(expected)), at)
                 }
                 None => Goal::Infer(selector, None, at),
             }));
@@ -3031,7 +3063,7 @@ impl<'a> Typer<'a> {
                 };
                 let payload_hint = hint.as_deref().and_then(|value_type| {
                     if let ValueType::Option(payload) = value_type {
-                        Some(Cow::Owned((**payload).clone()))
+                        Some(Want::owned((**payload).clone()))
                     } else {
                         None
                     }
@@ -3197,7 +3229,7 @@ impl<'a> Typer<'a> {
             ExprNode::__SeamProbe => false,
         };
         let operand_hint = match &target {
-            ValueType::Decimal(_) if decimal_literal => Some(Cow::Owned(target.clone())),
+            ValueType::Decimal(_) if decimal_literal => Some(Want::owned(target.clone())),
             ValueType::Boolean
             | ValueType::Integer
             | ValueType::Int(_)
@@ -3424,7 +3456,7 @@ impl<'a> Typer<'a> {
                     && matches!(second.node(), ExprNode::Rational(..)))
                 .then(|| integer_slash_result_type(first))
                 .flatten()
-                .map(Cow::Owned);
+                .map(Want::owned);
                 let goal =
                     self.equality_operand(&mut converted, first, slash_peer, first_location)?;
                 (
@@ -3677,7 +3709,7 @@ impl<'a> Typer<'a> {
                     frames.push(Frame::Application(frame));
                     return Ok(Step::Descend(Goal::Infer(
                         argument,
-                        hint.map(Cow::Owned),
+                        hint.map(Want::owned),
                         location,
                     )));
                 }
@@ -3686,7 +3718,7 @@ impl<'a> Typer<'a> {
                 match expected {
                     Some(parameter) => Ok(Step::Descend(Goal::Expect(
                         argument,
-                        Expected::Checked(Cow::Owned(parameter)),
+                        Expected::Checked(Want::owned(parameter)),
                         location,
                     ))),
                     None => Ok(Step::Descend(Goal::Infer(argument, None, location))),
@@ -3764,7 +3796,7 @@ impl<'a> Typer<'a> {
                 frames.push(Frame::Record(frame));
                 return Ok(Step::Descend(Goal::Expect(
                     expression,
-                    Expected::Checked(Cow::Borrowed(value_type)),
+                    Expected::Checked(Want::Borrowed(value_type)),
                     field_location,
                 )));
             }
@@ -3793,7 +3825,7 @@ impl<'a> Typer<'a> {
                 frames.push(Frame::Collection(frame));
                 Step::Descend(Goal::Expect(
                     element,
-                    Expected::Checked(Cow::Owned(element_type)),
+                    Expected::Checked(Want::owned(element_type)),
                     location,
                 ))
             }
@@ -3833,7 +3865,7 @@ impl<'a> Typer<'a> {
                 frames.push(Frame::Map(frame));
                 Step::Descend(Goal::Expect(
                     operand,
-                    Expected::Checked(Cow::Owned(expected)),
+                    Expected::Checked(Want::owned(expected)),
                     location,
                 ))
             }
@@ -3935,7 +3967,7 @@ impl<'a> Typer<'a> {
                 frames.push(Frame::DispatchArguments(frame));
                 Ok(Step::Descend(Goal::Expect(
                     argument,
-                    Expected::Argument(Cow::Borrowed(parameter)),
+                    Expected::Argument(Want::Borrowed(parameter)),
                     location,
                 )))
             }
@@ -4049,7 +4081,7 @@ impl<'a> Typer<'a> {
                 frames.push(Frame::IndexKey(Box::new((source, location))));
                 Ok(Step::Descend(Goal::Expect(
                     index,
-                    Expected::Checked(Cow::Owned(key)),
+                    Expected::Checked(Want::owned(key)),
                     key_location,
                 )))
             }
@@ -4081,7 +4113,7 @@ impl<'a> Typer<'a> {
                 ));
                 Ok(Step::Descend(Goal::Expect(
                     index,
-                    Expected::Checked(Cow::Owned(ValueType::Integer)),
+                    Expected::Checked(Want::owned(ValueType::Integer)),
                     index_location,
                 )))
             }
@@ -4714,7 +4746,7 @@ impl<'a> Typer<'a> {
                     })));
                     Ok(Step::Descend(Goal::Infer(
                         second,
-                        Some(Cow::Owned(peer)),
+                        Some(Want::owned(peer)),
                         second_location,
                     )))
                 }
@@ -4863,10 +4895,10 @@ impl<'a> Typer<'a> {
                     {
                         exact_rational_literal_type(second)
                             .or_else(|| exact_decimal_literal_type(second))
-                            .map(Cow::Owned)
-                            .or_else(|| Some(Cow::Owned(peer)))
+                            .map(Want::owned)
+                            .or_else(|| Some(Want::owned(peer)))
                     } else {
-                        Some(Cow::Owned(peer))
+                        Some(Want::owned(peer))
                     };
                     frames.push(Frame::Peer(Box::new(PeerFrame {
                         form: PeerForm::Arithmetic {
@@ -4902,7 +4934,7 @@ impl<'a> Typer<'a> {
                     })));
                     Ok(Step::Descend(Goal::Infer(
                         second,
-                        Some(Cow::Owned(peer)),
+                        Some(Want::owned(peer)),
                         second_location,
                     )))
                 }
@@ -4924,7 +4956,7 @@ impl<'a> Typer<'a> {
                         let goal = self.equality_operand(
                             &mut converted,
                             second,
-                            Some(Cow::Owned(peer)),
+                            Some(Want::owned(peer)),
                             second_location,
                         )?;
                         frames.push(Frame::Peer(Box::new(PeerFrame {
@@ -5194,7 +5226,7 @@ impl<'a> Typer<'a> {
                 self.min_max_fold_step = !source_type.kind().is_ordered();
                 let goal = Goal::Infer(
                     frame.step,
-                    Some(Cow::Owned(frame.value_type.clone())),
+                    Some(Want::owned(frame.value_type.clone())),
                     frame.location.child(1),
                 );
                 frame.stage = AccumulateStage::Step {
@@ -5231,7 +5263,7 @@ impl<'a> Typer<'a> {
                     Some(identity) => {
                         let goal = Goal::Expect(
                             identity,
-                            Expected::Checked(Cow::Owned(frame.value_type.clone())),
+                            Expected::Checked(Want::owned(frame.value_type.clone())),
                             frame.location.child(2),
                         );
                         frame.stage = AccumulateStage::Identity(fold);
@@ -5854,7 +5886,7 @@ impl<'a> Typer<'a> {
                 };
                 let goal = Goal::Expect(
                     frame.item,
-                    Expected::Checked(Cow::Owned(element.clone())),
+                    Expected::Checked(Want::owned(element.clone())),
                     frame.location.child(1),
                 );
                 frame.collection = Some((typed, element));

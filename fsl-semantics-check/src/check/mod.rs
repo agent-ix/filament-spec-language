@@ -106,6 +106,7 @@ mod check;
 mod checked_dispatch;
 mod claims;
 mod clock_order;
+mod declaration_copy;
 mod composition;
 mod dispatch_link;
 mod guarantee;
@@ -2140,8 +2141,8 @@ fn resolve_signature(
 }
 
 /// A refused or exhausted type admission as the check refusal that reports it.
-fn type_admission(failure: filament_semantic_value::declaration::EnvironmentFailure) -> CheckCause {
-    let cause = assemble::environment_cause(failure);
+fn type_admission(failure: filament_semantic_value::declaration::EnvironmentError) -> CheckCause {
+    let cause = assemble::AssemblyCause::from_environment(failure);
     let limit = if let AssemblyCause::TypeLimit(limit) = &cause {
         Some(Box::new(limit.clone()))
     } else {
@@ -2154,17 +2155,24 @@ fn type_admission(failure: filament_semantic_value::declaration::EnvironmentFail
     }
 }
 
+/// [`type_admission`] located at the unit.
+fn type_admission_refusal(
+    failure: filament_semantic_value::declaration::EnvironmentError,
+) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
+        location: root(Origin::Expression),
+        cause: Box::new(type_admission(failure)),
+    }
+}
+
 /// A refused staged-admission read as a refusal: a ceiling or storage failure
 /// keeps its type-admission cause, anything else is a broken invariant.
 fn pending_refusal(
     failure: filament_semantic_value::declaration::PendingFieldFailure,
 ) -> CheckCause {
-    use filament_semantic_value::declaration::PendingFieldFailure;
+    use filament_semantic_value::declaration::{EnvironmentError, PendingFieldFailure};
     match failure {
-        PendingFieldFailure::Limit(limit) => {
-            type_admission(filament_semantic_value::declaration::EnvironmentFailure::Limit(limit))
-        }
-        PendingFieldFailure::Storage(storage) => type_admission(storage),
+        PendingFieldFailure::Stopped(stop) => type_admission(EnvironmentError::Stopped(stop)),
         other => CheckCause::InternalFault(Box::new(KeyFault::PendingField(format!("{other:?}")))),
     }
 }
@@ -2376,10 +2384,21 @@ impl PackageDeclarations {
             retaining::environment::build(admitted, &run)?;
         let (mut functions, mut budget) =
             retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
+        // The model admission stays pending, under its own bounds and
+        // storage, until the conformance stage has judged every redefinition.
+        let staging = run.stage_exec();
+        let pending = environment
+            .staged_types
+            .take()
+            .map(|staged| staged.stage(staging.bounds(), staging.storage()))
+            .transpose()
+            .map_err(|failure| vec![type_admission_refusal(failure)])?
+            .map(std::cell::RefCell::new);
         let clauses = retaining::clauses::check(
             clause_inputs,
             &remaining,
             &environment,
+            pending.as_ref().map(|pending| pending as &dyn check::StagedReads),
             &functions,
             &mut spans,
             &mut budget,
@@ -2389,6 +2408,7 @@ impl PackageDeclarations {
             clauses,
             &remaining,
             &mut environment,
+            pending,
             &functions,
             &mut budget,
             &run,
