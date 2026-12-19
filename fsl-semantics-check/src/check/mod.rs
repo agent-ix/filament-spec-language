@@ -779,13 +779,12 @@ pub use field_refinement::RefinementObligation;
 /// Checked declaration discriminants and channel premises read by later layers.
 pub use fsl_forms::QuantifierKind;
 pub use hybrid::{
-    hybrid_horizon, hybrid_horizon_with_funding, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
-    CheckedHybridClaim, CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp,
-    ContinuousVariable, HorizonOutOfRange, HybridActivation, HybridCapture, HybridCause,
-    HybridClaimDeclaration, HybridClock, HybridDeclaration, HybridFairness, HybridFormula,
-    HybridHorizon, HybridInterval, HybridModelIndex, HybridTerm, InitialEntry, IntervalSource,
-    LogicOp, MalformedReason, ModeIndex, ResetConstraint, TransitionIndex, VariableClass,
-    VariableIndex,
+    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim,
+    CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
+    HorizonOutOfRange, HybridActivation, HybridCapture, HybridCause, HybridClaimDeclaration,
+    HybridClock, HybridDeclaration, HybridFairness, HybridFormula, HybridHorizon, HybridInterval,
+    HybridModelIndex, HybridTerm, InitialEntry, IntervalSource, LogicOp, MalformedReason,
+    ModeIndex, ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
 };
 pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
