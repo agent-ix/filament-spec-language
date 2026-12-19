@@ -24,6 +24,38 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use serde_json::{json, Value};
 
+thread_local! {
+    /// One roomy bounds and storage pair per thread, which the fixtures below
+    /// admit every unit and package under.
+    static ROOM: &'static (filament_exact::Bounds, filament_exact::StorageBudget) = {
+        let limit = 1 << 20;
+        Box::leak(Box::new((
+            filament_exact::Bounds::new(
+                filament_exact::ValueLimits {
+                    integer_bits: limit,
+                    decimal_digits: limit,
+                    scale_expansion: limit,
+                    text_input_bytes: limit,
+                    text_scalars: limit,
+                    normalized_scalars: limit,
+                    unit_edges: limit,
+                    value_occurrences: limit,
+                },
+                filament_exact::Cancel::new(),
+            ),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+        )))
+    };
+}
+
+fn bounds() -> &'static filament_exact::Bounds {
+    ROOM.with(|room| &room.0)
+}
+
+fn storage() -> &'static filament_exact::StorageBudget {
+    ROOM.with(|room| &room.1)
+}
+
 /// The ring fixtures declare no reward, so the checker never asks for one.
 struct NoRewards;
 
@@ -506,6 +538,8 @@ pub(super) fn check_models_with_profiles(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"));
     let declarations = PackageDeclarations::assemble(
@@ -514,6 +548,8 @@ pub(super) fn check_models_with_profiles(
         built,
         selected,
         vec![],
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"))
     .with_unwritten_refinements();
