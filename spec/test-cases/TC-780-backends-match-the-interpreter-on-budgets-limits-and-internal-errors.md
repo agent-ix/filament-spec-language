@@ -5,14 +5,14 @@ type: TC
 ---
 # TC-780: Backends preserve completed semantics and deterministic limit outcomes
 
-## Purpose
+## Description
 
 Verify FR-294 and FR-295: each execution backend preserves completed
 semantics and agrees with the interpreter on value-limit and search-limit
 outcomes. Backend parity does not include deadline or cancellation outcomes,
 step counts, internal work, storage layout, or implementation details.
 
-## Procedure
+## Test Procedure
 
 1. Run the fixed scalar, collection, call, and model cases from the backend
    conformance corpus on the interpreter and every backend that supports the

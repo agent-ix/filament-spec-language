@@ -8,12 +8,12 @@ relationships:
 ---
 # TC-1112: Evaluator differential corpus and harness
 
-## Purpose
+## Description
 
 Verify FR-402's canonical corpus loader, std/no_std execution, and comparison
 of completed semantics and deterministic value/search-limit outcomes.
 
-## Procedure
+## Test Procedure
 
 1. Build a canonical bundle with `fr402/count-3`, an expected completed
    integer result of `3`, and valid source/package identity. Load it and run

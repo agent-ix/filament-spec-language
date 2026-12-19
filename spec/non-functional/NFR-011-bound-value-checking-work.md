@@ -40,17 +40,17 @@ shared evaluator fuel. A completed checked graph records the effective
 limits that governed it. Implementation ceilings do not change a domain
 bound (NFR-001).
 
-## Resource bounds
+## Measurement and Evaluation
 
-| Resource | Default | Owner |
-| --- | ---: | --- |
-| Checking syntax nodes | 100000 | One checked package |
-| S3 checker visits | 16777216 | One check operation |
-| Declaration preimage bytes | 16777216 | One declaration |
-| Rational bits | 65536 | One exact numeric value |
-| Decimal literal scale | 65535 | One literal |
-| Total decimal literal scale | 1048576 | One checked package |
-| Checker workspace bytes | `TBD(measurement)` | One check operation |
+| Metric | Target | Threshold | Method |
+| --- | --- | --- | --- |
+| Checking syntax nodes | Bound syntax nodes checked in one package | 100000 nodes | One checked package |
+| S3 checker visits | Bound discrete checker visits | 16777216 visits | One check operation |
+| Declaration preimage bytes | Bound each declaration preimage before construction | 16777216 bytes | One declaration |
+| Rational bits | Bound each exact numeric value | 65536 bits | One exact numeric value |
+| Decimal literal scale | Bound each decimal literal scale | 65535 scale units | One literal |
+| Total decimal literal scale | Bound aggregate decimal literal scale | 1048576 scale units | One checked package |
+| Checker workspace bytes | Bound retained and temporary checker workspace | `TBD(measurement)` finite byte bound | One check operation |
 
 The 8 size-setting defaults marked `TBD(measurement)` in FR-255 remain finite
 measurement placeholders until the measurement ticket publishes values.

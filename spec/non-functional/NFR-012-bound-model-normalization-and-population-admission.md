@@ -65,19 +65,19 @@ given.
 
 ## Measurement and Evaluation
 
-| Bound | Default | Scope |
-| --- | ---: | --- |
-| `declaration_records` | 100000 records | Per normalization |
-| `derivation_facts` | 1600000 facts | Per normalization |
-| `effective_declarations` | 1600000 declarations | Per normalization |
-| `dispatch_candidates` | 1600000 candidates | Per dispatch link |
-| Normalization phase visits | 16777216 visits | Per normalization phase |
-| `ancestor_steps` | 16777216 edges | Per conformance walk |
-| `family_steps` | 16777216 edges | Per dispatch-family link |
-| `population_members` | 100000 members | Per admission |
-| Admission phase visits | 16777216 visits | Per admission phase |
-| Retained normalization/admission storage | Finite byte bound owned by the retaining component | Per storage owner |
-| Normalization/admission duration | Finite caller-supplied deadline | Per operation |
+| Metric | Target | Threshold | Method |
+| --- | --- | --- | --- |
+| `declaration_records` | Bound retained declarations | 100000 records | Per normalization |
+| `derivation_facts` | Bound derived facts | 1600000 facts | Per normalization |
+| `effective_declarations` | Bound effective declarations | 1600000 declarations | Per normalization |
+| `dispatch_candidates` | Bound candidate materialization | 1600000 candidates | Per dispatch link |
+| Normalization phase visits | Bound discrete normalization visits | 16777216 visits | Per normalization phase |
+| `ancestor_steps` | Bound traversed ancestor edges | 16777216 edges | Per conformance walk |
+| `family_steps` | Bound traversed family edges | 16777216 edges | Per dispatch-family link |
+| `population_members` | Bound admitted population members | 100000 members | Per admission |
+| Admission phase visits | Bound discrete admission visits | 16777216 visits | Per admission phase |
+| Retained normalization/admission storage | Bound retained storage | Finite byte bound owned by the retaining component | Per storage owner |
+| Normalization/admission duration | Bound operation duration | Finite caller-supplied deadline | Per operation |
 
 The declaration and member defaults allow documents with 100000 respective
 entries. The fact and effective-declaration defaults are sixteen times that
