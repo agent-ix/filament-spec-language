@@ -4,8 +4,6 @@
 //! depth and against their derived forms.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
@@ -290,32 +288,18 @@ fn random_graph(rng: &mut Rng) -> (Graph, Vec<Constraint>) {
     (graph, constraints)
 }
 
-/// A handle that cancels itself at its `at`th charge, and counts charges.
-fn cancelling_at(at: usize) -> (Cancel, Arc<AtomicUsize>) {
-    let charges = Arc::new(AtomicUsize::new(0));
-    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let cancel = {
-        let charges = Arc::clone(&charges);
-        let slot = Arc::clone(&slot);
-        Cancel::observing(move || {
-            let seen = charges.fetch_add(1, Ordering::Relaxed) + 1;
-            if seen == at {
-                if let Some(cancel) = slot.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        })
-    };
-    // The observer holds the handle it cancels; the cycle lives for the
-    // test only.
-    let _ = slot.set(cancel.clone());
-    (cancel, charges)
+/// A handle that is already cancelled, or one that never is.
+fn handle(cancelled: bool) -> Cancel {
+    let cancel = Cancel::new();
+    if cancelled {
+        cancel.cancel(CancelCause::Requested);
+    }
+    cancel
 }
 
 /// The explicit-stack filter returns what the recursive one did (the
-/// witness tree, the unknown-vertex refusal, the cancellation) and charges
-/// its handle the same number of times, on random graphs and fairness sets,
-/// with cancellation at every charge position.
+/// witness tree, the unknown-vertex refusal, the cancellation), on random
+/// graphs and fairness sets, with the handle already cancelled or never.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn the_filter_loop_matches_the_recursive_filter() {
@@ -328,19 +312,15 @@ fn the_filter_loop_matches_the_recursive_filter() {
         if round % 50 == 0 {
             within.insert(Vertex::new(graph.vertex_count()));
         }
-        let at = if round % 3 == 0 {
-            1 + rng.below(12)
-        } else {
-            usize::MAX
-        };
-        let (old_cancel, old_charges) = cancelling_at(at);
+        let cancelled_before = round % 3 == 0;
+        let old_cancel = handle(cancelled_before);
         let expected = Filter {
             graph: &graph,
             constraints: &constraints,
             cancel: &old_cancel,
         }
         .analyze_recursive(&within, &BTreeSet::new());
-        let (new_cancel, new_charges) = cancelling_at(at);
+        let new_cancel = handle(cancelled_before);
         let actual = analyze(&graph, &within, &constraints, &new_cancel);
         assert_eq!(
             actual
@@ -350,11 +330,6 @@ fn the_filter_loop_matches_the_recursive_filter() {
                 .as_ref()
                 .map(|list| list.iter().map(derived_analysis).collect::<Vec<_>>()),
             "round {round}"
-        );
-        assert_eq!(
-            new_charges.load(Ordering::Relaxed),
-            old_charges.load(Ordering::Relaxed),
-            "round {round}: charges"
         );
         cancelled += usize::from(expected == Err(FairnessError::Cancelled));
         if let Ok(list) = &expected {

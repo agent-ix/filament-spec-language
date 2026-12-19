@@ -2,7 +2,7 @@
 //! Source-free data shared by timed automata and timed model evaluation.
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::Rational;
+use filament_exact::{Bounds, Rational, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 /// Gives a clock value by place index without coupling the kernel to a model.
@@ -18,7 +18,10 @@ impl ClockValues for [Rational] {
 }
 
 /// An atomic comparison over one clock-place index.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+///
+/// It is not `Clone`: a copy of its bound is a bounded operation, so a holder
+/// that shares one wraps it in a `StorageBox`.
+#[derive(Debug)]
 pub struct PlaceConstraint {
     place: usize,
     op: ClockOp,
@@ -48,43 +51,81 @@ impl PlaceConstraint {
 
     /// Whether the value at this constraint's place satisfies the comparison.
     /// A missing place has no value and does not satisfy the constraint.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the bounded comparison.
     #[implements("FR-242-AC-1")]
-    pub fn holds<V: ClockValues + ?Sized>(&self, values: &V) -> bool {
-        values
-            .clock_value(self.place)
-            .is_some_and(|value| self.op.holds(value, &self.bound))
+    pub fn holds<V: ClockValues + ?Sized>(
+        &self,
+        values: &V,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        match values.clock_value(self.place) {
+            Some(value) => self.op.holds(value, &self.bound, bounds, storage),
+            None => Ok(false),
+        }
     }
+}
+
+/// Generous limits and a storage owner for tests of the claim automata.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn test_context() -> (Bounds, StorageBudget) {
+    use filament_exact::{Cancel, StorageClass, ValueLimits};
+    let limits = ValueLimits {
+        integer_bits: 4096,
+        decimal_digits: 4096,
+        scale_expansion: 4096,
+        text_input_bytes: 4096,
+        text_scalars: 4096,
+        normalized_scalars: 4096,
+        unit_edges: 64,
+        value_occurrences: 4096,
+    };
+    (
+        Bounds::new(limits, Cancel::new()),
+        StorageBudget::new(StorageClass::Workspace, 1 << 24),
+    )
+}
+
+/// The whole-number rational `value`, for tests.
+#[cfg(test)]
+pub(crate) fn whole(value: i64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
+    use filament_exact::Integer;
+    Rational::from_parts(&Integer::from(value), &Integer::one(), bounds, storage)
+        .expect("a small whole number is within the test limits")
 }
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     use super::*;
 
-    fn whole(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
-    }
-
     #[trace("FR-242-AC-1")]
     #[test]
     fn clock_comparisons_preserve_strict_closed_and_equal_boundaries() {
-        let below = whole(1);
-        let at = whole(2);
-        let above = whole(3);
+        let (bounds, storage) = test_context();
+        let holds = |op: ClockOp, left: &Rational, right: &Rational| {
+            op.holds(left, right, &bounds, &storage)
+                .expect("within limits")
+        };
+        let below = whole(1, &bounds, &storage);
+        let at = whole(2, &bounds, &storage);
+        let above = whole(3, &bounds, &storage);
 
-        assert!(ClockOp::Less.holds(&below, &at));
-        assert!(!ClockOp::Less.holds(&at, &at));
-        assert!(ClockOp::LessOrEqual.holds(&at, &at));
-        assert!(ClockOp::Equal.holds(&at, &at));
-        assert!(!ClockOp::Equal.holds(&below, &at));
-        assert!(ClockOp::GreaterOrEqual.holds(&at, &at));
-        assert!(ClockOp::Greater.holds(&above, &at));
-        assert!(!ClockOp::Greater.holds(&at, &at));
+        assert!(holds(ClockOp::Less, &below, &at));
+        assert!(!holds(ClockOp::Less, &at, &at));
+        assert!(holds(ClockOp::LessOrEqual, &at, &at));
+        assert!(holds(ClockOp::Equal, &at, &at));
+        assert!(!holds(ClockOp::Equal, &below, &at));
+        assert!(holds(ClockOp::GreaterOrEqual, &at, &at));
+        assert!(holds(ClockOp::Greater, &above, &at));
+        assert!(!holds(ClockOp::Greater, &at, &at));
 
-        let constraint = PlaceConstraint::new(0, ClockOp::LessOrEqual, at.clone());
-        assert!(constraint.holds(&[at.clone()][..]));
-        assert!(!constraint.holds(&[][..]));
+        let constraint = PlaceConstraint::new(0, ClockOp::LessOrEqual, whole(2, &bounds, &storage));
+        assert_eq!(constraint.holds(&[at][..], &bounds, &storage), Ok(true));
+        assert_eq!(constraint.holds(&[][..], &bounds, &storage), Ok(false));
     }
 }
