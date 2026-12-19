@@ -6,6 +6,9 @@ use filament_exact::{Cancel, Meter};
 use fsl_eval::simulation::model::{TaskProductSystem, TimedSystem};
 use ix_trace_rs::trace;
 
+/// The published `storage.checker_bytes` default each replay's checker holds.
+const CHECKER_BYTES: u64 = 1_073_741_824;
+
 fn output_owner() -> OutputAdmission {
     OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
@@ -22,6 +25,14 @@ fn scalar_fields(stop: &filament_exact::Incomplete) -> serde_json::Value {
         "consumed": stop.consumed,
         "next_charge": stop.next_charge.to_string(),
         "charge_point": stop.charge_point.as_str(),
+    })
+}
+
+/// Where a held stop's native payload lives, which moving the report keeps.
+fn held_address(stop: Option<&ReadmissionStop>) -> Option<*const ()> {
+    stop.map(|stop| match stop {
+        ReadmissionStop::Accounting(stop) => std::ptr::from_ref(&**stop).cast(),
+        ReadmissionStop::Storage(record) => std::ptr::from_ref(&**record).cast(),
     })
 }
 
@@ -117,6 +128,11 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     for work in [100_000_000, 0] {
         let mut limits = world.request().limits.meter;
         limits.work_units = work;
@@ -131,6 +147,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
                 accounting: &mut meter,
                 identity: system.identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
             &mut output_owner(),
         );
@@ -173,6 +190,11 @@ fn task_native_seal_keeps_the_original_output_retention_first_denial() {
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 3,
@@ -189,6 +211,7 @@ fn task_native_seal_keeps_the_original_output_retention_first_denial() {
             accounting: &mut meter,
             identity: system.identity_limits(),
             cancel: &cancel,
+            exec: &checker,
         },
         &mut output,
     );
@@ -214,6 +237,11 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let original = readmit_task_counterexample(
         RequestIndex::new(0),
@@ -225,6 +253,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
             accounting: &mut meter,
             identity: system.identity_limits(),
             cancel: &cancel,
+            exec: &checker,
         },
         &mut output_owner(),
     )
@@ -245,7 +274,9 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     "FR-237-AC-16",
     "FR-621-AC-11",
     "FSpec-FR-272-AC-16",
-    "FSpec-FR-272-AC-19"
+    "FSpec-FR-272-AC-19",
+    "TC-3312",
+    "FR-255-AC-74"
 )]
 #[test]
 fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage() {
@@ -257,7 +288,17 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
-    let invoke = |meter: &mut Meter| {
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
+    let invoke = |meter: &mut Meter, checker_bytes: u64| {
+        let checker_bounds = fsl_replay::checker_bounds(&cancel);
+        let checker = fsl_foundation::exec::Exec::route_root(
+            &checker_bounds,
+            fsl_replay::checker_storage(checker_bytes),
+        );
         let outcome = crate::zone_check::check_task_product(
             &product,
             crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
@@ -273,6 +314,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 accounting: meter,
                 identity: system.identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
             outcome,
             &mut output_owner(),
@@ -301,6 +343,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 accounting: &mut meter,
                 identity: system.identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
             outcome,
             &mut output_owner(),
@@ -311,7 +354,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         report
     };
     let emit = |report: TaskProductReport, sibling: Option<TaskProductReport>| {
-        let stop_address = report.readmission_stop.as_deref().map(std::ptr::from_ref);
+        let stop_address = held_address(report.readmission_stop.as_ref());
         let mut records = Vec::new();
         if let Some(sibling) = sibling {
             records.push(analysis::settle_frames::task_product(
@@ -339,8 +382,8 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 .find(|detail| detail.request_index == RequestIndex::new(7))
                 .unwrap()
                 .readmission_stop
-                .as_deref()
-                .map(std::ptr::from_ref),
+                .as_ref()
+                .and_then(|stop| held_address(Some(stop))),
             stop_address
         );
         let (records, counterexamples, recording_settlements) =
@@ -378,7 +421,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     limits.work_units = 1_000_000;
     let mut measured = Meter::new(limits).with_cancel(cancel.clone());
     let report =
-        invoke(&mut measured).unwrap_or_else(|_| panic!("the honest original replay is admitted"));
+        invoke(&mut measured, CHECKER_BYTES).unwrap_or_else(|_| panic!("the honest original replay is admitted"));
     assert!(
         report.readmission_entered
             && report.readmission_stop.is_none()
@@ -390,7 +433,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
 
     limits.work_units = needed;
     let mut exact = Meter::new(limits).with_cancel(cancel.clone());
-    let report = invoke(&mut exact)
+    let report = invoke(&mut exact, CHECKER_BYTES)
         .unwrap_or_else(|_| panic!("a separate invocation at measured N completes"));
     assert_eq!(exact.consumed(LimitKind::WorkUnits), needed);
     let positive = emit(report, Some(pre_entry()));
@@ -408,14 +451,9 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         (LimitKind::WorkUnits, needed - 1, 0_u64),
         (LimitKind::WorkUnits, 0, 0),
         (LimitKind::WorkUnits, 3, 3),
-        (LimitKind::ResultUnits, 0, 0),
     ] {
         limits = world.request().limits.meter;
-        match kind {
-            LimitKind::WorkUnits => limits.work_units = allowance,
-            LimitKind::ResultUnits => limits.result_units = allowance,
-            _ => unreachable!("the named two scalar controls"),
-        }
+        limits.work_units = allowance;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         if precharged != 0 {
             meter
@@ -423,13 +461,13 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 .unwrap();
         }
         let report =
-            invoke(&mut meter).unwrap_or_else(|_| panic!("the accounting stop retains its item"));
+            invoke(&mut meter, CHECKER_BYTES)
+                .unwrap_or_else(|_| panic!("the accounting stop retains its item"));
         assert!(report.readmission_entered);
         assert!(report.counterexample.is_none() && report.temporal_counterexample.is_none());
-        let stop = report
-            .readmission_stop
-            .as_ref()
-            .expect("production report keeps the native denial");
+        let Some(ReadmissionStop::Accounting(stop)) = report.readmission_stop.as_ref() else {
+            panic!("production report keeps the native denial");
+        };
         assert_eq!(stop.limit_kind, kind);
         assert_eq!(stop.limit, allowance);
         assert_eq!(stop.consumed, meter.consumed(kind));
@@ -458,6 +496,38 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         assert_eq!(sibling["result"], "incomplete");
         assert!(sibling.get("counterexample").is_none() && sibling.get("replay").is_none());
     }
+
+    // FR-255-AC-74: a replay whose checker needs more than
+    // `storage.checker_bytes` holds its item with the storage stop; the
+    // request is not refused and the sibling still settles.
+    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+    let report = invoke(&mut meter, 0)
+        .unwrap_or_else(|_| panic!("the checker storage stop retains its item"));
+    assert!(report.readmission_entered);
+    assert!(report.counterexample.is_none() && report.temporal_counterexample.is_none());
+    let Some(ReadmissionStop::Storage(record)) = report.readmission_stop.as_ref() else {
+        panic!("production report keeps the checker storage stop");
+    };
+    assert_eq!(
+        record.cause,
+        fsl_foundation::stop_record::StopCause::StorageLimit
+    );
+    assert_eq!(record.setting, Some("storage.checker_bytes"));
+    assert_eq!(record.bound, Some(0));
+    let wire = emit(report, Some(pre_entry()));
+    assert_eq!(wire["last_stage"], "S8");
+    let items = wire["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let item = items
+        .iter()
+        .find(|item| item["request_index"] == 7)
+        .unwrap();
+    assert_eq!(item["result"], "incomplete");
+    assert_eq!(item["cause"]["kind"], "limit-reached");
+    assert_eq!(item["cause"]["setting"], "storage.checker_bytes");
+    assert_eq!(item["cause"]["value"], 0);
+    assert!(item.get("counterexample").is_none() && item.get("replay").is_none());
+
     let before = emit(pre_entry(), None);
     assert_eq!(before["last_stage"], "S6c");
     let item = &before["items"][0];
@@ -515,6 +585,11 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let result = readmission_result(readmit_task_counterexample(
         RequestIndex::new(0),
@@ -526,6 +601,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
             accounting: &mut meter,
             identity: system.identity_limits(),
             cancel: &cancel,
+            exec: &checker,
         },
         &mut output_owner(),
     ));

@@ -2037,6 +2037,37 @@ fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
     }
 }
 
+#[trace("TC-3312", "FR-255-AC-75")]
+#[test]
+fn systems_built_from_one_run_input_share_its_cache_owner() {
+    let world = World::new(&world::link());
+    let owner = fsl_foundation::cache::cache_owner(1 << 24);
+    let input = crate::simulation::model::ModelCheckInput::source(&world.package)
+        .with_cache_owner(owner.clone());
+    let first = world
+        .admit_input(input.clone(), 1_000_000)
+        .expect("the first system admits");
+    let second = world
+        .admit_input(input, 1_000_000)
+        .expect("the second system admits");
+    {
+        let generated = first.successors(&initial(&first)).expect("expands");
+        let (transition, _) = generated.successors.first().expect("a real transition");
+        first
+            .shared_transition_key(transition)
+            .expect("a cached identity");
+        let held = owner.live();
+        assert!(held > 0, "the first system reserves on the run's owner");
+        assert_eq!(
+            second.cache_owner().live(),
+            held,
+            "both systems hold one owner"
+        );
+    }
+    drop(first);
+    assert_eq!(second.cache_owner().live(), 0);
+}
+
 #[trace("FR-101-AC-1")]
 #[trace("TC-3312", "FR-255-AC-75")]
 #[test]

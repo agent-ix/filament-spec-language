@@ -2765,6 +2765,8 @@ impl<'a> ModelSystem<'a> {
     pub fn with_cache_owner(mut self, owner: filament_exact::StorageBudget) -> Self {
         self.applied = application::AppliedMemo::new(owner.clone());
         self.transition_keys = std::sync::Mutex::new(TransitionKeys::new(owner.clone()));
+        self.input = self.input.with_cache_owner(owner.clone());
+        self.worker_request.input = self.worker_request.input.with_cache_owner(owner.clone());
         self.cache = owner;
         self
     }
@@ -3718,7 +3720,7 @@ impl<'a> ModelSystem<'a> {
             input.source_probabilistic,
             input.read_rewards,
         )?;
-        let cache = fsl_foundation::cache::default_cache_owner();
+        let cache = input.cache_owner().clone();
         let system = Self {
             identity: input.operation_identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {

@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction};
 use ix_trace_rs::trace;
 
-use super::world_with_task;
+use super::{world_with_task, CHECKER_BYTES};
 use crate::zone_support::exact;
 
 /// R-53: one task released by `send`, period 4 ms, work 1 ms, deadline 2 ms.
@@ -99,12 +99,18 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     };
     let (subject, claim) = super::replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&replay_cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut replay_accounting =
         filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
+        exec: &checker,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(

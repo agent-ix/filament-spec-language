@@ -293,6 +293,9 @@ pub struct ModelCheckInput<'a> {
     reference_budget: Option<ReferenceBudget>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
+    /// The run's `storage.cache_bytes` owner, shared by every clone of this
+    /// input and every model system built from one.
+    cache: filament_exact::StorageBudget,
     #[cfg(feature = "engine-probe")]
     pub(super) work_observer: Option<std::sync::Arc<dyn super::probe::ModelWorkObserver>>,
 }
@@ -362,6 +365,21 @@ impl<'a> ModelCheckInput<'a> {
         self.reference_budget
             .as_ref()
             .map(|(budget, identity)| (budget, *identity))
+    }
+
+    /// Reserve the optional caches of every model system built from this
+    /// input, and of the engine runs over them, against `owner`: the run's
+    /// one `storage.cache_bytes` owner, which every clone of the input shares.
+    #[must_use]
+    #[implements("FR-255-AC-75")]
+    pub fn with_cache_owner(mut self, owner: filament_exact::StorageBudget) -> Self {
+        self.cache = owner;
+        self
+    }
+
+    /// The run's cache owner (`storage.cache_bytes`).
+    pub fn cache_owner(&self) -> &filament_exact::StorageBudget {
+        &self.cache
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -448,6 +466,7 @@ impl<'a> ModelCheckInput<'a> {
             normalized_models: None,
             reference_budget: None,
             package_owner: None,
+            cache: fsl_foundation::cache::default_cache_owner(),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }
@@ -2603,6 +2622,7 @@ impl<'p> PackageModelInput<'p> {
             normalized_models: self.model.shared_normalized_models().cloned(),
             reference_budget: self.reference_budget.clone(),
             package_owner: Some(self),
+            cache: fsl_foundation::cache::default_cache_owner(),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }

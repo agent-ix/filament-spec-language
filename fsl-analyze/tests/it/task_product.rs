@@ -22,6 +22,9 @@ use crate::timed_world::{document, world, DENSE};
 mod false_claim;
 mod replay_admission;
 
+/// The published `storage.checker_bytes` default each replay's checker holds.
+const CHECKER_BYTES: u64 = 1_073_741_824;
+
 /// The native inputs of this fixture's single authored schedulability claim.
 fn replay_inputs(
     world: &crate::timed_world::World,
@@ -720,11 +723,17 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     };
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&replay_cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
+        exec: &checker,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample, &mut replay_resources)
@@ -1485,12 +1494,18 @@ fn a_coincident_miss_refutation_replays_independently() {
     let counterexample = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&replay_cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter)
         .with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
+        exec: &checker,
     };
     let replayed = fsl_replay::replay_task_product_trace(
         &subject,
@@ -1508,11 +1523,17 @@ fn refusal_pointer(
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
     let replay_cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&replay_cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
+        exec: &checker,
     };
     match fsl_replay::replay_task_product_trace(
         &subject,
@@ -1614,11 +1635,17 @@ fn tampered_task_steps_refuse_at_their_member() {
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&replay_cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
+        exec: &checker,
     };
     fsl_replay::replay_task_product_trace(
         &subject,

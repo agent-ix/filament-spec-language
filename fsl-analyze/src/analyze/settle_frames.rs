@@ -38,6 +38,7 @@ pub(super) fn terminal_by(record: impl FnOnce() -> TerminalRecord) -> AnalysisSe
 /// The record of a task-product search.
 #[implements("FR-356-AC-9")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-255-AC-74")]
 #[implements("FR-289-AC-3")]
 #[inline(never)]
 pub(super) fn task_product(
@@ -47,14 +48,25 @@ pub(super) fn task_product(
     proof_value: Option<TerminalValue>,
 ) -> AnalyzeRecord {
     let settlement = if let Some(stop) = &report.readmission_stop {
+        let (limit, value) = match stop {
+            super::task_product_item::ReadmissionStop::Accounting(stop) => (
+                fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: stop.limit_kind,
+                },
+                stop.limit,
+            ),
+            // FR-255-AC-74: the checker's storage owner names its bound.
+            super::task_product_item::ReadmissionStop::Storage(record) => (
+                fsl_replay::ModelCheckLimit::StorageCheckerBytes,
+                record.bound.unwrap_or(0),
+            ),
+        };
         TerminalRecord::incomplete(
             index,
             backend.clone(),
             IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                    counter: stop.limit_kind,
-                },
-                value: stop.limit,
+                limit,
+                value,
                 required: None,
             },
         )

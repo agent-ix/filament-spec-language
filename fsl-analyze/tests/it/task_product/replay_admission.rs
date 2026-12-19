@@ -46,6 +46,11 @@ pub(super) fn replay_finite(
     let payload = finite_payload(product, trace);
     let (subject, claim) = replay_inputs(world);
     let cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut limits = world.request().limits.meter;
     limits.work_units = 1_000_000;
     let mut meter = Meter::new(limits).with_cancel(cancel.clone());
@@ -58,6 +63,7 @@ pub(super) fn replay_finite(
             accounting: &mut meter,
             identity: product.source().system().identity_limits(),
             cancel: &cancel,
+            exec: &checker,
         },
     )
     .expect("independent replay accepts every native finite post-state");
@@ -103,6 +109,11 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
     let honest = finite_payload(&product, &trace);
     let (subject, claim) = replay_inputs(&world);
     let cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     for case in 0..5 {
         let mut payload = honest.clone();
         let (pointer, expected) = match case {
@@ -159,6 +170,7 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
                     accounting: meter,
                     identity: system.identity_limits(),
                     cancel: &cancel,
+                    exec: &checker,
                 },
             )
         };
@@ -235,6 +247,11 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
     let honest = finite_payload(&product, &trace);
     let (subject, claim) = replay_inputs(&world);
     let cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     for source_mismatch in [true, false] {
         let mut payload = honest.clone();
         let (pointer, supplied, expected, omitted, charges) = if source_mismatch {
@@ -274,6 +291,7 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
                     accounting: meter,
                     identity: system.identity_limits(),
                     cancel: &cancel,
+                    exec: &checker,
                 },
             )
         };
@@ -411,6 +429,11 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
     last.post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
     let (subject, claim) = replay_inputs(&world);
     let cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut limits = world.request().limits.meter;
     limits.work_units = costs[2] - 1;
     let mut meter = Meter::new(limits).with_cancel(cancel.clone());
@@ -423,6 +446,7 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
             accounting: &mut meter,
             identity: system.identity_limits(),
             cancel: &cancel,
+            exec: &checker,
         },
     );
     assert!(
@@ -500,6 +524,11 @@ fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
     });
     let (subject, claim) = replay_inputs(&world);
     let cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let invoke = |meter: &mut Meter| {
         fsl_replay::replay_task_product_trace(
             &subject,
@@ -510,6 +539,7 @@ fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
                 accounting: meter,
                 identity: system.identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
         )
     };
@@ -584,6 +614,11 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
     let system = world.system();
     let (subject, claim) = replay_inputs(&world);
     let cancel = filament_exact::Cancel::new();
+    let checker_bounds = fsl_replay::checker_bounds(&cancel);
+    let checker = fsl_foundation::exec::Exec::route_root(
+        &checker_bounds,
+        fsl_replay::checker_storage(CHECKER_BYTES),
+    );
     let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let result = fsl_replay::replay_task_product_trace(
         &subject,
@@ -594,6 +629,7 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
             accounting: &mut meter,
             identity: system.identity_limits(),
             cancel: &cancel,
+            exec: &checker,
         },
     );
     assert!(
@@ -623,6 +659,11 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
         (100_000_000, 0, false),
     ] {
         let cancel = filament_exact::Cancel::new();
+        let checker_bounds = fsl_replay::checker_bounds(&cancel);
+        let checker = fsl_foundation::exec::Exec::route_root(
+            &checker_bounds,
+            fsl_replay::checker_storage(CHECKER_BYTES),
+        );
         let mut limits = world.request().limits.meter;
         limits.work_units = allowance;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
@@ -645,6 +686,7 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
                 accounting: &mut meter,
                 identity: system.identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
         );
         if cancelled {
@@ -803,6 +845,11 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
         }
         let (subject, claim) = replay_inputs(&world);
         let cancel = filament_exact::Cancel::new();
+        let checker_bounds = fsl_replay::checker_bounds(&cancel);
+        let checker = fsl_foundation::exec::Exec::route_root(
+            &checker_bounds,
+            fsl_replay::checker_storage(CHECKER_BYTES),
+        );
         let mut meter = Meter::new(request.limits.meter).with_cancel(cancel.clone());
         let result = fsl_replay::replay_task_product_trace(
             &subject,
@@ -813,6 +860,7 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
                 accounting: &mut meter,
                 identity: world.system().identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
         );
         assert!(
@@ -841,6 +889,11 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
         let world = alias_world(aliases, foreign);
         let (subject, claim) = replay_inputs(&world);
         let cancel = filament_exact::Cancel::new();
+        let checker_bounds = fsl_replay::checker_bounds(&cancel);
+        let checker = fsl_foundation::exec::Exec::route_root(
+            &checker_bounds,
+            fsl_replay::checker_storage(CHECKER_BYTES),
+        );
         let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
         let result = fsl_replay::replay_task_product_trace(
             &subject,
@@ -851,6 +904,7 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
                 accounting: &mut meter,
                 identity: world.system().identity_limits(),
                 cancel: &cancel,
+                exec: &checker,
             },
         );
         if foreign {

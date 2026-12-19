@@ -19,6 +19,11 @@ pub mod enumeration {
     };
 }
 
+/// Shared value limits for callers that do not impose a value bound.
+pub mod limits {
+    pub use fsl_semantics_value::value::limits::VALUE_LIMITS_UNLIMITED;
+}
+
 /// Environment limits and stage-specific refusal construction.
 pub mod environment_stage {
     pub use fsl_semantics_value::value::environment_stage::{

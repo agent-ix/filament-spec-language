@@ -25,6 +25,17 @@ pub fn checker_storage(bound: u64) -> StorageOwner {
     )
 }
 
+/// The value bounds of a checker route's context over the caller's `cancel`.
+/// The checker polls their cancellation and reserves on the context's storage
+/// owner; it builds no value under them, so they impose no value limit.
+#[must_use]
+pub fn checker_bounds(cancel: &filament_exact::Cancel) -> filament_exact::Bounds {
+    filament_exact::Bounds::new(
+        fsl_semantics::value::limits::VALUE_LIMITS_UNLIMITED,
+        cancel.clone(),
+    )
+}
+
 /// Why the checker's byte owner refused a growth.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum BytesRefusal {

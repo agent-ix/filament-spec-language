@@ -8,7 +8,7 @@
 
 mod storage;
 
-pub use storage::checker_storage;
+pub use storage::{checker_bounds, checker_storage};
 use storage::{BytesRefusal, CheckerBytes, Growth};
 
 pub(crate) use fsl_replay_base::proof_result::certificate_refusals::CheckerResourceRefusal;

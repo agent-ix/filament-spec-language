@@ -942,8 +942,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 49] = {
-    let mut settings = [Setting::IdentityInputBytes; 49];
+pub const ENGINE_SETTINGS: [Setting; 51] = {
+    let mut settings = [Setting::IdentityInputBytes; 51];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -985,9 +985,23 @@ pub const ENGINE_SETTINGS: [Setting; 49] = {
         Setting::StatisticalMaxCycleSteps,
         Setting::StatisticalMaxSampleSteps,
         Setting::CertificateCheckMaxRank,
+        Setting::StorageCheckerBytes,
+        Setting::StorageCacheBytes,
     ]);
     settings
 };
+
+/// The one `storage.cache_bytes` owner of a request: the caller's bound, else
+/// the published default. A bound of 0 turns every cache of the request off.
+#[implements("FR-255-AC-75")]
+pub(crate) fn route_cache_owner(limits: &AnalyzeLimits) -> filament_exact::StorageBudget {
+    fsl_foundation::cache::cache_owner(
+        limits
+            .engines
+            .resolved(Setting::StorageCacheBytes)
+            .unwrap_or(0),
+    )
+}
 
 /// The engine settings the caller set for one run: a bound is present only
 /// when the caller named it, so an item that states the same limit in its own
@@ -1027,6 +1041,12 @@ impl EngineBounds {
             }
             None => false,
         }
+    }
+
+    /// The caller's bound for `setting`, else its published default.
+    #[must_use]
+    pub fn resolved(&self, setting: Setting) -> Option<u64> {
+        self.get(setting).or_else(|| setting.default_bound())
     }
 
     /// Whether the caller set no engine setting.
@@ -2021,7 +2041,7 @@ impl std::fmt::Debug for DocumentGraphs {
 #[derive(Debug)]
 pub struct ItemDetail {
     readmission_entered: bool,
-    readmission_stop: Option<Box<filament_exact::Incomplete>>,
+    readmission_stop: Option<task_product_item::ReadmissionStop>,
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The item's request index.
@@ -3314,7 +3334,11 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         };
         let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
         let detail = detail_at(index);
-        if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
+        // A storage stop names its setting and bound in the item cause; only a
+        // meter denial carries the scalar accounting diagnostic.
+        if let Some(task_product_item::ReadmissionStop::Accounting(stop)) =
+            detail.and_then(|detail| detail.readmission_stop.as_ref())
+        {
             diagnostics.push(task_product_item::readmission_diagnostic(
                 stop,
                 output_admission,

@@ -117,6 +117,9 @@ pub enum ModelCheckLimit {
     /// The retained-byte allowance of one analysis item; setting
     /// `analysis.retained_bytes`.
     AnalysisRetainedBytes,
+    /// FR-255-AC-74: the certificate checker's retained and working bytes;
+    /// setting `storage.checker_bytes`.
+    StorageCheckerBytes,
     /// FSpec FR-415's `max_task_product_work`: product nodes a bounded
     /// task-product search expands; setting `temporal.limits.max_task_product_work`.
     TaskProductWork,

@@ -254,6 +254,14 @@ impl SettingLimits for SmtRunLimits {
 const PLAN_SEARCH_DEFAULTS: [u64; 5] =
     [10_000_000, 100_000_000, 16_777_216, 100_000_000, 1_048_576];
 
+/// The storage owners' settings, in [`EngineLimits::storage`] order.
+const STORAGE_SETTINGS: [Setting; 4] = [
+    Setting::StorageCheckerBytes,
+    Setting::StorageCacheBytes,
+    Setting::StorageSessionBytes,
+    Setting::StorageBuilderBytes,
+];
+
 /// The default of `certificate_check.max_rank` (FR-255): the closed
 /// profile's Count representability ceiling.
 pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
@@ -306,6 +314,10 @@ pub struct EngineLimits {
     /// [`SettingLimits`]. No engine reads this value yet: the task-product
     /// item takes its own `max_task_product_work`.
     pub(crate) task_product_max_work: u64,
+    /// `storage.checker_bytes`, `storage.cache_bytes`, `storage.session_bytes`
+    /// and `storage.builder_bytes` (FR-255-AC-73), in that order: the byte
+    /// bounds of the checker, cache, session and builder storage owners.
+    pub storage: [u64; 4],
 }
 
 impl Default for EngineLimits {
@@ -336,6 +348,11 @@ impl Default for EngineLimits {
             smt: SmtRunLimits::default(),
             plan_search: PLAN_SEARCH_DEFAULTS,
             task_product_max_work: DEFAULT_TASK_PRODUCT_MAX_WORK,
+            storage: STORAGE_SETTINGS.map(|setting| {
+                setting
+                    .default_bound()
+                    .expect("FR-255 tabulates every storage owner default")
+            }),
         }
     }
 }
@@ -464,6 +481,7 @@ impl SettingLimits for EngineLimits {
             (Setting::PlanSearchMaxCheckWork, self.plan_search[3]),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[4]),
         ]);
+        bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
         if let Some(bytes) = self.spill_memory_ceiling_bytes {
             bounds.push((Setting::ModelCheckSpillMemoryCeilingBytes, bytes));
         }
@@ -546,6 +564,10 @@ impl SettingLimits for EngineLimits {
             Setting::PlanSearchMaxCertificateEntries => self.plan_search[2] = bound,
             Setting::PlanSearchMaxCheckWork => self.plan_search[3] = bound,
             Setting::PlanSearchMaxStateKeyBytes => self.plan_search[4] = bound,
+            Setting::StorageCheckerBytes => self.storage[0] = bound,
+            Setting::StorageCacheBytes => self.storage[1] = bound,
+            Setting::StorageSessionBytes => self.storage[2] = bound,
+            Setting::StorageBuilderBytes => self.storage[3] = bound,
             _ => return false,
         }
         true
@@ -874,6 +896,37 @@ mod tests {
         for operand in ["analysis.retained_bytes=0", "zone_check.max_check_work=0"] {
             let refusal = CallerLimits::from_operands([operand]).unwrap_err();
             assert_eq!(refusal.operand, operand);
+        }
+    }
+
+    #[trace("TC-3312", "FR-255-AC-73")]
+    #[test]
+    fn the_settings_operation_lists_each_storage_owner_and_overrides_only_its_own() {
+        let defaults = CallerLimits::from_operands([]).unwrap();
+        let published = [
+            (Setting::StorageCheckerBytes, 1_073_741_824),
+            (Setting::StorageCacheBytes, 268_435_456),
+            (Setting::StorageSessionBytes, 268_435_456),
+            (Setting::StorageBuilderBytes, 268_435_456),
+        ];
+        for (setting, bound) in published {
+            assert_eq!(bound_of(&defaults, setting), bound, "{setting}");
+        }
+        for (setting, _) in published {
+            let operand = format!("{}=7", setting.name());
+            let limits = CallerLimits::from_operands([operand.as_str()]).unwrap();
+            for (other, bound) in published {
+                let expected = if other == setting { 7 } else { bound };
+                assert_eq!(bound_of(&limits, other), expected, "{operand}: {other}");
+            }
+            let changed: Vec<_> = defaults
+                .bounds()
+                .into_iter()
+                .zip(limits.bounds())
+                .filter(|(before, after)| before != after)
+                .map(|(before, _)| before.0)
+                .collect();
+            assert_eq!(changed, [setting]);
         }
     }
 

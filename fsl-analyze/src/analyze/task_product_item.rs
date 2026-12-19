@@ -247,12 +247,23 @@ fn shared_stop_bytes() -> usize {
         + 2 * std::mem::size_of::<std::sync::Arc<fsl_replay::IncompleteCause>>()
 }
 
+/// Why the counterexample readmission replay stopped; the item is held with
+/// it rather than refusing the request.
+#[derive(Debug)]
+pub(crate) enum ReadmissionStop {
+    /// The replay's evaluation meter denied its next charge.
+    Accounting(Box<filament_exact::Incomplete>),
+    /// FR-255-AC-74: the checker's `storage.checker_bytes` owner denied a
+    /// growth; the record carries the bound and the bytes needed.
+    Storage(Box<fsl_foundation::stop_record::StopRecord>),
+}
+
 /// The bounded task-product result retained for FR-621 settlement.
 #[derive(Debug)]
 pub struct TaskProductReport {
     pub(crate) native_refutation: Option<fsl_replay::TerminalRecord>,
     pub(crate) readmission_entered: bool,
-    pub(crate) readmission_stop: Option<Box<filament_exact::Incomplete>>,
+    pub(crate) readmission_stop: Option<ReadmissionStop>,
     /// The symbolic proof attempt, made if the concrete search did not refute
     /// and was not cancelled.
     pub proof: Option<TaskProof>,
@@ -364,6 +375,10 @@ pub(super) fn prepared_item_selected<'a>(
     let claim = claim.clone();
     let max_work = options.max_task_product_work;
     let bounds = bounds(limits.engines, options);
+    let checker_bytes = limits
+        .engines
+        .resolved(Setting::StorageCheckerBytes)
+        .unwrap_or(0);
     Some(AnalyzeItem::new_with_output_admission(
         index,
         Capability::Schedulability,
@@ -492,10 +507,18 @@ pub(super) fn prepared_item_selected<'a>(
                 };
                 let mut replay_accounting = filament_exact::Meter::new(replay_subject.limits.meter)
                     .with_cancel(cancel.clone());
+                // FR-255-AC-74: the replay's checker holds its retained and
+                // working bytes on the item's `storage.checker_bytes` owner.
+                let checker_bounds = fsl_replay::checker_bounds(cancel);
+                let checker = fsl_foundation::exec::Exec::route_root(
+                    &checker_bounds,
+                    fsl_replay::checker_storage(checker_bytes),
+                );
                 let mut replay_resources = fsl_replay::TaskReplayResources {
                     accounting: &mut replay_accounting,
                     identity: product.source().system().identity_limits(),
                     cancel,
+                    exec: &checker,
                 };
                 let mut report = match readmitted_report(
                     index,
@@ -777,20 +800,43 @@ const BROKEN: filament_semantic_value::catalog::CatalogCode =
 const DEFAULT_MAX_WORK: u64 = 100_000;
 
 /// The denial's native payload moves to the held item; it is never replayed.
-#[implements("FR-237-AC-16")]
+/// A meter denial and a `storage.checker_bytes` stop hold the item; a cancel
+/// or deadline observed by the checker's context settles as cancelled.
+#[implements("FR-237-AC-16", "FR-255-AC-74")]
 #[expect(
     clippy::result_large_err,
     reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
 )]
 fn readmission_result<T>(
     result: Result<Option<T>, Refusal>,
-) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {
+) -> Result<(Option<T>, Option<ReadmissionStop>), Refusal> {
+    use fsl_foundation::stop_record::StopCause;
+    use fsl_replay::TaskReplayResourceRefusal as Resources;
     match result {
         Ok(value) => Ok((value, None)),
         Err(Refusal::TaskReplay(error)) => match *error {
             fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(
-                fsl_replay::TaskReplayResourceRefusal::Accounting(stop),
-            ) => Ok((None, Some(stop))),
+                Resources::Accounting(stop),
+            ) => Ok((None, Some(ReadmissionStop::Accounting(stop)))),
+            fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(Resources::Stopped(
+                record,
+            )) => match record.cause {
+                StopCause::StorageLimit => Ok((None, Some(ReadmissionStop::Storage(record)))),
+                StopCause::Cancelled | StopCause::Deadline => Err(Refusal::Incomplete(
+                    fsl_replay::IncompleteCause::Cancelled {
+                        source: if record.cause == StopCause::Deadline {
+                            filament_exact::CancelCause::Deadline
+                        } else {
+                            filament_exact::CancelCause::Requested
+                        },
+                    },
+                )),
+                _ => Err(Refusal::TaskReplay(Box::new(
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(
+                        Resources::Stopped(record),
+                    ),
+                ))),
+            },
             other => Err(Refusal::TaskReplay(Box::new(other))),
         },
         Err(other) => Err(other),
