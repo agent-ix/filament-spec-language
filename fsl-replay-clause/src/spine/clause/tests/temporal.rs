@@ -4334,6 +4334,7 @@ fn event_path_forwards_clock_in(library: &str) {
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
         accounting: fsl_replay_spine::route::test_limits(),
+        cancel: filament_exact::Cancel::new(),
         clocks: Default::default(),
     };
     let with = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {
