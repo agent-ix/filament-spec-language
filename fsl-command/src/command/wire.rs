@@ -4,7 +4,7 @@
 use filament_contract_model as ir;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
-use fsl_foundation::AccountingSetting;
+use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -491,8 +491,8 @@ pub(super) struct Call {
     pub requirements: Option<serde_json::Value>,
 }
 
-/// The `accounting` member of a [`Call`] (FR-100): any subset of the eleven
-/// `filament.value.accounting/v1` counters, each a JSON integer from 0 to
+/// The `accounting` member of a [`Call`] (FR-100): any subset of the eight
+/// value-limit counters, each a JSON integer from 0 to
 /// `u64::MAX`. A member that names no counter, or is named twice, refuses at
 /// decode (serde's derive rejects both).
 #[derive(Default, Deserialize)]
@@ -514,18 +514,12 @@ pub(super) struct Accounting {
     unit_edges: Option<u64>,
     #[serde(default, deserialize_with = "counter")]
     value_occurrences: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    work_units: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    result_units: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    projection_bytes: Option<u64>,
 }
 
 impl Accounting {
     /// Preserve the caller's complete effective budget without re-defaulting
     /// any counter while preparing a request selection.
-    pub(super) fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
+    pub(super) fn from_limits(limits: filament_exact::ValueLimits) -> Self {
         Self {
             integer_bits: Some(limits.integer_bits),
             decimal_digits: Some(limits.decimal_digits),
@@ -535,29 +529,20 @@ impl Accounting {
             normalized_scalars: Some(limits.normalized_scalars),
             unit_edges: Some(limits.unit_edges),
             value_occurrences: Some(limits.value_occurrences),
-            work_units: Some(limits.work_units),
-            result_units: Some(limits.result_units),
-            projection_bytes: Some(limits.projection_bytes),
         }
     }
 
     /// The counters the object names, as their settings with their bounds.
-    pub(super) fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
+    pub(super) fn entries(&self) -> impl Iterator<Item = (Setting, u64)> {
         [
-            (AccountingSetting::IntegerBits, self.integer_bits),
-            (AccountingSetting::DecimalDigits, self.decimal_digits),
-            (AccountingSetting::ScaleExpansion, self.scale_expansion),
-            (AccountingSetting::TextInputBytes, self.text_input_bytes),
-            (AccountingSetting::TextScalars, self.text_scalars),
-            (
-                AccountingSetting::NormalizedScalars,
-                self.normalized_scalars,
-            ),
-            (AccountingSetting::UnitEdges, self.unit_edges),
-            (AccountingSetting::ValueOccurrences, self.value_occurrences),
-            (AccountingSetting::WorkUnits, self.work_units),
-            (AccountingSetting::ResultUnits, self.result_units),
-            (AccountingSetting::ProjectionBytes, self.projection_bytes),
+            (Setting::ValueIntegerBits, self.integer_bits),
+            (Setting::ValueDecimalDigits, self.decimal_digits),
+            (Setting::ValueScaleExpansion, self.scale_expansion),
+            (Setting::ValueTextInputBytes, self.text_input_bytes),
+            (Setting::ValueTextScalars, self.text_scalars),
+            (Setting::ValueNormalizedScalars, self.normalized_scalars),
+            (Setting::ValueUnitEdges, self.unit_edges),
+            (Setting::ValueValueOccurrences, self.value_occurrences),
         ]
         .into_iter()
         .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))

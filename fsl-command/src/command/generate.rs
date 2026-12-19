@@ -4011,10 +4011,7 @@ mod tests {
 
         let mut caller = super::super::limits::CommandLimits::generate();
         caller
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateWorkUnits),
-                8,
-            )
+            .set(fsl_foundation::Setting::GenerateWorkUnits, 8)
             .unwrap();
         let duplicate = request.effective_limits(&caller).unwrap_err();
         assert_eq!(duplicate.pointer, "/request/limits/generate.work_units");
@@ -4061,13 +4058,13 @@ mod tests {
         let mut caller_limits = super::super::limits::CommandLimits::generate();
         caller_limits
             .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateWorkUnits),
+                fsl_foundation::Setting::GenerateWorkUnits,
                 limits.work_units,
             )
             .expect("valid work limit");
         caller_limits
             .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateOutputBytes),
+                fsl_foundation::Setting::GenerateOutputBytes,
                 limits.output_bytes,
             )
             .expect("valid byte limit");
@@ -5288,12 +5285,7 @@ mod tests {
         source["request"].as_object_mut().unwrap().remove("package");
         source["request"]["program"] = json!({"source":{"file":"unit.native","authority":"agent-ix","identity":"test:requirements","document":"Requirements","formal_revision":1}});
         let mut limits = super::super::CommandLimits::generate();
-        limits
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::S1Tokens),
-                1,
-            )
-            .unwrap();
+        limits.set(fsl_foundation::Setting::S1Tokens, 1).unwrap();
         let mut source_executor = SourceCallerLimits { seen: None };
         let result = generate_bytes(
             directory.path(),
@@ -5312,9 +5304,7 @@ mod tests {
             fsl_foundation::Setting::I2NativeJoinStorage,
         ] {
             let mut limits = super::super::CommandLimits::generate();
-            limits
-                .set(fsl_foundation::SettingName::Stage(setting), 1)
-                .unwrap();
+            limits.set(setting, 1).unwrap();
             let mut executor = FakeExecutor {
                 cancel_in_callback: None,
                 calls: 0,
@@ -5438,20 +5428,10 @@ mod tests {
             let mut limits = super::super::CommandLimits::generate();
             match mode {
                 0 => limits
-                    .set(
-                        fsl_foundation::SettingName::Stage(
-                            fsl_foundation::Setting::GenerateWorkUnits,
-                        ),
-                        1,
-                    )
+                    .set(fsl_foundation::Setting::GenerateWorkUnits, 1)
                     .unwrap(),
                 1 => limits
-                    .set(
-                        fsl_foundation::SettingName::Stage(
-                            fsl_foundation::Setting::GenerateOutputBytes,
-                        ),
-                        15,
-                    )
+                    .set(fsl_foundation::Setting::GenerateOutputBytes, 15)
                     .unwrap(),
                 2 => executor.settled[1] = Some(GenerateTerminal::Incomplete),
                 3 => executor.callback_stop = Some(1),
@@ -5726,9 +5706,7 @@ mod tests {
             ),
         ] {
             let mut caller = super::super::CommandLimits::generate();
-            caller
-                .set(fsl_foundation::SettingName::Stage(setting), bound)
-                .unwrap();
+            caller.set(setting, bound).unwrap();
             let mut executor = LedgerProjection {
                 project: true,
                 work: 0,

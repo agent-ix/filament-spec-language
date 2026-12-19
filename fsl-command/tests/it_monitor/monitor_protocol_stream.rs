@@ -909,7 +909,7 @@ fn a_protocol_request_without_a_recording_is_refused_before_any_record() {
 fn limited(setting: fsl_foundation::setting::Setting, bound: u64) -> command::CommandLimits {
     let mut limits = monitor_limits();
     limits
-        .set(fsl_foundation::setting::SettingName::Stage(setting), bound)
+        .set(fsl_foundation::setting::setting, bound)
         .expect("monitor exposes the setting");
     limits
 }

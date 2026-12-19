@@ -7,7 +7,7 @@
 use std::fmt;
 
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::{AccountingLimits, CallerLimits};
 use fsl_semantics::model::observation::ObservationLimits;
@@ -204,10 +204,10 @@ enum StageSettings {
 
 impl Reads {
     #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
-    fn accepts(self, name: SettingName) -> bool {
-        let SettingName::Stage(setting) = name else {
+    fn accepts(self, setting: Setting) -> bool {
+        if VALUE_SETTINGS.contains(&setting) {
             return self.accounting;
-        };
+        }
         match self.settings {
             StageSettings::Families(held) => family(setting).is_some_and(|f| held.contains(&f)),
             StageSettings::Operation(operation) => {
@@ -218,7 +218,7 @@ impl Reads {
     }
 }
 
-/// The stage and accounting settings a caller can supply for this route.
+/// The settings a caller can supply for this route.
 ///
 /// This is the route's allowlist before reading the request. The command
 /// still checks request-specific constraints, including JIT-only preparation
@@ -228,18 +228,12 @@ impl Reads {
 /// [`RunRoute::Export`] for ordinary source export.
 #[must_use]
 #[implements("FR-255-AC-24", "FR-255-AC-59")]
-pub fn accepted_settings(route: RunRoute) -> Vec<SettingName> {
+pub fn accepted_settings(route: RunRoute) -> Vec<Setting> {
     let reads = route.reads();
     Setting::ALL
         .iter()
         .copied()
-        .map(SettingName::Stage)
-        .chain(
-            AccountingSetting::ALL
-                .into_iter()
-                .map(SettingName::Accounting),
-        )
-        .filter(|name| reads.accepts(*name))
+        .filter(|setting| reads.accepts(*setting))
         .collect()
 }
 
@@ -280,7 +274,11 @@ impl RunRoute {
             Self::ValueSynthesis => evaluates(compiling!()),
             Self::PackageSynthesis => evaluates(StageSettings::Families(&[Family::Imports])),
             Self::PackagePlanSynthesis => evaluates(StageSettings::Families(&[
-                Family::Imports, Family::Model, Family::Observation, Family::Emit, Family::Identity,
+                Family::Imports,
+                Family::Model,
+                Family::Observation,
+                Family::Emit,
+                Family::Identity,
             ])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
@@ -349,7 +347,7 @@ impl RunRoute {
 pub(super) struct RequestLimits {
     /// The request's accounting limits, with the defaults of the counters it
     /// does not name.
-    pub(super) accounting: filament_exact::ScalarLimits,
+    pub(super) accounting: filament_exact::ValueLimits,
     /// The request's `observation_limits` member, when it states one.
     pub(super) observation: Option<ObservationLimits>,
 }
@@ -405,7 +403,6 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
     let RequestOverrides {
-        accounting,
         clocks,
         output,
         limits,
@@ -417,19 +414,9 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    let named = accounting
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| SettingName::Accounting(*name))
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| SettingName::Stage(*name)),
-        );
-    for name in named {
-        if !reads.accepts(name) {
-            return Err(unapplied(route, name.name()));
+    for (setting, _) in limits.into_iter().flatten() {
+        if !reads.accepts(*setting) {
+            return Err(unapplied(route, setting.name()));
         }
     }
     Ok(())
@@ -485,8 +472,8 @@ pub(super) fn analyze_limits(
     base
 }
 
-/// The limits `route` runs under: each accounting counter the caller names
-/// replaces the request's, and every other counter keeps the request's.
+/// The limits `route` runs under: each `value.*` limit the caller names
+/// replaces the request's, and every other limit keeps the request's.
 ///
 /// # Errors
 ///
@@ -529,11 +516,7 @@ pub(super) fn command_limits(
 ) -> Result<CommandLimits> {
     admit(route, overrides)?;
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.set(SettingName::Stage(*setting), *bound)
-            .map_err(|_| unapplied(route, setting.name()))?;
-    }
-    for (setting, bound) in overrides.accounting.into_iter().flatten() {
-        base.set(SettingName::Accounting(*setting), *bound)
+        base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }
     Ok(base)
@@ -612,7 +595,7 @@ mod tests {
             &overrides,
         )
         .unwrap();
-        assert_eq!(effective.accounting.0.work_units, 1_000_000);
+        assert_eq!(effective.accounting.0.integer_bits, 65_536);
         assert_eq!(
             analyze_limits(published, &overrides)
                 .subject

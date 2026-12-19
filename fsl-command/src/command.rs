@@ -1725,7 +1725,6 @@ impl From<ir::Diagnostic> for RunCause {
     }
 }
 
-
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
 /// id has no held form.
@@ -5752,10 +5751,6 @@ fn read_request(
 /// FR-961).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RequestOverrides<'a> {
-    /// The accounting counters the caller names. Each replaces the request's
-    /// value of that counter only; every other counter keeps the request's
-    /// value (FR-255 Behavior 15).
-    pub accounting: Option<&'a std::collections::BTreeMap<fsl_foundation::AccountingSetting, u64>>,
     /// The `clocks` object, as the driver's `--clocks` file carries it. A request
     /// that also carries `clocks` is refused `invalid-request` at stage `request`.
     pub clocks: Option<&'a serde_json::value::RawValue>,
@@ -5763,8 +5758,8 @@ pub struct RequestOverrides<'a> {
     /// names it (FR-810). Only a compile reads it; a request that also carries
     /// `output` is refused `invalid-request` at stage `request`.
     pub output: Option<&'a Path>,
-    /// The stage and observation settings the caller names (FR-312, FR-869,
-    /// FR-961), each with its value. A named setting replaces the published
+    /// The stage, observation and `value.*` settings the caller names
+    /// (FR-312, FR-869, FR-961, FR-255 Behavior 15), each with its value. A named setting replaces the published
     /// default and the request's value, also when it equals the default; a
     /// setting not named keeps the request's. A run that compiles refuses an
     /// observation setting given beside `clause.observation_limits`.
@@ -5813,30 +5808,14 @@ impl RequestOverrides<'_> {
         limits
     }
 
-    /// `request`'s accounting limits with each counter the caller names
+    /// `request`'s value limits with each `value.*` setting the caller names
     /// replaced.
-    fn accounting_over(
-        &self,
-        request: filament_exact::ScalarLimits,
-    ) -> filament_exact::ScalarLimits {
+    fn accounting_over(&self, request: filament_exact::ValueLimits) -> filament_exact::ValueLimits {
         let mut limits = fsl_replay::AccountingLimits(request);
-        for (setting, bound) in self.accounting_stage_limits().accounting_entries() {
-            limits.set_bound(setting, bound);
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            let _ = fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }
         limits.0
-    }
-
-    /// The caller's accounting overrides at the same StageLimits boundary
-    /// consumed by replay requests.
-    fn accounting_stage_limits(&self) -> fsl_replay::StageLimits {
-        self.accounting.into_iter().flatten().fold(
-            fsl_replay::StageLimits::default(),
-            |limits, (setting, bound)| {
-                limits
-                    .with_named(setting.name(), *bound)
-                    .expect("an AccountingSetting has a StageLimits name")
-            },
-        )
     }
 }
 
@@ -7115,10 +7094,10 @@ fn canonical_unit_source(sources: &[FormalSource]) -> Option<&FormalSource> {
 
 /// The call's accounting limits (FR-100): each named counter uses the
 /// supplied bound and every omitted counter retains its accounting default.
-fn call_accounting(accounting: &wire::Accounting) -> filament_exact::ScalarLimits {
+fn call_accounting(accounting: &wire::Accounting) -> filament_exact::ValueLimits {
     let mut limits = fsl_replay::AccountingLimits::default();
     for (setting, bound) in accounting.entries() {
-        limits.set_bound(setting, bound);
+        let _ = fsl_foundation::SettingLimits::set_bound(&mut limits, setting, bound);
     }
     limits.0
 }
@@ -7300,36 +7279,20 @@ mod tests {
     #[test]
     fn command_projection_override_reaches_the_call_meter() {
         let mut request: wire::Request = serde_json::from_str(
-            r#"{"models":[],"call":{"function":"f","arguments":[],"accounting":{"projection_bytes":3}}}"#,
+            r#"{"models":[],"call":{"function":"f","arguments":[],"accounting":{"integer_bits":3}}}"#,
         )
         .expect("a valid native-run request");
-        let accounting = [(fsl_foundation::AccountingSetting::ProjectionBytes, 5)]
+        let limits = [(fsl_foundation::Setting::ValueIntegerBits, 5)]
             .into_iter()
             .collect();
         let overrides = RequestOverrides {
-            accounting: Some(&accounting),
+            limits: Some(&limits),
             ..RequestOverrides::default()
         };
         apply_accounting_override(&mut request, &overrides);
         let call = read_call(request.call.as_ref().expect("the call member"), &request)
             .expect("the command reader produces the Call");
-        assert_eq!(call.accounting.projection_bytes, 5);
-
-        let mut meter = filament_exact::Meter::new(call.accounting);
-        meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
-                    .work(filament_exact::Integer::zero())
-                    .exact_projection_bytes(filament_exact::Integer::from(5_u64)),
-            )
-            .expect("the override funds the exact projected byte count");
-        assert!(meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
-                    .work(filament_exact::Integer::zero())
-                    .exact_projection_bytes(filament_exact::Integer::one()),
-            )
-            .is_err());
+        assert_eq!(call.accounting.integer_bits, 5);
     }
 
     /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
@@ -7644,11 +7607,11 @@ mod tests {
             r#"{"function":"f","arguments":[],"accounting":{"integer_bits":1,
             "decimal_digits":2,"scale_expansion":3,"text_input_bytes":4,
             "text_scalars":5,"normalized_scalars":6,"unit_edges":7,
-            "value_occurrences":8,"work_units":9,"result_units":10,"projection_bytes":11}}"#,
+            "value_occurrences":8}}"#,
         );
         assert_eq!(
             all,
-            filament_exact::ScalarLimits {
+            filament_exact::ValueLimits {
                 integer_bits: 1,
                 decimal_digits: 2,
                 scale_expansion: 3,
@@ -7657,13 +7620,24 @@ mod tests {
                 normalized_scalars: 6,
                 unit_edges: 7,
                 value_occurrences: 8,
-                work_units: 9,
-                result_units: 10,
-                projection_bytes: 11,
             }
         );
-        let one = limits(r#"{"function":"f","arguments":[],"accounting":{"work_units":7}}"#);
-        assert_eq!(one, fsl_replay::spine::default_accounting(7));
+        let one = limits(r#"{"function":"f","arguments":[],"accounting":{"integer_bits":7}}"#);
+        assert_eq!(
+            one,
+            filament_exact::ValueLimits {
+                integer_bits: 7,
+                ..fsl_replay::spine::default_accounting()
+            }
+        );
+        for removed in ["work_units", "result_units", "projection_bytes"] {
+            let text =
+                format!(r#"{{"function":"f","arguments":[],"accounting":{{"{removed}":1}}}}"#);
+            assert!(
+                serde_json::from_str::<wire::Call>(&text).is_err(),
+                "{removed}"
+            );
+        }
         let defaults = fsl_replay::spine::default_accounting();
         assert_eq!(
             limits(r#"{"function":"f","arguments":[],"accounting":{}}"#),

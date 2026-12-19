@@ -758,11 +758,11 @@ fn run_hybrid_plan(
 /// defaults.
 fn scalar_limits(
     request: &PlanRequest,
-    defaults: filament_exact::ScalarLimits,
-) -> filament_exact::ScalarLimits {
+    defaults: filament_exact::ValueLimits,
+) -> filament_exact::ValueLimits {
     let mut limits = fsl_replay::AccountingLimits(defaults);
     for (setting, bound) in &request.accounting {
-        limits.set_bound(*setting, bound.get());
+        let _ = fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, bound.get());
     }
     limits.0
 }
