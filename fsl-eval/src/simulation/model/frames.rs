@@ -78,15 +78,22 @@ enum OrderedResults {
 
 #[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
 fn order_result_candidates(
-    candidates: Vec<Value>,
+    candidates: impl IntoIterator<Item = Value>,
     typing: Typing<'_>,
 ) -> Result<Vec<Value>, ExpansionStop> {
-    let mut keyed = Vec::with_capacity(candidates.len());
+    // Coalesce equal results as they are keyed, and stop as soon as the
+    // distinct results outnumber the limit: the limit is on distinct results,
+    // so duplicates never count, and no key past it is encoded or retained.
+    let mut distinct = std::collections::BTreeMap::new();
     for value in candidates {
         let bytes = filament_canonical::to_vec(&value_enc(&value, typing), text_limits())
             .map_err(|_| stop(BROKEN))?;
-        keyed.push((bytes, value));
+        distinct.entry(bytes).or_insert(value);
+        if distinct.len() as u128 > RESULT_ORDER_LIMIT {
+            return Err(stop(EXHAUSTED));
+        }
     }
+    let mut keyed: Vec<(Vec<u8>, Value)> = distinct.into_iter().collect();
     let mut incomparable = false;
     keyed.sort_by(|(left_bytes, left), (right_bytes, right)| {
         let value_order = match (left, right) {
@@ -102,10 +109,6 @@ fn order_result_candidates(
     });
     if incomparable {
         return Err(stop(BROKEN));
-    }
-    keyed.dedup_by(|left, right| left.0 == right.0);
-    if keyed.len() as u128 > RESULT_ORDER_LIMIT {
-        return Err(stop(EXHAUSTED));
     }
     Ok(keyed.into_iter().map(|(_, value)| value).collect())
 }
@@ -156,6 +159,101 @@ mod result_order_tests {
                 .collect();
             assert_eq!(bits, expected);
         }
+    }
+
+    /// Distinct results past the limit stop the ordering as soon as the
+    /// limit is crossed: the source is not read to its end, so no later key
+    /// is encoded or retained.
+    #[trace("FSpec-FR-804-AC-9")]
+    #[test]
+    fn ordering_stops_at_the_distinct_result_limit_without_draining_the_source() {
+        let mut pulled = 0_u64;
+        let source = (0_u64..).map(|n| {
+            pulled += 1;
+            Value::Integer(filament_exact::Integer::from(n))
+        });
+        let stopped = order_result_candidates(
+            source.take(10 * super::RESULT_ORDER_LIMIT as usize),
+            Typing::none(),
+        );
+        assert!(stopped.is_err());
+        assert_eq!(pulled, super::RESULT_ORDER_LIMIT as u64 + 1);
+    }
+
+    /// The limit is on distinct results: duplicates beyond it still order.
+    #[trace("FSpec-FR-804-AC-9")]
+    #[test]
+    fn duplicates_do_not_count_toward_the_distinct_result_limit() {
+        let copies = 3 * super::RESULT_ORDER_LIMIT as usize;
+        let source = (0..copies).map(|n| Value::Boolean(n % 2 == 0));
+        let ordered = order_result_candidates(source, Typing::none())
+            .expect("two distinct results fit however often they repeat");
+        assert!(
+            matches!(ordered.as_slice(), [Value::Boolean(false), Value::Boolean(true)]),
+            "{ordered:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod charged_build_tests {
+    use super::super::walk::CandidateCount;
+    use super::charged_build;
+    use ix_trace_rs::trace;
+
+    /// An argument vector over the `max_candidates` bound is never built.
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn a_vector_over_the_candidate_bound_is_not_built() {
+        let mut budget = CandidateCount::new(2);
+        let mut built = 0_u32;
+        for _ in 0..2 {
+            charged_build(&mut budget, || {
+                built += 1;
+                Ok(())
+            })
+            .expect("within the bound");
+        }
+        let refused = charged_build(&mut budget, || {
+            built += 1;
+            Ok(())
+        });
+        assert!(refused.is_err());
+        assert_eq!(built, 2);
+        assert_eq!(budget.used(), 2);
+    }
+
+    /// `precondition_cases` over a two-vector parameter domain under a bound
+    /// of one builds one vector and refuses the second before building it.
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn precondition_cases_refuse_the_vector_over_the_bound_unbuilt() {
+        use super::super::ModelSystem;
+        use super::VECTORS_BUILT;
+        use crate::simulation::expansion::ExpansionLimit;
+        use crate::simulation::model::contract::ContractClauseKind;
+        use crate::simulation::sampled::world::{gate, initial, World};
+
+        let world = World::new(&gate("true", "self.up = x", ""));
+        let system: ModelSystem<'_> = world.system_within(1);
+        let state = initial(&system);
+        let clause = system
+            .contract_clauses()
+            .into_iter()
+            .find(|clause| clause.kind == ContractClauseKind::Precondition)
+            .expect("the gate declares a precondition");
+
+        VECTORS_BUILT.with(|built| built.set(0));
+        let stopped = system.precondition_cases(&state, clause.identity);
+        assert_eq!(
+            stopped.err().map(|stop| stop.limit),
+            Some(Some(ExpansionLimit::MaxCandidates))
+        );
+        assert_eq!(
+            VECTORS_BUILT.with(std::cell::Cell::get),
+            1,
+            "the second vector is refused before it is built"
+        );
     }
 }
 
@@ -468,12 +566,37 @@ fn argument_domains(
         .ok_or_else(|| stop(BROKEN))
 }
 
+/// Count one argument vector against `budget`, then build it. Every argument
+/// vector counts, enabled or not: a false or undecided precondition would
+/// otherwise let one expansion run unbounded. The count comes first, so a
+/// vector over the `max_candidates` bound is never built, funded or allocated.
+///
+/// # Errors
+///
+/// The candidate-bound stop of [`CandidateCount::charge`], or what `build`
+/// returns.
+fn charged_build<T>(
+    budget: &mut CandidateCount,
+    build: impl FnOnce() -> Result<T, ExpansionStop>,
+) -> Result<T, ExpansionStop> {
+    budget.charge()?;
+    build()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many argument vectors [`arguments_of`] has built on this thread.
+    static VECTORS_BUILT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// The argument vector `digits` selects from `domains`, by parameter name.
 fn arguments_of(
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
 ) -> Result<Vec<(String, Value)>, ExpansionStop> {
+    #[cfg(test)]
+    VECTORS_BUILT.with(|built| built.set(built.get() + 1));
     application
         .declaration
         .parameters()
@@ -599,12 +722,15 @@ pub(super) fn apply(
         let Some(digits) = digits else {
             break;
         };
-        let (args, argument_origins) = if walk.diagnostic_origin_constructor.is_some() {
-            let (args, origins) = diagnostic_arguments_of(walk, application, &domains, &digits)?;
-            (args, Some(origins))
-        } else {
-            (arguments_of(application, &domains, &digits)?, None)
-        };
+        let (args, argument_origins) = charged_build(budget, || {
+            if walk.diagnostic_origin_constructor.is_some() {
+                let (args, origins) =
+                    diagnostic_arguments_of(walk, application, &domains, &digits)?;
+                Ok((args, Some(origins)))
+            } else {
+                Ok((arguments_of(application, &domains, &digits)?, None))
+            }
+        })?;
         apply_argument(
             walk,
             ApplicationContext {
@@ -670,9 +796,6 @@ fn apply_argument(
     let system = walk.system;
     let preconditions = &clauses.preconditions;
     let postconditions = &clauses.postconditions;
-    // Every argument vector counts, enabled or not: a false or undecided
-    // precondition would otherwise let one expansion run unbounded.
-    budget.charge()?;
     // Accepted diagnostic recommendations consume no transition identity.
     // A genuinely undecided precondition still constructs its original key
     // below, because the returned native finding requires that identity.
@@ -947,15 +1070,12 @@ pub(super) fn visit_operation(
         let domains = argument_domains(walk, application)?;
         let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
         while let Some(digits) = arguments.next_digits() {
-            let args = arguments_of(application, &domains, &digits)?;
+            // Replay selection still accounts for walking the finite
+            // invocation identities that precede its selected one.
+            let args = charged_build(budget, || arguments_of(application, &domains, &digits))?;
             let transition = plan_transition(walk.system, application, &row.reference, &args)?;
             match walk.visit(super::NativeCandidateEvent::Begin(&transition))? {
-                super::NativeCandidateControl::Skip => {
-                    // Replay selection still accounts for walking the finite
-                    // invocation identities that precede its selected one.
-                    budget.charge()?;
-                    continue;
-                }
+                super::NativeCandidateControl::Skip => continue,
                 super::NativeCandidateControl::Continue => {}
                 super::NativeCandidateControl::Stop => return Err(stop(BROKEN).into()),
             }
@@ -1165,15 +1285,8 @@ pub(super) fn precondition_cases(
     let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
-        let args = arguments_of(application, &domains, &digits)?;
-        cases.push(precondition_case(
-            walk,
-            row,
-            application,
-            clause,
-            args,
-            budget,
-        )?);
+        let args = charged_build(budget, || arguments_of(application, &domains, &digits))?;
+        cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
 }
@@ -1197,27 +1310,19 @@ pub(super) fn precondition_case_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(Vec::new());
     };
-    Ok(vec![precondition_case(
-        walk,
-        row,
-        application,
-        clause,
-        args,
-        budget,
-    )?])
+    budget.charge()?;
+    Ok(vec![precondition_case(walk, row, application, clause, args)?])
 }
 
 /// The precondition `clause` of `application` at `row` and the argument
-/// vector `args`, counted against `budget`.
+/// vector `args`, which the caller has already counted.
 fn precondition_case(
     walk: &Walk<'_, '_>,
     row: &Row,
     application: &Application,
     clause: &ClauseInfo,
     args: Vec<(String, Value)>,
-    budget: &mut CandidateCount,
 ) -> Result<PreconditionCase, ExpansionStop> {
-    budget.charge()?;
     let transition = transition_of(row, application, &args, walk.system.typing())?;
     let verdict = conjunction(walk, &[clause], |info| {
         Ok(pre_observations(walk, info, row, &args))
@@ -1293,6 +1398,8 @@ pub(super) fn apply_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(());
     };
+    // The recorded vector is already in hand; it counts like any other.
+    budget.charge()?;
     apply_argument(
         walk,
         ApplicationContext {
