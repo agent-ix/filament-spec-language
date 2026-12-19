@@ -118,11 +118,23 @@ fn binding(term: &CheckedTerm) -> Option<(&str, &CheckedTerm)> {
     }
 }
 
-fn integer(term: &CheckedTerm) -> Option<usize> {
-    match term.literal_read()?.value {
-        CheckedLiteralValue::Integer(value) => usize::try_from(value.to_u64()?).ok(),
+/// `term`'s literal as an index, read under the caller's bounds and storage
+/// owner; a stop is the error.
+fn integer(
+    term: Option<&CheckedTerm>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<usize>, filament_exact::Stop> {
+    let Some(term) = term else {
+        return Ok(None);
+    };
+    Ok(match term.literal_read(bounds, storage)? {
+        Some(filament_contract_model::CheckedLiteralRead {
+            value: CheckedLiteralValue::Integer(value),
+            ..
+        }) => value.to_u64().and_then(|value| usize::try_from(value).ok()),
         _ => None,
-    }
+    })
 }
 
 /// Decode FR-488's escaped identifier field, preserving UTF-8 bytes.
@@ -228,12 +240,15 @@ impl BarePackage<'_> {
     pub fn hyper_clause_profile(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<TemporalProfile, BareClauseRefusal> {
         let package = self.package();
-        let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
+        let root = crate::resolve_hyper_root(package, claim, bounds, storage)?
+            .map_err(|_| malformed(claim))?;
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)?
+            .node_by_key(wrapper_key, bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { operation, .. } = &wrapper.body else {
             return Err(malformed(claim));
@@ -259,11 +274,14 @@ impl BarePackage<'_> {
     pub fn hyper_clause_hp4_reason(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<filament_checked::model::hyper::HyperUnsupported>, BareClauseRefusal> {
         let package = self.package();
-        let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
+        let root = crate::resolve_hyper_root(package, claim, bounds, storage)?
+            .map_err(|_| malformed(claim))?;
         let node = self
-            .node_by_key(claim.node())?
+            .node_by_key(claim.node(), bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let entries = group_member(&node.body, "quantifiers")
             .and_then(members)
@@ -292,7 +310,7 @@ impl BarePackage<'_> {
         }
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)?
+            .node_by_key(wrapper_key, bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { arguments, .. } = &wrapper.body else {
             return Err(malformed(claim));
@@ -305,7 +323,7 @@ impl BarePackage<'_> {
             .map_err(|_| malformed(claim))?;
         // FR-173: a body under the event-position profile meets every rule
         // that requires the safety fragment.
-        let safety = self.hyper_clause_profile(claim)?
+        let safety = self.hyper_clause_profile(claim, bounds, storage)?
             == TemporalProfile::EventPositionFalseExtension
             || package_body_is_safety(&formula, claim)?;
         Ok(fsl_semantics::check::hyper_unsupported_reason(
@@ -414,7 +432,9 @@ impl BarePackage<'_> {
         ) -> Result<(), E>,
     ) -> Result<View, E> {
         let package = self.package();
-        let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
+        let root = crate::resolve_hyper_root(package, claim, bounds, storage)
+            .map_err(BareClauseRefusal::from)?
+            .map_err(|_| malformed(claim))?;
         let node = self
             .node_by_key(claim.node(), bounds, storage)
             .map_err(BareClauseRefusal::from)?
@@ -443,7 +463,7 @@ impl BarePackage<'_> {
         let CheckedTerm::Application { arguments, .. } = &wrapper.body else {
             return Err(malformed(claim).into());
         };
-        let profile = self.hyper_clause_profile(claim)?;
+        let profile = self.hyper_clause_profile(claim, bounds, storage)?;
         if !matches!(
             profile,
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
@@ -515,7 +535,7 @@ impl BarePackage<'_> {
             declared_parameters.push((
                 name.to_owned(),
                 model,
-                self.protocol_role_model(model)
+                self.protocol_role_model(model, bounds, storage)
                     .map_err(BareClauseRefusal::from)?,
             ));
         }
@@ -681,8 +701,8 @@ impl BarePackage<'_> {
                         .iter()
                         .position(|q| q.variable == trace)
                         .ok_or_else(|| malformed(claim))?;
-                    let level = group_member(&found.body, "level")
-                        .and_then(integer)
+                    let level = integer(group_member(&found.body, "level"), bounds, owner)
+                        .map_err(BareClauseRefusal::from)?
                         .ok_or_else(|| malformed(claim))?;
                     if slots
                         .insert(
@@ -796,7 +816,7 @@ impl BarePackage<'_> {
                 });
             }
         }
-        let align_skip = self.hyper_align_skip(node, &graph, claim)?;
+        let align_skip = self.hyper_align_skip(node, &graph, claim, bounds, owner)?;
         let inputs = normal::Inputs {
             nodes: &nodes,
             graph: &graph,
@@ -850,6 +870,8 @@ impl BarePackage<'_> {
         node: &CheckedSemanticNodeV2,
         graph: &crate::wire_id::WireGraph,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<PackageAlignSkip>, BareClauseRefusal> {
         let mut align_skip = Vec::new();
         for term in group_member(&node.body, "align_skip")
@@ -858,7 +880,7 @@ impl BarePackage<'_> {
         {
             let anchor = reference(term).ok_or_else(|| malformed(claim))?;
             let (context, operation) = self
-                .operation_anchor(anchor)
+                .operation_anchor_ref(anchor, bounds, storage)?
                 .ok_or_else(|| malformed(claim))?;
             let declaring = self
                 .object_declaration_key(context)
@@ -866,10 +888,10 @@ impl BarePackage<'_> {
             align_skip.push(PackageAlignSkip {
                 operation: filament_checked::model::operation::OperationKey {
                     declaring,
-                    operation: filament_exact::Identifier::new(operation)
-                        .map_err(|_| malformed(claim))?,
+                    operation: crate::exact::identifier(operation, bounds, storage)?
+                        .ok_or_else(|| malformed(claim))?,
                 },
-                anchor: graph.key(anchor).map_err(|_| malformed(claim))?,
+                anchor: graph.key(anchor, bounds, storage).map_err(hyper_key(claim))?,
             });
         }
         Ok(align_skip)

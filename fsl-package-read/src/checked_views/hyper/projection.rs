@@ -37,9 +37,13 @@ impl BarePackage<'_> {
     fn projection_inputs(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<super::ProjectionInputs, BareClauseRefusal> {
         match self.read_hyper(
             claim,
+            bounds,
+            storage,
             super::Mode::<BareClauseRefusal>::Projection,
             |_, _, _| Ok(()),
         )? {
@@ -65,7 +69,7 @@ impl BarePackage<'_> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareClauseRefusal> {
-        let form = self.projection_inputs(claim)?;
+        let form = self.projection_inputs(claim, bounds, storage)?;
         let conjunct = form
             .match_conjuncts
             .iter()
@@ -119,7 +123,7 @@ impl BarePackage<'_> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<BareHyperTerm, BareClauseRefusal> {
-        let form = self.projection_inputs(claim)?;
+        let form = self.projection_inputs(claim, bounds, storage)?;
         let (_, root, _) = form
             .atoms
             .iter()
@@ -128,8 +132,8 @@ impl BarePackage<'_> {
         let node = self
             .node_by_key(claim.node(), bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
-        let hyper =
-            crate::resolve_hyper_root(self.package(), claim).map_err(|_| malformed(claim))?;
+        let hyper = crate::resolve_hyper_root(self.package(), claim, bounds, storage)?
+            .map_err(|_| malformed(claim))?;
         let wrapper = self
             .node_by_key(hyper.body().ok_or_else(|| malformed(claim))?, bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
@@ -180,8 +184,7 @@ impl BarePackage<'_> {
                     .and_then(text)
                     .is_some_and(|name| name.starts_with("slot_"))
             {
-                let level = group_member(&found.body, "level")
-                    .and_then(integer)
+                let level = integer(group_member(&found.body, "level"), bounds, storage)?
                     .ok_or_else(|| malformed(claim))?;
                 keys.insert(
                     level,

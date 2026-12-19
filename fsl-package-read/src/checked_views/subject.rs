@@ -11,16 +11,16 @@ use filament_contract_model::{
     CheckedSelection, CheckedSelectionRole, CheckedSemanticNodeV2, CheckedSourceMapEntry,
     CheckedTerm, LawRole, ModelForm, TemporalBinding, TemporalClauseName, TemporalForm, ValueForm,
 };
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::graph::Graph;
 use super::ViewRefusal;
 use crate::native_row::{self, NativeLedger, NativeRowError};
-use crate::read::wire_graph;
+use crate::read::{unless_stopped, wire_graph};
 use crate::source_read::resolve_clause_root_base as resolve_clause_root;
-use filament_contract_model::NativeJoinLocus;
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// The most formula applications one view expands: the pinned Contract IR
 /// reader's own 1,000,000-visit bound, independent of `i2.work_units` and other
@@ -486,8 +486,19 @@ impl<'p> TemporalSubjectView<'p> {
     }
 
     /// The structural key of the clause node (FR-502 `clause`).
-    pub fn declaration_key(&self) -> Option<filament_exact::NodeKey> {
-        wire_graph(self.package).ok()?.key(self.declaration).ok()
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop while the key is built under `bounds` and `storage`.
+    pub fn declaration_key(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_exact::NodeKey>, Stop> {
+        let Ok(wire) = unless_stopped(wire_graph(self.package, bounds, storage), || ())? else {
+            return Ok(None);
+        };
+        Ok(unless_stopped(wire.key(self.declaration, bounds, storage), || ())?.ok())
     }
 
     /// Each read capture's declared parameter type, in source order. An unread
@@ -524,13 +535,21 @@ impl<'p> TemporalSubjectView<'p> {
             .iter()
             .enumerate()
             .map(|(index, initializer)| {
-                self.package
-                    .project_exact_type(
-                        self.capture_parameters[index].unwrap_or(initializer),
-                        identities,
-                        budget,
-                    )
-                    .map(|projected| projected.value_type().clone())
+                let projected = self.package.project_exact_type(
+                    self.capture_parameters[index].unwrap_or(initializer),
+                    identities,
+                    budget,
+                )?;
+                projected
+                    .value_type()
+                    .checked_copy(budget.bounds(), budget.storage())
+                    .map_err(|stop| filament_contract_model::ExactTypeProjectionError {
+                        code: filament_contract_model::ExactTypeProjectionErrorCode::Stopped,
+                        requested: None,
+                        at: None,
+                        form: None,
+                        stop: Some(stop),
+                    })
             })
             .collect()
     }
@@ -553,15 +572,21 @@ impl<'p> TemporalSubjectView<'p> {
 /// hold, one that is no clause root, or one whose body lacks a fact FR-337
 /// states, and [`ViewRefusal::FormulaTooLarge`] for a formula whose per-use
 /// expansion exceeds the separate [`FORMULA_VISITS`] bound; no refusal leaves a
-/// partial view.
+/// partial view. The read's keys and literals are built under the caller's
+/// `bounds` and `storage`; their stop is the outer error.
 ///
 /// The view's lifetime is the package's borrow: the package cannot be moved
 /// or dropped while the view is in use.
 ///
 /// ```
 /// use fsl_package_read::checked_views::temporal_subject;
-/// fn read(package: filament_contract_model::CheckedPackageV2, id: filament_contract_model::CheckedNodeId) {
-///     let view = temporal_subject(&package, &id).unwrap();
+/// fn read(
+///     package: filament_contract_model::CheckedPackageV2,
+///     id: filament_contract_model::CheckedNodeId,
+///     bounds: &filament_exact::Bounds,
+///     storage: &filament_exact::StorageBudget,
+/// ) {
+///     let view = temporal_subject(&package, &id, bounds, storage).unwrap().unwrap();
 ///     let _ = view.declaration();
 ///     drop(package);
 /// }
@@ -569,17 +594,28 @@ impl<'p> TemporalSubjectView<'p> {
 ///
 /// ```compile_fail,E0505
 /// use fsl_package_read::checked_views::temporal_subject;
-/// fn read(package: filament_contract_model::CheckedPackageV2, id: filament_contract_model::CheckedNodeId) {
-///     let view = temporal_subject(&package, &id).unwrap();
+/// fn read(
+///     package: filament_contract_model::CheckedPackageV2,
+///     id: filament_contract_model::CheckedNodeId,
+///     bounds: &filament_exact::Bounds,
+///     storage: &filament_exact::StorageBudget,
+/// ) {
+///     let view = temporal_subject(&package, &id, bounds, storage).unwrap().unwrap();
 ///     drop(package);
 ///     let _ = view.declaration();
 /// }
 /// ```
+///
+/// # Errors
+///
+/// The caller's stop outermost; the view's refusal inside.
 pub fn temporal_subject<'p>(
     package: &'p CheckedPackageV2,
     clause: &CheckedNodeId,
-) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
-    subject_in(&Graph::new(package), clause, FORMULA_VISITS)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
+    subject_in(&Graph::new(package), clause, FORMULA_VISITS, bounds, storage)
 }
 
 /// The same bounded formula walk for a hyper clause's body wrapper.
@@ -611,17 +647,32 @@ pub fn temporal_subject_within<'p>(
     package: &'p CheckedPackageV2,
     clause: &CheckedNodeId,
     visits: u64,
-) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
-    subject_in(&Graph::new(package), clause, visits)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
+    subject_in(&Graph::new(package), clause, visits, bounds, storage)
 }
 
-/// The view of `clause` over a graph index the caller built once.
-#[implements("FR-337-AC-12", "FR-338-AC-27")]
+/// The view of `clause` over a graph index the caller built once; the
+/// caller's stop is the outer error.
 pub(super) fn subject_in<'p>(
     graph: &Graph<'p>,
     clause: &CheckedNodeId,
     visits: u64,
-) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
+    SubjectFailure::split(subject_read(graph, clause, visits, bounds, storage))
+}
+
+#[implements("FR-337-AC-12", "FR-338-AC-27")]
+fn subject_read<'p>(
+    graph: &Graph<'p>,
+    clause: &CheckedNodeId,
+    visits: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<TemporalSubjectView<'p>, SubjectFailure> {
     let package = graph.package();
     let at = graph
         .position(clause)
@@ -631,20 +682,20 @@ pub(super) fn subject_in<'p>(
         .zip(graph.kind(at))
         .ok_or(ViewRefusal::UnresolvedClause)?;
     if kind != CheckedNodeKind::Temporal(TemporalForm::TemporalClause) {
-        return Err(ViewRefusal::UnresolvedClause);
+        return Err(ViewRefusal::UnresolvedClause.into());
     }
     let declaration = &node.node_id;
-    let occurrences = occurrences(package, node)?;
+    let occurrences = occurrences(package, node, bounds, storage)?;
     let operation = match graph.term(at) {
         Some(CheckedTerm::Application { operation, .. }) => operation
             .read()
             .map_err(|_| ViewRefusal::UnresolvedClause)?,
-        _ => return Err(ViewRefusal::UnresolvedClause),
+        _ => return Err(ViewRefusal::UnresolvedClause.into()),
     };
     let [over, _clock, activation, captures, _fairness, formula] =
         graph.arguments(at).ok_or(ViewRefusal::UnresolvedClause)?
     else {
-        return Err(ViewRefusal::UnresolvedClause);
+        return Err(ViewRefusal::UnresolvedClause.into());
     };
     let over = parameter_reference(graph, over)?;
     let formula_at = reference_position(graph, formula)?;
@@ -672,14 +723,24 @@ pub(super) fn subject_in<'p>(
             interval: node.interval.clone(),
         })
         .collect();
-    let activation = read_activation(activation)?;
+    let activation = read_activation(activation, bounds, storage)?;
     let capture_names = read_capture_names(captures)?;
-    let capture_parameters =
-        select_capture_parameters(graph, &formula_graph, &capture_names, &activation, None)
-            .map_err(|error| match error {
-                ClauseBodyRefusal::View(error) => error,
-                _ => unreachable!("the legacy selector performs no funded operation"),
-            })?;
+    let capture_parameters = select_capture_parameters(
+        graph,
+        &formula_graph,
+        &capture_names,
+        &activation,
+        (bounds, storage),
+        None,
+    )
+    .map_err(|error| match error {
+        ClauseBodyRefusal::View(error) => SubjectFailure::View(error),
+        ClauseBodyRefusal::Native(native) => match native.stop() {
+            Some(stop) => SubjectFailure::Stopped(stop.clone()),
+            None => unreachable!("the unmetered selector's only native refusal is a stop"),
+        },
+        _ => unreachable!("the unmetered selector performs no funded operation"),
+    })?;
     Ok(TemporalSubjectView {
         package,
         declaration,
@@ -702,35 +763,38 @@ pub(super) fn subject_in<'p>(
 fn occurrences(
     package: &CheckedPackageV2,
     node: &CheckedSemanticNodeV2,
-) -> Result<Vec<ClauseOccurrence>, ViewRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<ClauseOccurrence>, SubjectFailure> {
+    let unresolved = || ViewRefusal::UnresolvedClause;
     let declaration = &node.node_id;
-    let wire = wire_graph(package).map_err(|_| ViewRefusal::UnresolvedClause)?;
-    let key = wire
-        .key(declaration)
-        .map_err(|_| ViewRefusal::UnresolvedClause)?;
-    let claims = node
+    let wire = unless_stopped(wire_graph(package, bounds, storage), unresolved)??;
+    let key = unless_stopped(wire.key(declaration, bounds, storage), unresolved)??;
+    let mut found = Vec::new();
+    for occurrence in node
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim);
-    let found: Vec<ClauseOccurrence> = claims
-        .filter(|occurrence| {
-            let triple = OccurrenceKey::new(
-                key.clone(),
-                Origin::new(
-                    Role::new(CheckedOccurrenceRole::Claim.as_wire()),
-                    occurrence.ordinal,
-                ),
-            );
-            resolve_clause_root(package, &triple).is_ok()
-        })
-        .map(|occurrence| ClauseOccurrence {
-            node: declaration.clone(),
-            role: CheckedOccurrenceRole::Claim,
-            ordinal: occurrence.ordinal,
-        })
-        .collect();
+        .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+    {
+        let triple = OccurrenceKey::new(
+            key.clone(),
+            crate::exact::origin(
+                CheckedOccurrenceRole::Claim.as_wire(),
+                occurrence.ordinal,
+                bounds,
+                storage,
+            )?,
+        );
+        if resolve_clause_root(package, &triple, bounds, storage)?.is_ok() {
+            found.push(ClauseOccurrence {
+                node: declaration.clone(),
+                role: CheckedOccurrenceRole::Claim,
+                ordinal: occurrence.ordinal,
+            });
+        }
+    }
     if found.is_empty() {
-        return Err(ViewRefusal::UnresolvedClause);
+        return Err(ViewRefusal::UnresolvedClause.into());
     }
     Ok(found)
 }
@@ -799,8 +863,12 @@ fn binding<'t>(members: &'t [CheckedTerm], name: &str) -> Option<&'t CheckedTerm
     })
 }
 
-fn read_activation(term: &CheckedTerm) -> Result<ActivationArgument, ViewRefusal> {
-    read_activation_with(term, &mut UnmeteredFormula)
+fn read_activation(
+    term: &CheckedTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ActivationArgument, SubjectFailure> {
+    read_activation_with(term, &mut ExactFormula { bounds, storage })
 }
 
 fn binding_with<'t, W: FormulaWork>(
@@ -822,14 +890,15 @@ fn binding_with<'t, W: FormulaWork>(
     Ok(None)
 }
 
-fn read_activation_with<W: FormulaWork>(
+fn read_activation_with<W: LiteralWork>(
     term: &CheckedTerm,
     work: &mut W,
 ) -> Result<ActivationArgument, W::Error> {
     let fields = members(term)?;
-    let kind = binding_with(fields, "kind", work)?
-        .and_then(CheckedTerm::literal_read)
-        .map(|literal| literal.value);
+    let kind = match binding_with(fields, "kind", work)? {
+        Some(kind) => work.literal(kind)?,
+        None => None,
+    };
     match kind {
         Some(CheckedLiteralValue::Text("origin")) => Ok(ActivationArgument::Origin),
         Some(CheckedLiteralValue::Text("each")) => {
@@ -876,15 +945,26 @@ fn read_capture_names_with<W: FormulaWork>(
     Ok(names)
 }
 
-/// The declared name of the `value`/`parameter` node `term` is the body of.
-pub(super) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
+/// The declared name of the `value`/`parameter` node `term` is the body of,
+/// read under the caller's bounds and storage owner; a stop is the error.
+pub(super) fn parameter_name<'t>(
+    term: &'t CheckedTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<&'t str>, Stop> {
     let CheckedTerm::Aggregate { members, .. } = term else {
-        return None;
+        return Ok(None);
     };
-    match binding(members, "name")?.literal_read()?.value {
-        CheckedLiteralValue::Text(name) => Some(name),
-        _ => None,
-    }
+    let Some(name) = binding(members, "name") else {
+        return Ok(None);
+    };
+    Ok(match name.literal_read(bounds, storage)? {
+        Some(read) => match read.value {
+            CheckedLiteralValue::Text(name) => Some(name),
+            _ => None,
+        },
+        None => None,
+    })
 }
 
 fn read_captures(term: &CheckedTerm) -> Result<Vec<CheckedNodeId>, ViewRefusal> {
@@ -924,23 +1004,25 @@ pub enum ClauseBodyRefusal {
         requested: usize,
         source: std::collections::TryReserveError,
     },
-    #[error("the native scope owner retained its first unpaid charge")]
-    Unpaid,
 }
+
+/// The native locus of every clause-body read.
+const CLAUSE_BODIES: NativeJoinLocus = NativeJoinLocus {
+    source: NativeJoinLocusSource::Package,
+    form: "temporal_clause_bodies",
+};
 
 impl From<crate::wire_id::WireGraphPreparationError> for ClauseBodyRefusal {
     fn from(error: crate::wire_id::WireGraphPreparationError) -> Self {
         use crate::wire_id::WireGraphPreparationError as Error;
         match error {
-            Error::Denied => Self::Unpaid,
+            Error::Stopped(stop) => Self::Native(NativeRowError::stopped(stop, CLAUSE_BODIES)),
             Error::Allocation(source) => Self::Allocation(source),
             Error::NativeAllocation { requested, source } => {
                 Self::NativeAllocation { requested, source }
             }
             Error::References(_)
             | Error::Body(_)
-            | Error::Literal(_)
-            | Error::IdentityCopy(_)
             | Error::Integer(_)
             | Error::TextPayload(_)
             | Error::TextStorage(_)
@@ -977,6 +1059,7 @@ fn select_capture_parameters<'p>(
     formula: &[FormulaNodeUse<'p>],
     names: &[String],
     activation: &ActivationArgument,
+    (bounds, storage): (&Bounds, &StorageBudget),
     mut native: Option<(&mut NativeLedger<'_>, NativeJoinLocus)>,
 ) -> Result<Vec<Option<&'p CheckedNodeId>>, ClauseBodyRefusal> {
     if names.is_empty() {
@@ -1020,7 +1103,6 @@ fn select_capture_parameters<'p>(
                                 &candidate.node_id,
                                 id,
                                 budget,
-                                *locus,
                             )?
                             .is_eq()
                             {
@@ -1041,7 +1123,6 @@ fn select_capture_parameters<'p>(
                         )
                     },
                     budget,
-                    *locus,
                 );
                 result?;
             }
@@ -1063,7 +1144,10 @@ fn select_capture_parameters<'p>(
                             .err();
                         }
                     },
-                );
+                    bounds,
+                    storage,
+                )
+                .map_err(|stop| NativeRowError::stopped(stop, CLAUSE_BODIES))?;
                 if let Some(failure) = failure {
                     return Err(failure);
                 }
@@ -1126,7 +1210,7 @@ impl<'p> ClauseBodies<'p> {
         package: &'p CheckedPackageV2,
         budget: &mut NativeLedger<'_>,
     ) -> Result<Self, NativeRowError> {
-        let locus = native_row::start(budget, "temporal_clause_bodies")?;
+        let locus = native_row::start(budget, CLAUSE_BODIES.form)?;
         Ok(Self {
             graph: Graph::with_budget(package, budget, locus)?,
             locus,
@@ -1185,10 +1269,7 @@ impl<'p> ClauseBodies<'p> {
             }
         }
         let over = parameter_reference(graph, over)?;
-        if !matches!(
-            clock.literal_read().map(|read| read.value),
-            Some(CheckedLiteralValue::Text(_))
-        ) {
+        if !matches!(work.literal(clock)?, Some(CheckedLiteralValue::Text(_))) {
             return Err(ViewRefusal::UnresolvedClause.into());
         }
         let activation = read_activation_with(activation, &mut work)?;
@@ -1201,6 +1282,7 @@ impl<'p> ClauseBodies<'p> {
             &formula,
             &capture_names,
             &activation,
+            (work.budget.bounds(), work.budget.owner()),
             Some((work.budget, work.locus)),
         )?;
         Ok(ClauseBody {
@@ -1249,9 +1331,96 @@ impl FormulaWork for UnmeteredFormula {
     }
 }
 
+/// A formula walk that also decodes literals under its caller's bounds and
+/// storage owner.
+trait LiteralWork: FormulaWork {
+    fn literal<'t>(
+        &mut self,
+        term: &'t CheckedTerm,
+    ) -> Result<Option<CheckedLiteralValue<'t>>, Self::Error>;
+}
+
+/// Why the unmetered subject read stopped: the view's refusal, or the
+/// caller's stop.
+pub(super) enum SubjectFailure {
+    View(ViewRefusal),
+    Stopped(Stop),
+}
+
+impl From<ViewRefusal> for SubjectFailure {
+    fn from(refusal: ViewRefusal) -> Self {
+        Self::View(refusal)
+    }
+}
+
+impl From<Stop> for SubjectFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl SubjectFailure {
+    /// The stop outermost, the view's refusal inside.
+    pub(super) fn split<T>(read: Result<T, Self>) -> Result<Result<T, ViewRefusal>, Stop> {
+        match read {
+            Ok(value) => Ok(Ok(value)),
+            Err(Self::View(refusal)) => Ok(Err(refusal)),
+            Err(Self::Stopped(stop)) => Err(stop),
+        }
+    }
+}
+
+/// The unmetered walk with the caller's bounds for its literal reads.
+struct ExactFormula<'b> {
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+}
+
+impl FormulaWork for ExactFormula<'_> {
+    type Error = SubjectFailure;
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
+        list.reserve(1);
+        Ok(())
+    }
+    fn node(&mut self, _: &CheckedNodeId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn text(&mut self, _: &str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn interval(&mut self, _: &CheckedOperationInterval) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+impl LiteralWork for ExactFormula<'_> {
+    fn literal<'t>(
+        &mut self,
+        term: &'t CheckedTerm,
+    ) -> Result<Option<CheckedLiteralValue<'t>>, Self::Error> {
+        Ok(term
+            .literal_read(self.bounds, self.storage)?
+            .map(|read| read.value))
+    }
+}
+
 struct MeteredFormula<'a, 'l> {
     budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
+}
+
+impl LiteralWork for MeteredFormula<'_, '_> {
+    fn literal<'t>(
+        &mut self,
+        term: &'t CheckedTerm,
+    ) -> Result<Option<CheckedLiteralValue<'t>>, Self::Error> {
+        term.literal_read(self.budget.bounds(), self.budget.owner())
+            .map(|read| read.map(|read| read.value))
+            .map_err(|stop| NativeRowError::stopped(stop, self.locus).into())
+    }
 }
 impl FormulaWork for MeteredFormula<'_, '_> {
     type Error = ClauseBodyRefusal;

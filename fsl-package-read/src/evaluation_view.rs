@@ -460,6 +460,9 @@ pub enum ViewFailure {
     /// identity set.
     #[cfg(feature = "std")]
     Exhausted(Box<NativeJoinLimitError>),
+    /// The caller's bounds, cancellation or storage owner stopped the view
+    /// before the read's own native ceiling; no view exists.
+    Stopped(filament_exact::Stop),
 }
 
 /// The successful, immutable current-snapshot authority for protocol slots.

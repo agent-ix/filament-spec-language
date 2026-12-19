@@ -247,7 +247,10 @@ impl Inputs<'_, '_> {
         claim: &OccurrenceKey,
         budget: &mut Budget<'_>,
     ) -> Result<Vec<u8>, BareClauseRefusal> {
-        let key = self.graph.key(node).map_err(|_| malformed(claim))?;
+        let key = self
+            .graph
+            .key(node, budget.bounds, budget.owner)
+            .map_err(super::hyper_key(claim))?;
         struct Discard;
         impl filament_canonical::Sink for Discard {
             fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
@@ -463,9 +466,12 @@ fn local(
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
 ) -> Result<Encoded, BareClauseRefusal> {
-    let level = super::group_member(body, "level")
-        .and_then(super::integer)
-        .ok_or_else(|| malformed(claim))?;
+    let level = super::integer(
+        super::group_member(body, "level"),
+        budget.bounds,
+        budget.owner,
+    )?
+    .ok_or_else(|| malformed(claim))?;
     let traces = locals.get(id).ok_or_else(|| match scope {
         Scope::Conjunct => malformed(claim),
         Scope::Atom => pending(id, "hyper-local-binder"),
@@ -694,9 +700,12 @@ fn expression(
                         {
                             return Err(malformed(claim));
                         }
-                        let level = super::group_member(&declared.body, "level")
-                            .and_then(super::integer)
-                            .ok_or_else(|| malformed(claim))?;
+                        let level = super::integer(
+                            super::group_member(&declared.body, "level"),
+                            budget.bounds,
+                            budget.owner,
+                        )?
+                        .ok_or_else(|| malformed(claim))?;
                         let level = u64::try_from(level)
                             .map_err(|_| malformed(claim))?
                             .to_be_bytes();
@@ -851,9 +860,13 @@ fn body(
         let mut found = None;
         for id in inputs.nodes.keys() {
             budget.charge(1, 0)?;
-            if inputs.graph.key(id).as_ref().ok() == Some(key) {
-                found = Some(*id);
-                break;
+            match inputs.graph.key(id, budget.bounds, budget.owner) {
+                Ok(read) if read == *key => {
+                    found = Some(*id);
+                    break;
+                }
+                Err(crate::wire_id::WireIdError::Stopped(stop)) => return Err(stop.into()),
+                Ok(_) | Err(_) => {}
             }
         }
         let id = found.ok_or_else(|| malformed(claim))?;

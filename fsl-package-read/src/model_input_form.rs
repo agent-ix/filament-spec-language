@@ -415,9 +415,8 @@ fn transition_is_covered<'p>(
     let Some(anchor) = argument(node, "anchor").and_then(reference) else {
         return Ok(false);
     };
-    let Some((context, operation_name)) = package
-        .operation_anchor(anchor, budget.bounds(), budget.storage_owner())
-        .map_err(|stop| ImportedClauseFailure::Preparation(stop.into()))?
+    let Some((context, operation_name)) =
+        package.operation_anchor_ref(anchor, budget.bounds(), budget.storage_owner())?
     else {
         return Ok(false);
     };

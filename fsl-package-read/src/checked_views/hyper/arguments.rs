@@ -232,6 +232,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                         operations,
                         shape,
                     } => {
+                        let exact = (budget.bounds, budget.owner);
                         let admitted = fsl_semantics::source::package_argument_read(
                             (model, types, operations),
                             (&key, &owner),
@@ -240,6 +241,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                             &parameter,
                             payload,
                             &mut |work, storage| budget.charge(work, storage),
+                            exact,
                         )?;
                         Some(admitted.ok_or_else(shape)?)
                     }
@@ -291,8 +293,9 @@ impl<'a, 'p> Selection<'a, 'p> {
                     .ok_or_else(bad)?;
                 budget.charge(name.len(), name.len().saturating_mul(2).saturating_add(32))?;
                 if let Some((trace, label)) = read_name(name) {
-                    let level = group_member(&node.body, "level")
-                        .and_then(integer)
+                    let level = group_member(&node.body, "level");
+                    let level = integer(level, budget.bounds, budget.owner)
+                        .map_err(BareClauseRefusal::from)?
                         .ok_or_else(bad)?;
                     // S3 assigns each distinct written read its first-use
                     // position before any symmetric operand normalization.
