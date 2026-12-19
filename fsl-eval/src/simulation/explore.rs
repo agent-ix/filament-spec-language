@@ -18,13 +18,13 @@ use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
 
 /// The initial states of a transition system, pulled one at a time.
@@ -43,6 +43,26 @@ pub struct Plain<I>(pub I);
 impl<S, E, I: Iterator<Item = Result<S, E>>> InitialStream<S, E> for Plain<I> {
     fn next_with(&mut self, _: &mut EvalContext<'_>) -> Option<Result<S, E>> {
         self.0.next()
+    }
+}
+
+/// An [`InitialStream`] that builds each state from the next item of a source
+/// iterator, with the route's context.
+pub struct Staged<I, F> {
+    /// The recipes, in declaration order.
+    pub source: I,
+    /// Builds the state of one recipe.
+    pub build: F,
+}
+
+impl<S, E, I, F> InitialStream<S, E> for Staged<I, F>
+where
+    I: Iterator,
+    F: FnMut(I::Item, &mut EvalContext<'_>) -> Result<S, E>,
+{
+    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> Option<Result<S, E>> {
+        let item = self.source.next()?;
+        Some((self.build)(item, ctx))
     }
 }
 
@@ -839,9 +859,7 @@ mod packed_queue_tests {
         type Finding = ();
         type InitialError = Infallible;
 
-        fn initial_iter(
-            &self,
-        ) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
             Plain(std::iter::once(Ok(0)))
         }
 
@@ -889,9 +907,7 @@ mod packed_queue_tests {
         type Finding = ();
         type InitialError = Infallible;
 
-        fn initial_iter(
-            &self,
-        ) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
             Plain(std::iter::once(Ok(0)))
         }
 
