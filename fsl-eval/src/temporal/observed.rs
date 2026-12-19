@@ -1210,9 +1210,8 @@ impl TemporalLetters for ObservedLetters<'_> {
                 });
         }
         if self.windows.is_some() && self.clause.aggregates().contains_key(&atom.index()) {
-            let mut visit = |ctx: &mut EvalContext<'_>| {
-                super::visit::visit(ctx).map_err(LetterStop::Incomplete)
-            };
+            // The window dispatches the context for each position it visits.
+            let mut visit = |_ctx: &mut EvalContext<'_>| Ok(());
             return match self.read_aggregate(atom, position, ctx, &mut visit)? {
                 Valuation::True => Ok(AtomReading::True),
                 Valuation::False => Ok(AtomReading::False),
@@ -2273,8 +2272,8 @@ impl PackageLetters<'_> {
         position: TemporalPosition,
         ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
-        let mut visit =
-            |ctx: &mut EvalContext<'_>| super::visit::visit(ctx).map_err(LetterStop::Incomplete);
+        // The window dispatches the context for each position it visits.
+        let mut visit = |_ctx: &mut EvalContext<'_>| Ok(());
         match self.aggregate_valuation(atom, position, ctx, &mut visit)? {
             Valuation::True => Ok(AtomReading::True),
             Valuation::False => Ok(AtomReading::False),

@@ -243,10 +243,8 @@ impl PackageLetters<'_> {
         position: TemporalPosition,
         ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
-        let mut visit = |ctx: &mut EvalContext<'_>| {
-            ctx.charge(Charge::new(ChargePoint::TemporalVisit))
-                .map_err(LetterStop::Incomplete)
-        };
+        // The window dispatches the context for each position it visits.
+        let mut visit = |_ctx: &mut EvalContext<'_>| Ok(());
         match self.aggregate_valuation(atom, position, ctx, &mut visit)? {
             Valuation::True => Ok(AtomReading::True),
             Valuation::False => Ok(AtomReading::False),

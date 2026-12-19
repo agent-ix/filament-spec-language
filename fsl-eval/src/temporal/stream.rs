@@ -1558,8 +1558,7 @@ mod walk_tests {
     use filament_checked::model::temporal::{
         Activation, CaptureSite, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
     };
-    use filament_exact::{Meter, NodeKey, PathSegment, ValueType};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+    use filament_exact::{NodeKey, PathSegment, ValueType};
     use ix_trace_rs::trace;
 
     use super::{evaluate, fault, join, not, slot, take, ClauseStream, Node, Plan, Res, Stop, Tri};
@@ -1610,10 +1609,11 @@ mod walk_tests {
             None,
             false,
         );
-        let mut ctx = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        ClauseStream::open(&clause, &mut ctx)
-            .expect("a position profile")
-            .expect("an unlimited ctx")
+        crate::temporal::testing::with_context(&crate::temporal::testing::bounds(), |ctx| {
+            ClauseStream::open(&clause, ctx)
+                .expect("a position profile")
+                .expect("an unlimited ctx")
+        })
     }
 
     fn scan() -> Res {

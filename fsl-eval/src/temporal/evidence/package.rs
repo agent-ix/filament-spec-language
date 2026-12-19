@@ -19,7 +19,7 @@ use filament_checked::model::temporal::{
     UnaryTemporal,
 };
 use filament_eval::CallFailure;
-use filament_exact::Meter;
+use crate::context::EvalContext;
 use fsl_package_read::checked_views::{
     activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
     ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
@@ -574,6 +574,7 @@ impl<'p> EvidencePackage<'p> {
         &self,
         clause: &CheckedNodeId,
         occurrence: Option<&CheckedOccurrence>,
+        ctx: &EvalContext<'_>,
     ) -> Result<EvidenceSubject<'_>, CallFailure> {
         let unresolved = || refusal("clause-root-unresolved", "clause", &[]);
         let unreadable = |reason: &'static str| {
@@ -626,7 +627,7 @@ impl<'p> EvidencePackage<'p> {
         let profile = finite_window_profile(profile_row.definition.identity.as_ref())
             .ok_or_else(|| unreadable("profile-unknown"))?;
         let graph = view.formula_graph();
-        let formula = ClauseFormula::of_graph(graph);
+        let formula = ClauseFormula::of_graph(graph, ctx);
         let reads = view_bound_atoms(&view).map_err(|_| unreadable("atom-count"))?;
         let instance_bound =
             bound_atom_indices(graph, &reads).ok_or_else(|| unreadable("atom-count"))?;
@@ -726,10 +727,10 @@ impl<'p> EvidencePackage<'p> {
         producer: &filament_observation::AdmittedStaticBundle,
         clause: &CheckedNodeId,
         request: &EvidenceRequest,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EvaluatedEvidence, CallFailure> {
-        let subject = self.subject(clause, request.occurrence.as_ref())?;
-        evaluate_temporal_evidence(producer, &subject, request, meter)
+        let subject = self.subject(clause, request.occurrence.as_ref(), &*ctx)?;
+        evaluate_temporal_evidence(producer, &subject, request, ctx)
     }
 }
 

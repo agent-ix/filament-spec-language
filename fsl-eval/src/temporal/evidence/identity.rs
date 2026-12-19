@@ -35,8 +35,6 @@ pub enum IdentityMember {
     Progress,
     /// The thirteen ceilings of FR-523.
     Ceilings,
-    /// The meter's work-unit ceiling.
-    MeterCeiling,
     /// The trigger identity of an evidence result.
     Trigger,
     /// The retained-instance entries of the request's `EvidenceLedger` for
@@ -74,7 +72,6 @@ impl IdentityMember {
             | Self::Trace
             | Self::Progress
             | Self::Ceilings
-            | Self::MeterCeiling
             | Self::Trigger
             | Self::Deliveries
             | Self::Origins
@@ -94,17 +91,16 @@ impl IdentityMember {
             Self::Trace => 4,
             Self::Progress => 5,
             Self::Ceilings => 6,
-            Self::MeterCeiling => 7,
-            Self::Trigger => 8,
-            Self::RetainedInstances => 9,
-            Self::ProgressLedger => 10,
-            Self::Relation => 11,
-            Self::Deliveries => 12,
-            Self::Origins => 13,
-            Self::Anchor => 14,
-            Self::Evicted => 15,
-            Self::Correspondence => 16,
-            Self::Occurrence => 17,
+            Self::Trigger => 7,
+            Self::RetainedInstances => 8,
+            Self::ProgressLedger => 9,
+            Self::Relation => 10,
+            Self::Deliveries => 11,
+            Self::Origins => 12,
+            Self::Anchor => 13,
+            Self::Evicted => 14,
+            Self::Correspondence => 15,
+            Self::Occurrence => 16,
         }
     }
 }
@@ -178,13 +174,12 @@ impl ResultIdentity {
     /// refuse. Member payloads are validated against the request by
     /// [`super::matches_result_identity`].
     pub fn input_identity_from_bytes(bytes: &[u8]) -> Option<InputIdentity> {
-        Self::read_encoding(bytes).map(|(input, _)| input)
+        Self::read_encoding(bytes)
     }
 
-    pub(super) fn read_encoding(mut bytes: &[u8]) -> Option<(InputIdentity, u64)> {
+    pub(super) fn read_encoding(mut bytes: &[u8]) -> Option<InputIdentity> {
         let mut input = Vec::new();
         let mut previous = 0;
-        let mut meter_ceiling = None;
         while let Some((&tag, rest)) = bytes.split_first() {
             let member = match tag {
                 1 => IdentityMember::Clause,
@@ -193,17 +188,16 @@ impl ResultIdentity {
                 4 => IdentityMember::Trace,
                 5 => IdentityMember::Progress,
                 6 => IdentityMember::Ceilings,
-                7 => IdentityMember::MeterCeiling,
-                8 => IdentityMember::Trigger,
-                9 => IdentityMember::RetainedInstances,
-                10 => IdentityMember::ProgressLedger,
-                11 => IdentityMember::Relation,
-                12 => IdentityMember::Deliveries,
-                13 => IdentityMember::Origins,
-                14 => IdentityMember::Anchor,
-                15 => IdentityMember::Evicted,
-                16 => IdentityMember::Correspondence,
-                17 => IdentityMember::Occurrence,
+                7 => IdentityMember::Trigger,
+                8 => IdentityMember::RetainedInstances,
+                9 => IdentityMember::ProgressLedger,
+                10 => IdentityMember::Relation,
+                11 => IdentityMember::Deliveries,
+                12 => IdentityMember::Origins,
+                13 => IdentityMember::Anchor,
+                14 => IdentityMember::Evicted,
+                15 => IdentityMember::Correspondence,
+                16 => IdentityMember::Occurrence,
                 _ => return None,
             };
             if tag != previous + 1 {
@@ -214,9 +208,6 @@ impl ResultIdentity {
                 usize::try_from(u64::from_be_bytes(rest.get(..8)?.try_into().ok()?)).ok()?;
             let end = 9_usize.checked_add(length)?;
             let encoded = bytes.get(..end)?;
-            if member == IdentityMember::MeterCeiling {
-                meter_ceiling = Some(u64::from_be_bytes(encoded.get(9..)?.try_into().ok()?));
-            }
             if member.is_input() {
                 input.extend_from_slice(encoded);
             }
@@ -225,7 +216,7 @@ impl ResultIdentity {
         if previous != IdentityMember::Occurrence.tag() {
             return None;
         }
-        Some((InputIdentity(input.into_boxed_slice()), meter_ceiling?))
+        Some(InputIdentity(input.into_boxed_slice()))
     }
 
     /// The identity's bytes, the encoding of its members.
@@ -302,13 +293,6 @@ impl IdentityBuilder {
             })
             .finish();
         self.member(IdentityMember::Ceilings, bytes)
-    }
-
-    /// Set the meter's work-unit ceiling.
-    #[must_use]
-    pub fn meter_ceiling(self, work_units: u64) -> Self {
-        let bytes = MemberEncoder::new().u64(work_units).finish();
-        self.member(IdentityMember::MeterCeiling, bytes)
     }
 
     fn encode(&self, input_only: bool) -> Box<[u8]> {

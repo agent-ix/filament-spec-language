@@ -31,7 +31,9 @@ use filament_contract_model::{
     CheckedOperationRational, CheckedTerm,
 };
 
+use super::numbers::Numbers;
 use super::evidence::ClauseWork;
+use crate::context::EvalContext;
 use super::evidence::{shape, NodeReach, NodeShape, ReachFault};
 use super::plan::{Base, Node, Plan, Scan, Window};
 use super::window::{AggregateAtom, AggregateTerm, PastWindow};
@@ -160,7 +162,7 @@ pub struct ClauseFormula {
     /// The atom index of each node, `None` for a node that is no atom.
     atom_of: Vec<Option<u64>>,
     /// Package aggregate atoms keyed by their shared atom index.
-    aggregate_atoms: Vec<Option<AggregateAtom>>,
+    aggregate_atoms: std::sync::Arc<Vec<Option<AggregateAtom>>>,
     root: usize,
 }
 
@@ -199,7 +201,7 @@ impl ClauseFormula {
             },
             ids,
             atom_of,
-            aggregate_atoms: Vec::new(),
+            aggregate_atoms: std::sync::Arc::default(),
             root: formula.root().index(),
         }
     }
@@ -209,9 +211,13 @@ impl ClauseFormula {
     /// are uses of one formula node and are one node of the formula; the
     /// atom index of an atom node is its number among the distinct atom
     /// nodes in the order of their first use.
-    pub fn of_graph(graph: &[FormulaNodeUse<'_>]) -> Self {
+    ///
+    /// The package aggregates' exact numbers are read under the bounds and
+    /// builder storage of `ctx`; an aggregate whose numbers stop there reads
+    /// as absent, and the evaluator faults on its first use.
+    pub fn of_graph(graph: &[FormulaNodeUse<'_>], ctx: &EvalContext<'_>) -> Self {
         match Built::of(graph) {
-            Ok(built) => built.formula(graph),
+            Ok(built) => built.formula(graph, &Numbers::of(ctx)),
             Err(fault) => Self {
                 shapes: Err(fault),
                 plan: Err(InternalFault::new(
@@ -220,7 +226,7 @@ impl ClauseFormula {
                 )),
                 ids: Vec::new(),
                 atom_of: Vec::new(),
-                aggregate_atoms: Vec::new(),
+                aggregate_atoms: std::sync::Arc::default(),
                 root: 0,
             },
         }
@@ -323,30 +329,36 @@ fn aggregate_integer(term: &CheckedTerm, key: &str) -> Result<Integer, InternalF
     }
 }
 
-fn aggregate_rational(term: &CheckedTerm, key: &str) -> Result<Rational, InternalFault> {
+fn aggregate_rational(
+    term: &CheckedTerm,
+    key: &str,
+    numbers: &Numbers<'_>,
+) -> Result<Rational, InternalFault> {
     let value = aggregate_binding(term, key)
         .and_then(CheckedTerm::literal_read)
         .map(|literal| literal.value)
         .ok_or_else(aggregate_fault)?;
     match value {
         CheckedLiteralValue::Integer(value) => {
-            let integer = value.to_string().parse().map_err(|_| aggregate_fault())?;
-            Ok(Rational::from_integer(integer))
+            let integer: Integer = value.to_string().parse().map_err(|_| aggregate_fault())?;
+            numbers.rational(&integer).map_err(|_| aggregate_fault())
         }
         CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } => Rational::new(
-            numerator
+        } => {
+            let numerator: Integer = numerator
                 .to_string()
                 .parse()
-                .map_err(|_| aggregate_fault())?,
-            denominator
+                .map_err(|_| aggregate_fault())?;
+            let denominator: Integer = denominator
                 .to_string()
                 .parse()
-                .map_err(|_| aggregate_fault())?,
-        )
-        .map_err(|_| aggregate_fault()),
+                .map_err(|_| aggregate_fault())?;
+            numbers
+                .ratio(&numerator, &denominator)
+                .map_err(|_| aggregate_fault())
+        }
         _ => Err(aggregate_fault()),
     }
 }
@@ -354,14 +366,17 @@ fn aggregate_rational(term: &CheckedTerm, key: &str) -> Result<Rational, Interna
 /// `#[string_edge]`: turns checked package string tokens into typed aggregate
 /// discriminants before evaluator branching.
 #[ix_trace_rs::string_edge]
-fn aggregate_atom(term: &CheckedTerm) -> Result<AggregateAtom, InternalFault> {
+fn aggregate_atom(
+    term: &CheckedTerm,
+    numbers: &Numbers<'_>,
+) -> Result<AggregateAtom, InternalFault> {
     let kind = match aggregate_text(term, "kind")? {
         "count" => AggregateKind::Count,
         "sum" => AggregateKind::Sum,
         "min" => AggregateKind::Min,
         "max" => AggregateKind::Max,
         "fraction" => AggregateKind::Fraction,
-        "quantile" => AggregateKind::Quantile(aggregate_rational(term, "q")?),
+        "quantile" => AggregateKind::Quantile(aggregate_rational(term, "q", numbers)?),
         _ => return Err(aggregate_fault()),
     };
     let window = match aggregate_text(term, "window_kind")? {
@@ -378,8 +393,8 @@ fn aggregate_atom(term: &CheckedTerm) -> Result<AggregateAtom, InternalFault> {
         // Duration terms are carried in the package as quantities of the
         // clause clock's unit; their magnitudes are exact rationals.
         "duration" => PastWindow::Duration {
-            a: aggregate_rational(term, "lower")?,
-            b: aggregate_rational(term, "upper")?,
+            a: aggregate_rational(term, "lower", numbers)?,
+            b: aggregate_rational(term, "upper", numbers)?,
         },
         _ => return Err(aggregate_fault()),
     };
@@ -387,7 +402,7 @@ fn aggregate_atom(term: &CheckedTerm) -> Result<AggregateAtom, InternalFault> {
         .to_string()
         .parse()
         .map_err(|_| aggregate_fault())?;
-    let aggregate = AggregateTerm::new(kind, window, min_count).map_err(|_| aggregate_fault())?;
+    let aggregate = AggregateTerm::new(kind, window, min_count, numbers).map_err(|_| aggregate_fault())?;
     let comparison = match aggregate_text(term, "comparison")? {
         "<" => ComparisonOperator::Less,
         "<=" => ComparisonOperator::LessOrEqual,
@@ -399,7 +414,7 @@ fn aggregate_atom(term: &CheckedTerm) -> Result<AggregateAtom, InternalFault> {
     Ok(AggregateAtom::new(
         aggregate,
         comparison,
-        aggregate_rational(term, "threshold")?,
+        aggregate_rational(term, "threshold", numbers)?,
     ))
 }
 
@@ -504,7 +519,7 @@ impl Built {
         Ok(Self { order: post, first })
     }
 
-    fn formula(&self, graph: &[FormulaNodeUse<'_>]) -> ClauseFormula {
+    fn formula(&self, graph: &[FormulaNodeUse<'_>], numbers: &Numbers<'_>) -> ClauseFormula {
         let mut index_of: BTreeMap<usize, usize> = BTreeMap::new();
         for (arena, position) in self.order.iter().enumerate() {
             index_of.insert(*position, arena);
@@ -554,7 +569,8 @@ impl Built {
         by_number.sort_unstable();
         let atoms: Vec<usize> = by_number.into_iter().map(|(_, arena)| arena).collect();
         let aggregate_count = numbers.iter().flatten().count();
-        let mut aggregate_atoms = vec![None; aggregate_count];
+        let mut aggregate_atoms: Vec<Option<AggregateAtom>> =
+            (0..aggregate_count).map(|_| None).collect();
         for (position, entry) in graph.iter().enumerate() {
             if entry.kind() != Some(FormulaOperation::Aggregate) {
                 continue;
@@ -562,7 +578,7 @@ impl Built {
             if let (Some(number), Some(term)) =
                 (numbers.get(position).copied().flatten(), entry.aggregate)
             {
-                if let Ok(atom) = aggregate_atom(term) {
+                if let Ok(atom) = aggregate_atom(term, numbers) {
                     if let Some(slot) = usize::try_from(number)
                         .ok()
                         .and_then(|number| aggregate_atoms.get_mut(number))
@@ -591,7 +607,7 @@ impl Built {
             plan,
             ids,
             atom_of,
-            aggregate_atoms,
+            aggregate_atoms: std::sync::Arc::new(aggregate_atoms),
             root: 0,
         }
     }

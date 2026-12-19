@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
-use filament_exact::{Charge, ChargePoint, Incomplete, LimitKind, Meter};
+use filament_exact::LimitKind;
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 
@@ -22,7 +22,9 @@ use super::activation::{
     ClauseShape, FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
 };
 use super::binding::{AuthenticatedBinding, ClauseSelection};
-use super::counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
+use super::counters::{CallCounters, ClauseStop, Counts, EvidenceStop, LimitReached, Visit};
+use crate::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use super::identity::{
     IdentityBuilder, IdentityMember, InputIdentity, MemberEncoder, ResultIdentity,
 };
@@ -231,13 +233,9 @@ impl Outcome {
 fn incomplete_of(stop: EvidenceStop) -> EvidenceIncomplete {
     match stop {
         EvidenceStop::Limit(reached) => EvidenceIncomplete::Limit(reached),
-        EvidenceStop::Meter {
-            incomplete,
-            instance,
-        } => EvidenceIncomplete::Meter {
-            incomplete,
-            instance,
-        },
+        EvidenceStop::Stopped { record, instance } => {
+            EvidenceIncomplete::Stopped { record, instance }
+        }
     }
 }
 
@@ -258,22 +256,22 @@ fn incomplete_of(stop: EvidenceStop) -> EvidenceIncomplete {
 /// A caller-admitted producer bundle is mandatory:
 /// ```compile_fail
 /// use fsl_eval::temporal::evidence::{evaluate_temporal_evidence, EvidenceSubject, EvidenceRequest};
-/// fn missing_bundle(subject: &EvidenceSubject<'_>, request: &EvidenceRequest, meter: &mut filament_exact::Meter) {
-///     let _ = evaluate_temporal_evidence(subject, request, meter);
+/// fn missing_bundle(subject: &EvidenceSubject<'_>, request: &EvidenceRequest, ctx: &mut fsl_eval::context::EvalContext<'_>) {
+///     let _ = evaluate_temporal_evidence(subject, request, ctx);
 /// }
 /// ```
 pub fn evaluate_temporal_evidence(
     producer: &filament_observation::AdmittedStaticBundle,
     subject: &EvidenceSubject<'_>,
     request: &EvidenceRequest,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<EvaluatedEvidence, CallFailure> {
     let resolved = resolve(subject, request)?;
-    let facts = admit(&resolved, request, meter)?;
+    let facts = admit(&resolved, request)?;
     let shape = resolved.shape();
-    let outcome = assess(producer, &facts, &shape, meter)?;
+    let outcome = assess(producer, &facts, &shape, ctx)?;
     Ok(EvaluatedEvidence {
-        result: conclude(&facts, outcome, meter),
+        result: conclude(&facts, outcome),
     })
 }
 
@@ -344,9 +342,9 @@ pub fn matches_result_identity(
     request: &EvidenceRequest,
     bytes: &[u8],
 ) -> Result<bool, CallFailure> {
-    let Some((_, meter_ceiling)) = ResultIdentity::read_encoding(bytes) else {
+    if ResultIdentity::read_encoding(bytes).is_none() {
         return Ok(false);
-    };
+    }
     let resolved = resolve(subject, request)?;
     let authenticated = request
         .binding
@@ -357,21 +355,14 @@ pub fn matches_result_identity(
         resolved.occurrence_key.clone(),
         resolved.occurrence,
     );
-    let identity = identity_of(
-        &resolved,
-        request,
-        &authenticated,
-        &obligation,
-        meter_ceiling,
-    )
-    .map_err(|_| fault("identity-members-encode"))?;
+    let identity = identity_of(&resolved, request, &authenticated, &obligation)
+        .map_err(|_| fault("identity-members-encode"))?;
     Ok(identity.result_identity().as_bytes() == bytes)
 }
 
 fn admit<'a>(
     subject: &'a ResolvedSubject<'a>,
     request: &'a EvidenceRequest,
-    meter: &Meter,
 ) -> Result<Facts<'a>, CallFailure> {
     admit_aggregate_samples(subject.facts.formula(), request)?;
     let declaration = subject.selection.declaration;
@@ -411,14 +402,8 @@ fn admit<'a>(
         ProgressAdmission::Ledger(ledger) => (ledger, None),
         ProgressAdmission::Limit(limit) => (request.progress_ledger.clone(), Some(limit)),
     };
-    let identity = identity_of(
-        subject,
-        request,
-        &authenticated,
-        &obligation,
-        meter.limits().work_units,
-    )
-    .map_err(|_| fault("identity-members-encode"))?;
+    let identity = identity_of(subject, request, &authenticated, &obligation)
+        .map_err(|_| fault("identity-members-encode"))?;
     let (result_identity, input_identity) = (identity.result_identity(), identity.input_identity());
     let (lineage, superseded) = admit_relation(request, &obligation, &input_identity)?;
     match subject.facts.activation() {
@@ -912,7 +897,6 @@ fn identity_of(
     request: &EvidenceRequest,
     authenticated: &AuthenticatedBinding,
     obligation: &ObligationKey,
-    meter_ceiling: u64,
 ) -> Result<IdentityBuilder, super::identity::MemberFault> {
     let cover = match request.cover {
         ClockCover::Exact => MemberEncoder::new().u64(0).finish(),
@@ -938,7 +922,6 @@ fn identity_of(
         .clause(subject.selection.declaration)?
         .authenticated(authenticated)?
         .ceilings(&request.limits)
-        .meter_ceiling(meter_ceiling)
         .member(IdentityMember::Cover, cover)
         .member(IdentityMember::Trace, encode_trace(subject, request)?)
         .member(IdentityMember::Progress, encode_progress(request))
@@ -1058,26 +1041,28 @@ fn result_bytes(outcome: &Outcome, facts: &Facts<'_>) -> (u64, u64) {
     totals(&lengths)
 }
 
-/// The `Incomplete` a counter stop hands the evaluator, which stops the run;
-/// the stop itself is kept by the charger.
-fn halted(limit: &LimitReached) -> Incomplete {
-    Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: limit.value,
-        consumed: limit.value,
-        next_charge: filament_exact::Integer::from(1_u64),
-        charge_point: ChargePoint::TemporalVisit,
-    }
-}
-
-/// Charges the evaluator's units on the call's counters and evaluator meter.
-struct UnitCharger<'c, 'm> {
-    call: &'c mut CallMeter<'m>,
+/// Counts the evaluator's units on the call's counters; the evaluator
+/// dispatches the execution context itself.
+struct UnitCharger<'c> {
+    counts: &'c mut Counts,
     stop: Option<EvidenceStop>,
 }
 
-impl WindowCharge for UnitCharger<'_, '_> {
-    fn charge(&mut self, unit: WindowUnit) -> Result<(), Incomplete> {
+impl UnitCharger<'_> {
+    fn count(&mut self, visit: Visit) -> Result<(), Box<StopRecord>> {
+        match self.counts.count(visit) {
+            Ok(()) => Ok(()),
+            Err(limit) => {
+                let record = limit.record();
+                self.stop = Some(EvidenceStop::Limit(limit));
+                Err(record)
+            }
+        }
+    }
+}
+
+impl WindowCharge for UnitCharger<'_> {
+    fn charge(&mut self, unit: WindowUnit) -> Result<(), Box<StopRecord>> {
         let visit = match unit {
             WindowUnit::Step => Visit::Step,
             WindowUnit::Scan => Visit::Scan,
@@ -1086,31 +1071,11 @@ impl WindowCharge for UnitCharger<'_, '_> {
             WindowUnit::SilentStep => Visit::SilentStep,
             WindowUnit::SilentScan => Visit::SilentScan,
         };
-        match self.call.visit(visit) {
-            Ok(()) => Ok(()),
-            Err(stop) => {
-                let incomplete = match &stop {
-                    EvidenceStop::Limit(limit) => halted(limit),
-                    EvidenceStop::Meter { incomplete, .. } => incomplete.clone(),
-                };
-                self.stop = Some(stop);
-                Err(incomplete)
-            }
-        }
+        self.count(visit)
     }
 
-    fn aggregate_window_visit(&mut self, meter: &mut Meter) -> Result<(), Incomplete> {
-        match self.call.visit_with_meter(Visit::Lookup, meter) {
-            Ok(()) => Ok(()),
-            Err(stop) => {
-                let incomplete = match &stop {
-                    EvidenceStop::Limit(limit) => halted(limit),
-                    EvidenceStop::Meter { incomplete, .. } => incomplete.clone(),
-                };
-                self.stop = Some(stop);
-                Err(incomplete)
-            }
-        }
+    fn aggregate_window_visit(&mut self) -> Result<(), Box<StopRecord>> {
+        self.count(Visit::Lookup)
     }
 }
 
@@ -1141,7 +1106,7 @@ struct EvidenceAggregateSamples<'a> {
     atom_index: u64,
     instance_bound: bool,
     assessed: Option<&'a SemanticTriggerIdentity>,
-    kind: AggregateKind,
+    kind: &'a AggregateKind,
 }
 
 impl<'a> EvidenceAggregateSamples<'a> {
@@ -1162,7 +1127,7 @@ impl<'a> EvidenceAggregateSamples<'a> {
         let Some(sample) = samples.and_then(|samples| samples.get(&self.atom_index)) else {
             return Ok(None);
         };
-        if !sample.is_taken_by(&self.kind) {
+        if !sample.is_taken_by(self.kind) {
             return Err(LetterStop::Fault(InternalFault::new(
                 "temporal.evidence",
                 "aggregate-sample-kind-validated-on-admission",
@@ -1176,7 +1141,7 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         Ok(match self.at(position)? {
             None => WindowRead::Missing,
@@ -1191,11 +1156,15 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
     fn value(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<filament_exact::Rational>, LetterStop> {
         Ok(match self.at(position)? {
             None => WindowRead::Missing,
-            Some(AggregateSample::Value(value)) => WindowRead::Defined(value.clone()),
+            Some(AggregateSample::Value(value)) => WindowRead::Defined(
+                crate::temporal::numbers::Numbers::of(&*ctx)
+                    .copy(value)
+                    .map_err(|stop| LetterStop::of_kernel(&*ctx, stop))?,
+            ),
             Some(AggregateSample::Undefined(cause)) => WindowRead::Undefined(cause.clone()),
             Some(
                 AggregateSample::Excluded | AggregateSample::Holds(_) | AggregateSample::Counted,
@@ -1211,7 +1180,7 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         Ok(match self.at(position)? {
             None => WindowRead::Missing,
@@ -1240,9 +1209,9 @@ impl TemporalLetters for EvidenceLetters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
-        match self.valuation(atom, position, meter)? {
+        match self.valuation(atom, position, ctx)? {
             Valuation::True => Ok(AtomReading::True),
             Valuation::False => Ok(AtomReading::False),
             Valuation::Missing | Valuation::Undefined(_) => {
@@ -1255,35 +1224,33 @@ impl TemporalLetters for EvidenceLetters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Valuation, LetterStop> {
-        let mut visit = |meter: &mut Meter| {
-            meter
-                .charge(Charge::new(ChargePoint::TemporalVisit))
-                .map_err(LetterStop::Incomplete)
-        };
-        self.valuation_with_window_visits(atom, position, meter, &mut visit)
+        // The window dispatches the context for each position it visits.
+        let mut visit = |_ctx: &mut EvalContext<'_>| Ok(());
+        self.valuation_with_window_visits(atom, position, ctx, &mut visit)
     }
 
     fn valuation_with_window_visits(
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
-        visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut dyn FnMut(&mut EvalContext<'_>) -> Result<(), LetterStop>,
     ) -> Result<Valuation, LetterStop> {
         let atom_index = self
             .formula
             .atom_index(atom.index())
             .ok_or_else(|| Self::invariant("letter-read-is-an-atom"))?;
-        if let Some(aggregate) = self.formula.aggregate_atom(atom_index) {
+        let formula: &'a ClauseFormula = self.formula;
+        if let Some(aggregate) = formula.aggregate_atom(atom_index) {
             let mut source = EvidenceAggregateSamples {
                 request: self.request,
                 trace: self.trace,
                 atom_index,
                 instance_bound: self.bound.contains(&atom_index),
                 assessed: self.assessed,
-                kind: aggregate.kind().clone(),
+                kind: aggregate.kind(),
             };
             let trace = self
                 .trace
@@ -1294,7 +1261,7 @@ impl TemporalLetters for EvidenceLetters<'_> {
                 &mut source,
                 self.max_window_values,
                 position,
-                meter,
+                ctx,
                 visit,
             )?;
             if value == Valuation::Missing {
@@ -1380,7 +1347,7 @@ impl TemporalLetters for EvidenceLetters<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         // The anchored run never asks: the instance's guard was established
         // when it was created.
@@ -1390,7 +1357,7 @@ impl TemporalLetters for EvidenceLetters<'_> {
     fn captures(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         // The instance's captures were established once, by `activate`.
         Ok(CaptureReading::Fixed)
@@ -1408,7 +1375,7 @@ fn watermark_of(request: &EvidenceRequest) -> Watermark {
 /// never makes a verdict more definite than the evidence supports.
 fn admit_trace(
     facts: &Facts<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<TimestampedTrace, Box<Outcome>>, CallFailure> {
     let request = facts.request;
     let clause_facts = facts.subject.facts;
@@ -1443,13 +1410,12 @@ fn admit_trace(
             .iter()
             .map(|position| position.observation.identity.clone())
             .collect();
-        return match TimestampedTrace::admit_progressed(clause_facts, observations, progress, meter)
-        {
+        return match TimestampedTrace::admit_progressed(clause_facts, observations, progress, ctx) {
             Err(_) => Err(fault("trace-admits")),
             Ok(Ok(trace)) => Ok(Ok(trace)),
-            Ok(Err(ProgressedRefusal::Incomplete(incomplete))) => {
-                Ok(Err(Box::new(Outcome::stopped(EvidenceIncomplete::Meter {
-                    incomplete,
+            Ok(Err(ProgressedRefusal::Incomplete(record))) => {
+                Ok(Err(Box::new(Outcome::stopped(EvidenceIncomplete::Stopped {
+                    record,
                     instance: None,
                 }))))
             }
@@ -1609,7 +1575,7 @@ fn assess(
     producer: &filament_observation::AdmittedStaticBundle,
     facts: &Facts<'_>,
     shape: &ClauseShape,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Outcome, CallFailure> {
     let request = facts.request;
     let scope = TriggerScope {
@@ -1695,7 +1661,7 @@ fn assess(
             limit,
         )));
     }
-    let trace = match admit_trace(facts, &mut *meter)? {
+    let trace = match admit_trace(facts, &mut *ctx)? {
         Ok(trace) => trace,
         Err(stopped) => return Ok(*stopped),
     };
@@ -1735,7 +1701,7 @@ fn assess(
         }
     }
     admit_valuation_atoms(facts.subject.facts.formula(), request)?;
-    let mut call = CallMeter::new(request.limits, meter);
+    let mut call = CallCounters::new(request.limits, ctx);
     let prepared = Prepared {
         scope,
         input,
@@ -1763,7 +1729,7 @@ fn run_instance(
     facts: &Facts<'_>,
     shape: &ClauseShape,
     prepared: &Prepared,
-    call: &mut CallMeter<'_>,
+    call: &mut CallCounters<'_, '_>,
 ) -> Result<Outcome, CallFailure> {
     let request = facts.request;
     let subject = facts.subject;
@@ -1974,7 +1940,7 @@ fn evaluate(
     owner: &super::owner::OwnerObservation,
     activation_position: usize,
     trigger: &SemanticTriggerIdentity,
-    call: &mut CallMeter<'_>,
+    call: &mut CallCounters<'_, '_>,
 ) -> Result<Outcome, CallFailure> {
     let request = facts.request;
     let clause_facts = facts.subject.facts;
@@ -1991,15 +1957,15 @@ fn evaluate(
         absent: Vec::new(),
         insufficient: Vec::new(),
     };
-    let mut scratch = Meter::new(*call.meter().limits());
-    let mut charger = UnitCharger { call, stop: None };
+    let (counts, ctx) = call.parts();
+    let mut charger = UnitCharger { counts, stop: None };
     let evaluation = evaluate_finite_window_at(
         clause_facts,
         trace,
         activation_position,
         &mut letters,
         &mut charger,
-        &mut scratch,
+        ctx,
     );
     let stop = charger.stop.take();
     let evaluation = match evaluation {
@@ -2143,12 +2109,12 @@ fn evaluate(
             outcome.incomplete = Some(EvidenceIncomplete::WindowLimit(limit));
             outcome.settlement = None;
         }
-        WindowVerdict::Incomplete(incomplete) => {
+        WindowVerdict::Incomplete(record) => {
             outcome.activation = ActivationState::Unavailable;
             outcome.incomplete = Some(match stop {
                 Some(stop) => incomplete_of(stop),
-                None => EvidenceIncomplete::Meter {
-                    incomplete,
+                None => EvidenceIncomplete::Stopped {
+                    record,
                     instance: Some(trigger.as_bytes().into()),
                 },
             });
@@ -2241,7 +2207,7 @@ fn admitted_valuation(
 
 /// Add the members every result carries and record the result as the latest
 /// of its obligation instance (FR-526).
-fn conclude(facts: &Facts<'_>, outcome: Outcome, _meter: &Meter) -> EvidenceResult {
+fn conclude(facts: &Facts<'_>, outcome: Outcome) -> EvidenceResult {
     let request = facts.request;
     let stopped = outcome.incomplete.is_some();
     let base = request.ledger.clone().unwrap_or_default();

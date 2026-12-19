@@ -320,14 +320,15 @@ pub enum Indeterminate {
 /// Why a call returned no truth although it ran (FR-523, FR-524).
 #[derive(Debug)]
 pub enum EvidenceIncomplete {
-    /// A semantic family result was incomplete independently of the meter.
+    /// A semantic family result was incomplete independently of the
+    /// execution context.
     Family(crate::semantic_incomplete::SemanticIncomplete),
     /// A counter reached its ceiling.
     Limit(LimitReached),
-    /// The meter denied a `temporal.visit` charge.
-    Meter {
-        /// The meter's denial, with its charge point.
-        incomplete: filament_exact::Incomplete,
+    /// The execution context stopped at a bound or an interruption.
+    Stopped {
+        /// The portable record of the stop.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
         /// The opaque identity of the assessed instance, when the stop is at
         /// the instance.
         instance: Option<Box<[u8]>>,
