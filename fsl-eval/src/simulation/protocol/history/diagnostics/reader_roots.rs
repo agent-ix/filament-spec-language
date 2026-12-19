@@ -167,10 +167,9 @@ impl<'data> ReaderStorageSink<'data> for ReaderRoots<'_, 'data, '_, '_> {
     fn work(&mut self, units: u64) -> Result<(), Self::Error> {
         self.data
             .owner
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(units)),
-            )
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned)
     }
     #[implements("FR-226-AC-13")]

@@ -244,13 +244,17 @@ fn count(
         .get(key.channel)
         .ok_or_else(|| ProtocolRefusal::fault("a-message-names-a-channel"))?;
     if interval {
-        candidates.charge().map_err(Stop::Expansion)?;
+        candidates
+            .charge(&mut super::admission::diagnostic_context(native.owner))
+            .map_err(Stop::Expansion)?;
     }
     let mut queues = configuration.queues.copy(native.owner)?;
     let mut completed = 0;
     for index in 0..copies {
         if interval {
-            candidates.charge().map_err(Stop::Expansion)?;
+            candidates
+                .charge(&mut super::admission::diagnostic_context(native.owner))
+                .map_err(Stop::Expansion)?;
         }
         let delivery = first_delivery
             .checked_add(index)

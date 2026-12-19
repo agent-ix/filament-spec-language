@@ -362,7 +362,9 @@ impl NativeMetadataAdmission for Comparison<'_> {
         }
         match self
             .owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
         {
             Ok(()) => Some(()),
             Err(original) => {
@@ -421,7 +423,9 @@ impl NativeMetadataAdmission for Comparison<'_> {
                 .and_then(|n| u64::try_from(n).ok())
                 .ok_or(DiagnosticFrameError::SizeOverflow)?;
             self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(work)))
+                .bounds()
+                .poll()
+                .map_err(fsl_foundation::budget::BudgetStop::from)
                 .map_err(DiagnosticFrameError::Budget)
         })();
         match result {

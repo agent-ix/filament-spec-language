@@ -61,7 +61,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let identities = ObservedIdentities::new(&state.model);
                 let accesses = self
                     .state_accesses_observing(state, &mut budget, &identities, ctx)
-                    .map_err(|stop| stopped(stop, budget.cancelled))?;
+                    .map_err(|stop| stopped(stop, ctx.bounds().cancel().cause()))?;
                 let mut gathered = Gathered {
                     rejected: Some(Vec::new()),
                     identity: super::super::identity_limits(),
@@ -92,7 +92,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     },
                 )
                 .map_err(default_expansion_stop)
-                .map_err(|stop| stopped(stop, gathered.budget.cancelled))?;
+                .map_err(|stop| stopped(stop, ctx.bounds().cancel().cause()))?;
                 if let Some(stop) =
                     crate::simulation::model::ModelSystem::finite_replay_denial(&gathered.findings)
                 {
