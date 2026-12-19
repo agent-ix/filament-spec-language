@@ -53,6 +53,7 @@ use super::{
     handler_anchor, identity_limits, state_document, Application, ClauseInfo, FieldChange,
     ModelFinding, ModelSystem, StepEffect, WrittenSlots, BROKEN, EXHAUSTED,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
@@ -80,15 +81,33 @@ enum OrderedResults {
 fn order_result_candidates(
     candidates: impl IntoIterator<Item = Value>,
     typing: Typing<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<Value>, ExpansionStop> {
     // Coalesce equal results as they are keyed, and stop as soon as the
     // distinct results outnumber the limit: the limit is on distinct results,
     // so duplicates never count, and no key past it is encoded or retained.
+    // Each retained key is reserved from the builder budget before it is
+    // inserted, and stays reserved until the ordering is done.
     let mut distinct = std::collections::BTreeMap::new();
+    let mut leases = Vec::new();
     for value in candidates {
+        ctx.bounds().poll().map_err(ExpansionStop::from_stop)?;
         let bytes = filament_canonical::to_vec(&value_enc(&value, typing), text_limits())
             .map_err(|_| stop(BROKEN))?;
-        distinct.entry(bytes).or_insert(value);
+        if distinct.contains_key(&bytes) {
+            continue;
+        }
+        let retained = bytes
+            .len()
+            .checked_add(std::mem::size_of::<Value>())
+            .and_then(|retained| u64::try_from(retained).ok())
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        leases.push(
+            ctx.builder()
+                .reserve(retained)
+                .map_err(ExpansionStop::from_stop)?,
+        );
+        distinct.insert(bytes, value);
         if distinct.len() as u128 > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
@@ -113,10 +132,50 @@ fn order_result_candidates(
     Ok(keyed.into_iter().map(|(_, value)| value).collect())
 }
 
+/// A roomy route context for the tests of this module.
+#[cfg(test)]
+pub(super) mod test_context {
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, ValueLimits};
+
+    use crate::context::{EvalContext, StorageSettings};
+
+    pub(in crate::simulation::model) fn bounds() -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 1_000_000,
+                decimal_digits: 1_000_000,
+                scale_expansion: 1_000_000,
+                text_input_bytes: 1_000_000,
+                text_scalars: 1_000_000,
+                normalized_scalars: 1_000_000,
+                unit_edges: 1_000_000,
+                value_occurrences: 1_000_000,
+            },
+            Cancel::new(),
+        )
+    }
+
+    pub(in crate::simulation::model) fn root(bounds: &Bounds) -> EvalContext<'_> {
+        EvalContext::route_root(
+            bounds,
+            StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
+}
+
 #[cfg(test)]
 mod result_order_tests {
     use super::super::encode::Typing;
     use super::order_result_candidates;
+    use super::test_context;
     use filament_exact::{IeeeValue, Value};
     use ix_trace_rs::trace;
 
@@ -148,7 +207,9 @@ mod result_order_tests {
                 ],
             ),
         ] {
-            let ordered = order_result_candidates(values, Typing::none())
+            let bounds = test_context::bounds();
+            let ctx = test_context::root(&bounds);
+            let ordered = order_result_candidates(values, Typing::none(), &ctx)
                 .expect("the finite IEEE values are comparable");
             let bits: Vec<_> = ordered
                 .into_iter()
@@ -172,9 +233,12 @@ mod result_order_tests {
             pulled += 1;
             Value::Integer(filament_exact::Integer::from(n))
         });
+        let bounds = test_context::bounds();
+        let ctx = test_context::root(&bounds);
         let stopped = order_result_candidates(
             source.take(10 * super::RESULT_ORDER_LIMIT as usize),
             Typing::none(),
+            &ctx,
         );
         assert!(stopped.is_err());
         assert_eq!(pulled, super::RESULT_ORDER_LIMIT as u64 + 1);
@@ -186,10 +250,15 @@ mod result_order_tests {
     fn duplicates_do_not_count_toward_the_distinct_result_limit() {
         let copies = 3 * super::RESULT_ORDER_LIMIT as usize;
         let source = (0..copies).map(|n| Value::Boolean(n % 2 == 0));
-        let ordered = order_result_candidates(source, Typing::none())
+        let bounds = test_context::bounds();
+        let ctx = test_context::root(&bounds);
+        let ordered = order_result_candidates(source, Typing::none(), &ctx)
             .expect("two distinct results fit however often they repeat");
         assert!(
-            matches!(ordered.as_slice(), [Value::Boolean(false), Value::Boolean(true)]),
+            matches!(
+                ordered.as_slice(),
+                [Value::Boolean(false), Value::Boolean(true)]
+            ),
             "{ordered:?}"
         );
     }
@@ -274,7 +343,9 @@ pub(super) fn finite_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        if let Some(values) = finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type) {
+        if let Some(values) =
+            finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type)
+        {
             return Some(values);
         }
     }
@@ -322,7 +393,8 @@ pub(super) fn finite_state_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type) {
+        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type)
+        {
             return Some(values);
         }
     }
@@ -420,7 +492,10 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     (!values.is_empty()).then_some(values)
 }
 
-fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(node: N, result_slot: usize) -> bool {
+fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    node: N,
+    result_slot: usize,
+) -> bool {
     match node.kind() {
         NodeKind::Local(slot) => *slot == result_slot,
         NodeKind::Coerce(inner, _) => result_local(node.at(*inner), result_slot),
@@ -519,17 +594,10 @@ fn argument_domains(
         for at in 1..references.len() {
             let mut next = at;
             while next > 0 {
-                walk.meter()
-                    .charge(filament_exact::Charge::new(
-                        filament_exact::ChargePoint::CollectionVisit,
-                    ))
-                    .map_err(|incomplete| {
-                        super::walk::exhausted(
-                            crate::simulation::expansion::ExpansionLimit::EvaluationMeter(
-                                incomplete.limit_kind,
-                            ),
-                        )
-                    })?;
+                walk.ctx()
+                    .bounds()
+                    .poll()
+                    .map_err(ExpansionStop::from_stop)?;
                 if references[next - 1] <= references[next] {
                     break;
                 }
@@ -608,6 +676,19 @@ fn arguments_of(
         .ok_or_else(|| stop(BROKEN))
 }
 
+/// Reserve `bytes` from the builder budget; the bytes stay reserved until the
+/// lease drops.
+fn reserve_builder(
+    walk: &Walk<'_, '_>,
+    bytes: usize,
+) -> Result<filament_exact::StorageLease, ExpansionStop> {
+    let bytes = u64::try_from(bytes).map_err(|_| stop(EXHAUSTED))?;
+    walk.ctx()
+        .builder()
+        .reserve(bytes)
+        .map_err(ExpansionStop::from_stop)
+}
+
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 fn diagnostic_arguments_of(
     walk: &Walk<'_, '_>,
@@ -624,8 +705,8 @@ fn diagnostic_arguments_of(
                 .and_then(|origins| bytes.checked_add(origins))
         })
         .ok_or_else(|| stop(EXHAUSTED))?;
-    walk.origin_funding(bytes, 1)
-        .map_err(Walk::origin_failure)?;
+    let mut leases = Vec::new();
+    leases.push(reserve_builder(walk, bytes)?);
     let mut arguments = Vec::new();
     let mut origins = Vec::new();
     arguments
@@ -641,11 +722,7 @@ fn diagnostic_arguments_of(
         .zip(domains)
         .zip(digits)
     {
-        walk.origin_funding(
-            name.len(),
-            u64::try_from(name.len()).map_err(|_| stop(EXHAUSTED))?,
-        )
-        .map_err(Walk::origin_failure)?;
+        leases.push(reserve_builder(walk, name.len())?);
         let (value, origin) = walk
             .chosen_origins(domain, *index)?
             .ok_or_else(|| stop(BROKEN))?;
@@ -1311,7 +1388,13 @@ pub(super) fn precondition_case_bound(
         return Ok(Vec::new());
     };
     budget.charge()?;
-    Ok(vec![precondition_case(walk, row, application, clause, args)?])
+    Ok(vec![precondition_case(
+        walk,
+        row,
+        application,
+        clause,
+        args,
+    )?])
 }
 
 /// The precondition `clause` of `application` at `row` and the argument
@@ -1507,16 +1590,6 @@ fn diagnostic_value_origins(
             let entry = values.storage(256);
             values.required(entry)?;
             let origins = super::diagnostic_frames::clone_origins(values, original)?;
-            for key in parameters.keys() {
-                let units = name
-                    .len()
-                    .checked_add(key.len())
-                    .and_then(|n| n.checked_add(1))
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or(super::ModelKeyError::SizeOverflow)?;
-                let work = values.work(units);
-                values.required(work)?;
-            }
             parameters.insert(copied, origins);
         }
         let result = result
@@ -1678,17 +1751,21 @@ impl Allowed {
     /// application is enumerated instead: two equations assign the field,
     /// or an `e` the field reads has no value (FR-120 "Value", FR-851
     /// "Narrowing").
-    fn of(domain: &Domain, targets: &FieldTargets) -> Option<Self> {
-        Self::of_selected(domain, targets, None)
-            .expect("ordinary narrowing has no diagnostic admission")
+    fn of(
+        domain: &Domain,
+        targets: &FieldTargets,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Self>, ExpansionStop> {
+        Self::of_selected(domain, targets, &NarrowScope::Ctx(ctx))
     }
 
     #[implements("FR-226-AC-13")]
     fn of_selected(
         domain: &Domain,
         targets: &FieldTargets,
-        walk: Option<&Walk<'_, '_>>,
+        scope: &NarrowScope<'_, '_, '_>,
     ) -> Result<Option<Self>, ExpansionStop> {
+        let walk = scope.walk();
         // FR-851: a bound narrows only an integer field with a finite range;
         // on any other field it is a conjunct like any other.
         let integers = match domain {
@@ -1703,26 +1780,16 @@ impl Allowed {
         let mut bounds = Vec::new();
         if integers.is_some() {
             for (operator, value) in &targets.bounds {
-                if let Some(walk) = walk {
-                    walk.prepare_native_values(&mut |admission| {
-                        admission.work(1).ok_or_else(|| {
-                            admission.stopped.take().unwrap_or_else(|| {
-                                super::ModelKeyExpansionError::Expansion(stop(BROKEN))
-                            })
-                        })?;
-                        Ok(())
-                    })?;
-                }
                 let Some(Value::Integer(bound)) = value else {
                     return Ok(None);
                 };
-                narrowing_room(walk, &mut bounds, 1)?;
+                narrowing_room(scope, &mut bounds, 1)?;
                 bounds.push((*operator, bound));
             }
         }
         let admits = |value: &Integer| -> Result<bool, ExpansionStop> {
-            for (operator, bound) in &bounds {
-                if !operator.holds(narrowing_integer_order(walk, value, bound)?) {
+            for (operator, bound) in bounds {
+                if !operator.holds(narrowing_integer_order(scope, value, bound)?) {
                     return Ok(false);
                 }
             }
@@ -1734,16 +1801,11 @@ impl Allowed {
                 let mut positions = Vec::new();
                 match (integers, equal) {
                     (Some((lower, len)), Value::Integer(value)) => {
-                        let difference = match walk {
-                            Some(walk) => walk.prepare_native_values(&mut |values| {
-                                let result = values.integer_sub(value, lower);
-                                values.required(result)
-                            })?,
-                            None => value.sub(lower),
-                        };
-                        if let Some(offset) = narrowing_integer_u64(walk, &difference)? {
+                        let difference =
+                            narrowing_values(scope, |values| values.integer_sub(value, lower))?;
+                        if let Some(offset) = narrowing_integer_u64(scope, &difference)? {
                             if offset < len && admits(value)? {
-                                narrowing_room(walk, &mut positions, 1)?;
+                                narrowing_room(scope, &mut positions, 1)?;
                                 positions.push(u128::from(offset));
                             }
                         }
@@ -1755,7 +1817,7 @@ impl Allowed {
                             None => domain.index_of(equal),
                         };
                         if let Some(index) = index {
-                            narrowing_room(walk, &mut positions, 1)?;
+                            narrowing_room(scope, &mut positions, 1)?;
                             positions.push(index);
                         }
                     }
@@ -1783,10 +1845,14 @@ impl Allowed {
                                                     == 0))
                                 }
                                 (Value::Float(_), _) => false,
-                                _ => encode::values_equal_selected(&candidate, equal, walk)?,
+                                _ => scope
+                                    .with(|ctx| {
+                                        encode::values_equal_selected(&candidate, equal, Some(ctx))
+                                    })
+                                    .map_err(narrowing_key_stop)?,
                             };
                             if accepted {
-                                narrowing_room(walk, &mut positions, 1)?;
+                                narrowing_room(scope, &mut positions, 1)?;
                                 positions.push(index);
                             }
                         }
@@ -1799,41 +1865,43 @@ impl Allowed {
         let Some((lower, len)) = integers.filter(|_| !bounds.is_empty()) else {
             return Ok(Some(Self::All));
         };
-        let mut least = narrowing_integer_copy(walk, lower)?;
-        let mut most =
-            narrowing_integer_add(walk, lower, &Integer::from(len))?.sub(&Integer::one());
+        let mut least = narrowing_integer_copy(scope, lower)?;
+        let top = narrowing_integer_add(scope, lower, &Integer::from(len))?;
+        let mut most = narrowing_values(scope, |values| values.integer_sub(&top, &Integer::one()))?;
         for (operator, bound) in bounds {
             match operator {
                 OrderingOperator::Less | OrderingOperator::LessOrEqual => {
                     let candidate = match operator {
-                        OrderingOperator::Less => bound.sub(&Integer::one()),
-                        _ => narrowing_integer_copy(walk, bound)?,
+                        OrderingOperator::Less => narrowing_values(scope, |values| {
+                            values.integer_sub(bound, &Integer::one())
+                        })?,
+                        _ => narrowing_integer_copy(scope, bound)?,
                     };
-                    narrowing_integer_order(walk, &most, &candidate)?;
+                    narrowing_integer_order(scope, &most, &candidate)?;
                     most = most.min(candidate);
                 }
                 OrderingOperator::Greater | OrderingOperator::GreaterOrEqual => {
                     let candidate = match operator {
                         OrderingOperator::Greater => {
-                            narrowing_integer_add(walk, bound, &Integer::one())?
+                            narrowing_integer_add(scope, bound, &Integer::one())?
                         }
-                        _ => narrowing_integer_copy(walk, bound)?,
+                        _ => narrowing_integer_copy(scope, bound)?,
                     };
-                    narrowing_integer_order(walk, &least, &candidate)?;
+                    narrowing_integer_order(scope, &least, &candidate)?;
                     least = least.max(candidate);
                 }
             }
         }
-        if narrowing_integer_order(walk, &least, &most)?.is_gt() {
+        if narrowing_integer_order(scope, &least, &most)?.is_gt() {
             return Ok(Some(Self::Listed(Vec::new())));
         }
-        let start = least.sub(lower);
-        let Some(start) = narrowing_integer_u64(walk, &start)? else {
+        let start = narrowing_values(scope, |values| values.integer_sub(&least, lower))?;
+        let Some(start) = narrowing_integer_u64(scope, &start)? else {
             return Ok(None);
         };
-        let length = most.sub(&least);
-        let length = narrowing_integer_add(walk, &length, &Integer::one())?;
-        let Some(len) = narrowing_integer_u64(walk, &length)? else {
+        let length = narrowing_values(scope, |values| values.integer_sub(&most, &least))?;
+        let length = narrowing_integer_add(scope, &length, &Integer::one())?;
+        let Some(len) = narrowing_integer_u64(scope, &length)? else {
             return Ok(None);
         };
         Ok(Some(Self::Range {
@@ -1843,73 +1911,107 @@ impl Allowed {
     }
 }
 
-fn narrowing_integer_copy(
-    walk: Option<&Walk<'_, '_>>,
-    value: &Integer,
-) -> Result<Integer, ExpansionStop> {
-    match walk {
-        Some(walk) => walk.prepare_native_values(&mut |admission| {
-            let copied = admission.integer_copy(value);
-            admission.required(copied)
-        }),
-        None => Ok(value.clone()),
-    }
+/// Run one bounded integer step under the route's limits; the step's refusal
+/// is the kernel stop it recorded, and a missing value without one is a broken
+/// invariant.
+fn narrowing_values<T>(
+    scope: &NarrowScope<'_, '_, '_>,
+    step: impl FnOnce(&mut super::domain::values::Values<'_>) -> Option<T>,
+) -> Result<T, ExpansionStop> {
+    scope.with(|ctx| {
+        let mut values = super::domain::values::Values::new(ctx);
+        let result = step(&mut values);
+        values.required(result).map_err(narrowing_expansion_stop)
+    })
 }
-fn narrowing_integer_add(
-    walk: Option<&Walk<'_, '_>>,
-    left: &Integer,
-    right: &Integer,
-) -> Result<Integer, ExpansionStop> {
-    match walk {
-        Some(walk) => walk.prepare_native_values(&mut |admission| {
-            let result = admission.integer_add(left, right);
-            admission.required(result)
-        }),
-        None => Ok(left.add(right)),
-    }
-}
-fn narrowing_integer_order(
-    walk: Option<&Walk<'_, '_>>,
-    left: &Integer,
-    right: &Integer,
-) -> Result<std::cmp::Ordering, ExpansionStop> {
-    if let Some(walk) = walk {
-        walk.prepare_native_values(&mut |admission| {
-            let ready = admission.integer_comparison_work(left, right);
-            admission.required(ready)
-        })?;
-    }
-    Ok(left.cmp(right))
-}
-fn narrowing_integer_u64(
-    walk: Option<&Walk<'_, '_>>,
-    value: &Integer,
-) -> Result<Option<u64>, ExpansionStop> {
-    match walk {
-        Some(walk) => walk.prepare_native_values(&mut |admission| {
-            let result = admission.integer_u64(value);
-            admission.required(result)
-        }),
-        None => Ok(value.to_u64()),
+
+fn narrowing_expansion_stop(error: super::ModelKeyExpansionError) -> ExpansionStop {
+    match error {
+        super::ModelKeyExpansionError::Expansion(stop) => stop,
+        super::ModelKeyExpansionError::Key(error) => narrowing_key_stop(error),
     }
 }
 
+fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionStop {
+    match error {
+        super::ModelKeyError::Stopped(stopped) => ExpansionStop::from_stop(stopped),
+        _ => stop(BROKEN),
+    }
+}
+
+fn narrowing_integer_copy(
+    ctx: &EvalContext<'_>,
+    value: &Integer,
+) -> Result<Integer, ExpansionStop> {
+    narrowing_values(scope, |values| values.integer_copy(value))
+}
+
+fn narrowing_integer_add(
+    scope: &NarrowScope<'_, '_, '_>,
+    left: &Integer,
+    right: &Integer,
+) -> Result<Integer, ExpansionStop> {
+    narrowing_values(scope, |values| values.integer_add(left, right))
+}
+
+/// The order of two integers; an ordering allocates nothing, so only
+/// cancellation can interrupt it.
+fn narrowing_integer_order(
+    scope: &NarrowScope<'_, '_, '_>,
+    left: &Integer,
+    right: &Integer,
+) -> Result<std::cmp::Ordering, ExpansionStop> {
+    scope
+        .with(|ctx| ctx.bounds().poll())
+        .map_err(ExpansionStop::from_stop)?;
+    Ok(left.cmp(right))
+}
+
+fn narrowing_integer_u64(
+    scope: &NarrowScope<'_, '_, '_>,
+    value: &Integer,
+) -> Result<Option<u64>, ExpansionStop> {
+    narrowing_values(scope, |values| values.integer_u64(value))
+}
+
+/// Grow `values` by `additional` entries, reserving the bytes from the
+/// builder budget first.
 fn narrowing_room<T>(
-    walk: Option<&Walk<'_, '_>>,
+    scope: &NarrowScope<'_, '_, '_>,
     values: &mut Vec<T>,
     additional: usize,
 ) -> Result<(), ExpansionStop> {
-    if let Some(walk) = walk {
-        walk.prepare_native_values(&mut |admission| {
-            admission.room(values, additional).ok_or_else(|| {
-                admission
-                    .stopped
-                    .take()
-                    .unwrap_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))
-            })
-        })?;
+    scope.with(|ctx| {
+        let mut admission = super::domain::values::Values::new(ctx);
+        let room = admission.room(values, additional);
+        admission.required(room).map_err(narrowing_expansion_stop)
+    })
+}
+
+/// Where narrowing takes its limits from: the walk's own context, borrowed
+/// only for the duration of one step so that the walk's domain operations may
+/// borrow it between steps, or a context the caller already holds.
+enum NarrowScope<'a, 'w, 'c> {
+    Walk(&'a Walk<'w, 'w>),
+    Ctx(&'a EvalContext<'c>),
+}
+
+impl NarrowScope<'_, '_, '_> {
+    /// The walk, when narrowing runs inside one.
+    fn walk(&self) -> Option<&Walk<'_, '_>> {
+        match self {
+            Self::Walk(walk) => Some(walk),
+            Self::Ctx(_) => None,
+        }
     }
-    Ok(())
+
+    /// Run `step` under the context.
+    fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
+        match self {
+            Self::Walk(walk) => step(&walk.ctx()),
+            Self::Ctx(ctx) => step(ctx),
+        }
+    }
 }
 
 /// An unused universe key an operation may create an object under.
@@ -2133,10 +2235,10 @@ impl Run<'_, '_, '_> {
 
     /// FR-120 "Directly solved assignments" and FR-851 "Narrowing": what
     /// this application's postconditions say about its receiver's fields,
-    /// each conjunct's `e` evaluated once with a fresh meter, or `None` when
+    /// each conjunct's `e` evaluated once, or `None` when
     /// the application is enumerated. It is enumerated when its frame
     /// deletes or creates, a clause names `result`, two equations assign one
-    /// field, or an `e` has no value (`Undefined`, `Refused`, `Incomplete`,
+    /// field, or an `e` has no value (undefined, refused, stopped,
     /// or a non-integer bound), so that its findings and stops are the
     /// enumeration's.
     #[implements("FR-226-AC-13")]
@@ -2193,13 +2295,16 @@ impl Run<'_, '_, '_> {
             let found = self.walk.system.evaluator().evaluate_post_targets(
                 &info.qualified,
                 &observations,
-                &mut |evaluate: &mut dyn FnMut(&mut filament_exact::Meter)| {
-                    self.walk
-                        .system
-                        .with_narrowing_meter(self.walk.cancel.as_ref(), evaluate)
-                },
+                &mut self.walk.ctx(),
             );
             let Ok(found) = found else {
+                // A stop of the route is the route's, never a reason to
+                // enumerate instead.
+                self.walk
+                    .ctx()
+                    .bounds()
+                    .poll()
+                    .map_err(ExpansionStop::from_stop)?;
                 return Ok(None);
             };
             if found.names_result {
@@ -2361,6 +2466,7 @@ impl Run<'_, '_, '_> {
     ) -> Result<bool, ExpansionStop> {
         let initial = successors.len();
         let system = self.walk.system;
+        let mut leases = Vec::new();
         let mut members: Vec<FrameMember<'_>> = Vec::new();
         for row in &self.walk.rows {
             if deleted.contains(&(&row.population, row.key.as_str())) {
@@ -2402,12 +2508,7 @@ impl Run<'_, '_, '_> {
                 .len()
                 .checked_mul(std::mem::size_of::<ObjectReference>())
                 .ok_or_else(|| stop(EXHAUSTED))?;
-            self.walk
-                .origin_funding(
-                    bytes,
-                    u64::try_from(members.len()).map_err(|_| stop(EXHAUSTED))?,
-                )
-                .map_err(Walk::origin_failure)?;
+            leases.push(reserve_builder(self.walk, bytes)?);
             Some(
                 self.walk
                     .population_choices(members.iter().map(|member| member.population))?,
@@ -2500,11 +2601,7 @@ impl Run<'_, '_, '_> {
                             && !field.optional
                             && member.reference.as_ref() == &self.row.reference =>
                     {
-                        if self.walk.diagnostic_value_constructor.is_some() {
-                            Allowed::of_selected(&domain, targets, Some(self.walk))?
-                        } else {
-                            Allowed::of(&domain, targets)
-                        }
+                        Allowed::of_selected(&domain, targets, &NarrowScope::Walk(self.walk))?
                     }
                     _ => Some(Allowed::All),
                 };
@@ -2597,14 +2694,13 @@ impl Run<'_, '_, '_> {
         digits: &[u128],
     ) -> Result<(ModelState, Option<Vec<ChosenFieldOrigins<'f>>>), ExpansionStop> {
         let state = self.walk.state.state();
+        let mut leases = Vec::new();
         let mut field_origins = if self.walk.diagnostic_origin_constructor.is_some() {
             let bytes = dimensions
                 .len()
                 .checked_mul(std::mem::size_of::<ChosenFieldOrigins<'_>>())
                 .ok_or_else(|| stop(EXHAUSTED))?;
-            self.walk
-                .origin_funding(bytes, 1)
-                .map_err(Walk::origin_failure)?;
+            leases.push(reserve_builder(self.walk, bytes)?);
             let mut origins = Vec::new();
             origins
                 .try_reserve_exact(dimensions.len())
@@ -3091,17 +3187,23 @@ impl Run<'_, '_, '_> {
             let declaring = &self.application.declaring;
             let name = &self.application.name;
             let values = match system.source_package() {
-                Some(package) => system.finite_native_result_values(package, declaring, name, result_type),
-                None if self.walk.candidate_visitor.is_some() => {
-                    system.finite_package_result_values(declaring, name, result_type).map_err(|original| {
-                        self.walk.plan_candidate_failure.borrow_mut()
+                Some(package) => {
+                    system.finite_native_result_values(package, declaring, name, result_type)
+                }
+                None if self.walk.candidate_visitor.is_some() => system
+                    .finite_package_result_values(declaring, name, result_type)
+                    .map_err(|original| {
+                        self.walk
+                            .plan_candidate_failure
+                            .borrow_mut()
                             .get_or_insert(super::NativeCandidateError::Preparation(original));
                         stop(BROKEN)
-                    })?
-                }
+                    })?,
                 None => None,
-            }.ok_or_else(|| stop(BROKEN))?;
-            let values = order_result_candidates(values, self.walk.system.typing())?;
+            }
+            .ok_or_else(|| stop(BROKEN))?;
+            let values =
+                order_result_candidates(values, self.walk.system.typing(), &self.walk.ctx())?;
             *self.result_order_cache.borrow_mut() =
                 Some((post_references.to_vec(), values.clone()));
             return Ok(Some(OrderedResults::Ordinary(values)));
@@ -3122,7 +3224,8 @@ impl Run<'_, '_, '_> {
         let candidates = (0..domain.len())
             .map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)))
             .collect::<Result<Vec<_>, _>>()?;
-        let values = order_result_candidates(candidates, self.walk.system.typing())?;
+        let values =
+            order_result_candidates(candidates, self.walk.system.typing(), &self.walk.ctx())?;
         *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), values.clone()));
         Ok(Some(OrderedResults::Ordinary(values)))
     }
@@ -3272,6 +3375,7 @@ impl Run<'_, '_, '_> {
         field_origins: &mut Option<Vec<ChosenFieldOrigins<'f>>>,
     ) -> Result<(ModelState, Vec<WrittenSlots>), ExpansionStop> {
         let system = self.walk.system;
+        let mut leases = Vec::new();
         let mut written: Vec<WrittenSlots> = Vec::new();
         for info in self.postconditions {
             let writes = system
@@ -3293,7 +3397,8 @@ impl Run<'_, '_, '_> {
                 let (value, origins, first_occurrences) =
                     self.computed(&candidate, delta, info, write, field_origins.as_deref())?;
                 let mut next = candidate.clone();
-                let next_object = next.object_mut(&self.row.population, &self.row.key)
+                let next_object = next
+                    .object_mut(&self.row.population, &self.row.key)
                     .ok_or_else(|| stop(BROKEN))?;
                 next_object.fields.insert(field.key.clone(), value.clone());
                 if self.decide(&next)?.is_err() {
@@ -3303,21 +3408,33 @@ impl Run<'_, '_, '_> {
                     // These cells are the selected collection's state evidence.
                     // Require the actual member's grant even for equal data rows
                     // whose carried clock shapes might differ.
-                    if !self.writable()?.get(&self.row.population)
+                    if !self
+                        .writable()?
+                        .get(&self.row.population)
                         .and_then(|objects| objects.get(self.row.key.as_str()))
                         .is_some_and(|fields| fields.contains(&field.key))
                     {
                         continue;
                     }
-                    let provenance = slot_provenance(&value, first_occurrences)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    let before = self.walk.state.state().populations.get(&self.row.population)
+                    let provenance =
+                        slot_provenance(&value, first_occurrences).ok_or_else(|| stop(BROKEN))?;
+                    let before = self
+                        .walk
+                        .state
+                        .state()
+                        .populations
+                        .get(&self.row.population)
                         .and_then(|objects| objects.get(self.row.key.as_str()))
                         .ok_or_else(|| stop(BROKEN))?;
-                    let next_object = next.object_mut(&self.row.population, &self.row.key)
+                    let next_object = next
+                        .object_mut(&self.row.population, &self.row.key)
                         .ok_or_else(|| stop(BROKEN))?;
                     system.carry_clock_size_shapes(
-                        field, before, next_object, &provenance, self.walk.key_policy,
+                        field,
+                        before,
+                        next_object,
+                        &provenance,
+                        self.walk.key_policy,
                     )?;
                     Some(provenance)
                 } else {
@@ -3332,7 +3449,10 @@ impl Run<'_, '_, '_> {
                 }
                 let provenance =
                     slot_provenance(&value, occurrences).ok_or_else(|| stop(BROKEN))?;
-                if shape_origins.as_ref().is_some_and(|first| first != &provenance) {
+                if shape_origins
+                    .as_ref()
+                    .is_some_and(|first| first != &provenance)
+                {
                     return Err(stop(COLLECTION_WRITE));
                 }
                 written.push(WrittenSlots {
@@ -3341,9 +3461,10 @@ impl Run<'_, '_, '_> {
                 });
                 if let Some(fields) = field_origins {
                     if self.walk.diagnostic_origin_constructor.is_some() {
-                        self.walk
-                            .origin_funding(std::mem::size_of::<ChosenFieldOrigins<'_>>(), 1)
-                            .map_err(Walk::origin_failure)?;
+                        leases.push(reserve_builder(
+                            self.walk,
+                            std::mem::size_of::<ChosenFieldOrigins<'_>>(),
+                        )?);
                         fields.try_reserve_exact(1).map_err(|_| stop(EXHAUSTED))?;
                     }
                     fields.push(ChosenFieldOrigins {
@@ -3374,56 +3495,54 @@ impl Run<'_, '_, '_> {
     ) -> Result<Observation, ExpansionStop> {
         if self.walk.diagnostic_origin_constructor.is_some() {
             let fields = field_origins.ok_or_else(|| stop(BROKEN))?;
-            return self.walk.prepare_native_values(&mut |values| {
-                let result = (|| {
-                    let budget = &mut *values.budget;
+            let observation = {
+                let ctx = self.walk.ctx();
+                let (bounds, storage) = (ctx.bounds(), ctx.builder());
+                let prepared = (|| {
                     let identity = super::state_document_using(|text| {
-                        fsl_semantics::model::observation::copy_preparation_text(text, budget)
+                        fsl_semantics::model::observation::copy_preparation_text(
+                            text, bounds, storage,
+                        )
                     })?;
                     let mut observation = self
                         .walk
                         .system
                         .model
-                        .observation_with_budget(candidate, identity, budget)?;
-                    budget
-                        .validate_origin_environment(&self.walk.observation.environment)
-                        .map_err(|_| {
-                            fsl_semantics::model::observation::ObservationPreparationError::Denied
-                        })?;
-                    let indices = self
-                        .walk
-                        .observation
-                        .environment
-                        .reference_origin_indices_with_budget(budget)
-                        .map_err(|_| {
-                            fsl_semantics::model::observation::ObservationPreparationError::Denied
-                        })?;
+                        .observation_with_budget(candidate, identity, bounds, storage)?;
+                    let environment = &self.walk.observation.environment;
+                    environment.validate_origin_environment(bounds, storage)?;
+                    let indices =
+                        environment.reference_origin_indices_with_budget(bounds, storage)?;
                     let rows = self.walk.system.model.field_origin_rows_with_budget(
                         &indices,
                         fields.iter().map(|field| {
                             (field.population, field.key, field.field, &field.origins)
                         }),
-                        budget,
+                        bounds,
+                        storage,
                     )?;
-                    observation.environment = budget
-                        .construct_origin_delta(&indices, rows)
-                        .map_err(|_| {
-                            fsl_semantics::model::observation::ObservationPreparationError::Denied
-                        })?
-                        .install(observation.environment);
+                    let delta = observation
+                        .environment
+                        .construct_origin_delta(&indices, rows, bounds, storage)?;
+                    observation.environment = delta.install(observation.environment);
                     Ok::<_, fsl_semantics::model::observation::ObservationPreparationError>(
                         observation,
                     )
                 })();
-                let mut observation = result
-                    .map_err(|original| values.budget.preserve_observation_failure(original))?;
-                if let Some(presence) = self.walk.post_presence {
-                    observation
-                        .environment
-                        .set_place_presence(presence(candidate)?);
-                }
-                Ok(observation)
-            });
+                prepared.map_err(|error| match error {
+                    fsl_semantics::model::observation::ObservationPreparationError::Stopped(
+                        stopped,
+                    ) => ExpansionStop::from_stop(stopped),
+                    _ => stop(BROKEN),
+                })?
+            };
+            let mut observation = observation;
+            if let Some(presence) = self.walk.post_presence {
+                observation
+                    .environment
+                    .set_place_presence(presence(candidate)?);
+            }
+            return Ok(observation);
         }
         let mut observation = if effect.created.is_empty() && effect.deleted.is_empty() {
             let mut overrides = Vec::with_capacity(effect.changed.len());
@@ -3558,7 +3677,7 @@ impl Run<'_, '_, '_> {
             &observations,
             write.field(),
             write.written(),
-            &mut self.walk.meter(),
+            &mut self.walk.ctx(),
         ) {
             Ok(Some(WrittenCollection::Computed {
                 value,
@@ -3567,7 +3686,15 @@ impl Run<'_, '_, '_> {
             })) => Ok((value, origins, occurrences)),
             Ok(None) => Err(stop(BROKEN)),
             Ok(Some(WrittenCollection::ReadsPostState | WrittenCollection::Undecided(_)))
-            | Err(_) => Err(stop(COLLECTION_WRITE)),
+            | Err(_) => {
+                // A cancellation is the route's stop, never a refused write.
+                self.walk
+                    .ctx()
+                    .bounds()
+                    .poll()
+                    .map_err(ExpansionStop::from_stop)?;
+                Err(stop(COLLECTION_WRITE))
+            }
         }
     }
 
@@ -3881,44 +4008,49 @@ fn float_probe_values(value_type: &ValueType, current: Option<&Value>) -> Vec<Va
 /// Bound the retained outcome collection before allocating another entry.
 /// This is one implicit sequence per invocation: its highwater size includes
 /// the sequence root, each state/population/object container, every field value
-/// occurrence and each result. ValueOccurrences bounds that one collection;
-/// ResultRetain charges newly retained occurrences cumulatively. Duplicate raw
+/// occurrence and each result. ValueOccurrences bounds that one collection, and
+/// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
 fn retain_outcome(walk: &Walk<'_, '_>, next: &Applied) -> Result<(), ExpansionStop> {
-    let occurrences = |applied: &Applied| {
-        let mut count = filament_exact::Integer::from(2_i64);
-        for argument in &applied.arguments {
-            count = count.add(&argument.occ());
-        }
-        for objects in applied.state.state().populations.values() {
-            count = count.add(&filament_exact::Integer::one());
-            for object in objects.values() {
-                count = count.add(&filament_exact::Integer::one());
-                for value in object.fields.values() {
-                    count = count.add(&value.occ());
-                }
+    let scope = NarrowScope::Walk(walk);
+    let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
+    let occurrences_of = |value: &Value| -> Result<Integer, ExpansionStop> {
+        let ctx = walk.ctx();
+        value
+            .occ(ctx.bounds(), ctx.builder())
+            .map_err(ExpansionStop::from_stop)
+    };
+    let one = Integer::one();
+    let mut next_size = Integer::from(2_i64);
+    for argument in &next.arguments {
+        next_size = add(&next_size, &occurrences_of(argument)?)?;
+    }
+    for objects in next.state.state().populations.values() {
+        next_size = add(&next_size, &one)?;
+        for object in objects.values() {
+            next_size = add(&next_size, &one)?;
+            for value in object.fields.values() {
+                next_size = add(&next_size, &occurrences_of(value)?)?;
             }
         }
-        if let Some(result) = &applied.result {
-            count = count.add(&result.occ());
-        }
-        count
-    };
-    let next_size = occurrences(next);
-    let size = walk.retained_occurrences.borrow().add(&next_size);
-    walk.meter()
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::CollectionResultRetain)
-                .exact_size(filament_exact::LimitKind::ValueOccurrences, size.clone())
-                .exact_results(next_size),
-        )
-        .map_err(|incomplete| {
-            super::walk::exhausted(
-                crate::simulation::expansion::ExpansionLimit::EvaluationMeter(
-                    incomplete.limit_kind,
-                ),
-            )
-        })?;
+    }
+    if let Some(result) = &next.result {
+        next_size = add(&next_size, &occurrences_of(result)?)?;
+    }
+    let size = add(&walk.retained_occurrences.borrow(), &next_size)?;
+    let ctx = walk.ctx();
+    let bound = ctx.bounds().limits().value_occurrences;
+    if size.to_u64().is_none_or(|size| size > bound) {
+        return Err(ExpansionStop::from_stop(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::ValueOccurrences,
+            bound,
+            needed: size.to_u64().map_or(
+                filament_exact::Needed::Unrepresentable,
+                filament_exact::Needed::Exact,
+            ),
+        }));
+    }
+    drop(ctx);
     walk.retained_occurrences.replace(size);
     Ok(())
 }
@@ -3932,12 +4064,16 @@ fn frame_objects(objects: &StateObjects, snapshot_shapes: bool) -> Vec<FrameObje
             object: key.as_ref(),
             type_identity: object.type_identity.clone(),
             fields: if snapshot_shapes {
-                object.fields.iter()
+                object
+                    .fields
+                    .iter()
                     .filter(|(field, _)| field.package != super::clock_size::SHAPE_CELL_PACKAGE)
                     .map(|(field, value)| (field.clone(), value))
                     .collect()
             } else {
-                object.fields.iter()
+                object
+                    .fields
+                    .iter()
                     .map(|(field, value)| (field.clone(), value))
                     .collect()
             },

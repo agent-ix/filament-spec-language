@@ -34,7 +34,7 @@ use fsl_semantics::model::observation::OutOfRange;
 /// for it has an admitted slot ([`admits_slot`]), and the caller declared no
 /// attribute the package does not. A defect is caller input and refuses
 /// `invalid_runtime_input`/`wrong-value-kind` naming the object and the
-/// attribute; nothing is charged to the meter.
+/// attribute; no dispatch is taken.
 ///
 /// `run` is the call's supplied-value run (FR-277): the walk polls its
 /// original cancellation before each object, stopping as a supplied-value

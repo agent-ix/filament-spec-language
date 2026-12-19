@@ -12,8 +12,8 @@
 //! (`fsl_semantics::check::ValueFunctionFamily`) sits in the trait's own crate once
 //! `check` is `fsl-semantics`, which the orphan rule (E0117) requires.
 
+use crate::context::EvalContext;
 use filament_eval::EvalOutcome;
-use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::family::{FamilyContract, FamilyKind};
 
@@ -37,7 +37,7 @@ pub(crate) mod separation;
 /// `Env` is a GAT (`type Env<'a>`), not a plain associated type: a family's
 /// real evaluation environment (for `Value`, the checked package it
 /// resolves `checked`'s identity against, the caller's object environment
-/// and its own accounting meter) is borrowed for the one call, not owned by
+/// and the observation it reads) is borrowed for the one call, not owned by
 /// the family marker type.
 pub(crate) trait ReferenceEvaluation: FamilyContract {
     /// The observed evaluation result (a kernel value, a state observation
@@ -58,11 +58,11 @@ pub(crate) trait ReferenceEvaluation: FamilyContract {
     /// a full checked payload just to look up an evaluation.
     type Key;
 
-    /// Evaluate `checked` under `env` and `meter`. Returns
+    /// Evaluate `checked` under `env` and `ctx`. Returns
     /// `Ok(EvalOutcome::Kernel(o))` for the kernel evaluation outcome
-    /// unchanged -- ADR-012 §2 reserves this hook alone for returning a
-    /// meter-budget `Incomplete` outcome (`check` never does, FR-062-AC-5),
-    /// which travels here as `EvalOutcome::Kernel(Outcome::Incomplete(_))` --
+    /// unchanged -- ADR-012 §2 reserves this hook alone for returning a stopped
+    /// outcome (`check` never does, FR-062-AC-5), which travels here as
+    /// `EvalOutcome::Kernel(Outcome::Stopped(_))` --
     /// `Ok(EvalOutcome::Family(r))` for a family-owned evaluation-time
     /// refusal or undefined result (ADR-013 O-16), or `Err(InternalFault)`
     /// for a broken S6a invariant (FR-090-AC-3), never a `FamilyResult` or
@@ -70,7 +70,7 @@ pub(crate) trait ReferenceEvaluation: FamilyContract {
     fn evaluate<'a>(
         checked: &Self::Key,
         env: &mut Self::Env<'a>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EvalOutcome<Self::Observed>, InternalFault>;
 }
 

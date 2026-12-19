@@ -2,7 +2,7 @@
 //! FR-338 capture vectors shared by the closure producer and checker.
 
 use filament_canonical::Limits;
-use filament_exact::{FieldValue, NodeKey, PathSegment, Value, ValueType};
+use filament_exact::{FieldValue, NodeKey, PathSegmentView, Value, ValueType};
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
@@ -54,7 +54,7 @@ pub fn is_step_capture(mut value: &Value) -> bool {
                 } else {
                     let mut declared = option.payload_type();
                     while let ValueType::Option(inner) = declared {
-                        declared = inner;
+                        declared = &**inner;
                     }
                     return matches!(declared, ValueType::Composite(key) if step_identity_key(key));
                 }
@@ -65,10 +65,15 @@ pub fn is_step_capture(mut value: &Value) -> bool {
 }
 
 fn step_identity_key(key: &NodeKey) -> bool {
+    let mut path = key.view().path();
     matches!(
-        key.path().as_slice(),
-        [PathSegment::Text(protocol), PathSegment::Text(kind), PathSegment::Text(_)]
-            if protocol == "protocol" && kind == "step_identity_type"
+        (path.next(), path.next(), path.next(), path.next()),
+        (
+            Some(PathSegmentView::Text("protocol")),
+            Some(PathSegmentView::Text("step_identity_type")),
+            Some(PathSegmentView::Text(_)),
+            None
+        )
     )
 }
 
@@ -102,16 +107,21 @@ fn capture_identity_json(mut value: Json, max_bytes: u64) -> Result<Json, KeyRef
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::stop::into_stop;
     use filament_canonical::Limits;
-    use filament_exact::{FieldValue, NodeKey, PathSegment, Value, ValueType};
+    use filament_exact::{FieldValue, NodeKey, OptionValue, PathSegment, Value, ValueType};
     use fsl_eval_kernel::automaton::capture_vector::{CaptureBound, CaptureVector};
     use ix_trace_rs::trace;
+
+    fn fixture_key(path: Vec<PathSegment>) -> NodeKey {
+        let (bounds, storage) = crate::test_support::context();
+        NodeKey::construct("fixture".to_owned(), path, 0, &bounds, &storage).expect("fixture node")
+    }
 
     fn capture(value: Json) -> CaptureVector {
         CaptureVector {
             values: vec![(
-                NodeKey::new("fixture", vec![PathSegment::Text("capture".into())], 0)
-                    .expect("capture node"),
+                fixture_key(vec![PathSegment::Text("capture".into())]),
                 Some(value),
             )],
             bound: Some(CaptureBound {
@@ -122,21 +132,20 @@ mod tests {
     }
 
     fn step_value(kind: &str, identity: &impl filament_canonical::Encode) -> Value {
-        let node = NodeKey::new(
-            "fixture",
-            vec![
-                PathSegment::Text("protocol".into()),
-                PathSegment::Text("step_identity_type".into()),
-                PathSegment::Text(kind.into()),
-            ],
-            0,
-        )
-        .expect("identity type");
+        let node = fixture_key(vec![
+            PathSegment::Text("protocol".into()),
+            PathSegment::Text("step_identity_type".into()),
+            PathSegment::Text(kind.into()),
+        ]);
         let bytes = filament_canonical::to_vec(identity, Limits::new(4096)).expect("identity");
-        filament_exact::from_admitted_slots(
+        let (bounds, storage) = crate::test_support::context();
+        into_stop(filament_exact::from_admitted_slots(
             node,
             Box::new([FieldValue::Present(Value::Bytes(bytes))]),
-        )
+            &bounds,
+            &storage,
+        ))
+        .expect("an admitted step identity")
     }
 
     #[test]
@@ -173,26 +182,28 @@ mod tests {
     #[test]
     #[trace("FR-338-AC-27")]
     fn nested_absent_step_options_keep_the_native_value_encoder_selection() {
-        let key = NodeKey::new(
-            "fixture",
-            vec![
-                PathSegment::Text("protocol".into()),
-                PathSegment::Text("step_identity_type".into()),
-                PathSegment::Text("delivery".into()),
-            ],
-            0,
-        )
-        .expect("identity type");
-        let absent = filament_exact::OptionValue::none(ValueType::Option(std::sync::Arc::new(
-            ValueType::Composite(key),
-        )));
+        let key = fixture_key(vec![
+            PathSegment::Text("protocol".into()),
+            PathSegment::Text("step_identity_type".into()),
+            PathSegment::Text("delivery".into()),
+        ]);
+        let (bounds, storage) = crate::test_support::context();
+        let nested = ValueType::option(ValueType::Composite(key), &bounds, &storage)
+            .expect("a nested option type");
+        let absent = into_stop(OptionValue::construct(nested, None, &bounds, &storage))
+            .expect("an absent option");
         assert!(is_step_capture(&absent));
         assert_eq!(
             capture_value_json(&absent, 4096).unwrap(),
             serde_json::json!({"type":"option","value":null}),
         );
-        assert!(!is_step_capture(&filament_exact::OptionValue::none(
-            ValueType::Boolean
-        )));
+        let plain = into_stop(OptionValue::construct(
+            ValueType::Boolean,
+            None,
+            &bounds,
+            &storage,
+        ))
+        .expect("an absent plain option");
+        assert!(!is_step_capture(&plain));
     }
 }

@@ -2,7 +2,7 @@
 //! FR-124-AC-4: the shared grammar's `terminal-decl` -- `terminal <name>
 //! using <alias> on <model> (when <block> | any) ;` -- parses to one
 //! `TerminalDeclaration` node per declaration (TC-1060).
-use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

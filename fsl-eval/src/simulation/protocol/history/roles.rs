@@ -166,7 +166,9 @@ pub(super) fn extend(
                     if known.is_some_and(|objects| objects.contains_key(&RoleObjectIndex(object))) {
                         continue;
                     }
-                    candidates.charge().map_err(NativeStop::Expansion)?;
+                    candidates
+                        .charge(&mut super::admission::diagnostic_context(native.owner))
+                        .map_err(NativeStop::Expansion)?;
                     let mut next = configuration.copy(native.owner)?;
                     let state = lifecycle::get_mut(&mut next.lifecycle, *instance, native.owner)?;
                     driver::work(native.owner, state.roles.len().saturating_add(1))?;
@@ -241,7 +243,9 @@ pub(super) fn extend(
                 if !native.stage_boolean(predicate, &frame, producers)? {
                     continue;
                 }
-                candidates.charge().map_err(NativeStop::Expansion)?;
+                candidates
+                    .charge(&mut super::admission::diagnostic_context(native.owner))
+                    .map_err(NativeStop::Expansion)?;
                 let mut next = configuration.copy(native.owner)?;
                 let state = lifecycle::get_mut(&mut next.lifecycle, *instance, native.owner)?;
                 driver::work(native.owner, state.roles.len().saturating_add(1))?;

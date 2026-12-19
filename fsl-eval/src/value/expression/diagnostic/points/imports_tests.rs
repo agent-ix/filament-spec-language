@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-400-AC-66: the imported graphs a point table holds, and the work and
-//! retention preparing it charges, as recorded before the graph moved.
+//! FR-400-AC-66: the imported graphs a point table holds, and the retention
+//! preparing it charges, as recorded before the graph moved.
 
 use std::sync::Arc;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations, SourceCheckedGraph};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::SelectedModels;
@@ -95,7 +95,7 @@ fn importer() -> SourceCheckedGraph {
 
 #[trace("FR-400-AC-66")]
 #[test]
-fn preparing_points_over_imports_charges_the_recorded_work() {
+fn preparing_points_over_imports_retains_the_recorded_bytes() {
     let record = importer();
     let graph = record.checked();
     let imported: Vec<_> = graph
@@ -106,7 +106,7 @@ fn preparing_points_over_imports_charges_the_recorded_work() {
     assert_eq!(imported, ["other", "geometry"]);
 
     let cancel = Cancel::new();
-    let budget = DiagnosticBudget::new(1_000_000, SCALAR_LIMITS_UNLIMITED, &cancel);
+    let budget = DiagnosticBudget::new(1_000_000, crate::test_support::value_limits(), &cancel);
     let points = PreparedDiagnosticPoints::prepare(Owner::Source(graph), &budget)
         .unwrap_or_else(|_| panic!("the points prepare"));
     let sources: Vec<_> = (0..)
@@ -115,5 +115,26 @@ fn preparing_points_over_imports_charges_the_recorded_work() {
         .collect();
     assert_eq!(sources, ["importer", "other", "geometry"]);
     let usage = budget.usage();
-    assert_eq!((usage.work_units, usage.retained_bytes), (19, 808));
+    assert_eq!(usage.retained_bytes, 808);
+}
+
+/// The owner's own cancellation stops the preparation walk, whichever row or
+/// graph it reaches first, with the cause the owner observed.
+#[trace("FR-400-AC-66")]
+#[test]
+fn preparing_points_stops_on_the_owners_cancellation() {
+    let record = importer();
+    let budget = DiagnosticBudget::new(
+        1_000_000,
+        crate::test_support::value_limits(),
+        &Cancel::new(),
+    );
+    budget.cancel(CancelCause::Deadline);
+    let stop = PreparedDiagnosticPoints::prepare(Owner::Source(record.checked()), &budget)
+        .err()
+        .expect("a cancelled owner prepares nothing");
+    assert!(matches!(
+        stop,
+        DiagnosticFrameError::Budget(BudgetStop::Cancelled(CancelCause::Deadline))
+    ));
 }

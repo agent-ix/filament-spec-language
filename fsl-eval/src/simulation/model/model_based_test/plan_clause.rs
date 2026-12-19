@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native temporal clause readings for model behaviours and operation plans.
 
+use crate::context::EvalContext;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use ix_trace_rs::implements;
 
 use super::{read_temporal_target, ClauseReading, ModelBasedTestError, TemporalTarget};
@@ -12,7 +13,7 @@ use crate::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
 /// when `closed` is false and a plan ending in its last state, read with that
 /// state repeated forever, when `closed` is true. An open reading is
 /// `Violated` only when every continuation violates the clause. Every
-/// instance and read charges the caller's shared `meter`; an empty
+/// instance and read draws on the caller's shared context; an empty
 /// population holds vacuously.
 ///
 /// # Errors
@@ -23,14 +24,14 @@ pub fn read_clause(
     node: &CheckedTemporalClauseNode,
     states: &[super::ModelSimState],
     closed: bool,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseReading, ModelBasedTestError> {
-    read_temporal_target(system, &TemporalTarget::Source(node), states, closed, meter)
+    read_temporal_target(system, &TemporalTarget::Source(node), states, closed, ctx)
 }
 
 /// Read original prepared policy letters without projecting away native stops.
-/// The plan owner admits and retains `instances` and `prepared` on its existing
-/// meter; separate evaluations borrow them and keep their own capture storage.
+/// The plan owner admits and retains `instances` and `prepared` under the
+/// caller's context; separate evaluations borrow them and keep their own capture storage.
 ///
 /// # Errors
 /// The original temporal refusal, including native construction and faults.
@@ -40,7 +41,7 @@ pub fn read_prepared_plan_clause<E>(
     instances: &[crate::model_subject::ModelInstance],
     states: &[ModelSimState],
     closed: bool,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<crate::temporal::TemporalOutcome, E>
 where
     E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
@@ -49,11 +50,11 @@ where
     let Ok(len) = u64::try_from(states.len()) else {
         return Err(E::from(TemporalRefusal::TraceTooLong));
     };
-    read_prepared_policy(prepared, instances, states, false, meter, |letters, meter| {
+    read_prepared_policy(prepared, instances, states, false, ctx, |letters, ctx| {
         if closed {
-            crate::temporal::evaluate_plan_stutter(prepared.clause(), len, letters, meter)
+            crate::temporal::evaluate_plan_stutter(prepared.clause(), len, letters, ctx)
         } else {
-            crate::temporal::evaluate_open_prefix(prepared.clause(), len, letters, meter)
+            crate::temporal::evaluate_open_prefix(prepared.clause(), len, letters, ctx)
         }
     })
 }
@@ -68,7 +69,7 @@ pub fn read_prepared_tick_plan_clause<E>(
     instances: &[crate::model_subject::ModelInstance],
     states: &[ModelSimState],
     trace: &crate::temporal::TimedTrace,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<crate::temporal::TemporalOutcome, E>
 where
     E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
@@ -76,13 +77,27 @@ where
     if states.is_empty() || states.len() != trace.stamps().len() {
         return Err(E::from(crate::temporal::TemporalRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
-                "plan-policy", "tick-plan-retains-original-states-and-stamps",
+                "plan-policy",
+                "tick-plan-retains-original-states-and-stamps",
             ),
         )));
     }
-    read_prepared_policy(prepared, instances, states, trace.is_lasso(), meter, |letters, meter| {
-        crate::temporal::evaluate_timed_clause(prepared.clause(), trace, letters, meter, |_, _, _, _| {})
-    })
+    read_prepared_policy(
+        prepared,
+        instances,
+        states,
+        trace.is_lasso(),
+        ctx,
+        |letters, ctx| {
+            crate::temporal::evaluate_timed_clause(
+                prepared.clause(),
+                trace,
+                letters,
+                ctx,
+                |_, _, _, _| {},
+            )
+        },
+    )
 }
 
 fn read_prepared_policy<E>(
@@ -90,8 +105,14 @@ fn read_prepared_policy<E>(
     instances: &[crate::model_subject::ModelInstance],
     states: &[ModelSimState],
     plan_stutter: bool,
-    meter: &mut Meter,
-    mut evaluate: impl FnMut(&mut ModelTemporalLetters<'_, '_, '_>, &mut Meter) -> Result<crate::temporal::TemporalOutcome, crate::temporal::TemporalRefusal>,
+    ctx: &mut EvalContext<'_>,
+    mut evaluate: impl FnMut(
+        &mut ModelTemporalLetters<'_, '_, '_>,
+        &mut EvalContext<'_>,
+    ) -> Result<
+        crate::temporal::TemporalOutcome,
+        crate::temporal::TemporalRefusal,
+    >,
 ) -> Result<crate::temporal::TemporalOutcome, E>
 where
     E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
@@ -108,7 +129,7 @@ where
             selected_activation: None,
             plan_stutter,
         };
-        let outcome = evaluate(&mut temporal_letters, meter);
+        let outcome = evaluate(&mut temporal_letters, ctx);
         if let Some(original) = letters.take_use_failure() {
             return Err(E::from(crate::value::TemporalUseFailure::Use(original)));
         }
@@ -119,7 +140,7 @@ where
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. }
-            | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::Stopped(_)
             | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::FamilyIncompleteShared(_)
             | TemporalOutcome::WindowLimitReached(_)
@@ -194,7 +215,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.letters.plan_clause().capture_site() {
             filament_checked::model::temporal::CaptureSite::Origin => 0,
@@ -206,7 +227,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         let captures = match super::capture_storage::find_capture(
             &self.capture_values,
             capture_position,
-            meter,
+            ctx,
         )? {
             Ok(index) => self.capture_values[index].1.as_slice(),
             Err(_) if !self.letters.plan_atom_reads_captures(atom) => &[],
@@ -220,20 +241,20 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
             }
         };
         self.letters
-            .atom_with_captures(atom, self.instance, self.state(position)?, captures, meter)
+            .atom_with_captures(atom, self.instance, self.state(position)?, captures, ctx)
             .map_err(Into::into)
     }
 
     fn activation(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::activation(
             self.letters,
             self.instance,
             self.state(position)?,
-            meter,
+            ctx,
         )
         .map_err(Into::into)
     }
@@ -242,17 +263,17 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     fn captures(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::CaptureReading, crate::temporal::LetterStop> {
         let (reading, values) = self
             .letters
-            .captures_with_values(self.instance, self.state(position)?, meter)
+            .captures_with_values(self.instance, self.state(position)?, ctx)
             .map_err(crate::temporal::LetterStop::from)?;
         super::capture_storage::retain_capture(
             &mut self.capture_values,
             position.index(),
             values,
-            meter,
+            ctx,
         )?;
         Ok(reading)
     }

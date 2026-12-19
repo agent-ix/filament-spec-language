@@ -317,12 +317,7 @@ mod capacity_tests {
     #[trace("FR-226-AC-13", "FR-277-AC-1")]
     #[test]
     fn original_origin_storage_exposes_actual_capacity_without_changing_logical_walk() {
-        let population = NodeKey::new(
-            "original/model",
-            vec![filament_exact::PathSegment::Text("P".into())],
-            0,
-        )
-        .expect("actual native population key");
+        let population = fsl_semantics_value::test_context::simple_key("original/model", "P");
         let mut field = String::with_capacity(4096);
         field.push_str("target");
         let mut parameter = String::with_capacity(8192);

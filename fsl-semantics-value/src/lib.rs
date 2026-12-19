@@ -3,4 +3,6 @@
 //! ADR-041 rank-0 semantic values and structural identities.
 
 pub mod fault;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_context;
 pub mod value;

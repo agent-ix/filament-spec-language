@@ -197,20 +197,17 @@ impl<'a> ValueTarget<'a> {
         &self,
         function: &QualifiedName,
         assignment: &[Value],
-        limits: filament_exact::ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<filament_eval::Evaluation, ModelBasedTestError> {
-        let mut meter = Meter::new(limits);
         let objects = ObjectEnvironment::default();
         match &self.owner {
-            Owner::Source(package) => {
-                package.call(function, assignment.to_vec(), &objects, &mut meter)
-            }
+            Owner::Source(package) => package.call(function, assignment.to_vec(), &objects, ctx),
             Owner::Package { world, projection } => crate::value::call_prepared_package_function(
                 world,
                 projection,
                 assignment.to_vec(),
                 &objects,
-                &mut meter,
+                ctx,
             ),
         }
         .map_err(Into::into)

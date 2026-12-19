@@ -15,11 +15,11 @@ use fsl_foundation::{NonEmptyVec, Span};
 use ix_trace_rs::implements;
 
 use super::dispatch::{Construct, FormsRefusal};
+use super::syntax::TypeForm;
 use super::syntax::{DeclarationForm, DeclaredName, NameForm, UsingAlias};
 use super::value::{
     items, name_form, nodes_of, only, production_node, text, tokens_of, type_form, unexpected, Item,
 };
-use super::syntax::TypeForm;
 
 /// A quoted Rust spelling: the source bytes between the quotes, and the span
 /// of the string token. FR-450 "Rust spellings": the content has no escape
@@ -393,7 +393,10 @@ fn parameter_binding(
 }
 
 /// Read the one optional value view directly nested under a binding.
-fn value_view(cst: &LosslessCst, binding_items: &[Item<'_>]) -> Result<Option<ValueViewForm>, FormsRefusal> {
+fn value_view(
+    cst: &LosslessCst,
+    binding_items: &[Item<'_>],
+) -> Result<Option<ValueViewForm>, FormsRefusal> {
     let views = nodes_of(binding_items, Production::ValueView);
     match views.as_slice() {
         [] => Ok(None),
@@ -418,7 +421,10 @@ fn value_view_node(cst: &LosslessCst, node: &CstNode) -> Result<ValueViewForm, F
 }
 
 /// Read one member-to-Rust-name view entry.
-fn value_view_member(cst: &LosslessCst, node: &CstNode) -> Result<ValueViewMemberForm, FormsRefusal> {
+fn value_view_member(
+    cst: &LosslessCst,
+    node: &CstNode,
+) -> Result<ValueViewMemberForm, FormsRefusal> {
     let member_items = items(cst, node);
     let [rust_name] = tokens_of(&member_items, TokenKind::Text)[..] else {
         return Err(unexpected(node));

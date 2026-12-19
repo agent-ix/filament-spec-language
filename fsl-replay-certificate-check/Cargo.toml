@@ -47,7 +47,7 @@ fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 filament-checked = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 fsl-package-read = { path = "../fsl-package-read", features = ["test-support"] }
 
 [lints.rust]

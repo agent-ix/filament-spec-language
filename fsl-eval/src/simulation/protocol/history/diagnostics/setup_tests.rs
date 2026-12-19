@@ -386,10 +386,10 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 called += 1;
                 let source = origin.role().as_str();
                 let bytes = u64::try_from(source.len()).expect("actual role length");
-                owner.charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(bytes)),
-                )?;
+                owner
+                    .bounds()
+                    .poll()
+                    .map_err(fsl_foundation::budget::BudgetStop::from)?;
                 owner.retain(bytes)?;
                 let mut copied = String::new();
                 copied.try_reserve_exact(source.len()).map_err(|_| {
@@ -472,7 +472,9 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
         let charge_baseline = crate::test_support::count_allocations(|| {
             for attempt in 0..charge_attempts {
                 let charged = baseline_owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)));
+                    .bounds()
+                    .poll()
+                    .map_err(fsl_foundation::budget::BudgetStop::from);
                 assert_eq!(charged.is_ok(), attempt < work);
             }
         });

@@ -2,8 +2,9 @@
 //! FR-091: the `Value` family's S2 production, run on real complete-V1
 //! source through `fsl_cst::parse` and `build_unit`.
 
-use filament_exact::{CollectionKind, Integer};
+use filament_exact::CollectionKind;
 use fsl_cst::{CstElement, LosslessCst, ParsedSource, Production};
+use fsl_forms::IntegerLiteral;
 use fsl_forms::{
     build_unit, Accumulation, BinaryOperator, BinderQuery, BuiltinType, DecimalSpellingKind,
     DeclarationForm, DeclarationKind, ExactNumberKind, ExprNode, ExprRef, Expression,
@@ -546,7 +547,7 @@ fn each_expression_construct_maps_to_its_variant() {
     let (_, declaration) = body("rational(1, -2)");
     assert!(matches!(
         declaration.body.root_node(),
-        ExprNode::Rational(n, d) if *n == Integer::from(1_i64) && *d == Integer::from(-2_i64)
+        ExprNode::Rational(n, d) if *n == IntegerLiteral::from(1_i64) && *d == IntegerLiteral::from(-2_i64)
     ));
     let (_, declaration) = body("sequence[a]");
     assert!(matches!(
@@ -1259,7 +1260,7 @@ fn s2_builds_dimension_and_unit_forms_as_written() {
     assert_eq!(accel.terms[0].exponent, None);
     assert_eq!(
         accel.terms[1].exponent,
-        Some((Integer::from(-2_i64), span_of(&text, "-2")))
+        Some((IntegerLiteral::from(-2_i64), span_of(&text, "-2")))
     );
     assert_eq!(accel.terms[2].exponent, None);
 
@@ -1279,16 +1280,16 @@ fn s2_builds_dimension_and_unit_forms_as_written() {
     assert_eq!(celsius.dimension.name, "Temperature");
     assert_eq!(celsius.dimension.span, span_of(&text, "Temperature"));
     assert_eq!(celsius.scale.kind, ExactNumberKind::Rational);
-    assert_eq!(celsius.scale.first, Integer::from(1_i64));
-    assert_eq!(celsius.scale.second, Integer::from(1_i64));
+    assert_eq!(celsius.scale.first, IntegerLiteral::from(1_i64));
+    assert_eq!(celsius.scale.second, IntegerLiteral::from(1_i64));
     assert_eq!(celsius.scale.span, span_of(&text, "rational(1, 1)"));
     let target = celsius.target.as_ref().expect("a target");
     assert_eq!(target.name, "K");
     assert_eq!(target.span, at("* K", 2));
     let offset = celsius.offset.as_ref().expect("an offset");
     assert_eq!(offset.kind, ExactNumberKind::Decimal);
-    assert_eq!(offset.first, Integer::from(27315_i64));
-    assert_eq!(offset.second, Integer::from(2_i64));
+    assert_eq!(offset.first, IntegerLiteral::from(27315_i64));
+    assert_eq!(offset.second, IntegerLiteral::from(2_i64));
     assert_eq!(offset.span, span_of(&text, "decimal(27315, 2)"));
 
     let (_, unit) = build("unit m : Length = rational(1, 1);");
@@ -1481,7 +1482,7 @@ fn uuid_and_timestamp_literals_build_ordinary_calls() {
     };
     assert_eq!(
         function.body.at(*operand).node(),
-        &ExprNode::Integer(Integer::from(1_i64))
+        &ExprNode::Integer(IntegerLiteral::from(1_i64))
     );
 }
 
@@ -1596,8 +1597,8 @@ fn s2_builds_dimension_equivalence_forms_as_written() {
         [
             (
                 RatioNumberKind::Integer,
-                Integer::one(),
-                Integer::one(),
+                IntegerLiteral::from(1_u8),
+                IntegerLiteral::from(1_u8),
                 span_of(&text, "1 dist =").prefix(1),
                 "dist",
                 span_of(&text, "dist"),
@@ -1605,8 +1606,8 @@ fn s2_builds_dimension_equivalence_forms_as_written() {
             ),
             (
                 RatioNumberKind::Integer,
-                Integer::one(),
-                Integer::one(),
+                IntegerLiteral::from(1_u8),
+                IntegerLiteral::from(1_u8),
                 span_of(&text, "1 km;").prefix(1),
                 "km",
                 span_of(&text, "km"),
@@ -1635,8 +1636,8 @@ fn s2_builds_dimension_equivalence_forms_as_written() {
         ),
         (
             RatioNumberKind::Rational,
-            Integer::one(),
-            Integer::from(1000_i64)
+            IntegerLiteral::from(1_u8),
+            IntegerLiteral::from(1000_i64)
         )
     );
 
@@ -1646,8 +1647,8 @@ fn s2_builds_dimension_equivalence_forms_as_written() {
         (number.kind, number.first.clone(), number.second.clone()),
         (
             RatioNumberKind::Decimal,
-            Integer::from(5_i64),
-            Integer::one()
+            IntegerLiteral::from(5_i64),
+            IntegerLiteral::from(1_u8)
         )
     );
 
@@ -1712,7 +1713,7 @@ fn a_decimal_constructor_builds_one_decimal_value_as_written() {
         assert_eq!(
             root,
             &ExprNode::DecimalValue {
-                coefficient: Integer::from(coefficient),
+                coefficient: IntegerLiteral::from(coefficient),
                 scale,
                 spelling: fsl_forms::DecimalSpellingKind::DecimalConstructor,
             },
@@ -1819,7 +1820,7 @@ fn compound_quantity_type_forms_retain_named_factors_exponents_and_spans() {
     let declaration = function(unit.forms()[0].form());
     assert_eq!(declaration.parameters[0].1.arguments.len(), 2);
     assert!(
-        matches!(&declaration.parameters[0].1.arguments[0].head, TypeFormHead::UnitExpression(terms) if terms[0].name.name == "M::kg" && terms[0].exponent.as_ref().unwrap().0 == Integer::from(1_i64))
+        matches!(&declaration.parameters[0].1.arguments[0].head, TypeFormHead::UnitExpression(terms) if terms[0].name.name == "M::kg" && terms[0].exponent.as_ref().unwrap().0 == IntegerLiteral::from(1_i64))
     );
     assert!(
         matches!(&declaration.result.arguments[0].head, TypeFormHead::Name(name) if name.name == "kg")
@@ -1961,7 +1962,7 @@ fn a_bare_decimal_literal_builds_the_decimal_value_it_spells() {
         assert_eq!(
             function.body.root_node().clone(),
             ExprNode::DecimalValue {
-                coefficient: Integer::from(coefficient),
+                coefficient: IntegerLiteral::from(coefficient),
                 scale,
                 spelling: DecimalSpellingKind::DecimalLiteral,
             },

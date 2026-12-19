@@ -99,10 +99,10 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 # The ordered charge log (`Meter::admitted_charges`) the
 # charge-sequence tests assert. A production meter keeps a count only; only
 # this dev-dependency enables `test-support`.
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 # `SuppliedRun::with_reservation_permit`, the test-only reservation permit of
 # the supplied-value run (FR-403). Only this dev-dependency enables it.
-filament-semantic-value = { workspace = true, features = ["test-support"] }
+filament-semantic-value = { workspace = true }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"

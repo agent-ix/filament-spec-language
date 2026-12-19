@@ -4,16 +4,19 @@
 //! clauses through FR-107.
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Incomplete, ObjectReference, Outcome, Value};
+use filament_exact::{EffectiveId, ObjectReference, Outcome, SemanticStop, Stop, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
 
 use ix_trace_rs::implements;
 
-use super::walk::{exhausted, rows_of, stop, Row, Walk};
-use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use super::walk::{rows_of, stop, Row, Walk};
+use super::{
+    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError,
+    BROKEN,
+};
+use crate::simulation::expansion::ExpansionStop;
 use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
 use fsl_foundation::QualifiedName;
 
@@ -46,14 +49,14 @@ pub fn verdict(
             Outcome::Completed(Value::Boolean(true)) => ClauseEvaluationVerdict::True,
             Outcome::Completed(Value::Boolean(false)) => ClauseEvaluationVerdict::False,
             Outcome::Completed(_) => ClauseEvaluationVerdict::Undecided(ClauseOutcome::NotBoolean),
-            Outcome::Undefined(undefined) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(undefined))) => {
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelUndefined(undefined))
             }
-            Outcome::Refused(refusal) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => {
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelRefused(refusal))
             }
-            Outcome::Incomplete(incomplete) => {
-                ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete))
+            Outcome::Stopped(stop) => {
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop))
             }
         },
         FamilyOutcome::FamilyEvaluated(family) => {
@@ -127,6 +130,19 @@ pub(super) fn invariant_alone(
     name: &str,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, true, Some(name))
+}
+
+/// Whether `sub` conforms to `sup`, under the walk's limits.
+fn conforms(
+    walk: &Walk<'_, '_>,
+    sub: &EffectiveId,
+    sup: &EffectiveId,
+) -> Result<bool, ExpansionStop> {
+    let ctx = walk.ctx();
+    walk.system
+        .types
+        .conforms(sub, sup, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)
 }
 
 /// The rows of `walk` in ascending reference order.
@@ -206,20 +222,20 @@ fn visit_invariants(
         }
         for row in &order {
             let reference = &walk.rows[*row].reference;
-            if !system
-                .types
-                .conforms(reference.object_type().clone(), clause.context.clone())
-            {
+            if !conforms(walk, reference.object_type(), &clause.context)? {
                 continue;
             }
             let observations = invariant_observations(walk, clause, *row);
             #[cfg(feature = "test-support")]
-            super::finite_replay_probe::visit(system, super::finite_replay_probe::ReplayWorkEvent::Invariant);
+            super::finite_replay_probe::visit(
+                system,
+                super::finite_replay_probe::ReplayWorkEvent::Invariant,
+            );
             let evaluation = match system.evaluator().evaluate_clause(
                 &clause.qualified,
                 &observations,
                 system.types,
-                &mut walk.meter(),
+                &mut walk.ctx(),
             ) {
                 Ok(evaluation) => evaluation,
                 Err(_) if alone => {
@@ -233,21 +249,19 @@ fn visit_invariants(
                 Err(_) => return Err(stop(BROKEN)),
             };
             system.check_replay_evaluation(&evaluation.evaluation.outcome)?;
-            if walk
+            if let Some(cause) = walk
                 .cancel
                 .as_ref()
-                .is_some_and(|cancel| cancel.tripped().is_some())
+                .and_then(filament_exact::Cancel::tripped)
             {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits,
-                )));
+                return Err(ExpansionStop::from_stop(Stop::Cancelled { cause }));
             }
             let verdict = verdict(
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
             );
             if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
-                if let Some(stop) = outcome.allocation_stop() {
+                if let Some(stop) = carried_stop(walk, outcome) {
                     return Err(stop);
                 }
             }
@@ -278,10 +292,16 @@ pub(super) fn stopped_invariants(
     for clause in &system.clauses.invariants {
         for row in &order {
             let reference = &rows[*row].reference;
-            if system
+            let conforms = system
                 .types
-                .conforms(reference.object_type().clone(), clause.context.clone())
-            {
+                .conforms(
+                    reference.object_type(),
+                    &clause.context,
+                    system.bounds(),
+                    system.builder(),
+                )
+                .map_err(ExpansionStop::from_stop)?;
+            if conforms {
                 findings.push(ModelFinding::InvariantUndetermined {
                     clause: clause.name.clone(),
                     self_object: reference.clone(),
@@ -418,9 +438,7 @@ pub(super) fn operation_conjunction<
                 }
                 fsl_foundation::diagnostic::DiagnosticEvaluation::FamilyIncomplete { .. }
                 | fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                    cause:
-                        fsl_foundation::budget::DiagnosticStop::KernelAccounting { .. }
-                        | fsl_foundation::budget::DiagnosticStop::Budget(_),
+                    cause: fsl_foundation::budget::DiagnosticStop::Budget(_),
                     ..
                 } => {
                     walk.discard_diagnostic_selection();
@@ -440,7 +458,7 @@ pub(super) fn operation_conjunction<
             continue;
         }
         let evaluation = clause
-            .evaluate(observations, &mut walk.meter())
+            .evaluate(observations, &mut walk.ctx())
             .map_err(|_| stop(BROKEN))?;
         if walk.candidate_visitor.is_none() {
             walk.system.check_replay_evaluation(&evaluation.outcome)?;
@@ -468,11 +486,11 @@ pub(super) fn operation_conjunction<
                     combined = Conjunction::False(name());
                 }
             }
-            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                return Err(contract_accounting_stop(walk, incomplete));
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stopped)) => {
+                return Err(contract_stop(walk, stopped));
             }
             ClauseEvaluationVerdict::Undecided(outcome) => {
-                if let Some(stop) = outcome.allocation_stop() {
+                if let Some(stop) = carried_stop(walk, &outcome) {
                     return Err(stop);
                 }
                 match &mut combined {
@@ -500,12 +518,12 @@ pub(super) fn operation_conjunction<
 }
 
 /// Evaluate `clauses`, each over the observations `observe` builds for it,
-/// each with a fresh meter and in the order given (ascending name).
+/// in the order given (ascending name), under the walk's one context.
 ///
 /// # Errors
 ///
-/// An `Incomplete` evaluation stops the expansion with
-/// `resource_exhausted`/`insufficient-next-charge`; a call failure stops it
+/// A kernel stop of an evaluation ends the expansion with that stop, unchanged;
+/// a call failure stops it
 /// with `runtime_invariant`/`established-invariant-broken`.
 #[implements("FR-941-AC-16")]
 pub(super) fn conjunction(
@@ -531,13 +549,18 @@ pub(super) fn conjunction(
     if walk.candidate_visitor.is_some() {
         let package: &dyn ClauseHost = match walk.system.source_package() {
             Some(source) => source,
-            None => walk.system.input().package_owner().ok_or_else(|| stop(BROKEN))?.package(),
+            None => walk
+                .system
+                .input()
+                .package_owner()
+                .ok_or_else(|| stop(BROKEN))?
+                .package(),
         };
         let evaluation = crate::value::evaluate_plan_clause_set(
             package,
             &set,
             walk.system.types,
-            &mut |evaluate| evaluate(&mut walk.meter()),
+            &mut walk.ctx(),
         )
         .map_err(|_| stop(BROKEN))?;
         return conjunction_outcome(walk, clauses, evaluation.outcome, evaluation.results);
@@ -545,19 +568,16 @@ pub(super) fn conjunction(
     let evaluation = walk
         .system
         .evaluator()
-        .evaluate_clause_set(&set, walk.system.types, &mut || {
-            let meter = walk.system.fresh_meter();
-            match &walk.cancel {
-                Some(cancel) => meter.with_cancel(cancel.clone()),
-                None => meter,
-            }
-        })
+        .evaluate_clause_set(&set, walk.system.types, &mut walk.ctx())
         .map_err(|_| stop(BROKEN))?;
     conjunction_outcome(
         walk,
         clauses,
         evaluation.outcome,
-        evaluation.results.into_iter().map(|entry| (entry.name, entry.evaluation)),
+        evaluation
+            .results
+            .into_iter()
+            .map(|entry| (entry.name, entry.evaluation)),
     )
 }
 
@@ -572,10 +592,18 @@ fn conjunction_outcome(
         ClauseSetOutcome::Incomplete => {
             for (_, entry) in results {
                 if walk.candidate_visitor.is_none() && walk.system.replay_denial.is_some() {
-                    walk.system.check_replay_evaluation(&entry.evaluation.outcome)?;
+                    walk.system
+                        .check_replay_evaluation(&entry.evaluation.outcome)?;
                 }
-                if let FamilyOutcome::Evaluated(Outcome::Incomplete(original)) = entry.evaluation.outcome {
-                    return Err(contract_accounting_stop(walk, original));
+                if let FamilyOutcome::Evaluated(Outcome::Stopped(original)) =
+                    entry.evaluation.outcome
+                {
+                    if !matches!(
+                        original,
+                        Stop::Semantic(SemanticStop::Undefined(_) | SemanticStop::Refused(_))
+                    ) {
+                        return Err(contract_stop(walk, original));
+                    }
                 }
             }
             Err(stop(BROKEN))
@@ -601,11 +629,10 @@ fn conjunction_outcome(
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
             for (qualified, entry) in results {
-                if let ClauseEvaluationVerdict::Undecided(outcome) = verdict(
-                    entry.evaluation.outcome,
-                    entry.evaluation.location.as_ref(),
-                ) {
-                    if let Some(stop) = outcome.allocation_stop() {
+                if let ClauseEvaluationVerdict::Undecided(outcome) =
+                    verdict(entry.evaluation.outcome, entry.evaluation.location.as_ref())
+                {
+                    if let Some(stop) = carried_stop(walk, &outcome) {
                         return Err(stop);
                     }
                     let name = clauses
@@ -621,16 +648,36 @@ fn conjunction_outcome(
     }
 }
 
+/// The stop an undecided clause outcome carries out of the expansion: a native
+/// physical failure or a cancellation is the route's own stop, never a
+/// verdict about the clause.
+fn carried_stop(walk: &Walk<'_, '_>, outcome: &ClauseOutcome) -> Option<ExpansionStop> {
+    if let Some(stop) = outcome.allocation_stop() {
+        return Some(stop);
+    }
+    match outcome {
+        ClauseOutcome::KernelStopped(stopped @ (Stop::Cancelled { .. } | Stop::Physical(_))) => {
+            Some(contract_stop(walk, stopped.clone()))
+        }
+        _ => None,
+    }
+}
+
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
-fn contract_accounting_stop(walk: &Walk<'_, '_>, original: Incomplete) -> ExpansionStop {
-    let expansion = exhausted(ExpansionLimit::EvaluationMeter(original.limit_kind));
+fn contract_stop(walk: &Walk<'_, '_>, original: Stop) -> ExpansionStop {
+    let expansion = ExpansionStop::from_stop(original.clone());
     if walk.candidate_visitor.is_some() {
-        let cause = walk.cancel.as_ref().and_then(filament_exact::Cancel::tripped);
+        let cause = walk
+            .cancel
+            .as_ref()
+            .and_then(filament_exact::Cancel::tripped);
         let failure = match cause {
             Some(cause) => NativeCandidateError::Cancelled(cause),
-            None => NativeCandidateError::ContractAccounting(original),
+            None => NativeCandidateError::Stopped(original),
         };
-        walk.plan_candidate_failure.borrow_mut().get_or_insert(failure);
+        walk.plan_candidate_failure
+            .borrow_mut()
+            .get_or_insert(failure);
     }
     expansion
 }

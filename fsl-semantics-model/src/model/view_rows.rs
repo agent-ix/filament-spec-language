@@ -7,8 +7,8 @@
 //! included. A row holds a handle to its original key, never a copy of it:
 //! its identity is the pair `{owner effective type, original}`, the owner
 //! being the type its segment belongs to, and its position is that identity's
-//! rank. Reading an owned value out of a row copies what is already
-//! determined.
+//! rank. The store builds every row's effective identity once, when it is
+//! built; reading one shares it.
 //!
 //! The order is the view's own: segment 0 holds every type in ascending key
 //! order, and segment `1 + t` holds the members of type `t` in ascending key
@@ -22,6 +22,7 @@ use crate::model::key::{
     effective_id_of, EffectiveId, Fact, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use filament_checked::key::DeclarationKey;
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// One stored derivation fact. Its ordinal is its position among its row's
 /// facts, and its inputs are read back from its handles.
@@ -151,17 +152,51 @@ pub(crate) struct RowStore {
     keys: Arc<[DeclarationKey]>,
     /// The types, then each type's members.
     segments: Vec<Segment>,
+    /// The effective identity of each row, segment by segment, built once
+    /// when the store is built; reading one shares its storage.
+    identities: Vec<Box<[EffectiveId]>>,
     /// Each segment's first position in the view, then the length.
     starts: Vec<usize>,
 }
 
 impl RowStore {
     /// The store of the types segment `types` and `members`, the member
-    /// segment of each type in the types segment's order.
-    pub(crate) fn new(keys: Arc<[DeclarationKey]>, types: Segment, members: Vec<Segment>) -> Self {
+    /// segment of each type in the types segment's order. Every row's
+    /// effective identity is built here, retained against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when an identity exceeds a limit, its storage
+    /// cannot be reserved or the work is cancelled.
+    pub(crate) fn new(
+        keys: Arc<[DeclarationKey]>,
+        types: Segment,
+        members: Vec<Segment>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut segments = Vec::with_capacity(members.len() + 1);
         segments.push(types);
         segments.extend(members);
+        let identify = |segment: &Segment, owner: Option<&EffectiveId>| {
+            let mut held = Vec::with_capacity(segment.rows.len());
+            for row in segment.rows.iter() {
+                held.push(effective_id_of(
+                    owner,
+                    row.original.key_in(&keys),
+                    bounds,
+                    storage,
+                )?);
+            }
+            Ok::<_, Stop>(held.into_boxed_slice())
+        };
+        let mut identities = Vec::with_capacity(segments.len());
+        identities.push(identify(&segments[0], None)?);
+        // Segment `1 + t` holds the members of type `t`.
+        for (segment, members) in segments.iter().enumerate().skip(1) {
+            let held = identify(members, Some(&identities[0][segment - 1]))?;
+            identities.push(held);
+        }
         let mut starts = Vec::with_capacity(segments.len() + 1);
         let mut total = 0;
         starts.push(total);
@@ -169,11 +204,12 @@ impl RowStore {
             total += segment.rows.len();
             starts.push(total);
         }
-        Self {
+        Ok(Self {
             keys,
             segments,
+            identities,
             starts,
-        }
+        })
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -215,11 +251,6 @@ impl RowStore {
         self.segments[segment].visible(position)
     }
 
-    /// The identity of the type at `type_index`.
-    fn type_id(&self, type_index: usize) -> EffectiveId {
-        effective_id_of(None, self.original(0, type_index))
-    }
-
     /// Whether the type at `type_index` is the effective type `owner`, read
     /// without building an identity. A view's types are all roots.
     pub(crate) fn type_is(&self, type_index: usize, owner: &EffectiveId) -> bool {
@@ -245,11 +276,14 @@ impl RowStore {
 
     /// The owning type's identity of a row of `segment`; `None` for a type.
     pub(crate) fn owner(&self, segment: usize) -> Option<EffectiveId> {
-        segment.checked_sub(1).map(|owner| self.type_id(owner))
+        segment
+            .checked_sub(1)
+            .map(|owner| self.identities[0][owner].clone())
     }
 
+    /// The effective identity of the row at `position` of `segment`.
     pub(crate) fn effective_id(&self, segment: usize, position: usize) -> EffectiveId {
-        effective_id_of(self.owner(segment), self.original(segment, position))
+        self.identities[segment][position].clone()
     }
 
     pub(crate) fn derivation(&self, segment: usize, position: usize) -> Vec<Fact> {

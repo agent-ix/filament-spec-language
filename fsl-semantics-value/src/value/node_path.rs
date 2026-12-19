@@ -9,7 +9,10 @@
 //! (FR-322 lets a producer choose any ordinal that is unique per package and
 //! path, so no form here fixes one).
 
-use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
+use filament_exact::{
+    length_amount, Bounds, InvalidNodeKey, LimitKind, Needed, NodeKey, PathSegment, PhysicalStop,
+    SemanticStop, Stop, StorageBudget,
+};
 use ix_trace_rs::implements;
 
 /// The segments of a node path.
@@ -45,29 +48,79 @@ impl BuiltinScalar {
     }
 }
 
+/// `error` as the kernel stop that carries a refused node identity.
+pub(crate) fn node_stop(error: InvalidNodeKey) -> Stop {
+    Stop::Semantic(SemanticStop::NodeKey(error))
+}
+
 /// The key of `package`, `path` and `ordinal`: the one constructor of every
-/// form's key.
+/// form's key. The kernel reserves the key's package, path and segment text
+/// against `storage`.
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey`] when the package is empty or storage cannot be reserved.
-pub fn node_key(package: &str, path: NodePath, ordinal: u64) -> Result<NodeKey, InvalidNodeKey> {
-    NodeKey::new(package.to_owned(), path, ordinal)
+/// The kernel [`Stop`] when the package is empty, the path is empty, the
+/// ordinal is out of range, a limit is reached, storage cannot be reserved or
+/// the work is cancelled.
+pub fn node_key(
+    package: &str,
+    path: NodePath,
+    ordinal: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    NodeKey::construct(owned_text(package, bounds)?, path, ordinal, bounds, storage)
 }
 
-/// A path of `segments` followed by `tail`, with its storage reserved up
-/// front so an allocation failure is a refusal.
-fn path_of(
-    segments: impl ExactSizeIterator<Item = PathSegment>,
-    tail: usize,
-) -> Result<NodePath, InvalidNodeKey> {
-    let requested = segments.len().saturating_add(tail);
+/// A copy of `text` whose length is checked against the caller's text input
+/// limit before any byte is allocated.
+pub(crate) fn owned_text(text: &str, bounds: &Bounds) -> Result<String, Stop> {
+    bounds.poll()?;
+    let bound = bounds.limits().text_input_bytes;
+    if length_amount(text.len()) > bound {
+        return Err(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound,
+            needed: Needed::Exact(length_amount(text.len())),
+        });
+    }
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: text.len(),
+        })
+    })?;
+    owned.push_str(text);
+    Ok(owned)
+}
+
+/// One text segment of a path.
+fn segment(text: &str, bounds: &Bounds) -> Result<PathSegment, Stop> {
+    owned_text(text, bounds).map(PathSegment::Text)
+}
+
+/// An empty path with room for `capacity` segments, reserved fallibly.
+fn path_with(capacity: usize) -> Result<NodePath, Stop> {
     let mut path = Vec::new();
-    path.try_reserve_exact(requested)
-        .map_err(|_| InvalidNodeKey::Allocation {
-            requested: requested.saturating_mul(std::mem::size_of::<PathSegment>()),
-        })?;
-    path.extend(segments);
+    path.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: capacity.saturating_mul(std::mem::size_of::<PathSegment>()),
+        })
+    })?;
+    Ok(path)
+}
+
+/// A path of text segments, each admitted against the text input limit.
+fn text_path<'a>(
+    names: impl IntoIterator<IntoIter: ExactSizeIterator, Item = &'a str>,
+    tail: usize,
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let names = names.into_iter();
+    let mut path = path_with(names.len().saturating_add(tail))?;
+    for name in names {
+        path.push(segment(name, bounds)?);
+    }
     Ok(path)
 }
 
@@ -77,11 +130,13 @@ fn path_of(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn declared_path(
-    names: impl IntoIterator<IntoIter: ExactSizeIterator, Item = String>,
-) -> Result<NodePath, InvalidNodeKey> {
-    path_of(names.into_iter().map(PathSegment::Text), 0)
+/// A kernel [`Stop`] when a segment exceeds the text input limit, storage
+/// cannot be reserved or the work is cancelled.
+pub fn declared_path<'a>(
+    names: impl IntoIterator<IntoIter: ExactSizeIterator, Item = &'a str>,
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    text_path(names, 0, bounds)
 }
 
 /// A declared node's path under an optional leading `prefix` segment: the
@@ -90,18 +145,19 @@ pub fn declared_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 pub fn prefixed_declared_path(
     prefix: Option<&str>,
     names: &[String],
-) -> Result<NodePath, InvalidNodeKey> {
-    let mut path = path_of(
-        prefix
-            .into_iter()
-            .map(|prefix| PathSegment::Text(prefix.to_owned())),
-        names.len(),
-    )?;
-    path.extend(names.iter().cloned().map(PathSegment::Text));
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = path_with(names.len().saturating_add(usize::from(prefix.is_some())))?;
+    if let Some(prefix) = prefix {
+        path.push(segment(prefix, bounds)?);
+    }
+    for name in names {
+        path.push(segment(name, bounds)?);
+    }
     Ok(path)
 }
 
@@ -111,18 +167,14 @@ pub fn prefixed_declared_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 #[implements("FR-383-AC-26")]
 pub fn owner_clause_path<'a>(
     names: impl IntoIterator<IntoIter: ExactSizeIterator, Item = &'a str>,
     owner: Option<&NodeKey>,
-) -> Result<NodePath, InvalidNodeKey> {
-    let mut path = path_of(
-        names
-            .into_iter()
-            .map(|name| PathSegment::Text(name.to_owned())),
-        usize::from(owner.is_some()),
-    )?;
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = text_path(names, usize::from(owner.is_some()), bounds)?;
     path.extend(owner.cloned().map(PathSegment::Node));
     Ok(path)
 }
@@ -133,20 +185,14 @@ pub fn owner_clause_path<'a>(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 pub fn derived_path(
     node_tag: &str,
     semantic_form: &str,
     operands: Vec<PathSegment>,
-) -> Result<NodePath, InvalidNodeKey> {
-    let mut path = path_of(
-        [
-            PathSegment::Text(node_tag.to_owned()),
-            PathSegment::Text(semantic_form.to_owned()),
-        ]
-        .into_iter(),
-        operands.len(),
-    )?;
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = text_path([node_tag, semantic_form], operands.len(), bounds)?;
     path.extend(operands);
     Ok(path)
 }
@@ -156,13 +202,14 @@ pub fn derived_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 pub fn model_declaration_path(
     tag: &str,
     form: &str,
     node: &str,
-) -> Result<NodePath, InvalidNodeKey> {
-    declared_path([tag.to_owned(), form.to_owned(), node.to_owned()])
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    declared_path([tag, form, node], bounds)
 }
 
 /// The path of a model-owned member (FSpec FR-322 "Model-owned members"):
@@ -170,22 +217,17 @@ pub fn model_declaration_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 pub fn model_member_path(
     form: &str,
     node: &str,
     path: &[String],
-) -> Result<NodePath, InvalidNodeKey> {
-    let mut member = path_of(
-        [
-            PathSegment::Text("model".to_owned()),
-            PathSegment::Text(form.to_owned()),
-            PathSegment::Text(node.to_owned()),
-        ]
-        .into_iter(),
-        path.len(),
-    )?;
-    member.extend(path.iter().cloned().map(PathSegment::Text));
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut member = text_path(["model", form, node], path.len(), bounds)?;
+    for name in path {
+        member.push(segment(name, bounds)?);
+    }
     Ok(member)
 }
 
@@ -194,13 +236,9 @@ pub fn model_member_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn model_correspondence_path(identity: &str) -> Result<NodePath, InvalidNodeKey> {
-    declared_path([
-        "correspondence".to_owned(),
-        "model_correspondence".to_owned(),
-        identity.to_owned(),
-    ])
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn model_correspondence_path(identity: &str, bounds: &Bounds) -> Result<NodePath, Stop> {
+    declared_path(["correspondence", "model_correspondence", identity], bounds)
 }
 
 /// The path of a selected model package's root node (FSpec FR-322
@@ -208,9 +246,9 @@ pub fn model_correspondence_path(identity: &str) -> Result<NodePath, InvalidNode
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn model_root_path() -> Result<NodePath, InvalidNodeKey> {
-    declared_path(["model".to_owned(), "model_root".to_owned()])
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn model_root_path(bounds: &Bounds) -> Result<NodePath, Stop> {
+    declared_path(["model", "model_root"], bounds)
 }
 
 /// The path of the object type `name` a unit declares in its source: the type
@@ -218,17 +256,31 @@ pub fn model_root_path() -> Result<NodePath, InvalidNodeKey> {
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn source_object_path(name: &str) -> Result<NodePath, InvalidNodeKey> {
-    declared_path([name.to_owned()])
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn source_object_path(name: &str, bounds: &Bounds) -> Result<NodePath, Stop> {
+    declared_path([name], bounds)
 }
 
 /// The key of the object type `name` a unit of `package` declares in its
-/// source (FSL FR-569), ordinal 0, or `None` when no key can be formed. Every
-/// route that names a source object type keys it here.
-#[must_use]
-pub fn source_object_node_key(package: &str, name: &str) -> Option<NodeKey> {
-    node_key(package, source_object_path(name).ok()?, 0).ok()
+/// source (FSL FR-569), ordinal 0. Every route that names a source object type
+/// keys it here.
+///
+/// # Errors
+///
+/// A kernel [`Stop`] when no key can be formed or work stops.
+pub fn source_object_node_key(
+    package: &str,
+    name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    node_key(
+        package,
+        source_object_path(name, bounds)?,
+        0,
+        bounds,
+        storage,
+    )
 }
 
 /// The names of a built-in scalar type node's path (FSpec FR-322 "Nominal
@@ -244,18 +296,18 @@ pub const fn builtin_scalar_names(scalar: BuiltinScalar) -> [&'static str; 2] {
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn builtin_scalar_path(scalar: BuiltinScalar) -> Result<NodePath, InvalidNodeKey> {
-    declared_path(builtin_scalar_names(scalar).map(str::to_owned))
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn builtin_scalar_path(scalar: BuiltinScalar, bounds: &Bounds) -> Result<NodePath, Stop> {
+    declared_path(builtin_scalar_names(scalar), bounds)
 }
 
 /// The path of a clock-place template (FSpec FR-322 "Timed-model nodes").
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn clock_place_path() -> Result<NodePath, InvalidNodeKey> {
-    declared_path(["timed_model".to_owned(), "clock_place".to_owned()])
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn clock_place_path(bounds: &Bounds) -> Result<NodePath, Stop> {
+    declared_path(["timed_model", "clock_place"], bounds)
 }
 
 /// A timed model's root name uses the domain package's FR-814 module name
@@ -263,40 +315,65 @@ pub fn clock_place_path() -> Result<NodePath, InvalidNodeKey> {
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] if the name cannot be allocated.
+/// A kernel [`Stop`] if a name cannot be allocated or exceeds the text input
+/// limit.
 #[implements("FR-850-AC-9")]
-pub fn timed_root_name(model_owner: &str) -> Result<[String; 2], InvalidNodeKey> {
-    let module = fsl_foundation::identifier_mangling::try_module_name(model_owner)?;
-    let mut timed = String::new();
-    timed
-        .try_reserve_exact("Timed".len())
-        .map_err(|_| InvalidNodeKey::Allocation { requested: "Timed".len() })?;
-    timed.push_str("Timed");
-    Ok([module, timed])
+pub fn timed_root_name(model_owner: &str, bounds: &Bounds) -> Result<[String; 2], Stop> {
+    let module =
+        fsl_foundation::identifier_mangling::try_module_name(model_owner).map_err(node_stop)?;
+    Ok([owned_text(&module, bounds)?, owned_text("Timed", bounds)?])
 }
 
 /// The path of a timed model's root node.
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn timed_root_path(model_owner: &str) -> Result<NodePath, InvalidNodeKey> {
-    declared_path(timed_root_name(model_owner)?)
+/// A kernel [`Stop`] as for [`timed_root_name`].
+pub fn timed_root_path(model_owner: &str, bounds: &Bounds) -> Result<NodePath, Stop> {
+    let [module, timed] = timed_root_name(model_owner, bounds)?;
+    let mut path = path_with(2)?;
+    path.push(PathSegment::Text(module));
+    path.push(PathSegment::Text(timed));
+    Ok(path)
 }
 
 /// The path of the member `member` of the union declared at `declaration`
-/// (FSL FR-319): the declaration's path with the member name last.
+/// (FSL FR-319): the declaration's path with the member name last. The
+/// declaration's own segments are text; a nested node segment has no owned
+/// copy in the kernel, so such a declaration is refused with
+/// [`InvalidNodeKey::EmptyPath`].
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn union_member_path(declaration: &NodeKey, member: &str) -> Result<NodePath, InvalidNodeKey> {
-    let mut path = declaration.path();
-    path.try_reserve_exact(1)
-        .map_err(|_| InvalidNodeKey::Allocation {
-            requested: std::mem::size_of::<PathSegment>(),
-        })?;
-    path.push(PathSegment::Text(member.to_owned()));
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn union_member_path(
+    declaration: &NodeKey,
+    member: &str,
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = path_with(0)?;
+    for segment_view in declaration.view().path() {
+        bounds.poll()?;
+        match segment_view {
+            filament_exact::PathSegmentView::Text(text) => {
+                path.try_reserve(1).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: std::mem::size_of::<PathSegment>(),
+                    })
+                })?;
+                path.push(segment(text, bounds)?);
+            }
+            filament_exact::PathSegmentView::Node(_) => {
+                return Err(node_stop(InvalidNodeKey::EmptyPath))
+            }
+        }
+    }
+    path.try_reserve(1).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: std::mem::size_of::<PathSegment>(),
+        })
+    })?;
+    path.push(segment(member, bounds)?);
     Ok(path)
 }
 
@@ -305,18 +382,16 @@ pub fn union_member_path(declaration: &NodeKey, member: &str) -> Result<NodePath
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn enum_value_path(declaration: &NodeKey, case: &str) -> Result<NodePath, InvalidNodeKey> {
-    path_of(
-        [
-            PathSegment::Text("value".to_owned()),
-            PathSegment::Text("enum_value".to_owned()),
-            PathSegment::Node(declaration.clone()),
-            PathSegment::Text(case.to_owned()),
-        ]
-        .into_iter(),
-        0,
-    )
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn enum_value_path(
+    declaration: &NodeKey,
+    case: &str,
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = text_path(["value", "enum_value"], 2, bounds)?;
+    path.push(PathSegment::Node(declaration.clone()));
+    path.push(segment(case, bounds)?);
+    Ok(path)
 }
 
 /// The path of a clock binding (FSL FR-255, FR-933): `["clock-binding", form,
@@ -324,22 +399,21 @@ pub fn enum_value_path(declaration: &NodeKey, case: &str) -> Result<NodePath, In
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 pub fn clock_binding_path(
     form: &str,
     clock: &str,
     unit: Option<&str>,
-) -> Result<NodePath, InvalidNodeKey> {
-    let mut path = path_of(
-        [
-            PathSegment::Text("clock-binding".to_owned()),
-            PathSegment::Text(form.to_owned()),
-            PathSegment::Text(clock.to_owned()),
-        ]
-        .into_iter(),
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = text_path(
+        ["clock-binding", form, clock],
         usize::from(unit.is_some()),
+        bounds,
     )?;
-    path.extend(unit.map(|unit| PathSegment::Text(unit.to_owned())));
+    if let Some(unit) = unit {
+        path.push(segment(unit, bounds)?);
+    }
     Ok(path)
 }
 
@@ -348,19 +422,13 @@ pub fn clock_binding_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+/// A kernel [`Stop`] as for [`declared_path`].
 pub fn probabilistic_path(
     form: &str,
     operands: Vec<PathSegment>,
-) -> Result<NodePath, InvalidNodeKey> {
-    let mut path = path_of(
-        [
-            PathSegment::Text("probabilistic".to_owned()),
-            PathSegment::Text(form.to_owned()),
-        ]
-        .into_iter(),
-        operands.len(),
-    )?;
+    bounds: &Bounds,
+) -> Result<NodePath, Stop> {
+    let mut path = text_path(["probabilistic", form], operands.len(), bounds)?;
     path.extend(operands);
     Ok(path)
 }
@@ -369,7 +437,7 @@ pub fn probabilistic_path(
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn plan_path(segments: &[&str]) -> Result<NodePath, InvalidNodeKey> {
-    declared_path(segments.iter().map(|segment| (*segment).to_owned()))
+/// A kernel [`Stop`] as for [`declared_path`].
+pub fn plan_path(segments: &[&str], bounds: &Bounds) -> Result<NodePath, Stop> {
+    declared_path(segments.iter().copied(), bounds)
 }

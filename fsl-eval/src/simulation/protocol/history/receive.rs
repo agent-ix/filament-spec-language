@@ -46,7 +46,9 @@ pub(super) fn receive(
         message.from,
         native.owner,
         |key, position, entry| {
-            candidates.charge().map_err(Stop::Expansion)?;
+            candidates
+                .charge(&mut super::admission::diagnostic_context(native.owner))
+                .map_err(Stop::Expansion)?;
             inspected_payload = true;
             // The queue position itself supplies this root. No current sender
             // binding, payload comparison or canonical occurrence lookup does.

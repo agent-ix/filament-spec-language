@@ -36,7 +36,9 @@ pub use cst::{
 };
 pub use diagnostic::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause};
 pub use extension::{ExtensionForms, ExtensionProduction};
-pub use lexer::{declared_edition, declared_language, DeclaredEdition, DeclaredLanguage, SyntaxLimits};
+pub use lexer::{
+    declared_edition, declared_language, DeclaredEdition, DeclaredLanguage, SyntaxLimits,
+};
 
 /// Every edition the complete-V1 grammar admits (its `Header` rule), the
 /// build inventory (FR-661) and the command header check read this one table.

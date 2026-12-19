@@ -37,18 +37,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use filament_eval::{
-    CheckedClosure, Evaluation, LiveContext, RequestRefusal, SessionLimits, Signature, Transition,
+    BindFailure, BodyFailure, CheckedClosure, Evaluation, Exec, LiveContext, RequestRefusal,
+    SessionLimits, Signature, Transition,
 };
-use filament_exact::{Meter, NodeKey, Value, ValueType};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::declaration::EnvironmentError;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::evaluate::Machine;
 use super::family::EvaluationEnv;
 use super::s6a::S6aFamilyKind;
-use super::{admit_arguments_under_meter, evaluate_declaration, EvaluationTarget};
+use super::{admit_arguments_under, evaluate_declaration, EvaluationTarget};
+use crate::context::EvalContext;
 use filament_eval::CallFailure;
 use fsl_package_base::CheckedPackage;
 
@@ -150,16 +153,17 @@ where
         parameters: &[(String, ValueType)],
         arguments: &[Value],
         environment: &ObjectEnvironment,
-        meter: &Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
-        // The meter's installed handle is the session's: a handle cancelled
-        // before `Begin` ends it as `Cancelled`, before any charge.
-        admit_arguments_under_meter(
+        // The execution's own handle is the session's: a handle cancelled
+        // before `Begin` ends it as `Cancelled`, before any dispatch.
+        admit_arguments_under(
             parameters,
             arguments,
             environment,
             self.package.checked().scope().types(),
-            meter,
+            exec.bounds(),
+            exec.builder(),
         )
     }
 }
@@ -191,20 +195,21 @@ where
     type Environment = ObjectEnvironment;
     type Task = PackageTask<X>;
 
-    fn signature(&self, callable: &NodeKey) -> Option<Signature> {
+    fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool> {
         let package = self.declaring(callable.clone())?;
         let function = package
             .checked()
             .functions()
             .callable_by_identity(callable)?;
-        Some(Signature::new(
-            function
-                .parameters()
-                .iter()
-                .map(|(_, value_type)| value_type.clone())
-                .collect::<Vec<_>>(),
-            function.result().clone(),
-        ))
+        let parameters = function.parameters();
+        Some(
+            parameters.len() == expected.parameters().len()
+                && parameters
+                    .iter()
+                    .zip(expected.parameters())
+                    .all(|((_, declared), given)| declared == given)
+                && function.result() == expected.result(),
+        )
     }
 
     fn root_call_site(&self, callable: &NodeKey) -> Option<Location> {
@@ -225,7 +230,7 @@ where
         callable: &NodeKey,
         arguments: &[Value],
         environment: &ObjectEnvironment,
-        meter: &Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         let package = self
             .declaring(callable.clone())
@@ -238,7 +243,7 @@ where
             .functions()
             .callable_by_identity(callable)
             .ok_or_else(|| InputRefusal::UnknownFunction(identity_spelling(callable)))?;
-        self.admit(function.parameters(), arguments, environment, meter)
+        self.admit(function.parameters(), arguments, environment, exec)
     }
 
     fn admit_request(
@@ -246,6 +251,7 @@ where
         callable: &NodeKey,
         arguments: &[Value],
         environment: &ObjectEnvironment,
+        exec: &Exec<'_>,
     ) -> Result<(), RequestRefusal> {
         let function = self
             .declaring(callable.clone())
@@ -260,9 +266,7 @@ where
             .checked()
             .scope()
             .types();
-        for (parameter, ((_, value_type), argument)) in
-            function.parameters().iter().zip(arguments).enumerate()
-        {
+        for ((_, value_type), argument) in function.parameters().iter().zip(arguments) {
             let member = match (value_type, argument) {
                 // `Population<T>[N]` is admitted by its resolved binding's
                 // declared maximum (FR-089-AC-5), as `admit_arguments` does.
@@ -270,8 +274,11 @@ where
                     .resolve_population(id.clone())
                     .is_some_and(|binding| binding.declared_maximum() == *maximum),
                 _ => types
-                    .admits(value_type, argument)
-                    .map_err(|failure| RequestRefusal::Storage { parameter, failure })?,
+                    .admits(value_type, argument, exec.bounds(), exec.builder())
+                    .map_err(|error| match error {
+                        EnvironmentError::Stopped(stop) => RequestRefusal::Stopped { stop },
+                        EnvironmentError::Failure(failure) => RequestRefusal::Environment(failure),
+                    })?,
             };
             if !member {
                 return Err(RequestRefusal::NotAdmitted);
@@ -285,7 +292,7 @@ where
         expression: &X,
         parameters: &[Value],
         environment: &ObjectEnvironment,
-        meter: &Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         if self.pre_admitted {
             return Ok(());
@@ -294,7 +301,7 @@ where
             expression.term().parameters(),
             parameters,
             environment,
-            meter,
+            exec,
         )
     }
 
@@ -315,7 +322,8 @@ where
         expression: &X,
         parameters: Vec<Value>,
         _environment: &ObjectEnvironment,
-    ) -> Result<Self::Task, InternalFault> {
+        _exec: &Exec<'_>,
+    ) -> Result<Self::Task, BindFailure> {
         Ok(PackageTask(Frame::Expression {
             expression: expression.clone(),
             parameters,
@@ -328,79 +336,90 @@ where
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         environment: &ObjectEnvironment,
-        meter: &mut Meter,
-    ) -> Result<Transition, InternalFault> {
+        exec: &mut Exec<'_>,
+    ) -> Result<Transition, BodyFailure> {
         if delivered.is_some() {
             return Err(InternalFault::new(
                 "S6a",
                 "reference-adapter-frame-never-requests-a-child",
-            ));
+            )
+            .into());
         }
-        match std::mem::replace(&mut task.0, Frame::Finished) {
-            Frame::Call {
-                callable,
-                arguments,
-            } => {
-                let package = self.declaring(callable.clone()).ok_or_else(|| {
-                    InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
-                })?;
-                // The scheduler charged this application's `function.call`.
-                let mut env = EvaluationEnv::charged_with_live_context(
-                    package,
-                    environment,
+        // The session's own step counter and frame stack are the context's.
+        EvalContext::lend(exec, SESSION_SETTINGS, |ctx| {
+            match std::mem::replace(&mut task.0, Frame::Finished) {
+                Frame::Call {
+                    callable,
                     arguments,
-                    self.session_limits,
-                    context.clone(),
-                );
-                let mut evaluation = evaluate_declaration(
-                    S6aFamilyKind::Value,
-                    &callable,
-                    EvaluationTarget::Value(&mut env),
-                    meter,
-                )?;
-                if let Some(peak) = self.peak_live_occurrences.as_ref() {
-                    peak.fetch_max(env.peak_live_occurrences, Ordering::Relaxed);
+                } => {
+                    let package = self.declaring(callable.clone()).ok_or_else(|| {
+                        InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
+                    })?;
+                    // The session already took this application's dispatch.
+                    let mut env = EvaluationEnv::with_live_context(
+                        package,
+                        environment,
+                        arguments,
+                        self.session_limits,
+                        context.clone(),
+                    );
+                    let mut evaluation = evaluate_declaration(
+                        S6aFamilyKind::Value,
+                        &callable,
+                        EvaluationTarget::Value(&mut env),
+                        ctx,
+                    )?;
+                    if let Some(peak) = self.peak_live_occurrences.as_ref() {
+                        peak.fetch_max(env.peak_live_occurrences, Ordering::Relaxed);
+                    }
+                    context.reach(env.peak_live_occurrences);
+                    evaluation.peak_live_occurrences = env.peak_live_occurrences;
+                    Ok(Transition::Done(evaluation))
                 }
-                context.reach(env.peak_live_occurrences);
-                evaluation.peak_live_occurrences = env.peak_live_occurrences;
-                Ok(Transition::Done(evaluation))
-            }
-            Frame::Expression {
-                expression,
-                parameters,
-            } => {
-                let graph = self.package.checked();
-                let evaluator_expression = expression.term();
-                let evaluator_formed_units = evaluator_expression.formed_units();
-                let mut machine = Machine::new(
-                    graph.scope(),
-                    graph,
-                    Some(self.package.clock_declaration_table()),
-                    environment,
-                    meter,
-                    graph.dispatch_tables(),
-                )
-                .with_session_limits(self.session_limits)
-                .with_live_context(context.clone())
-                .with_formed_units(evaluator_formed_units);
-                if let Some(peak) = self.peak_live_occurrences.as_ref() {
-                    machine = machine.with_peak_live_occurrences_sink(Arc::clone(peak));
-                }
-                let evaluation = machine.run_expression(
-                    evaluator_expression.body().root(),
-                    evaluator_expression.slots(),
+                Frame::Expression {
+                    expression,
                     parameters,
-                )?;
-                context.reach(evaluation.peak_live_occurrences);
-                Ok(Transition::Done(evaluation))
+                } => {
+                    let graph = self.package.checked();
+                    let evaluator_expression = expression.term();
+                    let evaluator_formed_units = evaluator_expression.formed_units();
+                    let mut machine = Machine::new(
+                        graph.scope(),
+                        graph,
+                        Some(self.package.clock_declaration_table()),
+                        environment,
+                        &mut *ctx,
+                        graph.dispatch_tables(),
+                    )
+                    .with_session_limits(self.session_limits)
+                    .with_live_context(context.clone())
+                    .with_formed_units(evaluator_formed_units)?;
+                    if let Some(peak) = self.peak_live_occurrences.as_ref() {
+                        machine = machine.with_peak_live_occurrences_sink(Arc::clone(peak));
+                    }
+                    let evaluation = machine.run_expression(
+                        evaluator_expression.body().root(),
+                        evaluator_expression.slots(),
+                        parameters,
+                    )?;
+                    context.reach(evaluation.peak_live_occurrences);
+                    Ok(Transition::Done(evaluation))
+                }
+                Frame::Finished => Err(InternalFault::new(
+                    "S6a",
+                    "reference-adapter-frame-resumed-after-it-ran",
+                )
+                .into()),
             }
-            Frame::Finished => Err(InternalFault::new(
-                "S6a",
-                "reference-adapter-frame-resumed-after-it-ran",
-            )),
-        }
+        })
     }
 }
+
+/// The `storage.*` settings a nested evaluation's storage stops name.
+const SESSION_SETTINGS: crate::context::StorageSettings = crate::context::StorageSettings {
+    builder: "storage.builder_bytes",
+    pending: "storage.pending_bytes",
+};
 
 /// The spelling of a callable identity, for the refusal that names a
 /// callable no checked closure declares.

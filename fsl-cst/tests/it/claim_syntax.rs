@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 
 pub(super) fn unit(fragment: &str) -> String {

@@ -101,13 +101,12 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
     fn name_work(&self, left: &QualifiedName, right: &QualifiedName) -> Result<(), CallFailure> {
         self.metadata(&mut |values| {
             for name in [left, right] {
-                let visited = values.work(1);
+                let visited = values.poll();
                 values.required(visited)?;
                 for segment in name.segments() {
                     let work = u64::try_from(segment.as_str().len())
                         .map_err(|_| ModelKeyError::SizeOverflow)?;
-                    let visited =
-                        values.work(work.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?);
+                    let visited = values.poll();
                     values.required(visited)?;
                 }
             }
@@ -123,7 +122,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
                 .and_then(|n| n.checked_add(1))
                 .and_then(|n| u64::try_from(n).ok())
                 .ok_or(ModelKeyError::SizeOverflow)?;
-            let work = values.work(units);
+            let work = values.poll();
             values.required(work)
         })
     }
@@ -146,8 +145,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
             for _ in 0..2 {
                 let retained = values.storage(length);
                 values.required(retained)?;
-                let work =
-                    values.work(u64::try_from(length).map_err(|_| ModelKeyError::SizeOverflow)?);
+                let work = values.poll();
                 values.required(work)?;
             }
             Ok(name.render_double_colon())
@@ -311,7 +309,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
             } => ClauseSetOutcome::False,
             DiagnosticEvaluation::FamilyIncomplete { .. }
             | DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::KernelAccounting { .. } | DiagnosticStop::Budget(_),
+                cause: DiagnosticStop::Budget(_),
                 ..
             } => ClauseSetOutcome::Incomplete,
             DiagnosticEvaluation::Completed { .. }
@@ -324,7 +322,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
 
     fn before_push<T>(&self, values: &mut Vec<T>) -> Result<(), CallFailure> {
         self.metadata(&mut |owner| {
-            let work = owner.work(1);
+            let work = owner.poll();
             owner.required(work)?;
             let admitted = owner.room(values, 1);
             owner.required(admitted)
@@ -483,7 +481,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
                     break;
                 }
                 self.metadata(&mut |values| {
-                    let work = values.work(1);
+                    let work = values.poll();
                     values.required(work)
                 })?;
                 group.swap(at - 1, at);
@@ -513,7 +511,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observation>>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
     observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations<O>, ExpansionStop>,
 ) -> Result<Conjunction, ExpansionStop> {
@@ -628,8 +626,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
                     entry.evaluation.original(),
                     DiagnosticEvaluation::FamilyIncomplete { .. }
                         | DiagnosticEvaluation::Stopped {
-                            cause: DiagnosticStop::KernelAccounting { .. }
-                                | DiagnosticStop::Budget(_),
+                            cause: DiagnosticStop::Budget(_),
                             ..
                         }
                 ) {
@@ -644,7 +641,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
 }
 
 fn stop_call<T, O>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     host: &Host<'_, '_, '_, O>,
     original: CallFailure,
 ) -> Result<T, ExpansionStop> {

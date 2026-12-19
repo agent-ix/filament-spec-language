@@ -2,13 +2,13 @@
 //! FR-010: stable source-bound native diagnostics and standard error propagation.
 //!
 //! [`Locus`] is ADR-013 T-5's foundation diagnostic locus.
-use crate::source::{LocatedSpan, Source, SourceIdentity, SourceReadCause, Span};
 use crate::setting::Setting;
-use filament_semantic_value::identity_limits::IdentityLimits;
+use crate::source::{LocatedSpan, Source, SourceIdentity, SourceReadCause, Span};
 use alloc::{
     borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, string::ToString,
     vec::Vec,
 };
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 mod admission_path;
 mod budget;
@@ -895,9 +895,13 @@ pub fn refusal_record(cause: &dyn CatalogCoded, locus: Option<Locus>) -> Option<
 pub fn kernel_refusal_record(
     refusal: &filament_exact::Refusal,
     locus: Option<Locus>,
-) -> Option<RefusalRecord> {
+    spelling: &Spelling<'_>,
+) -> Result<Option<RefusalRecord>, filament_exact::Stop> {
     use filament_exact::{CollectionKind, InexactTarget, Refusal};
-    let code = CatalogCode::new(refusal.code()?, refusal.cause()?);
+    let (Some(code), Some(cause)) = (refusal.code(), refusal.cause()) else {
+        return Ok(None);
+    };
+    let code = CatalogCode::new(code, cause);
     let fields = match refusal {
         Refusal::CardinalityOutOfBound {
             kind, bound, count, ..
@@ -918,25 +922,27 @@ pub fn kernel_refusal_record(
             ])
         }
         Refusal::ForeignReference { required, supplied } => BTreeMap::from([
-            ("required", required.root_type().to_string()),
-            ("supplied", supplied.root_type().to_string()),
+            ("required", spelling.key(required.root_type())?),
+            ("supplied", spelling.key(supplied.root_type())?),
         ]),
         Refusal::InexactDecimal { target } | Refusal::InexactConversion { target } => {
             BTreeMap::from([(
                 "expected",
                 match target {
-                    InexactTarget::Decimal(decimal) => spell_decimal(decimal),
-                    InexactTarget::Integer(interval) => spell_int(interval),
+                    InexactTarget::Decimal(decimal) => spell_decimal(decimal, spelling)?,
+                    InexactTarget::Integer(interval) => spell_int(interval, spelling)?,
                 },
             )])
         }
         Refusal::DecimalOutOfDomain { target } => {
-            BTreeMap::from([("expected", spell_decimal(target))])
+            BTreeMap::from([("expected", spell_decimal(target, spelling)?)])
         }
         Refusal::DivisionOutOfDomain { domain, .. } | Refusal::ModuloOutOfDomain { domain } => {
-            BTreeMap::from([("expected", spell_int(domain))])
+            BTreeMap::from([("expected", spell_int(domain, spelling)?)])
         }
-        Refusal::IntegerOutOfDomain { target } => BTreeMap::from([("expected", spell_int(target))]),
+        Refusal::IntegerOutOfDomain { target } => {
+            BTreeMap::from([("expected", spell_int(target, spelling)?)])
+        }
         Refusal::TextLengthOutOfDomain { target } => BTreeMap::from([(
             "expected",
             format!(
@@ -947,15 +953,15 @@ pub fn kernel_refusal_record(
             ),
         )]),
         Refusal::RationalOutOfDomain { target } | Refusal::IeeeRationalOutOfDomain { target } => {
-            BTreeMap::from([("expected", spell_rational(target))])
+            BTreeMap::from([("expected", spell_rational(target, spelling)?)])
         }
         Refusal::BoundedQuantityOutOfDomain { target } => BTreeMap::from([(
             "expected",
             format!(
                 "Quantity<{}>[{}, {}]",
-                unit_spelling(target.unit()),
-                target.min(),
-                target.max()
+                unit_spelling(target.unit(), spelling)?,
+                spelling.rational(target.min())?,
+                spelling.rational(target.max())?
             ),
         )]),
         Refusal::IeeeNotExact { target, would_be } => BTreeMap::from([
@@ -973,51 +979,141 @@ pub fn kernel_refusal_record(
             ("expected", target.as_str().to_owned()),
             ("actual", source.as_str().to_owned()),
         ]),
-        Refusal::CheckedInvariant { .. } => return None,
+        Refusal::CheckedInvariant { .. } => return Ok(None),
     };
-    Some(RefusalRecord::new(code, fields, locus))
+    Ok(Some(RefusalRecord::new(code, fields, locus)))
+}
+
+/// The bounds and storage owner under which a spelling is rendered. Every
+/// integer, rational and node key is written through the kernel's bounded
+/// render entries, so a spelling of a huge value stops at the caller's bound.
+#[derive(Clone, Copy)]
+pub struct Spelling<'a> {
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+}
+
+impl<'a> Spelling<'a> {
+    /// Render under `bounds`, reserving output in `storage`.
+    pub fn new(
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
+    ) -> Self {
+        Self { bounds, storage }
+    }
+
+    /// The canonical decimal spelling of `value`.
+    ///
+    /// # Errors
+    /// The kernel stop when the value or its spelling exceeds a bound.
+    pub fn integer(&self, value: &filament_exact::Integer) -> Result<String, filament_exact::Stop> {
+        Ok(value
+            .to_decimal_text(self.bounds, self.storage)?
+            .as_str()
+            .to_owned())
+    }
+
+    /// `numerator/denominator` in lowest terms.
+    ///
+    /// # Errors
+    /// The kernel stop when a part or its spelling exceeds a bound.
+    pub fn rational(
+        &self,
+        value: &filament_exact::Rational,
+    ) -> Result<String, filament_exact::Stop> {
+        Ok(format!(
+            "{}/{}",
+            self.integer(value.numerator())?,
+            self.integer(value.denominator())?
+        ))
+    }
+
+    /// The canonical structural spelling of `key`.
+    ///
+    /// # Errors
+    /// The kernel stop when the key or its spelling exceeds a bound.
+    pub fn key(&self, key: &filament_exact::NodeKey) -> Result<String, filament_exact::Stop> {
+        Ok(key
+            .to_identity_text(self.bounds, self.storage)?
+            .as_str()
+            .to_owned())
+    }
 }
 
 /// A structural spelling of a unit: the declared node's full key, or the
 /// ordered compound terms as `key^exponent` factors joined by `*`.
 /// An empty compound unit has an empty spelling.
-pub fn unit_spelling(unit: &filament_exact::UnitId) -> String {
+///
+/// # Errors
+/// The kernel stop when a key or exponent exceeds a bound.
+pub fn unit_spelling(
+    unit: &filament_exact::UnitId,
+    spelling: &Spelling<'_>,
+) -> Result<String, filament_exact::Stop> {
     match unit {
-        filament_exact::UnitId::Declared(key) => key.to_string(),
-        filament_exact::UnitId::Compound(terms) => terms
-            .iter()
-            .map(|(key, exponent)| format!("{key}^{exponent}"))
-            .collect::<Vec<_>>()
-            .join("*"),
+        filament_exact::UnitId::Declared(key) => spelling.key(key),
+        filament_exact::UnitId::Compound(terms) => {
+            let mut factors = Vec::with_capacity(terms.len());
+            for (key, exponent) in terms.iter() {
+                factors.push(format!(
+                    "{}^{}",
+                    spelling.key(key)?,
+                    spelling.integer(exponent)?
+                ));
+            }
+            Ok(factors.join("*"))
+        }
     }
 }
 
 /// `Int[lo, hi]`, each bound as FSpec FR-038 writes an integer.
-pub fn spell_int(interval: &filament_exact::IntegerInterval) -> String {
-    format!("Int[{}, {}]", interval.lower(), interval.upper())
+///
+/// # Errors
+/// The kernel stop when a bound exceeds the spelling's limits.
+pub fn spell_int(
+    interval: &filament_exact::IntegerInterval,
+    spelling: &Spelling<'_>,
+) -> Result<String, filament_exact::Stop> {
+    Ok(format!(
+        "Int[{}, {}]",
+        spelling.integer(interval.lower())?,
+        spelling.integer(interval.upper())?
+    ))
 }
 
 /// `Decimal[lo, hi; smin, smax]`; no rounding mode is written.
-pub fn spell_decimal(decimal: &filament_exact::DecimalType) -> String {
-    format!(
+///
+/// # Errors
+/// The kernel stop when a bound exceeds the spelling's limits.
+pub fn spell_decimal(
+    decimal: &filament_exact::DecimalType,
+    spelling: &Spelling<'_>,
+) -> Result<String, filament_exact::Stop> {
+    Ok(format!(
         "Decimal[{}, {}; {}, {}]",
-        decimal.lower(),
-        decimal.upper(),
+        spelling.integer(decimal.lower())?,
+        spelling.integer(decimal.upper())?,
         decimal.min_scale(),
         decimal.max_scale()
-    )
+    ))
 }
 
 /// `Rational[lo, hi; dmin, dmax]`.
-pub fn spell_rational(domain: &filament_exact::RationalDomain) -> String {
+///
+/// # Errors
+/// The kernel stop when a bound exceeds the spelling's limits.
+pub fn spell_rational(
+    domain: &filament_exact::RationalDomain,
+    spelling: &Spelling<'_>,
+) -> Result<String, filament_exact::Stop> {
     let (numerator, denominator) = (domain.numerator(), domain.denominator());
-    format!(
+    Ok(format!(
         "Rational[{}, {}; {}, {}]",
-        numerator.lower(),
-        numerator.upper(),
-        denominator.lower(),
-        denominator.upper()
-    )
+        spelling.integer(numerator.lower())?,
+        spelling.integer(numerator.upper())?,
+        spelling.integer(denominator.lower())?,
+        spelling.integer(denominator.upper())?
+    ))
 }
 
 /// ADR-013 O-17 (FR-096): a refusal as a consumer outside its producer

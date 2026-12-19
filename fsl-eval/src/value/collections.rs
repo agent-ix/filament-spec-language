@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The collection operations the S6a evaluator and `fsl-jit` share: the
-//! per-element charges, `size`, `contains`, `flatten`, the conversion between
-//! collection kinds, the one-binder queries and folds, `seq`, and the exact
-//! running sum.
+//! The collection operations the S6a evaluator and `fsl-jit` share: `size`,
+//! `contains`, `flatten`, the conversion between collection kinds, the
+//! one-binder queries and folds, `seq`, and the exact running sum.
 //!
 //! The evaluator drives the iteration from its explicit task stack and the
 //! JIT from generated code, but both advance the same state with the same
-//! functions, so the charges, the early exits and the stops come from one
-//! body of code. A host decides only where each element is evaluated: it
-//! calls [`Iteration::absorb`] with the previous body result and
+//! functions, so the early exits and the stops come from one body of code. A
+//! host decides only where each element is evaluated: it calls
+//! [`Iteration::absorb`] with the previous body result and
 //! [`Iteration::next`] for the next element, and binds the element itself.
+//! Every operation observes cancellation per element and admits the number of
+//! occurrences it will hold before it allocates for them.
 
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
@@ -17,11 +18,13 @@ use std::cmp::Ordering;
 use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
-    form, form_grouped, member_equal, Charge, ChargePoint, CollectionKind, CollectionType,
-    CollectionValue, Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval,
-    LimitKind, Meter, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueArc, ValueType,
+    form, form_grouped, member_equal, CollectionKind, CollectionType, CollectionValue, Decimal,
+    DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, Rational, RationalArithmetic,
+    Refusal, SemanticStop, Stop, Undefined, Value, ValueArc, ValueType,
 };
-use filament_semantic_value::stop::{outcome_into_stop, Stop};
+
+use crate::context::EvalContext;
+use crate::value::stop::{admit_occurrences, into_stop, refused, undefined};
 
 /// Why a collection operation did not produce a value.
 #[derive(Debug)]
@@ -46,55 +49,14 @@ impl From<Stop> for ValueCollectionHalt {
     }
 }
 
-/// A visit: one `collection.visit` work unit.
-///
-/// # Errors
-/// The meter's denial.
-pub fn charge_visit(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::CollectionVisit))?)
-}
-
-/// One `collection.element` before a literal element.
-///
-/// # Errors
-/// The meter's denial.
-pub fn charge_element(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::CollectionElement))?)
-}
-
-/// A scalar retain: `collection.result-retain` with one result unit.
-///
-/// # Errors
-/// The meter's denial.
-pub fn retain_scalar(value: Value, meter: &mut Meter) -> Result<Value, Stop> {
-    meter.charge(Charge::new(ChargePoint::CollectionResultRetain).results(1))?;
-    Ok(value)
-}
-
-/// An accumulator retain: `collection.result-retain` with `occ(result)` value
-/// occurrences and result units.
-///
-/// # Errors
-/// The meter's denial.
-pub fn retain_accumulator(value: Value, meter: &mut Meter) -> Result<Value, Stop> {
-    let occ = value.occ();
-    meter.charge(
-        Charge::new(ChargePoint::CollectionResultRetain)
-            .exact_size(LimitKind::ValueOccurrences, occ.clone())
-            .exact_results(occ),
-    )?;
-    Ok(value)
-}
-
 /// `size(collection)`.
 ///
 /// # Errors
-/// The meter's denial.
-pub fn size(collection: &CollectionValue, meter: &mut Meter) -> Result<Value, Stop> {
-    retain_scalar(
-        Value::Integer(Integer::from(collection.elements().len())),
-        meter,
-    )
+/// The kernel's stop.
+pub fn size(collection: &CollectionValue, ctx: &EvalContext<'_>) -> Result<Value, Stop> {
+    Ok(Value::Integer(
+        Integer::from(collection.elements().len()).checked_copy(ctx.bounds(), ctx.builder())?,
+    ))
 }
 
 /// `contains(collection, item)`: a bag compares its distinct members only.
@@ -104,25 +66,42 @@ pub fn size(collection: &CollectionValue, meter: &mut Meter) -> Result<Value, St
 pub fn contains(
     item: &Value,
     collection: &CollectionValue,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Value, Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let bag = collection.collection_type().kind() == CollectionKind::Bag;
     let mut found = false;
     let mut previous: Option<&Value> = None;
     for member in collection.elements() {
-        let repeated = bag
-            && previous
-                .is_some_and(|previous| compare_keys(previous, member) == Some(Ordering::Equal));
+        bounds.poll()?;
+        let repeated = match previous {
+            Some(previous) if bag => {
+                compare_keys(previous, member, bounds, storage)? == Some(Ordering::Equal)
+            }
+            Some(_) | None => false,
+        };
         previous = Some(member);
         if repeated {
             continue;
         }
-        if outcome_into_stop(member_equal(item, member, meter))? {
+        if into_stop(member_equal(item, member, bounds, storage))? {
             found = true;
             break;
         }
     }
-    retain_scalar(Value::Boolean(found), meter)
+    Ok(Value::Boolean(found))
+}
+
+/// Copies of `values`, each admitted under the context's bounds and storage.
+fn copy_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
+    admit_occurrences(
+        ctx.bounds(),
+        u64::try_from(values.len()).unwrap_or(u64::MAX),
+    )?;
+    values
+        .iter()
+        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .collect()
 }
 
 /// `flatten(outer)` into the collection type `result_type`.
@@ -133,7 +112,7 @@ pub fn contains(
 pub fn flatten(
     result_type: &ValueType,
     outer: &CollectionValue,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Value, ValueCollectionHalt> {
     let ValueType::Collection(result_type) = result_type else {
         return Err(ValueCollectionHalt::Fault(
@@ -141,19 +120,25 @@ pub fn flatten(
         ));
     };
     let mut produced = Vec::new();
+    let mut total = 0_u64;
     for inner in outer.elements() {
-        charge_visit(meter)?;
         let Value::Collection(inner) = inner else {
             return Err(ValueCollectionHalt::Fault(
                 "flatten-inner-collection-expected",
             ));
         };
+        total = total.saturating_add(u64::try_from(inner.elements().len()).unwrap_or(u64::MAX));
+        admit_occurrences(ctx.bounds(), total)?;
         for element in inner.elements() {
-            charge_visit(meter)?;
-            produced.push(element.clone());
+            produced.push(element.checked_copy(ctx.bounds(), ctx.builder())?);
         }
     }
-    Ok(outcome_into_stop(form(result_type, produced, meter))?)
+    Ok(into_stop(form(
+        result_type,
+        produced,
+        ctx.bounds(),
+        ctx.builder(),
+    ))?)
 }
 
 /// The conversion of `source` to the collection type `target`: the value and,
@@ -165,29 +150,39 @@ pub fn convert(
     target: &CollectionType,
     source: &CollectionValue,
     keep: bool,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<(Value, Option<Vec<Value>>), Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let source_kind = source.collection_type().kind();
     let distinct = source_kind == CollectionKind::Bag && target.kind().is_unique();
+    admit_occurrences(
+        bounds,
+        u64::try_from(source.elements().len()).unwrap_or(u64::MAX),
+    )?;
     let mut produced: Vec<Value> = Vec::with_capacity(source.elements().len());
     for element in source.elements() {
-        let repeated = distinct
-            && produced
-                .last()
-                .is_some_and(|previous| compare_keys(previous, element) == Some(Ordering::Equal));
+        let repeated = match produced.last() {
+            Some(previous) if distinct => {
+                compare_keys(previous, element, bounds, storage)? == Some(Ordering::Equal)
+            }
+            Some(_) | None => false,
+        };
         if repeated {
             continue;
         }
-        charge_visit(meter)?;
-        produced.push(element.clone());
+        produced.push(element.checked_copy(bounds, storage)?);
     }
     // Only a traced run reads the kept elements again.
-    let kept = keep.then(|| produced.clone());
+    let kept = if keep {
+        Some(copy_values(&produced, ctx)?)
+    } else {
+        None
+    };
     let value =
         if source_kind == CollectionKind::Sequence && target.kind() != CollectionKind::Sequence {
-            outcome_into_stop(form(target, produced, meter))?
+            into_stop(form(target, produced, bounds, storage))?
         } else {
-            outcome_into_stop(form_grouped(target, produced, meter))?
+            into_stop(form_grouped(target, produced, bounds, storage))?
         };
     Ok((value, kept))
 }
@@ -210,38 +205,57 @@ pub fn is_exact_sum(value_type: &ValueType) -> bool {
     )
 }
 
-/// The empty sum of an exact numeric family: its additive zero (FR-145).
-#[must_use]
-pub fn exact_zero(value_type: &ValueType) -> Option<Value> {
-    Some(match value_type {
+/// The empty sum of an exact numeric family: its additive zero (FR-145), or
+/// `None` when `value_type` is not an exact family.
+///
+/// # Errors
+/// The kernel's stop.
+pub fn exact_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Option<Value>, Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    Ok(Some(match value_type {
         ValueType::Integer | ValueType::Int(_) => Value::Integer(Integer::zero()),
-        ValueType::Rational(_) => Value::Rational(Rational::from_integer(Integer::zero())),
-        ValueType::Decimal(_) => Value::Decimal(Decimal::new(Integer::zero(), 0)),
-        _ => return None,
-    })
+        ValueType::Rational(_) => Value::Rational(Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            bounds,
+            storage,
+        )?),
+        ValueType::Decimal(_) => Value::Decimal(Decimal::from_coefficient(
+            Integer::zero(),
+            0,
+            bounds,
+            storage,
+        )?),
+        _ => return Ok(None),
+    }))
 }
 
 /// One step of an exact `sum<N>` (FR-145): the first summand seeds the
 /// running total with no addition, and each later one is added by the family
 /// of `N`. `None` when `value_type` is not an exact family. A seed or total
 /// outside `N`'s domain is the `Undefined` outcome, never the family's
-/// membership refusal; a rounded decimal sum also returns its loss.
+/// membership refusal.
+///
+/// The kernel keeps a decimal loss record only inside its result and exports
+/// no owned copy, so a rounded decimal sum has no record to report: it is a
+/// fault, not a silently dropped loss.
 #[must_use]
 pub fn sum_exact(
     value_type: &ValueType,
     total: Option<Value>,
     summand: Value,
-    meter: &mut Meter,
-) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), ValueCollectionHalt>> {
+    ctx: &EvalContext<'_>,
+) -> Option<Result<Value, ValueCollectionHalt>> {
     if !is_exact_sum(value_type) {
         return None;
     }
-    let out_of_domain = || ValueCollectionHalt::Stop(Stop::Undefined(Undefined::SumOutOfDomain));
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let out_of_domain = || ValueCollectionHalt::Stop(undefined(Undefined::SumOutOfDomain));
     let Some(total) = total else {
-        return Some(if value_type.admits(&summand) {
-            Ok((summand, None))
-        } else {
-            Err(ValueCollectionHalt::SumSeedOutOfDomain)
+        return Some(match value_type.admits(&summand, bounds, storage) {
+            Ok(true) => Ok(summand),
+            Ok(false) => Err(ValueCollectionHalt::SumSeedOutOfDomain),
+            Err(stop) => Err(stop.into()),
         });
     };
     Some(match (value_type, total, summand) {
@@ -249,38 +263,51 @@ pub fn sum_exact(
             ValueType::Integer | ValueType::Int(_),
             Value::Integer(total),
             Value::Integer(summand),
-        ) => match outcome_into_stop(evaluate_integer_arithmetic(
+        ) => match into_stop(evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&total, &summand),
             sum_domain(value_type),
-            meter,
+            bounds,
+            storage,
         )) {
-            Err(Stop::Refused(Refusal::IntegerOutOfDomain { .. })) => Err(out_of_domain()),
+            Err(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain { .. }))) => {
+                Err(out_of_domain())
+            }
             Err(stop) => Err(stop.into()),
-            Ok(sum) => Ok((Value::Integer(sum), None)),
+            Ok(sum) => Ok(Value::Integer(sum)),
         },
         (ValueType::Rational(domain), Value::Rational(total), Value::Rational(summand)) => {
-            match outcome_into_stop(evaluate_rational_arithmetic(
+            match into_stop(evaluate_rational_arithmetic(
                 RationalArithmetic::Add(&total, &summand),
                 Some(domain),
-                meter,
+                bounds,
+                storage,
             )) {
-                Err(Stop::Refused(Refusal::RationalOutOfDomain { .. })) => Err(out_of_domain()),
+                Err(Stop::Semantic(SemanticStop::Refused(Refusal::RationalOutOfDomain {
+                    ..
+                }))) => Err(out_of_domain()),
                 Err(stop) => Err(stop.into()),
-                Ok(sum) => Ok((Value::Rational(sum), None)),
+                Ok(sum) => Ok(Value::Rational(sum)),
             }
         }
         (ValueType::Decimal(target), Value::Decimal(total), Value::Decimal(summand)) => {
-            match outcome_into_stop(evaluate_decimal(
+            match into_stop(evaluate_decimal(
                 DecimalOperation::Add(&total, &summand),
                 target,
-                meter,
+                bounds,
+                storage,
             )) {
-                Err(Stop::Refused(Refusal::DecimalOutOfDomain { .. })) => Err(out_of_domain()),
+                Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {
+                    ..
+                }))) => Err(out_of_domain()),
                 Err(stop) => Err(stop.into()),
-                Ok(result) => Ok((
-                    Value::Decimal(result.value().clone()),
-                    result.loss().cloned(),
-                )),
+                Ok(result) if result.loss().is_some() => {
+                    Err(ValueCollectionHalt::Fault("decimal-loss-not-recordable"))
+                }
+                Ok(result) => result
+                    .value()
+                    .checked_copy(bounds, storage)
+                    .map(Value::Decimal)
+                    .map_err(Into::into),
             }
         }
         _ => Err(ValueCollectionHalt::Fault("sum-accumulator-value-invalid")),
@@ -303,23 +330,13 @@ pub struct Spec<'t> {
     pub shape: Shape,
     /// The node's value type.
     pub value_type: &'t ValueType,
-    /// An `only` over a `where` filter: the one object that passed the filter
-    /// was already visited (FR-139), so no visit is charged.
-    pub only_over_filter: bool,
 }
 
 impl<'t> Spec<'t> {
     /// The spec of an iteration of `shape` whose node has `value_type`.
-    /// `source_is_filter` says the source operand is a `where` filter: an
-    /// `only` over it already visited the one object that passed the filter
-    /// (FR-139), so it charges no visit of its own.
     #[must_use]
-    pub fn new(shape: Shape, value_type: &'t ValueType, source_is_filter: bool) -> Self {
-        Self {
-            shape,
-            value_type,
-            only_over_filter: shape == Shape::Query(Visit::Only) && source_is_filter,
-        }
+    pub fn new(shape: Shape, value_type: &'t ValueType) -> Self {
+        Self { shape, value_type }
     }
 
     /// The query or fold.
@@ -344,14 +361,16 @@ pub struct Iteration {
     pub next: usize,
     /// Whether an element's body result is awaited.
     pub awaiting: bool,
-    /// The kept results (`map`, `filter`, `only`).
+    /// The kept body results of a `map` and an `only`.
     pub results: Vec<Value>,
-    /// For a `map` or `filter`, the source position of each of `results`.
+    /// For a `map` or `filter`, the source position of each kept result. A
+    /// `filter` keeps the positions alone and copies its elements once, when
+    /// the result is formed.
     pub sources: Vec<usize>,
     /// The running total or accumulator.
     pub accumulator: Option<Value>,
     /// The count of admitted occurrences.
-    pub count: Integer,
+    pub count: u64,
 }
 
 /// What an absorbed body result leaves to do.
@@ -398,19 +417,18 @@ impl Iteration {
     }
 
     /// Start `spec` over `source`: an `only` checks its source holds one
-    /// element, and a reduce takes the first element as its accumulator,
-    /// charging its visit.
+    /// element, and a reduce takes the first element as its accumulator.
     ///
     /// # Errors
-    /// [`ValueCollectionHalt::OnlyNotOne`], the undefined empty reduction, or the meter's
-    /// denial.
+    /// [`ValueCollectionHalt::OnlyNotOne`], the undefined empty reduction, or
+    /// the kernel's stop.
     #[implements("FR-139-AC-4")]
     pub fn start(
         spec: &Spec<'_>,
         source: ValueArc<CollectionValue>,
         identity: Option<Value>,
         reduce: bool,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, ValueCollectionHalt> {
         if spec.shape == Shape::Query(Visit::Only) {
             // FR-139: `only` evaluates the body for the sole element of
@@ -427,16 +445,13 @@ impl Iteration {
             results: Vec::new(),
             sources: Vec::new(),
             accumulator: identity,
-            count: Integer::zero(),
+            count: 0,
         };
         if reduce {
-            let first = iteration
-                .source
-                .elements()
-                .first()
-                .cloned()
-                .ok_or(Stop::Undefined(Undefined::EmptyReduction))?;
-            charge_visit(meter)?;
+            let Some(first) = iteration.source.elements().first() else {
+                return Err(undefined(Undefined::EmptyReduction).into());
+            };
+            let first = first.checked_copy(ctx.bounds(), ctx.builder())?;
             iteration.accumulator = Some(first);
             iteration.next = 1;
         }
@@ -454,11 +469,10 @@ impl Iteration {
         add: impl FnOnce(Option<Value>, Value) -> Result<Value, E>,
     ) -> Result<Absorbed, E> {
         self.awaiting = false;
-        let element = self
+        let position = self
             .next
             .checked_sub(1)
-            .and_then(|index| self.source.elements().get(index))
-            .cloned()
+            .filter(|index| *index < self.source.elements().len())
             .ok_or(ValueCollectionHalt::Fault(
                 "iteration-source-position-invalid",
             ))?;
@@ -466,13 +480,12 @@ impl Iteration {
             Shape::Query(visit) => match (visit, result) {
                 (Visit::Map, value) => {
                     self.results.push(value);
-                    self.sources.push(self.next - 1);
+                    self.sources.push(position);
                     Ok(Absorbed::Continue)
                 }
                 (Visit::Filter, Value::Boolean(kept)) => {
                     if kept {
-                        self.results.push(element);
-                        self.sources.push(self.next - 1);
+                        self.sources.push(position);
                     }
                     Ok(Absorbed::Continue)
                 }
@@ -495,7 +508,7 @@ impl Iteration {
                 }
                 (Visit::Count, Value::Boolean(holds)) => {
                     if holds {
-                        self.count = self.count.add(&Integer::one());
+                        self.count = self.count.saturating_add(1);
                     }
                     Ok(Absorbed::Continue)
                 }
@@ -512,28 +525,44 @@ impl Iteration {
         }
     }
 
-    /// The next element to visit, having charged its visit, or that none is
-    /// left.
+    /// The next element to visit, or that none is left. Cancellation is
+    /// observed before each element.
     ///
     /// # Errors
-    /// The meter's denial.
-    pub fn next(
-        &mut self,
-        spec: &Spec<'_>,
-        meter: &mut Meter,
-    ) -> Result<Flow, ValueCollectionHalt> {
-        let Some(element) = self.source.elements().get(self.next).cloned() else {
+    /// The kernel's stop.
+    pub fn next(&mut self, ctx: &EvalContext<'_>) -> Result<Flow, ValueCollectionHalt> {
+        let Some(element) = self.source.elements().get(self.next) else {
             return Ok(Flow::Exhausted);
         };
-        if !spec.only_over_filter {
-            charge_visit(meter)?;
-        }
+        ctx.bounds().poll()?;
+        let element = element.checked_copy(ctx.bounds(), ctx.builder())?;
         self.next = self.next.saturating_add(1);
         self.awaiting = true;
         Ok(Flow::Visit {
             element,
             position: self.next.saturating_sub(1),
         })
+    }
+
+    /// The elements of the source at the kept `positions`, copied once.
+    fn kept_elements(&self, ctx: &EvalContext<'_>) -> Result<Vec<Value>, ValueCollectionHalt> {
+        admit_occurrences(
+            ctx.bounds(),
+            u64::try_from(self.sources.len()).unwrap_or(u64::MAX),
+        )?;
+        self.sources
+            .iter()
+            .map(|position| {
+                self.source
+                    .elements()
+                    .get(*position)
+                    .ok_or(ValueCollectionHalt::Fault(
+                        "iteration-source-position-invalid",
+                    ))?
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ValueCollectionHalt::from)
+            })
+            .collect()
     }
 
     /// The result of the iteration once every element is visited.
@@ -544,8 +573,9 @@ impl Iteration {
         self,
         spec: &Spec<'_>,
         keep: bool,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Finished, ValueCollectionHalt> {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let plain = |value| Finished {
             value,
             produced: None,
@@ -558,32 +588,44 @@ impl Iteration {
                             "query-collection-result-expected",
                         ));
                     };
-                    let produced = keep.then(|| (self.sources, self.results.clone()));
-                    let value = if visit == Visit::Map {
-                        outcome_into_stop(form(result_type, self.results, meter))?
+                    let results = if visit == Visit::Map {
+                        self.results
                     } else {
-                        outcome_into_stop(form_grouped(result_type, self.results, meter))?
+                        Self::kept_elements(&self, ctx)?
                     };
-                    Finished { value, produced }
+                    let kept = if keep {
+                        Some(copy_values(&results, ctx)?)
+                    } else {
+                        None
+                    };
+                    let value = if visit == Visit::Map {
+                        into_stop(form(result_type, results, bounds, storage))?
+                    } else {
+                        into_stop(form_grouped(result_type, results, bounds, storage))?
+                    };
+                    Finished {
+                        value,
+                        produced: kept.map(|kept| (self.sources, kept)),
+                    }
                 }
-                Visit::Forall => plain(retain_scalar(Value::Boolean(true), meter)?),
-                Visit::Exists => plain(retain_scalar(Value::Boolean(false), meter)?),
+                Visit::Forall => plain(Value::Boolean(true)),
+                Visit::Exists => plain(Value::Boolean(false)),
                 Visit::Sum => {
                     // Every non-empty total was decided as a running total;
                     // only the empty sum's seed `0` is still undecided
                     // (FR-145).
                     let total = match self.accumulator {
                         None => {
-                            let zero = exact_zero(spec.value_type)
+                            let zero = exact_zero(spec.value_type, ctx)?
                                 .ok_or(ValueCollectionHalt::Fault("sum-family-invalid"))?;
-                            if !spec.value_type.admits(&zero) {
-                                return Err(Stop::Undefined(Undefined::SumOutOfDomain).into());
+                            if !spec.value_type.admits(&zero, bounds, storage)? {
+                                return Err(undefined(Undefined::SumOutOfDomain).into());
                             }
                             zero
                         }
                         Some(total) => total,
                     };
-                    plain(retain_scalar(total, meter)?)
+                    plain(total)
                 }
                 Visit::Only => plain(
                     self.results
@@ -592,22 +634,24 @@ impl Iteration {
                         .ok_or(ValueCollectionHalt::Fault("only-element-missing"))?,
                 ),
                 Visit::Count => {
+                    let count =
+                        Value::Integer(Integer::from(self.count).checked_copy(bounds, storage)?);
                     if let ValueType::Int(domain) = spec.value_type {
-                        if !domain.contains(&self.count) {
-                            return Err(Stop::Refused(Refusal::IntegerOutOfDomain {
-                                target: Box::new(domain.clone()),
+                        if !spec.value_type.admits(&count, bounds, storage)? {
+                            return Err(refused(Refusal::IntegerOutOfDomain {
+                                target: Box::new(domain.checked_copy(bounds, storage)?),
                             })
                             .into());
                         }
                     }
-                    plain(retain_scalar(Value::Integer(self.count), meter)?)
+                    plain(count)
                 }
             }),
             Shape::Fold => {
                 let accumulator = self
                     .accumulator
                     .ok_or(ValueCollectionHalt::Fault("fold-accumulator-missing"))?;
-                Ok(plain(retain_accumulator(accumulator, meter)?))
+                Ok(plain(accumulator))
             }
         }
     }
@@ -639,15 +683,16 @@ impl Sequence {
     }
 
     /// Absorb the awaited result, if any, then yield the next integer to
-    /// bind, having charged its visit, or `None` when the sequence is done
-    /// (empty when `high < low`).
+    /// bind, or `None` when the sequence is done (empty when `high < low`).
+    /// The results held, with the element about to be visited, are admitted
+    /// against the occurrence bound, which also observes cancellation.
     ///
     /// # Errors
-    /// The meter's denial.
+    /// The kernel's stop.
     pub(crate) fn step(
         &mut self,
         result: Option<Value>,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Integer>, Stop> {
         if self.awaiting {
             self.awaiting = false;
@@ -658,9 +703,20 @@ impl Sequence {
         if self.next > self.high {
             return Ok(None);
         }
-        charge_visit(meter)?;
-        let bound = self.next.clone();
-        self.next = self.next.add(&Integer::one());
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        admit_occurrences(
+            bounds,
+            u64::try_from(self.results.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        )?;
+        let bound = self.next.checked_copy(bounds, storage)?;
+        self.next = into_stop(evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&self.next, &Integer::one()),
+            None,
+            bounds,
+            storage,
+        ))?;
         self.awaiting = true;
         Ok(Some(bound))
     }
@@ -672,11 +728,16 @@ impl Sequence {
     pub(crate) fn finish(
         self,
         value_type: &ValueType,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Value, ValueCollectionHalt> {
         let ValueType::Collection(result_type) = value_type else {
             return Err(ValueCollectionHalt::Fault("seq-collection-result-expected"));
         };
-        Ok(outcome_into_stop(form(result_type, self.results, meter))?)
+        Ok(into_stop(form(
+            result_type,
+            self.results,
+            ctx.bounds(),
+            ctx.builder(),
+        ))?)
     }
 }

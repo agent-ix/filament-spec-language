@@ -3,22 +3,38 @@
 
 use ix_trace_rs::implements;
 
-use filament_exact::{
-    Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Reservation, ReservationDenied,
-};
+use filament_eval::StorageLimits;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
 
-use crate::simulation::model::{ModelKeyBudget, ModelKeyError};
+use crate::context::{EvalContext, StorageSettings};
+use crate::simulation::model::ModelKeyError;
 
 #[cfg(test)]
 mod key_tests;
 
-/// The original diagnostic owner, never a second set of work/storage counters.
-/// The first denied operation is retained before the encoder's generic denial.
+/// The original diagnostic owner, never a second set of storage counters.
 pub(super) struct Admission<'a> {
     owner: &'a DiagnosticBudget,
-    denied: Option<ProjectionStop>,
+}
+
+/// The execution context of one native diagnostic operation: the owner's own
+/// value bounds and cancellation handle, with its retained-byte grant bounding
+/// both storage owners.
+pub(super) fn diagnostic_context(owner: &DiagnosticBudget) -> EvalContext<'_> {
+    let retained = owner.retained_bound();
+    let setting = fsl_foundation::Setting::AnalysisRetainedBytes.name();
+    EvalContext::route_root(
+        owner.bounds(),
+        StorageLimits {
+            pending_bytes: retained,
+            builder_bytes: retained,
+        },
+        StorageSettings {
+            builder: setting,
+            pending: setting,
+        },
+    )
 }
 
 pub(super) enum ProjectionStop {
@@ -95,117 +111,52 @@ impl core::fmt::Debug for ProjectionStop {
     }
 }
 
+/// The text of the marker a diagnostic construction unwinds with after its
+/// owner has recorded the original cause.
+pub(super) const UNWOUND: &str = "diagnostic construction unwound";
+
+/// The error a native construction returns to unwind to its owner, which
+/// holds the original cause.
+pub(super) fn unwound() -> ModelKeyError {
+    ModelKeyError::Unsupported(UNWOUND)
+}
+
 impl<'a> Admission<'a> {
     pub(super) fn new(owner: &'a DiagnosticBudget) -> Self {
-        Self {
-            owner,
-            denied: None,
-        }
+        Self { owner }
     }
 
-    fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-        match result {
-            Ok(()) => Ok(()),
-            Err(stop) => {
-                if self.denied.is_none() {
-                    self.denied = Some(ProjectionStop::Owned(stop));
-                }
-                Err(ReservationDenied)
-            }
-        }
+    /// The context a native key construction runs under.
+    pub(super) fn context(&self) -> EvalContext<'a> {
+        diagnostic_context(self.owner)
     }
 
+    /// The construction's result with its kernel stop as the owner's own.
     #[implements("FR-226-AC-13")]
     pub(super) fn finish<T>(
         &mut self,
         result: Result<T, ModelKeyError>,
     ) -> Result<T, ProjectionStop> {
-        // An owner denial takes precedence over a later observation of the
-        // shared cancellation token. No denied charge becomes consumption.
-        if let Some(stop) = self.denied.take() {
-            return Err(stop);
-        }
-        result.map_err(ProjectionStop::Native)
+        result.map_err(|error| match error {
+            ModelKeyError::Stopped(stop) => ProjectionStop::Owned(BudgetStop::from(stop)),
+            other => ProjectionStop::Native(other),
+        })
     }
 
+    /// Compare two byte strings, observing cancellation at every byte.
     pub(super) fn compare(&mut self, left: &[u8], right: &[u8]) -> Result<bool, ProjectionStop> {
         let mut left = left.iter();
         let mut right = right.iter();
         loop {
             self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1u64)))
-                .map_err(ProjectionStop::Owned)?;
+                .bounds()
+                .poll()
+                .map_err(|stop| ProjectionStop::Owned(BudgetStop::from(stop)))?;
             match (left.next(), right.next()) {
                 (Some(left), Some(right)) if left == right => {}
                 (None, None) => return Ok(true),
                 _ => return Ok(false),
             }
         }
-    }
-}
-
-impl Reservation for Admission<'_> {
-    #[implements("FR-226-AC-13")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let bytes = match u64::try_from(bytes) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                if self.denied.is_none() {
-                    self.denied = Some(ProjectionStop::Native(ModelKeyError::SizeOverflow));
-                }
-                return Err(ReservationDenied);
-            }
-        };
-        self.admit(self.owner.retain(bytes))
-    }
-}
-
-impl IntegerDecimalBudget for Admission<'_> {
-    #[implements("FR-226-AC-13")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.admit(
-            self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-        )
-    }
-}
-
-impl ModelKeyBudget for Admission<'_> {
-    #[implements("FR-226-AC-13")]
-    fn preserve_key_failure(&mut self, original: ModelKeyError) -> ModelKeyError {
-        if self.denied.is_none() {
-            self.denied = Some(ProjectionStop::Native(original));
-        }
-        ModelKeyError::Denied
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn permit_key_allocation(&mut self, _requested: usize) -> Result<(), ReservationDenied> {
-        if self.denied.is_some() {
-            return Err(ReservationDenied);
-        }
-        // Physical permission observes this SAME owner's cancellation without
-        // charging allocator capacity as initialized retained data.
-        self.admit(
-            self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::zero())),
-        )
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn initialize_key_storage(
-        &mut self,
-        initialized_bytes: usize,
-    ) -> Result<(), ReservationDenied> {
-        Reservation::reserve(self, initialized_bytes)
-    }
-
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.admit(
-            self.owner.charge(
-                Charge::new(ChargePoint::GraphResultRetain)
-                    .size(LimitKind::IntegerBits, value.magnitude_bits()),
-            ),
-        )
     }
 }

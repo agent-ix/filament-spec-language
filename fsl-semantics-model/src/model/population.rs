@@ -153,8 +153,7 @@ use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
 use filament_exact::{
-    length_amount, CardinalityBound, Charge as ScalarCharge, ChargePoint as ScalarChargePoint,
-    Incomplete as ScalarIncomplete, Integer, LimitKind as ScalarLimitKind, Meter as ScalarMeter,
+    length_amount, Bounds, CardinalityBound, LimitKind, Needed, Stop, StorageBudget,
     UniverseId, Value,
 };
 
@@ -542,7 +541,7 @@ pub struct ReferenceKey {
 /// One field's runtime values on a population member: the elements FR-151's
 /// subsetting check compares as whole admitted values, in declared order.
 /// `binding.subset-value` (see the module docs) is this rung's only consumer.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MemberFieldValues {
     /// The field's own original producer key.
     pub field: DeclarationKey,
@@ -552,7 +551,7 @@ pub struct MemberFieldValues {
 
 /// One member of an FCD FR-121 population document:
 /// `{object, type_identity, field_values}`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PopulationMember {
     /// The object's own declared identity.
     pub object: String,
@@ -569,7 +568,7 @@ pub struct PopulationMember {
 /// document; it is declared once, statically, on the domain package's own
 /// [`crate::model::domain_package::PopulationRecord`], which [`admit_binding`]
 /// resolves through the effective view by key.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PopulationDocument {
     /// The document's own declared `modelIdentity`, which must name the
     /// binding's `DomainPackageRef` identity.
@@ -775,6 +774,9 @@ pub enum AdmissionOutcome {
     Incomplete(AdmissionIncomplete),
     /// The admitted value comparison could not establish its invariant.
     Fault(InternalFault),
+    /// The caller's bounds or storage stopped admission; no binding and no
+    /// verdict.
+    Stopped(Stop),
 }
 
 /// Admits `document` against `view`/`population_key` into a
@@ -814,6 +816,8 @@ pub fn admit_binding(
     subtype_closure: GeneralizationClosure,
     declared_maximum: Option<u64>,
     meter: &mut AdmissionMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> AdmissionOutcome {
     admit_binding_as(
         InvocationContext {
@@ -824,6 +828,8 @@ pub fn admit_binding(
         },
         document,
         meter,
+        bounds,
+        storage,
     )
 }
 
@@ -838,6 +844,8 @@ fn admit_binding_as(
     context: InvocationContext<'_>,
     document: &PopulationDocument,
     meter: &mut AdmissionMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> AdmissionOutcome {
     let InvocationContext {
         view,
@@ -914,9 +922,14 @@ fn admit_binding_as(
             ),
         });
     }
-    let universe = match universe.identity() {
+    let universe = match universe.identity(bounds, storage) {
         Ok(universe) => universe,
-        Err(error) => return AdmissionOutcome::Refused(universe_identity_refusal(&error)),
+        Err(error) => {
+            return match universe_identity_refusal(&error) {
+                Ok(refusal) => AdmissionOutcome::Refused(refusal),
+                Err(stop) => AdmissionOutcome::Stopped(stop),
+            }
+        }
     };
 
     // Indexed once, not re-scanned per member: `view.declarations()` and
@@ -1047,7 +1060,11 @@ fn admit_binding_as(
             &ordered,
             meter,
             values_of,
-            super::observation::population_document::elements_equal,
+            |left, right| {
+                super::observation::population_document::elements_equal(
+                    left, right, bounds, storage,
+                )
+            },
             |value| match value {
                 Value::Reference(reference) => reference.object().as_str().to_owned(),
                 value => format!("{value:?}"),
@@ -1055,13 +1072,20 @@ fn admit_binding_as(
         ) {
             Ok(None) => {}
             Ok(Some(outcome)) => return outcome,
-            Err(fault) => return AdmissionOutcome::Fault(fault),
+            Err(stop) => return AdmissionOutcome::Stopped(stop),
         }
     }
 
-    let population_id = match crate::model::key::population_node_key(population_key) {
-        Ok(node) => PopulationId::new(node),
-        Err(error) => return AdmissionOutcome::Refused(node_key_refusal(&error)),
+    let population_id = match crate::model::key::population_node_key(population_key, bounds, storage)
+        .and_then(|node| PopulationId::construct(node, bounds, storage))
+    {
+        Ok(population_id) => population_id,
+        Err(stop) => {
+            return match crate::model::key::node_key_stop_refusal(stop) {
+                Ok(refusal) => AdmissionOutcome::Refused(refusal),
+                Err(stop) => AdmissionOutcome::Stopped(stop),
+            }
+        }
     };
     AdmissionOutcome::Admitted(PopulationBinding {
         population_key: population_key.clone(),
@@ -1331,6 +1355,8 @@ pub fn admit_invocation(
     declared: &InvocationDelta<'_>,
     pre_meter: &mut AdmissionMeter,
     post_meter: &mut AdmissionMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> AdmissionOutcome {
     let mut frame_meter = AdmissionMeter::new(*post_meter.limits());
     admit_invocation_bound(
@@ -1342,6 +1368,8 @@ pub fn admit_invocation(
         pre_meter,
         post_meter,
         &mut frame_meter,
+        bounds,
+        storage,
     )
 }
 
@@ -1379,12 +1407,14 @@ pub fn admit_invocation_bound(
     pre_meter: &mut AdmissionMeter,
     post_meter: &mut AdmissionMeter,
     frame_meter: &mut AdmissionMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> AdmissionOutcome {
-    let pre = match admit_binding_as(context, pre_document, pre_meter) {
+    let pre = match admit_binding_as(context, pre_document, pre_meter, bounds, storage) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => return other,
     };
-    let post = match admit_binding_as(context, post_document, post_meter) {
+    let post = match admit_binding_as(context, post_document, post_meter, bounds, storage) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => return other,
     };
@@ -1395,13 +1425,15 @@ pub fn admit_invocation_bound(
         declared,
         binding,
         frame_meter,
+        bounds,
+        storage,
     ) {
         Ok(()) => AdmissionOutcome::Admitted(post.with_pre_anchor(pre)),
         Err(FrameStop::Refused(refusal)) => AdmissionOutcome::Refused(refusal),
         Err(FrameStop::Denied(BindingFrameFailure::Incomplete(incomplete))) => {
             AdmissionOutcome::Incomplete(incomplete)
         }
-        Err(FrameStop::Denied(BindingFrameFailure::Fault(fault))) => AdmissionOutcome::Fault(fault),
+        Err(FrameStop::Denied(BindingFrameFailure::Stopped(stop))) => AdmissionOutcome::Stopped(stop),
     }
 }
 
@@ -1453,13 +1485,15 @@ fn field_values_equal(
     field: &DeclarationKey,
     pre: &[Value],
     post: &[Value],
-) -> Result<bool, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     if pre.len() != post.len() {
         return Ok(false);
     }
     if field_ordered(index, field) {
         for (left, right) in pre.iter().zip(post) {
-            if !super::observation::population_document::elements_equal(left, right)? {
+            if !super::observation::population_document::elements_equal(left, right, bounds, storage)? {
                 return Ok(false);
             }
         }
@@ -1470,7 +1504,7 @@ fn field_values_equal(
         let mut found = None;
         for (position, right) in post.iter().enumerate() {
             if !matched[position]
-                && super::observation::population_document::elements_equal(left, right)?
+                && super::observation::population_document::elements_equal(left, right, bounds, storage)?
             {
                 found = Some(position);
                 break;
@@ -1766,7 +1800,7 @@ pub fn decide_frame<V, E>(
 
 enum BindingFrameFailure {
     Incomplete(AdmissionIncomplete),
-    Fault(InternalFault),
+    Stopped(Stop),
 }
 
 /// Enforces `declared.effect`'s frame and delta over `pre_document`/
@@ -1781,6 +1815,8 @@ fn enforce_frame(
     declared: &InvocationDelta<'_>,
     binding: &InvocationBinding<'_>,
     meter: &mut AdmissionMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), FrameStop<BindingFrameFailure>> {
     let index = &*pre.index;
     let frame = FrameDecision {
@@ -1802,8 +1838,10 @@ fn enforce_frame(
                 field,
                 pre_values.copied().unwrap_or(&[]),
                 post_values.copied().unwrap_or(&[]),
+                bounds,
+                storage,
             )
-            .map_err(BindingFrameFailure::Fault)
+            .map_err(BindingFrameFailure::Stopped)
         },
         &mut |charge| {
             let point = match charge {
@@ -1956,8 +1994,9 @@ pub enum AllInstancesOutcome {
     Completed(ReferenceSet),
     /// A real defect refused the query outright; no collection.
     Refused(ModelRefusal),
-    /// A `ScalarLimitsV1` counter was exhausted; no collection.
-    Incomplete(ScalarIncomplete),
+    /// The caller's bounds stopped the query: cancellation or the
+    /// value-occurrence limit; no collection.
+    Stopped(Stop),
     /// The binding is object-closed, but no declared member type covers the
     /// queried type by conformance; no collection exists.
     IncompleteSubtypeClosure(SubtypeClosureIncomplete),
@@ -1971,7 +2010,8 @@ pub enum AllInstancesOutcome {
 pub fn all_instances(
     binding: &PopulationBinding,
     t: &DeclarationKey,
-    meter: &mut ScalarMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> AllInstancesOutcome {
     // A binding with no declared maximum is unbounded (FSpec FR-153-AC-9,
     // ADR-014 §2): its selection has no cardinality to exceed.
@@ -2009,9 +2049,8 @@ pub fn all_instances(
 
     let mut selected: BTreeSet<ReferenceKey> = BTreeSet::new();
     for (key, original_type) in binding.members() {
-        if let Err(incomplete) = meter.charge(ScalarCharge::new(ScalarChargePoint::PopulationVisit))
-        {
-            return AllInstancesOutcome::Incomplete(incomplete);
+        if let Err(stop) = bounds.poll() {
+            return AllInstancesOutcome::Stopped(stop);
         }
         match binding.index.conforms(
             original_type,
@@ -2028,12 +2067,15 @@ pub fn all_instances(
     }
 
     let n = length_amount(selected.len());
-    if let Err(incomplete) = meter.charge(
-        ScalarCharge::new(ScalarChargePoint::CollectionBound)
-            .size(ScalarLimitKind::ValueOccurrences, n),
-    ) {
-        return AllInstancesOutcome::Incomplete(incomplete);
+    if let Err(stop) = admit_occurrences(bounds, u128::from(n)) {
+        return AllInstancesOutcome::Stopped(stop);
     }
+    // The selection's key nodes are held against the caller's storage while
+    // the cardinality is judged; the lease is released when this call returns.
+    let _selection_lease = match selected_lease(storage, selected.len()) {
+        Ok(lease) => lease,
+        Err(stop) => return AllInstancesOutcome::Stopped(stop),
+    };
     if let Some(declared_maximum) = declared_maximum.filter(|maximum| n > *maximum) {
         return AllInstancesOutcome::Refused(ModelRefusal {
             code: Code::CardinalityOutOfBound,
@@ -2047,18 +2089,10 @@ pub fn all_instances(
         });
     }
 
-    // Each selected member is a scalar reference (occ() = 1); the FR-144
-    // collection-result-retain fold (the kernel's `filament_exact::form`)
-    // starts from `Integer::one()`, so a set of `n` references retains
-    // `n + 1` value/result units — verified against TC-198 L01's exact
-    // `value_occurrences 4` / `result_units += 4` for a 3-element selection.
-    let occ = Integer::from(n).add(&Integer::one());
-    if let Err(incomplete) = meter.charge(
-        ScalarCharge::new(ScalarChargePoint::CollectionResultRetain)
-            .exact_size(ScalarLimitKind::ValueOccurrences, occ.clone())
-            .exact_results(occ),
-    ) {
-        return AllInstancesOutcome::Incomplete(incomplete);
+    // Each selected member is a scalar reference (one occurrence) and the
+    // set itself is one more, so a set of `n` references retains `n + 1`.
+    if let Err(stop) = admit_occurrences(bounds, u128::from(n) + 1) {
+        return AllInstancesOutcome::Stopped(stop);
     }
 
     let bound = declared_maximum.map(CardinalityBound::at_most);
@@ -2067,6 +2101,16 @@ pub fn all_instances(
         bound,
         members: selected,
     })
+}
+
+/// Reserve the storage of `count` selected reference keys on the caller's
+/// storage owner.
+fn selected_lease(
+    storage: &StorageBudget,
+    count: usize,
+) -> Result<filament_exact::StorageLease, Stop> {
+    let bytes = count.saturating_mul(std::mem::size_of::<ReferenceKey>());
+    storage.reserve(length_amount(bytes))
 }
 
 // ---------------------------------------------------------------------------
@@ -2117,45 +2161,63 @@ pub enum LookupOutcome {
     Undefined,
     /// A real defect refused the query outright; no value.
     Refused(ModelRefusal),
-    /// A `ScalarLimitsV1` counter was exhausted; no value.
-    Incomplete(ScalarIncomplete),
+    /// The caller's bounds stopped the query: cancellation or the
+    /// value-occurrence limit; no value.
+    Stopped(Stop),
 }
 
-fn charge_result_retain(meter: &mut ScalarMeter, occ: u64) -> Result<(), ScalarIncomplete> {
-    meter.charge(
-        ScalarCharge::new(ScalarChargePoint::LookupResultRetain)
-            .size(ScalarLimitKind::ValueOccurrences, occ)
-            .results(occ),
-    )
+/// Poll `bounds`, then check `needed` value occurrences against its
+/// value-occurrence limit before the result that holds them is built.
+fn admit_occurrences(bounds: &Bounds, count: u128) -> Result<(), Stop> {
+    bounds.poll()?;
+    let bound = bounds.limits().value_occurrences;
+    if count > u128::from(bound) {
+        return Err(Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            bound,
+            needed: Needed::from_size(count),
+        });
+    }
+    Ok(())
 }
 
 /// One [`ModelRefusal`]/`Code::ForeignReference` for a reference key naming a
 /// universe other than `binding`'s own. `actual` is the universe's root type
 /// node as supplied.
-fn foreign_universe(binding: &PopulationBinding, actual: &UniverseId) -> ModelRefusal {
-    ModelRefusal {
+fn foreign_universe(
+    binding: &PopulationBinding,
+    actual: &UniverseId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelRefusal, Stop> {
+    let supplied = actual
+        .root_type()
+        .to_identity_text(bounds, storage)?
+        .as_str()
+        .to_owned();
+    let required = binding
+        .universe()
+        .root_type()
+        .to_identity_text(bounds, storage)?
+        .as_str()
+        .to_owned();
+    Ok(ModelRefusal {
         code: Code::ForeignReference,
+        detail: format!("reference key names universe {supplied}, not the binding's {required}"),
         cause: ModelRefusalCause::ForeignUniverse {
             actual: actual.root_type().clone(),
             expected: binding.universe().clone(),
+            required,
+            supplied,
         },
-        detail: format!(
-            "reference key names universe {}, not the binding's {}",
-            actual.root_type(),
-            binding.universe().root_type()
-        ),
-    }
+    })
 }
 
-/// The refusal for a node identity that cannot be carried structurally.
-fn node_key_refusal(error: &filament_exact::InvalidNodeKey) -> ModelRefusal {
-    crate::model::key::node_key_refusal(error)
-}
-
-/// The refusal for a universe that has no structural identity.
+/// The refusal for a universe that has no structural identity; any other
+/// kernel stop is returned.
 fn universe_identity_refusal(
     error: &crate::model::normalize::UniverseIdentityError,
-) -> ModelRefusal {
+) -> Result<ModelRefusal, Stop> {
     crate::model::key::universe_identity_refusal(error)
 }
 
@@ -2179,7 +2241,8 @@ pub fn lookup(
     t: &DeclarationKey,
     r: &LookupKey,
     mode: AbsenceMode,
-    meter: &mut ScalarMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> LookupOutcome {
     match binding.index.conforms(
         &r.static_type,
@@ -2197,14 +2260,15 @@ pub fn lookup(
         Err(refusal) => return LookupOutcome::Refused(refusal),
     }
 
-    if let Err(incomplete) = meter.charge(
-        ScalarCharge::new(ScalarChargePoint::LookupKey).size(ScalarLimitKind::ValueOccurrences, 1),
-    ) {
-        return LookupOutcome::Incomplete(incomplete);
+    if let Err(stop) = admit_occurrences(bounds, 1) {
+        return LookupOutcome::Stopped(stop);
     }
 
     if &r.universe != binding.universe() {
-        return LookupOutcome::Refused(foreign_universe(binding, &r.universe));
+        return match foreign_universe(binding, &r.universe, bounds, storage) {
+            Ok(refusal) => LookupOutcome::Refused(refusal),
+            Err(stop) => LookupOutcome::Stopped(stop),
+        };
     }
 
     // `lookup` alone decides whether `r.object` is a candidate member
@@ -2228,21 +2292,30 @@ pub fn lookup(
         } else {
             1
         };
-        if let Err(incomplete) = charge_result_retain(meter, occ) {
-            return LookupOutcome::Incomplete(incomplete);
+        if let Err(stop) = admit_occurrences(bounds, occ) {
+            return LookupOutcome::Stopped(stop);
         }
         return LookupOutcome::Completed(Some(TypedReference::new(t.clone(), key)));
     }
 
     match mode {
         AbsenceMode::Undefined => LookupOutcome::Undefined,
-        AbsenceMode::Refused => LookupOutcome::Refused(ModelRefusal::absent_key(
-            binding.population_id().node().to_string(),
-            r.object.clone(),
-        )),
+        AbsenceMode::Refused => {
+            match binding
+                .population_id()
+                .node()
+                .to_identity_text(bounds, storage)
+            {
+                Ok(node) => LookupOutcome::Refused(ModelRefusal::absent_key(
+                    node.as_str().to_owned(),
+                    r.object.clone(),
+                )),
+                Err(stop) => LookupOutcome::Stopped(stop),
+            }
+        }
         AbsenceMode::Empty => {
-            if let Err(incomplete) = charge_result_retain(meter, 1) {
-                return LookupOutcome::Incomplete(incomplete);
+            if let Err(stop) = admit_occurrences(bounds, 1) {
+                return LookupOutcome::Stopped(stop);
             }
             LookupOutcome::Completed(None)
         }
@@ -2306,8 +2379,9 @@ mod tests {
     #[trace("FR-255-AC-1")]
     #[test]
     fn population_admission_limit_keeps_required_membership_unknown() {
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
         let domain_package = domain_package();
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed view, got {other:?}"),
         };
@@ -2321,7 +2395,7 @@ mod tests {
             None,
             &mut AdmissionMeter::new(
                 PopulationAdmissionLimits::default().with_population_members(0),
-            ),
+            ), &bounds, &storage,
         );
         let AdmissionOutcome::Incomplete(incomplete) = &limited else {
             panic!("a denied member charge must leave membership unknown, got {limited:?}");
@@ -2346,7 +2420,7 @@ mod tests {
             None,
             &mut AdmissionMeter::new(
                 PopulationAdmissionLimits::default().with_population_members(0),
-            ),
+            ), &bounds, &storage,
         );
         let AdmissionOutcome::Admitted(empty_binding) = &empty else {
             panic!("an empty population fits a zero member limit, got {empty:?}");
@@ -2359,7 +2433,7 @@ mod tests {
             &population,
             GeneralizationClosure::Closed,
             None,
-            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
         );
         let AdmissionOutcome::Admitted(complete_binding) = &complete else {
             panic!("the same population admits when its bound fits, got {complete:?}");
@@ -2439,9 +2513,10 @@ mod tests {
     #[test]
     #[trace("FSpec-TC-198", "FSpec-FR-153-AC-1")]
     fn admission_never_normalizes_the_domain_package() {
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
         let domain_package = domain_package();
         let before_normalize = build_calls();
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed view, got {other:?}"),
         };
@@ -2465,7 +2540,7 @@ mod tests {
             &population,
             GeneralizationClosure::Closed,
             None,
-            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
         );
         let AdmissionOutcome::Admitted(binding) = binding else {
             panic!("expected an admitted binding, got {binding:?}");
@@ -2474,7 +2549,7 @@ mod tests {
         assert_eq!(
             *binding.universe(),
             view.object_universe()
-                .identity()
+                .identity(&bounds, &storage)
                 .expect("a populated universe"),
             "the binding's universe is the view's own"
         );
@@ -2491,7 +2566,7 @@ mod tests {
                 declared_deleted: &[],
             },
             &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
-            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
         );
         assert!(
             matches!(invocation, AdmissionOutcome::Admitted(_)),
@@ -2511,8 +2586,9 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
     fn stack_safe_drop_population_binding() {
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
         let domain_package = domain_package();
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed view, got {other:?}"),
         };
@@ -2523,7 +2599,7 @@ mod tests {
             &population,
             GeneralizationClosure::Closed,
             None,
-            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
         );
         let AdmissionOutcome::Admitted(mut binding) = outcome else {
             panic!("expected an admitted binding, got {outcome:?}");

@@ -2,8 +2,8 @@
 //! Plain-data snapshot of a shared semantic incomplete cause.
 
 use alloc::{boxed::Box, string::String};
-use filament_exact::{ValueFundingError, ValueFundingRequest};
-use filament_semantic_value::catalog::projection::ProjectedFields;
+use filament_exact::{Bounds, StorageBudget};
+use filament_semantic_value::catalog::projection::{ProjectedFields, ProjectionError};
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::value_path::RuntimeValuePath;
 use ix_trace_rs::implements;
@@ -45,36 +45,42 @@ pub enum IncompleteProjectionState {
     Unavailable,
 }
 
-/// A funded semantic-incomplete projection did not complete.
+/// A semantic-incomplete projection did not complete.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IncompleteProjectionFailure<E> {
     /// No original cause is retained to project.
     Pending,
     /// The family has no controlled projection hook.
     Unavailable,
-    /// The original owner's funding or native allocation stopped projection.
-    Funding(ValueFundingError<E>),
+    /// The original owner's admission refused, or the kernel stopped the
+    /// projection.
+    Projection(ProjectionError<E>),
 }
 
 impl SemanticIncomplete {
-    /// Project fields under the caller's actual owner admission.
+    /// Project fields under the caller's actual owner admission: `before`
+    /// admits each retained byte count, `bounds` and `storage` bound the work.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn project_fields<E>(
         &mut self,
-        before: &mut impl FnMut(ValueFundingRequest) -> Result<(), E>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), IncompleteProjectionFailure<E>> {
         if !matches!(&self.fields, IncompleteFields::Unprojected) {
             return match &self.fields {
                 IncompleteFields::Projected(_) => Ok(()),
                 IncompleteFields::Unavailable => Err(IncompleteProjectionFailure::Unavailable),
-                IncompleteFields::Unprojected => unreachable!(),
+                IncompleteFields::Unprojected => Err(IncompleteProjectionFailure::Pending),
             };
         }
         let Some(source) = &self.source else {
             return Err(IncompleteProjectionFailure::Pending);
         };
-        match filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
+        match filament_semantic_value::catalog::projection::incomplete_fields(
             source.as_ref(),
+            bounds,
+            storage,
             before,
         ) {
             Ok(Ok(fields)) => {
@@ -85,7 +91,7 @@ impl SemanticIncomplete {
                 self.fields = IncompleteFields::Unavailable;
                 Err(IncompleteProjectionFailure::Unavailable)
             }
-            Err(failure) => Err(IncompleteProjectionFailure::Funding(failure)),
+            Err(failure) => Err(IncompleteProjectionFailure::Projection(failure)),
         }
     }
 
@@ -148,8 +154,23 @@ mod tests {
             source: Some(Box::new(Cause)),
         };
         let mut requests = 0;
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 64,
+                value_occurrences: 64,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 4096);
         cause
-            .project_fields(&mut |_| {
+            .project_fields(&bounds, &storage, &mut |_| {
                 requests += 1;
                 Ok::<(), Infallible>(())
             })

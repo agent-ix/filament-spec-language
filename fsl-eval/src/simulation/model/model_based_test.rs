@@ -2,15 +2,15 @@
 //! FR-752 model-based run results and native state-invariant execution.
 
 use ix_trace_rs::implements;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value,
-    ValueType,
+    EffectiveId, Integer, IntegerInterval, NodeKey, ObjectReference, Outcome, SemanticStop, Stop,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -20,8 +20,8 @@ use fsl_foundation::Setting;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
-mod graph_reads;
 mod capture_storage;
+mod graph_reads;
 mod plan_clause;
 pub use plan_clause::{read_clause, read_prepared_plan_clause, read_prepared_tick_plan_clause};
 mod value_target;
@@ -31,12 +31,13 @@ use temporal_target::TemporalTarget;
 mod input_failure;
 mod source_input;
 mod value_bound;
-pub use value_bound::{model_based_test_types_need_value_bits, ModelBasedTestValueBits};
-use value_bound::install_value_bits;
 use source_input::source_owner;
+use value_bound::install_value_bits;
+pub use value_bound::{model_based_test_types_need_value_bits, ModelBasedTestValueBits};
 pub(in crate::simulation::model) mod preparation;
 use graph_reads::{function_name, state_clause_of};
 
+use crate::context::EvalContext;
 use crate::simulation::order::Expanded;
 use crate::simulation::{
     expansion::{ExpansionLimit, ExpansionStop},
@@ -137,8 +138,8 @@ pub struct ModelBasedPartitionCoverage {
 /// Runtime limits retained with the generated evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModelBasedRunLimits {
-    /// Scalar limits applied to native evaluation and Text preparation.
-    pub accounting: filament_exact::ScalarLimits,
+    /// Value limits applied to native evaluation and Text preparation.
+    pub values: filament_exact::ValueLimits,
     /// Candidate bound applied by the model transition system.
     pub expansion: super::ExpansionLimits,
     /// State and transition limits of the coverage exploration.
@@ -148,9 +149,14 @@ pub struct ModelBasedRunLimits {
 }
 
 impl ModelBasedRunLimits {
-    fn for_run(system: &ModelSystem<'_>, positions: u64, exploration: ExplorationLimits) -> Self {
+    fn for_run(
+        system: &ModelSystem<'_>,
+        ctx: &EvalContext<'_>,
+        positions: u64,
+        exploration: ExplorationLimits,
+    ) -> Self {
         Self {
-            accounting: system.meter_limits(),
+            values: *ctx.bounds().limits(),
             expansion: system.limits,
             exploration,
             positions,
@@ -557,8 +563,6 @@ pub struct ModelBasedTestRequest<'a> {
     pub subject: Option<ModelBasedTestSubject<'a>>,
     /// Candidate bound for each model expansion.
     pub expansion: super::ExpansionLimits,
-    /// Native evaluation accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
     /// Value normalization limits.
     pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// Snapshot observation limits.
@@ -636,6 +640,15 @@ fn request_error(original: ModelBasedTestRefusal) -> ModelBasedTestError {
     ModelBasedTestError::RequestRefused(Box::new(original))
 }
 
+/// The error of a kernel stop that is not a reached bound: a cancellation
+/// keeps its observed cause, and any other stop is kept as it is.
+fn settled_stop(stop: Stop) -> ModelBasedTestError {
+    match stop {
+        Stop::Cancelled { cause } => request_error(cancelled(cause)),
+        other => ModelBasedTestError::Stopped(Box::new(other)),
+    }
+}
+
 /// The empty-domain and unadmitted-subject refusals name `invalid_model_binding`.
 fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
     ModelBasedTestRefusal {
@@ -671,7 +684,9 @@ fn entry_error(error: ModelBasedTestError) -> ModelBasedTestError {
             fsl_semantics::family::ClassifyFailure::Fault(original),
         ))
         | ModelBasedTestError::Sample(ModelSampleError::NotSimulated(
-            crate::simulation::NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Fault(original)),
+            crate::simulation::NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Fault(
+                original,
+            )),
         )) => return ModelBasedTestError::Fault(original),
         original => return original,
     };
@@ -715,9 +730,9 @@ pub fn run_model_based_test(
     package: ModelBasedTestInput<'_>,
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, None, admission, cancel)
+    run_model_based_test_with_model(package, request, None, admission, ctx)
 }
 
 /// Run the model-based test over the plan step's selected domain model.
@@ -730,9 +745,9 @@ pub fn run_model_based_test_in_model(
     request: &ModelBasedTestRequest<'_>,
     model: &str,
     admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, Some(model), admission, cancel)
+    run_model_based_test_with_model(package, request, Some(model), admission, ctx)
 }
 
 fn run_model_based_test_with_model(
@@ -740,15 +755,15 @@ fn run_model_based_test_with_model(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
-            run_selected_clause(source, input.clone(), request, model, admission, cancel)?
+            run_selected_clause(source, input.clone(), request, model, admission, ctx)?
         }
         ModelBasedTestInput::Package(input) => {
-            run_selected_package_clause(input, request, model, admission, cancel)?
+            run_selected_package_clause(input, request, model, admission, ctx)?
         }
     };
     record.clause_node.clone_from(&request.clause);
@@ -800,7 +815,7 @@ fn run_selected_package_clause(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let selected = preparation::select(package, request)?;
     let prepared = package.prepared_model_based_target(request, &selected)?;
@@ -809,20 +824,39 @@ fn run_selected_package_clause(
         if request.subject.is_some() {
             return Err(request_error(refuse("subject", "unknown-member")));
         }
-        if cancel.cause().is_some() {
-            return Err(request_error(cancelled()));
+        if let Some(cause) = ctx.bounds().cancel().cause() {
+            return Err(request_error(cancelled(cause)));
         }
         return run_model_based_value_function_entry(
-            &target, identity, &request.profile, request.seed, request.max_cases,
-            request.max_trace_length.map(|length| length.min(request.max_steps)),
-            request.max_value_bits, request.accounting, request.expansion,
-            request.exploration, request.position_limit, admission,
-        ).map_err(entry_error);
+            &target,
+            identity,
+            &request.profile,
+            request.seed,
+            request.max_cases,
+            request
+                .max_trace_length
+                .map(|length| length.min(request.max_steps)),
+            request.max_value_bits,
+            request.expansion,
+            request.exploration,
+            request.position_limit,
+            admission,
+            ctx,
+        )
+        .map_err(entry_error);
     }
-    let frame = match selected { preparation::Selection::State { frame, .. } => frame, _ => None };
+    let frame = match selected {
+        preparation::Selection::State { frame, .. } => frame,
+        _ => None,
+    };
     run_model_subject(
-        package.input(), request, identity,
-        frame, model, admission, cancel,
+        package.input(),
+        request,
+        identity,
+        frame,
+        model,
+        admission,
+        ctx,
     )
 }
 
@@ -833,7 +867,7 @@ fn run_selected_clause(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let identity = request_identity(request).map_err(request_error)?;
     let declaring_packages =
@@ -842,11 +876,7 @@ fn run_selected_clause(
     // anchor is separate evidence, not this entry's clause selector.
     let frame = declaring_packages
         .clone()
-        .find_map(|declaring| {
-            declaring
-                .checked()
-                .operation_frame_by_identity(identity)
-        })
+        .find_map(|declaring| declaring.checked().operation_frame_by_identity(identity))
         .map(|frame| frame.operation())
         .filter(|operation| !operation.declaration().effect().is_empty());
     let is_state = frame.is_some()
@@ -890,10 +920,11 @@ fn run_selected_clause(
         .max_trace_length
         .map(|length| length.min(request.max_steps));
     if let Some(declaring) = value_package {
-        if cancel.cause().is_some() {
-            return Err(request_error(cancelled()));
+        if let Some(cause) = ctx.bounds().cancel().cause() {
+            return Err(request_error(cancelled(cause)));
         }
-        let target = ValueTarget::source(declaring, identity).ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
+        let target = ValueTarget::source(declaring, identity)
+            .ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
         return run_model_based_value_function_entry(
             &target,
             identity,
@@ -902,11 +933,11 @@ fn run_selected_clause(
             request.max_cases,
             max_trace_length,
             request.max_value_bits,
-            request.accounting,
             request.expansion,
             request.exploration,
             request.position_limit,
             admission,
+            ctx,
         )
         .map_err(entry_error);
     }
@@ -923,7 +954,7 @@ fn run_selected_clause(
         }),
         model,
         admission,
-        cancel,
+        ctx,
     )
 }
 
@@ -934,7 +965,7 @@ fn run_model_subject(
     frame: Option<(EffectiveId, String)>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let max_trace_length = request
         .max_trace_length
@@ -957,7 +988,6 @@ fn run_model_subject(
             normalization: request.normalization,
             observation: request.observation,
             expansion: request.expansion,
-            meter: request.accounting,
             emit: request.emit,
         },
     };
@@ -976,8 +1006,8 @@ fn run_model_subject(
         super::check_model_bounds(&system, request.position_limit)
             .map_err(|error| entry_error(ModelBasedTestError::NotSimulated(error)))?;
     }
-    if cancel.cause().is_some() {
-        return Err(request_error(cancelled()));
+    if let Some(cause) = ctx.bounds().cancel().cause() {
+        return Err(request_error(cancelled(cause)));
     }
     // A `frame` clause with no implementation binding has no contract-level
     // reading; a bound one is not selectable. A bound `postcondition` has no
@@ -1006,7 +1036,7 @@ fn run_model_subject(
         let max_trace_length = usize::try_from(max_trace_length.unwrap_or(1))
             .map_err(|_| request_error(refuse("max_trace_length", "invalid-value")))?;
         return Ok(caseless_record(
-            ModelBasedRunLimits::for_run(&system, request.position_limit, request.exploration),
+            ModelBasedRunLimits::for_run(&system, ctx, request.position_limit, request.exploration),
             name,
             &request.profile,
             request.seed,
@@ -1030,6 +1060,7 @@ fn run_model_subject(
         request.exploration,
         admission,
         step_cut,
+        ctx,
     )
     .map_err(entry_error)?;
     Ok(result)
@@ -1063,11 +1094,14 @@ fn bound_postcondition(
     Ok(false)
 }
 
-fn cancelled() -> ModelBasedTestRefusal {
+fn cancelled(source: filament_exact::CancelCause) -> ModelBasedTestRefusal {
     ModelBasedTestRefusal {
         member: "cancel",
         code: "cancelled",
-        cause: "cancelled",
+        cause: match source {
+            filament_exact::CancelCause::Deadline => "deadline",
+            filament_exact::CancelCause::Requested => "cancelled",
+        },
         details: None,
     }
 }
@@ -1221,10 +1255,10 @@ pub enum ModelBasedTestError {
     /// A temporal clause could not be evaluated for the generated model trace.
     #[error("the temporal clause's native model letters stopped: {0:?}")]
     TemporalLetters(crate::temporal::LetterStop),
-    /// The accounting budget could not cover a clause evaluation. The run
-    /// settles `incomplete` at the reached counter.
-    #[error("the accounting budget could not cover a clause evaluation: {}", .0.limit_kind.as_str())]
-    Exhausted(Box<filament_exact::Incomplete>),
+    /// A value or storage bound stopped a clause evaluation. The run settles
+    /// `incomplete` at the reached bound.
+    #[error("a bound stopped a clause evaluation: {0:?}")]
+    Stopped(Box<Stop>),
     /// A checked clause returned an inconclusive outcome for a generated case.
     #[error("the selected clause was not decided for a generated case: {outcome}")]
     ClauseUndetermined {
@@ -1277,6 +1311,7 @@ pub fn run_model_based_state_invariant(
     max_trace_length: usize,
     position_limit: u64,
     reachability_limits: ExplorationLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     run_model_based_state_invariant_with_value_bits(
         system,
@@ -1288,6 +1323,7 @@ pub fn run_model_based_state_invariant(
         None,
         position_limit,
         reachability_limits,
+        ctx,
     )
 }
 
@@ -1307,6 +1343,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
     max_value_bits: Option<u64>,
     position_limit: u64,
     reachability_limits: ExplorationLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     validate_limits(max_cases, max_trace_length)?;
     let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
@@ -1338,7 +1375,8 @@ pub fn run_model_based_state_invariant_with_value_bits(
         None,
         &RunStops::default(),
         &detail,
-        |trace, _| invariant_result(system, trace, clause, &detail),
+        |trace, _, ctx| invariant_result(system, trace, clause, &detail, ctx),
+        ctx,
     )
 }
 
@@ -1357,6 +1395,7 @@ pub fn run_model_based_test_with_system(
     max_trace_length: usize,
     position_limit: u64,
     reachability_limits: ExplorationLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     run_model_based_test_with_value_bits(
         system,
@@ -1368,6 +1407,7 @@ pub fn run_model_based_test_with_system(
         None,
         position_limit,
         reachability_limits,
+        ctx,
     )
 }
 
@@ -1387,6 +1427,7 @@ pub fn run_model_based_test_with_value_bits(
     max_value_bits: Option<u64>,
     position_limit: u64,
     reachability_limits: ExplorationLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     run_model_based_test_with_system_and_admission(
         system,
@@ -1400,6 +1441,7 @@ pub fn run_model_based_test_with_value_bits(
         reachability_limits,
         &NativeAdmission,
         None,
+        ctx,
     )
 }
 
@@ -1420,6 +1462,7 @@ fn run_model_based_test_with_system_and_admission(
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let outcome = dispatch_model_based_test(
         system,
@@ -1433,44 +1476,33 @@ fn run_model_based_test_with_system_and_admission(
         reachability_limits,
         admission,
         step_cut,
+        ctx,
     );
+    if outcome.is_err() {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
+            return Err(request_error(cancelled(cause)));
+        }
+    }
     let reached = match &outcome {
-        Err(ModelBasedTestError::Expansion(ExpansionStop {
-            allocation_requested: None,
-            limit: Some(limit),
-            ..
-        })) => Some((
-            *limit,
-            match *limit {
-                ExpansionLimit::EvaluationMeter(kind) => scalar_limit(&system.meter_limits(), kind),
-                ExpansionLimit::MaxCandidates => system.limits.max_candidates,
-            },
-        )),
-        Err(ModelBasedTestError::Exhausted(incomplete)) => Some((
-            ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
-            incomplete.limit,
-        )),
-        Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Incomplete(
-            incomplete,
-        ))) => Some((
-            ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
-            incomplete.limit,
-        )),
+        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(ctx, system, stop),
+        Err(ModelBasedTestError::Stopped(stop)) => ReachedBound::of_stop(ctx, stop),
+        Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Stopped(stop))) => {
+            ReachedBound::of_stop(ctx, stop)
+        }
         _ => None,
     };
-    if let Some((limit, value)) = reached {
+    if let Some(reached) = reached {
         if let Some(name) = clause_name(system, identity) {
             return Ok(limit_record(
                 Some(system),
-                ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+                ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
                 name,
                 sampler,
                 seed,
                 max_cases,
                 max_trace_length,
                 max_value_bits,
-                limit,
-                value,
+                reached,
             ));
         }
     }
@@ -1495,25 +1527,67 @@ fn run_model_based_test_with_system_and_admission(
         position_limit,
         reachability_limits,
         defect,
+        ctx,
     )
 }
 
-/// The configured bound of the counter `kind`.
-fn scalar_limit(limits: &filament_exact::ScalarLimits, kind: filament_exact::LimitKind) -> u64 {
-    use filament_exact::LimitKind;
-    match kind {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::DecimalDigits => limits.decimal_digits,
-        LimitKind::ScaleExpansion => limits.scale_expansion,
-        LimitKind::TextInputBytes => limits.text_input_bytes,
-        LimitKind::TextScalars => limits.text_scalars,
-        LimitKind::NormalizedScalars => limits.normalized_scalars,
-        LimitKind::UnitEdges => limits.unit_edges,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        LimitKind::ResultUnits => limits.result_units,
-        LimitKind::ProjectionBytes => limits.projection_bytes,
-        LimitKind::LiveOccurrences => u64::MAX,
+/// A bound a run reached: the limit, its configured value, the setting that
+/// raises it and the cause an operation-coverage entry names for it.
+struct ReachedBound {
+    limit: ExpansionLimit,
+    /// The name of the reached counter.
+    counter: &'static str,
+    value: u64,
+    setting: String,
+    stopped_by: ModelStoppedBy,
+}
+
+impl ReachedBound {
+    /// The candidate bound of a model expansion.
+    fn candidates(system: &ModelSystem<'_>) -> Self {
+        let value = system.limits.max_candidates;
+        Self {
+            limit: ExpansionLimit::MaxCandidates,
+            counter: "max_candidates",
+            value,
+            setting: Setting::ExpansionMaxCandidates.name().to_owned(),
+            stopped_by: ModelOperationCoverageLimit::Candidates.stopped_by(u128::from(value)),
+        }
+    }
+
+    /// The value or storage bound a kernel `stop` reached. `None` for a
+    /// cancellation or a stop that is not a bound.
+    fn of_stop(ctx: &EvalContext<'_>, stop: &filament_exact::Stop) -> Option<Self> {
+        let record = ctx.portable_stop(stop.clone(), None).ok()?;
+        let (setting, value) = (record.setting?, record.bound?);
+        let name = match stop {
+            filament_exact::Stop::ValueLimit { limit, .. } => limit.as_str(),
+            _ => setting,
+        };
+        Some(Self {
+            limit: ExpansionLimit::Kernel(stop.clone()),
+            counter: name,
+            value,
+            setting: setting.to_owned(),
+            stopped_by: ModelStoppedBy::LimitReached {
+                limit: name.to_owned(),
+                value: u128::from(value),
+                setting: setting.to_owned(),
+            },
+        })
+    }
+
+    /// The bound a stopped expansion reached; `None` when it stopped for
+    /// another reason.
+    fn of_expansion(
+        ctx: &EvalContext<'_>,
+        system: &ModelSystem<'_>,
+        stop: &ExpansionStop,
+    ) -> Option<Self> {
+        match stop.limit.as_ref()? {
+            ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
+            ExpansionLimit::Kernel(stop) => Self::of_stop(ctx, stop),
+        }
     }
 }
 
@@ -1529,8 +1603,12 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
     }
     if let Some(package) = system.input().package_owner() {
         use fsl_package_read::analysis_view::AnalysisView;
-        if let Some(row) = package.package().clause_names().iter()
-            .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity)) {
+        if let Some(row) = package
+            .package()
+            .clause_names()
+            .iter()
+            .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity))
+        {
             return Some(row.name.to_string());
         }
     }
@@ -1568,6 +1646,7 @@ fn dispatch_model_based_test(
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     if let Some(checked) = system
         .input()
@@ -1587,6 +1666,7 @@ fn dispatch_model_based_test(
                 max_value_bits,
                 position_limit,
                 reachability_limits,
+                ctx,
             );
         }
         let contract = system
@@ -1608,13 +1688,22 @@ fn dispatch_model_based_test(
             position_limit,
             reachability_limits,
             admission,
+            ctx,
         );
     }
     let temporal = if let Some(package) = system.input().package_owner() {
         package.prepared_temporal_target(identity, position_limit)?
     } else {
-        system.source_package().and_then(|package| package.checked().temporal_clauses().iter()
-            .find(|clause| *clause.identity() == *identity)).map(TemporalTarget::Source)
+        system
+            .source_package()
+            .and_then(|package| {
+                package
+                    .checked()
+                    .temporal_clauses()
+                    .iter()
+                    .find(|clause| *clause.identity() == *identity)
+            })
+            .map(TemporalTarget::Source)
     };
     if let Some(clause) = temporal {
         validate_limits(max_cases, max_trace_length)?;
@@ -1630,11 +1719,14 @@ fn dispatch_model_based_test(
             position_limit,
             reachability_limits,
             step_cut,
+            ctx,
         );
     }
-    let package = system.source_package().ok_or_else(|| ModelBasedTestError::InvalidClause {
-        clause: format!("{identity:?}"),
-    })?;
+    let package = system
+        .source_package()
+        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+            clause: format!("{identity:?}"),
+        })?;
     if let Some(function) = ValueTarget::source(package, identity) {
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
@@ -1650,9 +1742,9 @@ fn dispatch_model_based_test(
             max_cases,
             max_trace_length,
             max_value_bits,
-            system.meter_limits(),
-            ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+            ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
             admission,
+            ctx,
         );
     }
     Err(ModelBasedTestError::InvalidClause {
@@ -1725,32 +1817,25 @@ fn partition_coverage(partitions: &[ModelBoundaryPartition]) -> ModelBasedPartit
     }
 }
 
+/// Admit the longest boundary string of each text root against the normalized
+/// scalar bound before any of them is built, including the refusal value, and
+/// poll cancellation.
 fn prepare_text_roots(
     roots: impl IntoIterator<Item = ValueType>,
-    meter: &mut Meter,
-) -> Result<(), filament_exact::Incomplete> {
-    use filament_exact::{Charge, ChargePoint, TextProfile};
+    ctx: &EvalContext<'_>,
+) -> Result<(), Stop> {
     for root in roots {
         if let ValueType::Text(text) = root {
-            let states = match text.profile() {
-                TextProfile::UnicodeScalars | TextProfile::BinaryUtf8 => 1_u64,
-                TextProfile::Nfd | TextProfile::Nfkd => 256,
-                TextProfile::Nfc | TextProfile::Nfkc => 512,
-            };
-            let cells = Integer::from(text.max())
-                .add(&Integer::one())
-                .mul(&Integer::from(states));
-            meter.charge(Charge::new(ChargePoint::TextNormalizeInput).work(cells))?;
-            // Boundary strings are built before seeded draws. Fund the longest
-            // one before allocating any of them, including the refusal value.
-            meter.charge(
-                Charge::new(ChargePoint::TextNormalizeOutput)
-                    .work(Integer::zero())
-                    .exact_size(
-                        filament_exact::LimitKind::NormalizedScalars,
-                        Integer::from(text.max().checked_add(1).unwrap_or(text.max())),
-                    ),
-            )?;
+            ctx.bounds().poll()?;
+            let needed = text.max().saturating_add(1);
+            let bound = ctx.bounds().limits().normalized_scalars;
+            if needed > bound {
+                return Err(Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::NormalizedScalars,
+                    bound,
+                    needed: filament_exact::Needed::Exact(needed),
+                });
+            }
         }
     }
     Ok(())
@@ -1772,20 +1857,19 @@ fn limit_record(
     max_cases: u64,
     max_trace_length: usize,
     max_value_bits: Option<u64>,
-    reached: ExpansionLimit,
-    limit: u64,
+    reached: ReachedBound,
 ) -> ModelBasedTestResult {
-    let coverage_limit = match reached {
-        ExpansionLimit::EvaluationMeter(kind) => ModelOperationCoverageLimit::Accounting(kind),
-        ExpansionLimit::MaxCandidates => ModelOperationCoverageLimit::Candidates,
-    };
+    let ReachedBound {
+        limit,
+        value,
+        setting,
+        stopped_by,
+        ..
+    } = reached;
     let cause = ModelBasedTestCause::LimitReached {
-        limit: reached,
-        value: limit,
-        setting: match reached {
-            ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
-            ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
-        },
+        limit,
+        value,
+        setting,
     };
     let record = caseless_record(
         limits,
@@ -1798,15 +1882,14 @@ fn limit_record(
         ModelBasedTestEvidence::Incomplete,
         cause,
     );
-    undetermined_coverage(record, model, coverage_limit, limit)
+    undetermined_coverage(record, model, stopped_by)
 }
 
 #[implements("FR-752-AC-13", "FR-752-AC-22")]
 fn undetermined_coverage(
     mut record: ModelBasedTestResult,
     model: Option<&ModelSystem<'_>>,
-    coverage_limit: ModelOperationCoverageLimit,
-    limit: u64,
+    stopped_by: ModelStoppedBy,
 ) -> ModelBasedTestResult {
     let operations = model.map(|system| {
         system
@@ -1819,7 +1902,7 @@ fn undetermined_coverage(
                 },
                 status: super::ModelOperationCoverageStatus::NotCovered {
                     reason: ModelOperationCoverageReason::Undetermined {
-                        stopped_by: coverage_limit.stopped_by(u128::from(limit)),
+                        stopped_by: stopped_by.clone(),
                     },
                 },
             })
@@ -1953,13 +2036,18 @@ fn model_size_bounded_roots(
 }
 
 fn validate_value_bound<'a>(
-    parameters: impl Iterator<Item = &'a ValueType>, max_value_bits: Option<u64>,
+    parameters: impl Iterator<Item = &'a ValueType>,
+    max_value_bits: Option<u64>,
 ) -> Result<(), ModelBasedTestError> {
-    let requires = parameters.into_iter().any(|ty| matches!(ty, ValueType::Integer));
+    let requires = parameters
+        .into_iter()
+        .any(|ty| matches!(ty, ValueType::Integer));
     match (requires, max_value_bits) {
         (true, None) => Err(ModelBasedTestError::MissingValueBits),
         (false, Some(_)) => Err(ModelBasedTestError::UnknownValueBits),
-        (_, Some(bits)) if !(1..=64).contains(&bits) => Err(ModelBasedTestError::InvalidLimit { member: "max_value_bits" }),
+        (_, Some(bits)) if !(1..=64).contains(&bits) => Err(ModelBasedTestError::InvalidLimit {
+            member: "max_value_bits",
+        }),
         _ => Ok(()),
     }
 }
@@ -1978,17 +2066,17 @@ fn run_model_based_value_function_entry(
     max_cases: u64,
     max_trace_length: Option<u64>,
     max_value_bits: Option<u64>,
-    accounting: filament_exact::ScalarLimits,
     expansion: super::ExpansionLimits,
     exploration: ExplorationLimits,
     position_limit: u64,
     admission: &dyn RootAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     validate_case_limit(max_cases)?;
     let name = function.name().to_owned();
     validate_value_bound(function.parameters().map(|(_, ty)| ty), max_value_bits)?;
     let limits = ModelBasedRunLimits {
-        accounting,
+        values: *ctx.bounds().limits(),
         expansion,
         exploration,
         positions: position_limit,
@@ -1998,23 +2086,21 @@ fn run_model_based_value_function_entry(
             member: "max_trace_length",
         }
     })?;
-    let mut meter = Meter::new(accounting);
-    if let Err(stop) = prepare_text_roots(
-        function.parameters().map(|(_, ty)| ty.clone()),
-        &mut meter,
-    ) {
-        return Ok(limit_record(
-            None,
-            limits,
-            name,
-            sampler,
-            seed,
-            max_cases,
-            trace_length,
-            max_value_bits,
-            ExpansionLimit::EvaluationMeter(stop.limit_kind),
-            stop.limit,
-        ));
+    if let Err(stop) = prepare_text_roots(function.parameters().map(|(_, ty)| ty.clone()), ctx) {
+        return match ReachedBound::of_stop(ctx, &stop) {
+            Some(reached) => Ok(limit_record(
+                None,
+                limits,
+                name,
+                sampler,
+                seed,
+                max_cases,
+                trace_length,
+                max_value_bits,
+                reached,
+            )),
+            None => Err(settled_stop(stop)),
+        };
     }
     match run_model_based_value_function(
         identity,
@@ -2024,22 +2110,24 @@ fn run_model_based_value_function_entry(
         max_cases,
         trace_length,
         max_value_bits,
-        accounting,
         limits,
         admission,
+        ctx,
     ) {
-        Err(ModelBasedTestError::Exhausted(incomplete)) => Ok(limit_record(
-            None,
-            limits,
-            name,
-            sampler,
-            seed,
-            max_cases,
-            trace_length,
-            max_value_bits,
-            ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
-            incomplete.limit,
-        )),
+        Err(ModelBasedTestError::Stopped(stop)) => match ReachedBound::of_stop(ctx, &stop) {
+            Some(reached) => Ok(limit_record(
+                None,
+                limits,
+                name,
+                sampler,
+                seed,
+                max_cases,
+                trace_length,
+                max_value_bits,
+                reached,
+            )),
+            None => Err(settled_stop(*stop)),
+        },
         Err(error) => match error.tool_failure_defect() {
             Some(defect) => Ok(value_tool_failure_record(
                 limits,
@@ -2070,9 +2158,9 @@ fn run_model_based_value_function(
     max_cases: u64,
     max_trace_length: usize,
     max_value_bits: Option<u64>,
-    meter_limits: filament_exact::ScalarLimits,
     run_limits: ModelBasedRunLimits,
     admission: &dyn RootAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let name = function.name().to_owned();
     let qualified_name = QualifiedName::unqualified(name.clone()).map_err(|_| {
@@ -2267,13 +2355,11 @@ fn run_model_based_value_function(
                 }
             })?)
         } else {
-            Some(
-                value_partition_native(partition, meter_limits).ok_or_else(|| {
-                    ModelBasedTestError::ValueDomain {
-                        parameter: parameter.clone(),
-                    }
-                })?,
-            )
+            Some(value_partition_native(partition, ctx).ok_or_else(|| {
+                ModelBasedTestError::ValueDomain {
+                    parameter: parameter.clone(),
+                }
+            })?)
         };
         if let Some(value) = &partition_value {
             assignment[*parameter_index] = value.clone();
@@ -2320,16 +2406,10 @@ fn run_model_based_value_function(
                         parameter: parameter.clone(),
                     });
                 }
-                let outcome =
-                    value_function_result(function, &qualified_name, &assignment, meter_limits)?;
+                let outcome = value_function_result(function, &qualified_name, &assignment, ctx)?;
                 checks.evaluated += 1;
                 if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
-                    cover_value_partitions(
-                        meter_limits,
-                        &assignment,
-                        &mut generated_partitions,
-                        case_index,
-                    );
+                    cover_value_partitions(ctx, &assignment, &mut generated_partitions, case_index);
                 }
                 match outcome {
                     CaseResult::Pass => counts.passing = counts.passing.saturating_add(1),
@@ -2343,10 +2423,10 @@ fn run_model_based_value_function(
                             shrink_value_assignment(
                                 function,
                                 &qualified_name,
-                                meter_limits,
                                 &domains,
                                 &assignment,
                                 &mut text_cache,
+                                ctx,
                             )?,
                         ));
                         case_index = case_index.saturating_add(1);
@@ -2394,14 +2474,9 @@ fn run_model_based_value_function(
             assignment: Some(assignment.clone()),
             max_value_bits,
         });
-        let outcome = value_function_result(function, &qualified_name, &assignment, meter_limits)?;
+        let outcome = value_function_result(function, &qualified_name, &assignment, ctx)?;
         if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
-            cover_value_partitions(
-                meter_limits,
-                &assignment,
-                &mut generated_partitions,
-                case_index,
-            );
+            cover_value_partitions(ctx, &assignment, &mut generated_partitions, case_index);
         }
         match outcome {
             CaseResult::Pass => counts.passing = counts.passing.saturating_add(1),
@@ -2415,10 +2490,10 @@ fn run_model_based_value_function(
                     shrink_value_assignment(
                         function,
                         &qualified_name,
-                        meter_limits,
                         &domains,
                         &assignment,
                         &mut text_cache,
+                        ctx,
                     )?,
                 ));
             }
@@ -2455,12 +2530,7 @@ fn run_model_based_value_function(
         Some(ModelBasedCounterexample::ValueAssignment(values))
             if counterexample_disposition == Some(CaseFailure::UndefinedEvaluation) =>
         {
-            Some(value_undefined(
-                function,
-                &qualified_name,
-                values,
-                meter_limits,
-            )?)
+            Some(value_undefined(function, &qualified_name, values, ctx)?)
         }
         _ => None,
     };
@@ -2520,21 +2590,21 @@ fn value_function_result(
     target: &ValueTarget<'_>,
     function: &QualifiedName,
     assignment: &[Value],
-    meter_limits: filament_exact::ScalarLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<CaseResult, ModelBasedTestError> {
-    let evaluation = target.evaluate(function, assignment, meter_limits)?;
+    let evaluation = target.evaluate(function, assignment, ctx)?;
     Ok(match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => CaseResult::Pass,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {
             CaseResult::Fail(CaseFailure::ValueFalse)
         }
-        FamilyOutcome::Evaluated(Outcome::Undefined(_))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
             CaseResult::Fail(CaseFailure::UndefinedEvaluation)
         }
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)));
-        }
+        FamilyOutcome::Evaluated(Outcome::Stopped(
+            stop @ (Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_)),
+        )) => return Err(settled_stop(stop)),
         outcome => {
             return Err(ModelBasedTestError::ClauseUndetermined {
                 clause: function.render_double_colon(),
@@ -2549,13 +2619,13 @@ fn value_undefined(
     target: &ValueTarget<'_>,
     function: &QualifiedName,
     assignment: &[Value],
-    meter_limits: filament_exact::ScalarLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedUndefined, ModelBasedTestError> {
-    let evaluation = target.evaluate(function, assignment, meter_limits)?;
+    let evaluation = target.evaluate(function, assignment, ctx)?;
     let cause = match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => {
-            crate::temporal::UndefinedCause::Kernel(reason)
-        }
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            reason,
+        )))) => crate::temporal::UndefinedCause::Kernel(reason),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
             crate::temporal::UndefinedCause::Family(cause.undefined_record())
         }
@@ -2575,13 +2645,12 @@ fn value_undefined(
 fn shrink_value_assignment(
     target: &ValueTarget<'_>,
     function: &QualifiedName,
-    meter_limits: filament_exact::ScalarLimits,
     domains: &[Domain],
     assignment: &[Value],
     text_cache: &mut super::domain::TextCache,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<Value>, ModelBasedTestError> {
-    let CaseResult::Fail(disposition) =
-        value_function_result(target, function, assignment, meter_limits)?
+    let CaseResult::Fail(disposition) = value_function_result(target, function, assignment, ctx)?
     else {
         return Err(ModelBasedTestError::Shrink(
             ModelShrinkError::NotCounterexample,
@@ -2604,7 +2673,7 @@ fn shrink_value_assignment(
                         })?;
                 let mut reduced = minimized.clone();
                 reduced[parameter] = candidate;
-                match value_function_result(target, function, &reduced, meter_limits)? {
+                match value_function_result(target, function, &reduced, ctx)? {
                     CaseResult::Fail(candidate_disposition)
                         if candidate_disposition == disposition =>
                     {
@@ -2638,6 +2707,7 @@ fn run_model_based_temporal_clause(
     position_limit: u64,
     reachability_limits: ExplorationLimits,
     step_cut: Option<u64>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     system.reset_value_bound_cuts();
     let detail = RefCell::new(None);
@@ -2656,7 +2726,8 @@ fn run_model_based_temporal_clause(
         step_cut,
         &RunStops::default(),
         &detail,
-        |trace, truncated| temporal_result(system, clause, trace, truncated, &detail),
+        |trace, truncated, ctx| temporal_result(system, clause, trace, truncated, &detail, ctx),
+        ctx,
     )
 }
 
@@ -2675,24 +2746,27 @@ fn run_model_based_contract_clause(
     position_limit: u64,
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let identity = clause.identity.clone();
     system.reset_value_bound_cuts();
     if let Err(stop) = prepare_text_roots(
         system.rooted_domains().into_iter().map(|(_, _, ty)| ty),
-        &mut Meter::new(system.meter_limits()),
+        ctx,
     ) {
+        let Some(reached) = ReachedBound::of_stop(ctx, &stop) else {
+            return Err(settled_stop(stop));
+        };
         return Ok(limit_record(
             Some(system),
-            ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+            ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
             clause.name.clone(),
             sampler,
             seed,
             max_cases,
             max_trace_length,
             max_value_bits,
-            ExpansionLimit::EvaluationMeter(stop.limit_kind),
-            stop.limit,
+            reached,
         ));
     }
     let stops = RunStops::default();
@@ -2705,6 +2779,7 @@ fn run_model_based_contract_clause(
         reachability_limits,
         admission,
         &stops,
+        ctx,
     ) {
         Ok(partitions) => partitions,
         Err(error) => match error.tool_failure_defect() {
@@ -2720,6 +2795,7 @@ fn run_model_based_contract_clause(
                     position_limit,
                     reachability_limits,
                     defect,
+                    ctx,
                 );
             }
             None => return Err(error),
@@ -2740,7 +2816,8 @@ fn run_model_based_contract_clause(
         None,
         &stops,
         &detail,
-        |trace, _| contract_result(system, clause, &identity, trace, &stops, &detail),
+        |trace, _, ctx| contract_result(system, clause, &identity, trace, &stops, &detail, ctx),
+        ctx,
     )
 }
 
@@ -2772,26 +2849,29 @@ fn run_model_based_with_oracle<F>(
     stops: &RunStops,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
     mut oracle: F,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError>
 where
-    F: FnMut(&ModelTrace, bool) -> Result<CaseResult, ModelBasedTestError>,
+    F: FnMut(&ModelTrace, bool, &mut EvalContext<'_>) -> Result<CaseResult, ModelBasedTestError>,
 {
     let outcome = (|| {
         if let Err(stop) = prepare_text_roots(
             system.rooted_domains().into_iter().map(|(_, _, ty)| ty),
-            &mut Meter::new(system.meter_limits()),
+            ctx,
         ) {
+            let Some(reached) = ReachedBound::of_stop(ctx, &stop) else {
+                return Err(settled_stop(stop));
+            };
             return Ok(limit_record(
                 Some(system),
-                ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+                ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
                 clause.to_owned(),
                 sampler,
                 seed,
                 max_cases,
                 max_trace_length,
                 max_value_bits,
-                ExpansionLimit::EvaluationMeter(stop.limit_kind),
-                stop.limit,
+                reached,
             ));
         }
         let mut generated_cases = Vec::new();
@@ -2848,10 +2928,11 @@ where
                     omitted_clause.as_ref(),
                     &mut checks,
                     stops,
+                    ctx,
                 )?;
                 // A partition trace belongs to a contract clause, whose checks
                 // each read one step, so it is never read as truncated.
-                let result = oracle(&trace, false)?;
+                let result = oracle(&trace, false, ctx)?;
                 if matches!(result, CaseResult::Pass | CaseResult::Fail(_)) {
                     cover_trace_partitions(
                         system,
@@ -2859,6 +2940,7 @@ where
                         &mut partitions,
                         current_case,
                         omitted_clause.as_ref(),
+                        ctx,
                     )?;
                 }
                 partition_case.partition.status = match result {
@@ -2895,7 +2977,7 @@ where
                             system,
                             &trace,
                             omitted_clause.clone(),
-                            |candidate| match oracle(candidate, false) {
+                            |candidate, ctx| match oracle(candidate, false, ctx) {
                                 Ok(CaseResult::Fail(candidate_disposition)) => {
                                     candidate_disposition == disposition
                                 }
@@ -2905,11 +2987,12 @@ where
                                     false
                                 }
                             },
+                            ctx,
                         )?;
                         if let Some(run_error) = error {
                             return Err(run_error);
                         }
-                        oracle(&minimized, false)?;
+                        oracle(&minimized, false, ctx)?;
                         trace_evidence = detail.take();
                         counterexample_disposition = Some(disposition);
                         counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
@@ -2934,6 +3017,7 @@ where
                 current_case,
                 max_trace_length,
                 omitted_clause.clone(),
+                ctx,
             )?;
             trace.initial_context.max_states = Some(reachability_limits.max_states);
             if let Some(sample) = &trace.trace.provenance {
@@ -2961,6 +3045,7 @@ where
                 max_trace_length,
                 step_cut.is_some(),
                 stops,
+                ctx,
             )?;
             if truncated && trace.trace.steps.len() >= max_trace_length {
                 cut_by_steps = step_cut;
@@ -2972,8 +3057,9 @@ where
                 omitted_clause.as_ref(),
                 &mut checks,
                 stops,
+                ctx,
             )?;
-            let outcome = oracle(&trace, truncated)?;
+            let outcome = oracle(&trace, truncated, ctx)?;
             if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
                 cover_trace_partitions(
                     system,
@@ -2981,6 +3067,7 @@ where
                     &mut partitions,
                     current_case,
                     omitted_clause.as_ref(),
+                    ctx,
                 )?;
             }
             match outcome {
@@ -3002,9 +3089,10 @@ where
                         system,
                         &trace,
                         omitted_clause.clone(),
-                        |candidate| match oracle(
+                        |candidate, ctx| match oracle(
                             candidate,
                             truncated || stopped_short(candidate, max_trace_length),
+                            ctx,
                         ) {
                             Ok(CaseResult::Fail(candidate_disposition)) => {
                                 candidate_disposition == disposition
@@ -3015,6 +3103,7 @@ where
                                 false
                             }
                         },
+                        ctx,
                     )?;
                     if let Some(run_error) = error {
                         return Err(run_error);
@@ -3022,6 +3111,7 @@ where
                     oracle(
                         &minimized,
                         truncated || stopped_short(&minimized, max_trace_length),
+                        ctx,
                     )?;
                     trace_evidence = detail.take();
                     counterexample_disposition = Some(disposition);
@@ -3040,11 +3130,11 @@ where
             })
             .collect();
         let (reachability, coverage_stop) =
-            operation_reachability(system, max_trace_length, reachability_limits)?;
+            operation_reachability(system, max_trace_length, reachability_limits, ctx)?;
         // A retained counterexample stands on its own replay; without one, a run
         // that reached a bound has not tested the clause.
         if counterexample.is_none() {
-            if let Some(stop) = stops.reached.get().or(coverage_stop) {
+            if let Some(stop) = stops.reached.borrow().clone().or(coverage_stop) {
                 return Err(ModelBasedTestError::Expansion(stop));
             }
         }
@@ -3081,6 +3171,7 @@ where
                 position_limit,
                 omitted_clause: omitted_clause.as_ref(),
             }),
+            ctx,
         )?;
 
         Ok(ModelBasedTestResult {
@@ -3090,7 +3181,7 @@ where
             retained: counterexample_disposition.map(CaseFailure::retained),
             trace_evidence,
             undefined: None,
-            limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+            limits: ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
             clause: clause.to_owned(),
             profile: sampler.clone(),
             seed,
@@ -3128,7 +3219,7 @@ where
             crate::simulation::InitialStateRefusal::OverBudget(value),
         )) => Ok(undetermined_coverage(
             caseless_record(
-                ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+                ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
                 clause.to_owned(),
                 sampler,
                 seed,
@@ -3141,15 +3232,15 @@ where
                 },
             ),
             Some(system),
-            ModelOperationCoverageLimit::States,
-            u64::try_from(value).unwrap_or(u64::MAX),
+            ModelOperationCoverageLimit::States
+                .stopped_by(u128::try_from(value).unwrap_or(u128::MAX)),
         )),
         other => other,
     }
 }
 
 fn cover_value_partitions(
-    meter_limits: filament_exact::ScalarLimits,
+    ctx: &EvalContext<'_>,
     assignment: &[Value],
     partitions: &mut [ModelBoundaryPartition],
     case: u64,
@@ -3170,7 +3261,7 @@ fn cover_value_partitions(
         if usize::try_from(*position)
             .ok()
             .and_then(|position| assignment.get(position))
-            .is_some_and(|value| value_partition_has_value(meter_limits, partition, value))
+            .is_some_and(|value| value_partition_has_value(ctx, partition, value))
         {
             partition.status = Some(ModelPartitionStatus::Covered { first_case: case });
         }
@@ -3203,6 +3294,7 @@ fn cover_trace_partitions(
     partitions: &mut [ModelBoundaryPartition],
     case: u64,
     omitted: Option<&NodeKey>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ModelBasedTestError> {
     for partition in partitions.iter_mut() {
         if matches!(
@@ -3218,7 +3310,7 @@ fn cover_trace_partitions(
             continue;
         };
         let Some(expected) =
-            partition_native_value(partition, system).and_then(|value| super::value_json(&value))
+            value_partition_native(partition, ctx).and_then(|value| super::value_json(&value))
         else {
             continue;
         };
@@ -3260,6 +3352,7 @@ fn cover_trace_partitions(
         trace.trace.provenance.as_ref(),
         omitted,
         &trace.initial_context,
+        ctx,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -3269,7 +3362,7 @@ fn cover_trace_partitions(
     for (index, field) in candidates {
         if states
             .iter()
-            .any(|state| state_has_field_value(system, state, &field, &partitions[index]))
+            .any(|state| state_has_field_value(ctx, state, &field, &partitions[index]))
         {
             partitions[index].status = Some(ModelPartitionStatus::Covered { first_case: case });
         }
@@ -3285,6 +3378,7 @@ fn add_trace_checks(
     identity: Option<&NodeKey>,
     checks: &mut ModelBasedTestChecks,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ModelBasedTestError> {
     let Some(identity) = identity else {
         let invariant = system
@@ -3315,6 +3409,7 @@ fn add_trace_checks(
         trace.trace.provenance.as_ref(),
         Some(identity),
         &trace.initial_context,
+        ctx,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -3334,7 +3429,7 @@ fn add_trace_checks(
     for (index, state) in states.iter().enumerate() {
         let points = match contract.kind {
             ContractClauseKind::Precondition => stops
-                .within(system.precondition_cases(state, identity.clone()))?
+                .within(system.precondition_cases(state, identity.clone(), ctx))?
                 .map_or(0, |cases| cases.len()),
             ContractClauseKind::Postcondition => usize::from(
                 trace
@@ -3349,7 +3444,7 @@ fn add_trace_checks(
         if points == 0 {
             continue;
         }
-        if has_false_invariant(system, state)? {
+        if has_false_invariant(system, state, ctx)? {
             *checks
                 .skipped
                 .entry(ModelBasedTestDiscardReason::InvariantFalse)
@@ -3370,6 +3465,7 @@ fn contract_result(
     trace: &ModelTrace,
     stops: &RunStops,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<CaseResult, ModelBasedTestError> {
     detail.replace(None);
     let Some((_, states)) = super::rebuild_model_trace(
@@ -3379,6 +3475,7 @@ fn contract_result(
         trace.trace.provenance.as_ref(),
         Some(identity),
         &trace.initial_context,
+        ctx,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -3402,11 +3499,12 @@ fn contract_result(
         let mut skipped = false;
         let mut undefined = false;
         for state in &states {
-            let Some(cases) = stops.within(system.precondition_cases(state, identity.clone()))?
+            let Some(cases) =
+                stops.within(system.precondition_cases(state, identity.clone(), ctx))?
             else {
                 continue;
             };
-            if has_false_invariant(system, state)? {
+            if has_false_invariant(system, state, ctx)? {
                 skipped |= !cases.is_empty();
                 continue;
             }
@@ -3426,6 +3524,7 @@ fn contract_result(
                             &case.transition,
                             state,
                             None,
+                            ctx,
                         )?));
                     }
                     undefined = true;
@@ -3448,8 +3547,9 @@ fn contract_result(
         if attempted.operation() != operation_text {
             return Ok(match clause.kind {
                 ContractClauseKind::Postcondition
-                    if attempted_precondition_satisfied(system, &states, attempted, stops)?
-                        == Some(false) =>
+                    if attempted_precondition_satisfied(
+                        system, &states, attempted, stops, ctx,
+                    )? == Some(false) =>
                 {
                     CaseResult::Discard(ModelBasedTestDiscardReason::PreconditionFalse)
                 }
@@ -3464,7 +3564,7 @@ fn contract_result(
                     ));
                 };
                 let cases = stops
-                    .within(system.precondition_cases(state, identity.clone()))?
+                    .within(system.precondition_cases(state, identity.clone(), ctx))?
                     .unwrap_or_default();
                 let Some(case) = cases.iter().find(|case| case.transition == *attempted) else {
                     return Ok(CaseResult::Discard(
@@ -3478,7 +3578,7 @@ fn contract_result(
                 })
             }
             ContractClauseKind::Postcondition => Ok(
-                match attempted_precondition_satisfied(system, &states, attempted, stops)? {
+                match attempted_precondition_satisfied(system, &states, attempted, stops, ctx)? {
                     Some(false) => {
                         CaseResult::Discard(ModelBasedTestDiscardReason::PreconditionFalse)
                     }
@@ -3497,14 +3597,17 @@ fn contract_result(
         if step.transition.operation() != operation_text {
             continue;
         }
-        if has_false_invariant(system, &states[index])? {
+        if has_false_invariant(system, &states[index], ctx)? {
             skipped = true;
             continue;
         }
         match clause.kind {
             ContractClauseKind::Precondition => {
-                let Some(cases) =
-                    stops.within(system.precondition_cases(&states[index], identity.clone()))?
+                let Some(cases) = stops.within(system.precondition_cases(
+                    &states[index],
+                    identity.clone(),
+                    ctx,
+                ))?
                 else {
                     continue;
                 };
@@ -3535,6 +3638,7 @@ fn contract_result(
                     operation,
                     clause.context.clone(),
                     &|candidate| selected.contains(&candidate),
+                    ctx,
                 ))?
                 else {
                     continue;
@@ -3573,6 +3677,7 @@ fn contract_result(
                             &step.transition,
                             &states[index],
                             Some(&states[index + 1]),
+                            ctx,
                         )?));
                     }
                     failure.get_or_insert(CaseFailure::UndefinedPostcondition);
@@ -3616,6 +3721,7 @@ fn contract_evidence(
     transition: &ModelTransition,
     pre: &ModelSimState,
     post: Option<&ModelSimState>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
     let ContractSite {
         identity,
@@ -3672,7 +3778,7 @@ fn contract_evidence(
         post_state: parts.post_state,
     };
     Ok(ModelBasedTraceEvidence {
-        initial_state: initial_state_index(system, trace)?,
+        initial_state: initial_state_index(system, trace, ctx)?,
         over: None,
         terminal_stutter: false,
         contract: Some(contract),
@@ -3684,6 +3790,7 @@ fn attempted_precondition_satisfied(
     states: &[ModelSimState],
     attempted: &filament_semantic_value::model_transition::ModelTransition,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<bool>, ModelBasedTestError> {
     let Some(state) = states.first() else {
         return Ok(None);
@@ -3700,7 +3807,8 @@ fn attempted_precondition_satisfied(
         clause.kind == ContractClauseKind::Precondition
             && clause.operation.as_ref() == Some(&operation)
     }) {
-        let Some(cases) = stops.within(system.precondition_cases(state, clause.identity))? else {
+        let Some(cases) = stops.within(system.precondition_cases(state, clause.identity, ctx))?
+        else {
             continue;
         };
         if let Some(case) = cases.iter().find(|case| case.transition == *attempted) {
@@ -3714,30 +3822,31 @@ fn attempted_precondition_satisfied(
 fn has_false_invariant(
     system: &ModelSystem<'_>,
     state: &super::ModelSimState,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<bool, ModelBasedTestError> {
     if system.initial_domain {
         let mut failed = false;
         for (_, reading) in system
-            .invariant_values(state, None)
+            .invariant_values(state, None, ctx)
             .map_err(ModelBasedTestError::Expansion)?
         {
             match reading {
                 super::contracts::ClauseEvaluationVerdict::False => failed = true,
                 super::contracts::ClauseEvaluationVerdict::Undecided(
-                    ClauseOutcome::Incomplete(incomplete),
-                ) => return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone()))),
+                    ClauseOutcome::KernelStopped(stop),
+                ) => return Err(settled_stop(stop.clone())),
                 _ => {}
             }
         }
         return Ok(failed);
     }
     let findings = system
-        .invariant_findings_at(state)
+        .invariant_findings_at(state, ctx)
         .map_err(ModelBasedTestError::Expansion)?;
     for finding in &findings {
         if let ModelFinding::InvariantUndetermined { evaluation, .. } = finding {
-            if let ClauseOutcome::Incomplete(incomplete) = evaluation.as_ref() {
-                return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
+            if let ClauseOutcome::KernelStopped(stop) = evaluation.as_ref() {
+                return Err(settled_stop(stop.clone()));
             }
         }
     }
@@ -3788,6 +3897,7 @@ fn contract_partition_cases(
     limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
     let mut cases = Vec::new();
     for mut partition in system.boundary_partitions() {
@@ -3835,9 +3945,10 @@ fn contract_partition_cases(
                     &partition,
                     max_trace_length,
                     limits,
-                    |state| state_has_field_value(system, state, &field, &partition),
+                    |state, ctx| state_has_field_value(ctx, state, &field, &partition),
                     None,
                     stops,
+                    ctx,
                 )? {
                     PathSearch::Found(trace) => cases.push(PartitionRunCase {
                         partition,
@@ -3886,13 +3997,15 @@ fn contract_partition_cases(
                     });
                     continue;
                 };
-                let attempt = |state: &ModelSimState| {
+                let attempt = |state: &ModelSimState, ctx: &mut EvalContext<'_>| {
                     partition_attempt(
-                        system, state, identity, &operation, parameter, &partition, stops,
+                        system, state, identity, &operation, parameter, &partition, stops, ctx,
                     )
                 };
                 let result = if clause.kind == ContractClauseKind::Precondition {
-                    first_partition_attempt(system, identity, &partition, limits, attempt, stops)?
+                    first_partition_attempt(
+                        system, identity, &partition, limits, attempt, stops, ctx,
+                    )?
                 } else {
                     shortest_partition_path(
                         system,
@@ -3900,9 +4013,10 @@ fn contract_partition_cases(
                         &partition,
                         max_trace_length,
                         limits,
-                        |_| false,
+                        |_, _| false,
                         Some(&attempt),
                         stops,
+                        ctx,
                     )?
                 };
                 match result {
@@ -3985,7 +4099,7 @@ fn value_partition_refusal(partition: &ModelBoundaryPartition) -> Option<Value> 
 
 fn value_partition_native(
     partition: &ModelBoundaryPartition,
-    meter_limits: filament_exact::ScalarLimits,
+    ctx: &EvalContext<'_>,
 ) -> Option<Value> {
     if let Some(text) = &partition.text_value {
         let text_type = filament_exact::TextType::new(
@@ -3995,10 +4109,9 @@ fn value_partition_native(
         )
         .ok()?;
         let payload = filament_exact::TextPayload::from_utf8(text.as_bytes()).ok()?;
-        return match filament_exact::admit_text(&payload, &text_type, &mut Meter::new(meter_limits))
-        {
+        return match filament_exact::admit_text(&payload, &text_type, ctx.bounds(), ctx.builder()) {
             Outcome::Completed(value) => Some(Value::Text(value)),
-            Outcome::Undefined(_) | Outcome::Refused(_) | Outcome::Incomplete(_) => None,
+            Outcome::Stopped(_) => None,
         };
     }
     Some(Value::Integer(partition.value.clone()))
@@ -4041,6 +4154,7 @@ fn tool_failure_record(
     position_limit: u64,
     reachability_limits: ExplorationLimits,
     defect: ModelBasedTestDefect,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let partitions = system.boundary_partitions();
     let declared: Vec<ModelOperation> = system
@@ -4051,21 +4165,22 @@ fn tool_failure_record(
             name: name.to_owned(),
         })
         .collect();
-    let (reachability, _) = operation_reachability(system, max_trace_length, reachability_limits)?;
+    let (reachability, _) =
+        operation_reachability(system, max_trace_length, reachability_limits, ctx)?;
     let operation_coverage = model_operation_coverage(&declared, &[], &reachability)
         .ok_or(ModelBasedTestError::Coverage)?;
     let mut value_bound_cuts = system.value_bound_cuts();
     // No case is recorded to sample again, so a cut whose first prefix the
     // exploration limits hide is not counted, and the failure still settles.
-    let first_cut = match first_value_bound_cut(system, max_trace_length, reachability_limits, None)
-    {
-        Ok(first) => first,
-        Err(ModelBasedTestError::Coverage) => {
-            value_bound_cuts.clear();
-            None
-        }
-        Err(error) => return Err(error),
-    };
+    let first_cut =
+        match first_value_bound_cut(system, max_trace_length, reachability_limits, None, ctx) {
+            Ok(first) => first,
+            Err(ModelBasedTestError::Coverage) => {
+                value_bound_cuts.clear();
+                None
+            }
+            Err(error) => return Err(error),
+        };
     let evidence = ModelBasedTestEvidence::Failed;
     Ok(ModelBasedTestResult {
         state_model: true,
@@ -4074,7 +4189,7 @@ fn tool_failure_record(
         retained: None,
         trace_evidence: None,
         undefined: None,
-        limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+        limits: ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
         seed,
@@ -4123,10 +4238,12 @@ fn first_partition_attempt(
     limits: ExplorationLimits,
     attempt: impl Fn(
         &ModelSimState,
+        &mut EvalContext<'_>,
     ) -> Option<filament_semantic_value::model_transition::ModelTransition>,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<PathSearch, ModelBasedTestError> {
-    let initial = match ordered_initial_states(system, limits.max_states) {
+    let initial = match ordered_initial_states(system, limits.max_states, ctx) {
         Ok(initial) => initial,
         Err(error) => {
             return initial_limit(&error)
@@ -4136,7 +4253,7 @@ fn first_partition_attempt(
         }
     };
     for initial in initial {
-        if let Some(attempted) = attempt(&initial.state) {
+        if let Some(attempted) = attempt(&initial.state, ctx) {
             return build_partition_trace(
                 system,
                 clause,
@@ -4151,6 +4268,7 @@ fn first_partition_attempt(
                 Some(attempted),
                 partition,
                 stops,
+                ctx,
             )
             .map(PathSearch::Attempted);
         }
@@ -4161,6 +4279,7 @@ fn first_partition_attempt(
 type PartitionAttempt<'a> =
     &'a dyn Fn(
         &ModelSimState,
+        &mut EvalContext<'_>,
     ) -> Option<filament_semantic_value::model_transition::ModelTransition>;
 
 #[allow(
@@ -4174,12 +4293,13 @@ fn shortest_partition_path(
     partition: &ModelBoundaryPartition,
     max_depth: usize,
     limits: ExplorationLimits,
-    target: impl Fn(&ModelSimState) -> bool,
+    target: impl Fn(&ModelSimState, &EvalContext<'_>) -> bool,
     attempt: Option<PartitionAttempt<'_>>,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<PathSearch, ModelBasedTestError> {
     let view = super::ModelRunView::new(system, Some(clause.clone()));
-    let initial = match ordered_initial_states(system, limits.max_states) {
+    let initial = match ordered_initial_states(system, limits.max_states, ctx) {
         Ok(initial) => initial,
         Err(error) => {
             return initial_limit(&error)
@@ -4214,53 +4334,49 @@ fn shortest_partition_path(
     let mut transitions = 0_usize;
     let mut bounded = false;
     while let Some(mut current) = queue.pop_front() {
-        let expanded =
-            match crate::simulation::order::expand(&view, &current.state, super::identity_limits())
-            {
-                Ok(Expanded::Successors {
-                    successors,
-                    findings,
-                }) => {
-                    if let Ok(findings) = fsl_foundation::NonEmptyVec::try_from_vec(findings) {
-                        current.findings.push(crate::simulation::expansion::StateFindings {
-                            state: system
-                                .state_key(
-                                    &current.state,
-                                    filament_semantic_value::identity_limits::IdentityLimits::
-                                        default(),
-                                )?
-                                .1,
-                            depth: current.depth,
-                            findings,
-                        });
-                    }
-                    successors
+        let expanded = match crate::simulation::order::expand(
+            &view,
+            &current.state,
+            super::identity_limits(),
+            ctx,
+        ) {
+            Ok(Expanded::Successors {
+                successors,
+                findings,
+            }) => {
+                if let Ok(findings) = fsl_foundation::NonEmptyVec::try_from_vec(findings) {
+                    current
+                        .findings
+                        .push(crate::simulation::expansion::StateFindings {
+                        state: system
+                            .state_key(
+                                &current.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )?
+                            .1,
+                        depth: current.depth,
+                        findings,
+                    });
                 }
-                Ok(Expanded::Stopped(stop)) => {
-                    let stopped_by = match stop.limit {
-                        Some(ExpansionLimit::EvaluationMeter(kind)) => {
-                            ModelOperationCoverageLimit::Accounting(kind)
-                                .stopped_by(u128::from(scalar_limit(&system.meter_limits(), kind)))
-                        }
-                        Some(ExpansionLimit::MaxCandidates) => {
-                            ModelOperationCoverageLimit::Candidates
-                                .stopped_by(u128::from(system.limits.max_candidates))
-                        }
-                        None => return Err(ModelBasedTestError::Expansion(stop)),
-                    };
-                    if stop.limit == Some(ExpansionLimit::MaxCandidates) {
-                        stops.note(stop);
-                    }
-                    return Ok(PathSearch::Undetermined(stopped_by));
+                successors
+            }
+            Ok(Expanded::Stopped(stop)) => {
+                let Some(reached) = ReachedBound::of_expansion(ctx, system, &stop) else {
+                    return Err(ModelBasedTestError::Expansion(stop));
+                };
+                if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {
+                    stops.note(stop);
                 }
-                Err(error) => return Err(ModelBasedTestError::Key(error)),
-            };
-        if target(&current.state) {
-            return build_partition_trace(system, clause, current, None, partition, stops)
+                return Ok(PathSearch::Undetermined(reached.stopped_by));
+            }
+            Err(error) => return Err(ModelBasedTestError::Key(error)),
+        };
+        if target(&current.state, ctx) {
+            return build_partition_trace(system, clause, current, None, partition, stops, ctx)
                 .map(PathSearch::Found);
         }
         if let Some(attempt) = attempt {
-            if let Some(attempted) = attempt(&current.state) {
+            if let Some(attempted) = attempt(&current.state, ctx) {
                 if expanded
                     .iter()
                     .any(|successor| successor.transition == attempted)
@@ -4296,6 +4412,7 @@ fn shortest_partition_path(
                         None,
                         partition,
                         stops,
+                        ctx,
                     )
                     .map(PathSearch::Found);
                 }
@@ -4367,11 +4484,12 @@ fn shortest_partition_path(
             Some(attempted),
             partition,
             stops,
+            ctx,
         )
         .map(PathSearch::Attempted);
     }
     if let (Some(attempt), Some((state, initial, initial_context))) = (attempt, first_initial) {
-        if let Some(attempted) = attempt(&state) {
+        if let Some(attempted) = attempt(&state, ctx) {
             return build_partition_trace(
                 system,
                 clause,
@@ -4386,6 +4504,7 @@ fn shortest_partition_path(
                 Some(attempted),
                 partition,
                 stops,
+                ctx,
             )
             .map(PathSearch::Attempted);
         }
@@ -4410,9 +4529,10 @@ fn directed_initial(state: &ModelSimState, max_states: usize) -> super::TraceIni
 fn ordered_initial_states(
     system: &ModelSystem<'_>,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
     let states = system
-        .generated_initial_for_check(max_states, None)
+        .generated_initial_for_check(max_states, None, ctx)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
@@ -4447,6 +4567,7 @@ fn build_partition_trace(
     attempted: Option<filament_semantic_value::model_transition::ModelTransition>,
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelBasedTestError> {
     let PartitionPath {
         initial_context,
@@ -4458,13 +4579,15 @@ fn build_partition_trace(
     } = path;
     let view = super::ModelRunView::new(system, Some(clause.clone()));
     let final_findings =
-        match crate::simulation::order::expand(&view, &final_state, super::identity_limits())
+        match crate::simulation::order::expand(&view, &final_state, super::identity_limits(), ctx)
             .map_err(ModelBasedTestError::Key)?
         {
             Expanded::Successors { findings, .. } => findings,
             // The path to the final state is complete; only its findings are
             // unread.
-            Expanded::Stopped(stop) if stop.limit == Some(ExpansionLimit::MaxCandidates) => {
+            Expanded::Stopped(stop)
+                if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) =>
+            {
                 stops.note(stop);
                 Vec::new()
             }
@@ -4501,6 +4624,7 @@ fn build_partition_trace(
         &trace,
         Some(clause),
         initial_context.root.as_deref(),
+        ctx,
     )
     .map_err(ModelBasedTestError::Sample)?;
     Ok(ModelTrace {
@@ -4555,7 +4679,7 @@ fn partition_field_key(
 }
 
 fn state_has_field_value(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     state: &ModelSimState,
     field: &filament_checked::key::DeclarationKey,
     partition: &ModelBoundaryPartition,
@@ -4566,7 +4690,7 @@ fn state_has_field_value(
         .values()
         .flat_map(|objects| objects.values())
         .filter_map(|object| object.fields.get(field))
-        .any(|candidate| partition_has_value(system, partition, candidate))
+        .any(|candidate| value_partition_has_value(ctx, partition, candidate))
 }
 
 fn partition_operation(
@@ -4605,8 +4729,9 @@ fn partition_attempt(
     parameter: usize,
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Option<filament_semantic_value::model_transition::ModelTransition> {
-    let expected = super::value_json(&partition_native_value(partition, system)?)?;
+    let expected = super::value_json(&value_partition_native(partition, ctx)?)?;
     let clauses = system.contract_clauses();
     let selected = clauses
         .iter()
@@ -4626,10 +4751,10 @@ fn partition_attempt(
     let candidates = if selected.kind == ContractClauseKind::Precondition
         && selected.operation.as_ref() == Some(&operation_identity)
     {
-        stops.noted(system.precondition_cases(state, clause.clone()))?
+        stops.noted(system.precondition_cases(state, clause.clone(), ctx))?
     } else if preconditions.is_empty() {
         return stops
-            .noted(system.transition_identities(state))?
+            .noted(system.transition_identities(state, ctx))?
             .into_iter()
             .find(|transition| {
                 transition.operation() == operation
@@ -4644,9 +4769,11 @@ fn partition_attempt(
     } else {
         let mut candidates = Vec::new();
         for precondition in preconditions {
-            candidates.extend(
-                stops.noted(system.precondition_cases(state, precondition.identity.clone()))?,
-            );
+            candidates.extend(stops.noted(system.precondition_cases(
+                state,
+                precondition.identity.clone(),
+                ctx,
+            ))?);
         }
         candidates
     };
@@ -4655,51 +4782,18 @@ fn partition_attempt(
             && case
                 .arguments
                 .get(parameter)
-                .is_some_and(|value| partition_has_value(system, partition, value)))
+                .is_some_and(|value| value_partition_has_value(ctx, partition, value)))
         .then_some(case.transition)
     })
 }
 
-fn partition_has_value(
-    system: &ModelSystem<'_>,
-    partition: &ModelBoundaryPartition,
-    value: &Value,
-) -> bool {
-    partition_native_value(partition, system)
-        .is_some_and(|expected| super::probabilistic::same_value(&expected, value))
-}
-
 fn value_partition_has_value(
-    meter_limits: filament_exact::ScalarLimits,
+    ctx: &EvalContext<'_>,
     partition: &ModelBoundaryPartition,
     value: &Value,
 ) -> bool {
-    value_partition_native(partition, meter_limits)
+    value_partition_native(partition, ctx)
         .is_some_and(|expected| super::probabilistic::same_value(&expected, value))
-}
-
-fn partition_native_value(
-    partition: &ModelBoundaryPartition,
-    system: &ModelSystem<'_>,
-) -> Option<Value> {
-    if let Some(text) = &partition.text_value {
-        let text_type = filament_exact::TextType::new(
-            partition.domain.lower().to_u64()?,
-            partition.domain.upper().to_u64()?,
-            partition.text_profile?,
-        )
-        .ok()?;
-        let payload = filament_exact::TextPayload::from_utf8(text.as_bytes()).ok()?;
-        return match filament_exact::admit_text(
-            &payload,
-            &text_type,
-            &mut Meter::new(system.meter_limits()),
-        ) {
-            Outcome::Completed(value) => Some(Value::Text(value)),
-            Outcome::Undefined(_) | Outcome::Refused(_) | Outcome::Incomplete(_) => None,
-        };
-    }
-    Some(Value::Integer(partition.value.clone()))
 }
 
 #[implements("FR-752-AC-22")]
@@ -4708,6 +4802,7 @@ fn invariant_result(
     trace: &ModelTrace,
     clause: &str,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<CaseResult, ModelBasedTestError> {
     enum InvariantReading {
         Evaluated(super::contracts::ClauseEvaluationVerdict),
@@ -4721,6 +4816,7 @@ fn invariant_result(
         trace.trace.provenance.as_ref(),
         None,
         &trace.initial_context,
+        ctx,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -4732,14 +4828,14 @@ fn invariant_result(
     for state in &states {
         let values: Vec<(ObjectReference, InvariantReading)> = if system.initial_domain {
             system
-                .invariant_values(state, Some(clause))
+                .invariant_values(state, Some(clause), ctx)
                 .map_err(ModelBasedTestError::Expansion)?
                 .into_iter()
                 .map(|(reference, reading)| (reference, InvariantReading::Evaluated(reading)))
                 .collect()
         } else {
             system
-                .invariant_finding_alone(state, clause)
+                .invariant_finding_alone(state, clause, ctx)
                 .map_err(ModelBasedTestError::Expansion)?
                 .into_iter()
                 .filter_map(|finding| match finding {
@@ -4774,16 +4870,16 @@ fn invariant_result(
                 }
                 InvariantReading::Evaluated(
                     super::contracts::ClauseEvaluationVerdict::Undecided(
-                        ClauseOutcome::Incomplete(incomplete),
+                        ClauseOutcome::KernelStopped(stop),
                     ),
-                ) => return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone()))),
+                ) => return Err(settled_stop(stop.clone())),
                 InvariantReading::Shared(outcome)
-                    if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_)) =>
+                    if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(_)) =>
                 {
-                    let ClauseOutcome::Incomplete(incomplete) = outcome.as_ref() else {
+                    let ClauseOutcome::KernelStopped(stop) = outcome.as_ref() else {
                         unreachable!()
                     };
-                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
+                    return Err(settled_stop(stop.clone()));
                 }
                 InvariantReading::Evaluated(
                     super::contracts::ClauseEvaluationVerdict::Undecided(_),
@@ -4798,7 +4894,7 @@ fn invariant_result(
     }
     if failed {
         detail.replace(Some(ModelBasedTraceEvidence {
-            initial_state: initial_state_index(system, trace)?,
+            initial_state: initial_state_index(system, trace, ctx)?,
             over,
             terminal_stutter: false,
             contract: None,
@@ -4817,14 +4913,16 @@ fn invariant_result(
 fn initial_state_index(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<usize, ModelBasedTestError> {
     let initial = if system.initial_domain {
         ordered_initial_states(
             system,
             trace.initial_context.max_states.unwrap_or(usize::MAX),
+            ctx,
         )?
     } else {
-        crate::simulation::order::sorted_initial(system, super::identity_limits())?
+        crate::simulation::order::sorted_initial(system, super::identity_limits(), ctx)?
     };
     initial
         .iter()
@@ -4843,6 +4941,7 @@ fn temporal_result(
     trace: &ModelTrace,
     truncated: bool,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<CaseResult, ModelBasedTestError> {
     detail.replace(None);
     let Some((_, states)) = super::rebuild_model_trace(
@@ -4852,6 +4951,7 @@ fn temporal_result(
         trace.trace.provenance.as_ref(),
         None,
         &trace.initial_context,
+        ctx,
     )?
     else {
         return Err(ModelBasedTestError::Shrink(
@@ -4884,7 +4984,7 @@ fn temporal_result(
         && !truncated
         && match states.last() {
             Some(last) => matches!(
-                crate::simulation::order::expand(&super::ModelRunView::new(system, None), last, super::identity_limits())?,
+                crate::simulation::order::expand(&super::ModelRunView::new(system, None), last, super::identity_limits(), ctx)?,
                 Expanded::Successors { ref successors, .. } if successors.is_empty()
             ),
             None => false,
@@ -4900,14 +5000,8 @@ fn temporal_result(
             capture_values: BTreeMap::new(),
             selected_activation: None,
         };
-        let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {
-            crate::temporal::evaluate_open_prefix(
-                node.clause(),
-                len,
-                &mut temporal_letters,
-                &mut meter,
-            )?
+            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, ctx)?
         } else if terminal {
             crate::temporal::evaluate(
                 node.clause(),
@@ -4916,18 +5010,18 @@ fn temporal_result(
                     loop_len: 1,
                 },
                 &mut temporal_letters,
-                &mut meter,
+                ctx,
             )?
         } else {
             crate::temporal::evaluate(
                 node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
-                &mut meter,
+                ctx,
             )?
         };
-        if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
-            return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
+        if let crate::temporal::TemporalOutcome::Stopped(stop) = &outcome {
+            return Err(settled_stop(stop.clone()));
         }
         match outcome.category() {
             Category::Success => {}
@@ -4952,7 +5046,7 @@ fn temporal_result(
                     _ => None,
                 };
                 detail.replace(Some(ModelBasedTraceEvidence {
-                    initial_state: initial_state_index(system, trace)?,
+                    initial_state: initial_state_index(system, trace, ctx)?,
                     over,
                     terminal_stutter: terminal,
                     contract: None,
@@ -5003,7 +5097,7 @@ pub enum ClauseReading {
     Violated,
     /// An instance settles neither way.
     Undecided,
-    /// The shared evaluation meter denied a charge.
+    /// A value or storage bound stopped the evaluation.
     Incomplete {
         /// The exhausted accounting counter.
         counter: &'static str,
@@ -5013,8 +5107,11 @@ pub enum ClauseReading {
 }
 
 fn read_temporal_target(
-    system: &ModelSystem<'_>, node: &TemporalTarget<'_>, states: &[super::ModelSimState],
-    closed: bool, meter: &mut Meter,
+    system: &ModelSystem<'_>,
+    node: &TemporalTarget<'_>,
+    states: &[super::ModelSimState],
+    closed: bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseReading, ModelBasedTestError> {
     let undetermined = |outcome: String| ModelBasedTestError::ClauseUndetermined {
         clause: node.clause().name().to_owned(),
@@ -5044,23 +5141,26 @@ fn read_temporal_target(
                     loop_len: 1,
                 },
                 &mut temporal_letters,
-                meter,
+                ctx,
             )?
         } else if closed {
             crate::temporal::evaluate(
                 node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
-                meter,
+                ctx,
             )?
         } else {
-            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
+            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, ctx)?
         };
-        if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
-            return Ok(ClauseReading::Incomplete {
-                counter: incomplete.limit_kind.as_str(),
-                value: incomplete.limit,
-            });
+        if let crate::temporal::TemporalOutcome::Stopped(stop) = &outcome {
+            return match ReachedBound::of_stop(ctx, stop) {
+                Some(reached) => Ok(ClauseReading::Incomplete {
+                    counter: reached.counter,
+                    value: reached.value,
+                }),
+                None => Err(settled_stop(stop.clone())),
+            };
         }
         match outcome.category() {
             Category::Success => {}
@@ -5086,7 +5186,7 @@ struct ModelTemporalLetters<'l, 's, 'a, 'n> {
     selected_activation: Option<u64>,
 }
 
-impl ModelTemporalLetters<'_, '_, '_ , '_> {
+impl ModelTemporalLetters<'_, '_, '_, '_> {
     fn state(
         &self,
         position: crate::temporal::TemporalPosition,
@@ -5110,19 +5210,23 @@ impl ModelTemporalLetters<'_, '_, '_ , '_> {
     }
 }
 
-impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> {
+impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
     ) -> Result<(), crate::temporal::LetterStop> {
-        crate::model_subject::ModelLetters::begin_temporal_position(self.letters, self.state(position)?, position)
+        crate::model_subject::ModelLetters::begin_temporal_position(
+            self.letters,
+            self.state(position)?,
+            position,
+        )
     }
 
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
             filament_checked::model::temporal::CaptureSite::Origin => 0,
@@ -5136,20 +5240,20 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> 
             .get(&capture_position)
             .map_or(&[][..], Vec::as_slice);
         self.letters
-            .atom_with_captures(atom, &self.instance, self.state(position)?, captures, meter)
+            .atom_with_captures(atom, &self.instance, self.state(position)?, captures, ctx)
             .map_err(Into::into)
     }
 
     fn activation(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::activation(
             self.letters,
             &self.instance,
             self.state(position)?,
-            meter,
+            ctx,
         )
         .map_err(Into::into)
     }
@@ -5157,11 +5261,11 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> 
     fn captures(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::temporal::CaptureReading, crate::temporal::LetterStop> {
         let (reading, values) = self
             .letters
-            .captures_with_values(&self.instance, self.state(position)?, meter)
+            .captures_with_values(&self.instance, self.state(position)?, ctx)
             .map_err(crate::temporal::LetterStop::from)?;
         self.capture_values.insert(position.index(), values);
         Ok(reading)
@@ -5196,13 +5300,14 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> 
 #[derive(Default)]
 struct RunStops {
     /// The first reached bound, which a run with no counterexample reports.
-    reached: Cell<Option<ExpansionStop>>,
+    reached: RefCell<Option<ExpansionStop>>,
 }
 
 impl RunStops {
     fn note(&self, stop: ExpansionStop) {
-        if self.reached.get().is_none() {
-            self.reached.set(Some(stop));
+        let mut reached = self.reached.borrow_mut();
+        if reached.is_none() {
+            *reached = Some(stop);
         }
     }
 
@@ -5214,7 +5319,7 @@ impl RunStops {
     ) -> Result<Option<T>, ModelBasedTestError> {
         match expansion {
             Ok(value) => Ok(Some(value)),
-            Err(stop) if stop.limit == Some(ExpansionLimit::MaxCandidates) => {
+            Err(stop) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
                 self.note(stop);
                 Ok(None)
             }
@@ -5227,7 +5332,7 @@ impl RunStops {
     fn noted<T>(&self, expansion: Result<T, ExpansionStop>) -> Option<T> {
         expansion
             .map_err(|stop| {
-                if stop.limit == Some(ExpansionLimit::MaxCandidates) {
+                if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {
                     self.note(stop);
                 }
             })
@@ -5260,6 +5365,7 @@ fn sampled_truncation(
     max_trace_length: usize,
     step_cut: bool,
     stops: &RunStops,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<bool, ModelBasedTestError> {
     let stopped = trace
         .trace
@@ -5278,7 +5384,7 @@ fn sampled_truncation(
         omitted_clause.cloned(),
     )?;
     let Some(mut state) =
-        crate::simulation::order::sorted_initial(&view, super::identity_limits())?
+        crate::simulation::order::sorted_initial(&view, super::identity_limits(), ctx)?
             .into_iter()
             .find(|initial| initial.key == trace.trace.initial)
             .map(|initial| initial.state)
@@ -5287,7 +5393,7 @@ fn sampled_truncation(
     };
     let mut steps = trace.trace.steps.iter();
     loop {
-        match crate::simulation::order::expand(&view, &state, super::identity_limits())? {
+        match crate::simulation::order::expand(&view, &state, super::identity_limits(), ctx)? {
             Expanded::Successors { successors, .. } => {
                 let Some(step) = steps.next() else {
                     return Ok(cut && !successors.is_empty());
@@ -5322,6 +5428,7 @@ fn operation_reachability(
     system: &ModelSystem<'_>,
     max_depth: usize,
     limits: ExplorationLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<OperationReachability, ModelBasedTestError> {
     struct Pending {
         initial_context: super::TraceInitial,
@@ -5335,7 +5442,7 @@ fn operation_reachability(
     if operations.is_empty() {
         return Ok((Vec::new(), None));
     }
-    let initial = match ordered_initial_states(system, limits.max_states) {
+    let initial = match ordered_initial_states(system, limits.max_states, ctx) {
         Ok(initial) => initial,
         Err(error) => {
             let Some(stopped_by) = initial_limit(&error) else {
@@ -5397,9 +5504,12 @@ fn operation_reachability(
             &super::ModelRunView::new(system, None),
             &current.state,
             super::identity_limits(),
+            ctx,
         )? {
             Expanded::Successors { successors, .. } => successors,
-            Expanded::Stopped(stop) if stop.limit == Some(ExpansionLimit::MaxCandidates) => {
+            Expanded::Stopped(stop)
+                if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) =>
+            {
                 stopped = Some((
                     ModelOperationCoverageLimit::Candidates,
                     u128::from(system.limits.max_candidates),
@@ -5432,6 +5542,7 @@ fn operation_reachability(
                     &current.initial,
                     &current.steps,
                     &current.initial_context,
+                    ctx,
                 )?;
                 enabled.insert(
                     successor.transition.operation().to_owned(),
@@ -5525,6 +5636,7 @@ fn first_value_bound_cut(
     max_depth: usize,
     limits: ExplorationLimits,
     sampled: Option<&SampledCases<'_>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
     if system.value_bound_cuts().is_empty() {
         return Ok(None);
@@ -5539,11 +5651,11 @@ fn first_value_bound_cut(
     system.forget_applications();
     let mut visited = HashSet::<Vec<u8>>::new();
     let mut queue = VecDeque::new();
-    let initial = match ordered_initial_states(system, limits.max_states) {
+    let initial = match ordered_initial_states(system, limits.max_states, ctx) {
         Ok(initial) => initial,
         Err(error) if initial_limit(&error).is_some() => {
             return match sampled {
-                Some(sampled) => first_sampled_cut(system, max_depth, sampled),
+                Some(sampled) => first_sampled_cut(system, max_depth, sampled, ctx),
                 None => Ok(None),
             }
         }
@@ -5573,6 +5685,7 @@ fn first_value_bound_cut(
             &super::ModelRunView::new(system, None),
             &current.state,
             super::identity_limits(),
+            ctx,
         );
         let cut = system.capture_cut_transitions(false);
         let expanded = expanded?;
@@ -5582,6 +5695,7 @@ fn first_value_bound_cut(
                 &current.initial,
                 &current.steps,
                 &current.initial_context,
+                ctx,
             )?;
             let transition = String::from_utf8(system.transition_key(&transition)?)
                 .map_err(|_| ModelBasedTestError::Coverage)?;
@@ -5636,7 +5750,7 @@ fn first_value_bound_cut(
     }
     if found.is_none() {
         if let Some(sampled) = sampled {
-            found = first_sampled_cut(system, max_depth, sampled)?;
+            found = first_sampled_cut(system, max_depth, sampled, ctx)?;
         }
     }
     found.map(Some).ok_or(ModelBasedTestError::Coverage)
@@ -5659,6 +5773,7 @@ fn first_sampled_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
     sampled: &SampledCases<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
     let mut found: Option<ModelBasedFirstValueBoundCut> = None;
     for case in sampled.cases.clone() {
@@ -5670,6 +5785,7 @@ fn first_sampled_cut(
             case,
             max_depth,
             sampled.omitted_clause.cloned(),
+            ctx,
         )?;
         trace.initial_context.max_states = Some(sampled.max_states);
         let Some((_, states)) = super::rebuild_model_trace(
@@ -5679,6 +5795,7 @@ fn first_sampled_cut(
             trace.trace.provenance.as_ref(),
             sampled.omitted_clause,
             &trace.initial_context,
+            ctx,
         )?
         else {
             continue;
@@ -5691,6 +5808,7 @@ fn first_sampled_cut(
                 &super::ModelRunView::new(system, sampled.omitted_clause.cloned()),
                 state,
                 super::identity_limits(),
+                ctx,
             );
             let cut = system.capture_cut_transitions(false);
             expanded?;
@@ -5705,7 +5823,7 @@ fn first_sampled_cut(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             found = Some(ModelBasedFirstValueBoundCut {
-                initial_state: initial_state_index(system, &trace)?,
+                initial_state: initial_state_index(system, &trace, ctx)?,
                 prefix,
                 transition: String::from_utf8(system.transition_key(&transition)?)
                     .map_err(|_| ModelBasedTestError::Coverage)?,
@@ -5722,8 +5840,9 @@ fn replayed_invocation_prefix(
     initial: &crate::simulation::StateKey,
     steps: &[SimulationTraceStep<ModelTransition>],
     context: &super::TraceInitial,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<String>, ModelBasedTestError> {
-    super::rebuild_model_trace(system, initial, steps, None, None, context)?
+    super::rebuild_model_trace(system, initial, steps, None, None, context, ctx)?
         .ok_or(ModelBasedTestError::Coverage)?;
     steps
         .iter()

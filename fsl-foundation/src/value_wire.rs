@@ -33,16 +33,17 @@ use filament_canonical::{FixedShape, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::{
     admit_text, form, from_admitted_slots, CardinalityBound, CollectionKind, CollectionType,
     Decimal, DecimalType, EffectiveId, EnumMember, EnumShape, FieldValue, FloatType, IeeeValue,
-    IeeeWidth, Integer, IntegerInterval, Meter, ObjectId, ObjectReference, OptionValue, Outcome,
-    Presence, Quantity, Rational, RationalDomain, RoundingMode, ScalarLimits, TextPayload,
-    TextProfile, TextType, UnitDomain, UnitId, Value, ValueType,
+    IeeeWidth, Integer, IntegerInterval, ObjectId, ObjectReference, OptionValue, Outcome, Presence,
+    Quantity, Rational, RationalDomain, RoundingMode, Stop, TextPayload, TextProfile, TextType,
+    UnitDomain, UnitId, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use filament_semantic_value::declaration::EnvironmentFailure;
+use crate::identity_text::{UnitSpelling, WireLimits};
+use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure};
 
 /// Original structural/value codec failures shared below package and replay.
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +81,10 @@ pub enum ValueWireError {
     /// A checked path projection size overflow.
     #[error("wire path size overflow")]
     PathAdmissionSizeOverflow,
+    /// A kernel bound, the cancel or an allocation stopped the codec. A stop
+    /// is never a verdict on the value.
+    #[error("wire codec stopped: {0:?}")]
+    Stopped(Stop),
     /// The original declaration-membership storage failure.
     #[error("membership storage failure for {member}: {failure:?}")]
     Storage {
@@ -101,26 +106,35 @@ where
     T::deserialize(decoder).map(Some)
 }
 pub(crate) fn spelled<T>(
-    read: fn(&str) -> Option<T>,
-    text: &str,
+    read: Result<Option<T>, Stop>,
     member: &'static str,
 ) -> Result<T, ValueWireError> {
-    read(text).ok_or(ValueWireError::Digest(member))
+    read?.ok_or(ValueWireError::Digest(member))
 }
-const READER_LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
+impl From<Stop> for ValueWireError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// A kernel refusal of a constructor's operands is `member` being invalid; any
+/// other stop is a stop.
+fn refined<T>(result: Result<T, Stop>, member: &'static str) -> Result<T, ValueWireError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(Stop::Semantic(_)) => Err(ValueWireError::Value(member)),
+        Err(stop) => Err(ValueWireError::Stopped(stop)),
+    }
+}
+
+/// A completed outcome's value, with the same refusal-or-stop split.
+fn completed<T>(outcome: Outcome<T>, member: &'static str) -> Result<T, ValueWireError> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => refined(Err(stop), member),
+    }
+}
 /// Whether `value` is a member of `value_type`, with a storage failure of the
 /// membership query reported as the undecided `member`, not as "no".
 fn admitted(
@@ -128,10 +142,14 @@ fn admitted(
     value_type: &ValueType,
     value: &Value,
     member: &'static str,
+    w: &WireLimits<'_>,
 ) -> Result<bool, ValueWireError> {
     types
-        .admits(value_type, value)
-        .map_err(|failure| ValueWireError::Storage { member, failure })
+        .admits(value_type, value, w.bounds, w.storage)
+        .map_err(|error| match error {
+            EnvironmentError::Failure(failure) => ValueWireError::Storage { member, failure },
+            EnvironmentError::Stopped(stop) => ValueWireError::Stopped(stop),
+        })
 }
 
 /// Whether every answer is `true`, stopping at the first `false` or failure.
@@ -151,12 +169,19 @@ fn all_fit(
 #[derive(Clone, Copy)]
 pub struct ValueWireContext<'a> {
     types: &'a TypeEnvironment,
+    limits: WireLimits<'a>,
 }
 
 impl<'a> ValueWireContext<'a> {
-    /// Borrow the actual admitted type environment used by the enclosing reader.
-    pub fn new(types: &'a TypeEnvironment) -> Self {
-        Self { types }
+    /// Borrow the actual admitted type environment used by the enclosing reader,
+    /// with the bounds and storage owner the reader constructs values under.
+    pub fn new(types: &'a TypeEnvironment, limits: WireLimits<'a>) -> Self {
+        Self { types, limits }
+    }
+
+    /// The bounds and storage owner this reader constructs under.
+    pub fn limits(&self) -> WireLimits<'a> {
+        self.limits
     }
 
     /// The admitted record or tuple declaration whose key is `text`.
@@ -165,10 +190,13 @@ impl<'a> ValueWireContext<'a> {
         text: &str,
         member: &'static str,
     ) -> Result<&'a CompositeDeclaration, ValueWireError> {
-        let key = spelled(crate::identity_text::node_from_text, text, member)?;
+        let key = spelled(
+            crate::identity_text::node_from_text(text, &self.limits),
+            member,
+        )?;
         self.types()
             .composites()
-            .find(|declaration| declaration.key().clone() == key)
+            .find(|declaration| declaration.key() == key)
             .ok_or(ValueWireError::Unresolved(member))
     }
 
@@ -187,40 +215,52 @@ impl<'a> ValueWireContext<'a> {
         slots: Box<[FieldValue]>,
     ) -> Result<Value, ValueWireError> {
         let types = self.types();
-        let fits = match declaration.shape() {
-            CompositeShape::Record(fields) => {
-                fields.len() == slots.len()
-                    && all_fit(
-                        fields
-                            .iter()
-                            .zip(slots.iter())
-                            .map(|(field, slot)| match slot {
-                                FieldValue::Present(value) => {
-                                    admitted(types, field.value_type(), value, "slots")
-                                }
+        let fits =
+            match declaration.shape() {
+                CompositeShape::Record(fields) => {
+                    fields.len() == slots.len()
+                        && all_fit(fields.iter().zip(slots.iter()).map(
+                            |(field, slot)| match slot {
+                                FieldValue::Present(value) => admitted(
+                                    types,
+                                    field.value_type(),
+                                    value,
+                                    "slots",
+                                    &self.limits,
+                                ),
                                 FieldValue::Absent | FieldValue::Null => {
                                     Ok(field.presence() == Presence::Optional)
                                 }
-                            }),
-                    )?
-            }
-            CompositeShape::Tuple(positions) => {
-                positions.len() == slots.len()
-                    && all_fit(positions.iter().zip(slots.iter()).map(
-                        |(position, slot)| match slot {
-                            FieldValue::Present(value) => admitted(types, position, value, "slots"),
-                            FieldValue::Absent | FieldValue::Null => Ok(false),
-                        },
-                    ))?
-            }
-            // A union value is no slot list: its payload is a member, not a
-            // record or tuple (QSL-503 adds the union wire form).
-            CompositeShape::Union(_) => false,
-        };
+                            },
+                        ))?
+                }
+                CompositeShape::Tuple(positions) => {
+                    positions.len() == slots.len()
+                        && all_fit(positions.iter().zip(slots.iter()).map(|(position, slot)| {
+                            match slot {
+                                FieldValue::Present(value) => {
+                                    admitted(types, position, value, "slots", &self.limits)
+                                }
+                                FieldValue::Absent | FieldValue::Null => Ok(false),
+                            }
+                        }))?
+                }
+                // A union value is no slot list: its payload is a member, not a
+                // record or tuple (QSL-503 adds the union wire form).
+                CompositeShape::Union(_) => false,
+            };
         if !fits {
             return Err(ValueWireError::Value("slots"));
         }
-        Ok(from_admitted_slots(declaration.key(), slots))
+        completed(
+            from_admitted_slots(
+                declaration.key(),
+                slots,
+                self.limits.bounds,
+                self.limits.storage,
+            ),
+            "slots",
+        )
     }
 
     /// The admitted object type whose effective identity is `text`.
@@ -229,7 +269,10 @@ impl<'a> ValueWireContext<'a> {
         text: &str,
         member: &'static str,
     ) -> Result<EffectiveId, ValueWireError> {
-        let id = spelled(crate::identity_text::effective_from_text, text, member)?;
+        let id = spelled(
+            crate::identity_text::effective_from_text(text, &self.limits),
+            member,
+        )?;
         self.types
             .object_types()
             .map(|declaration| declaration.key())
@@ -240,18 +283,19 @@ impl<'a> ValueWireContext<'a> {
     /// A declared unit resolves among the package's units; a compound unit
     /// is its digest.
     fn unit(&self, unit: &UnitWire) -> Result<UnitId, ValueWireError> {
-        let parsed = spelled(crate::identity_text::unit_from_text, &unit.identity, "unit")?;
-        if parsed.domain() != unit.domain.of() {
-            return Err(ValueWireError::Digest("unit"));
-        }
-        match unit.domain {
-            UnitDomainWire::Compound => Ok(parsed),
-            UnitDomainWire::Declared => self
+        let parsed = spelled(
+            crate::identity_text::unit_from_text(&unit.identity, &self.limits),
+            "unit",
+        )?;
+        match (unit.domain, parsed) {
+            (UnitDomainWire::Compound, UnitSpelling::Compound(id)) => Ok(id),
+            (UnitDomainWire::Declared, UnitSpelling::Declared(key)) => self
                 .types
                 .units()
                 .ids()
-                .find(|id| *id == parsed)
+                .find(|id| id.declared_key() == Some(&key))
                 .ok_or(ValueWireError::Unresolved("unit")),
+            _ => Err(ValueWireError::Digest("unit")),
         }
     }
 }
@@ -264,21 +308,38 @@ pub fn reference_of(
     object_type: &str,
     object_identity: String,
 ) -> Result<ObjectReference, ValueWireError> {
-    Ok(ObjectReference::new(
-        spelled(
-            crate::identity_text::universe_from_text,
+    let limits = keys.limits();
+    let universe = spelled(
+        crate::identity_text::universe_from_text(universe, &limits),
+        "universe",
+    )?;
+    let object =
+        ObjectId::construct(object_identity, limits.bounds, limits.storage).map_err(|stop| {
+            match stop {
+                Stop::Semantic(_) => ValueWireError::Empty("object_identity"),
+                other => ValueWireError::Stopped(other),
+            }
+        })?;
+    refined(
+        ObjectReference::construct(
             universe,
-            "universe",
-        )?,
-        keys.object_type(object_type, "type")?,
-        ObjectId::new(object_identity).map_err(|_| ValueWireError::Empty("object_identity"))?,
-    ))
+            keys.object_type(object_type, "type")?,
+            object,
+            limits.bounds,
+            limits.storage,
+        ),
+        "reference",
+    )
 }
 
 /// A canonical decimal integer.
-fn integer(text: &str, member: &'static str) -> Result<Integer, ValueWireError> {
-    text.parse::<Integer>()
-        .map_err(|_| ValueWireError::Integer(member))
+fn integer(
+    text: &str,
+    member: &'static str,
+    w: &WireLimits<'_>,
+) -> Result<Integer, ValueWireError> {
+    w.parse_integer(text)?
+        .ok_or(ValueWireError::Integer(member))
 }
 
 /// A canonical decimal `u64`.
@@ -302,23 +363,27 @@ struct RationalWire {
 }
 
 impl RationalWire {
-    fn of(rational: &Rational) -> Self {
-        Self {
-            numerator: rational.numerator().to_string(),
-            denominator: rational.denominator().to_string(),
-        }
+    fn of(rational: &Rational, w: &WireLimits<'_>) -> Result<Self, ValueWireError> {
+        Ok(Self {
+            numerator: w.integer_text(rational.numerator())?,
+            denominator: w.integer_text(rational.denominator())?,
+        })
     }
 
-    fn read(self) -> Result<Rational, ValueWireError> {
-        let rational = Rational::new(
-            integer(&self.numerator, "numerator")?,
-            integer(&self.denominator, "denominator")?,
-        )
-        .map_err(|_| ValueWireError::Value("rational"))?;
+    fn read(self, w: &WireLimits<'_>) -> Result<Rational, ValueWireError> {
+        let rational = refined(
+            Rational::from_parts(
+                &integer(&self.numerator, "numerator", w)?,
+                &integer(&self.denominator, "denominator", w)?,
+                w.bounds,
+                w.storage,
+            ),
+            "rational",
+        )?;
         // A rational the constructor reduced or re-signed was not written in
         // its canonical form.
-        if rational.numerator().to_string() != self.numerator
-            || rational.denominator().to_string() != self.denominator
+        if w.integer_text(rational.numerator())? != self.numerator
+            || w.integer_text(rational.denominator())? != self.denominator
         {
             return Err(ValueWireError::Value("rational"));
         }
@@ -333,15 +398,6 @@ enum UnitDomainWire {
     Compound,
 }
 
-impl UnitDomainWire {
-    fn of(self) -> UnitDomain {
-        match self {
-            Self::Declared => UnitDomain::Declared,
-            Self::Compound => UnitDomain::Compound,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, FixedShape)]
 #[serde(deny_unknown_fields)]
 struct UnitWire {
@@ -350,14 +406,14 @@ struct UnitWire {
 }
 
 impl UnitWire {
-    fn of(unit: &UnitId) -> Self {
-        Self {
+    fn of(unit: &UnitId, w: &WireLimits<'_>) -> Result<Self, ValueWireError> {
+        Ok(Self {
             domain: match unit.domain() {
                 UnitDomain::Declared => UnitDomainWire::Declared,
                 UnitDomain::Compound => UnitDomainWire::Compound,
             },
-            identity: crate::identity_text::unit_text(unit).unwrap_or_default(),
-        }
+            identity: crate::identity_text::unit_text(unit, w)?.unwrap_or_default(),
+        })
     }
 }
 
@@ -422,19 +478,23 @@ struct IntervalWire {
 }
 
 impl IntervalWire {
-    fn of(interval: &IntegerInterval) -> Self {
-        Self {
-            lower: interval.lower().to_string(),
-            upper: interval.upper().to_string(),
-        }
+    fn of(interval: &IntegerInterval, w: &WireLimits<'_>) -> Result<Self, ValueWireError> {
+        Ok(Self {
+            lower: w.integer_text(interval.lower())?,
+            upper: w.integer_text(interval.upper())?,
+        })
     }
 
-    fn read(self) -> Result<IntegerInterval, ValueWireError> {
-        IntegerInterval::new(
-            integer(&self.lower, "lower")?,
-            integer(&self.upper, "upper")?,
+    fn read(self, w: &WireLimits<'_>) -> Result<IntegerInterval, ValueWireError> {
+        refined(
+            IntegerInterval::construct(
+                integer(&self.lower, "lower", w)?,
+                integer(&self.upper, "upper", w)?,
+                w.bounds,
+                w.storage,
+            ),
+            "interval",
         )
-        .map_err(|_| ValueWireError::Value("interval"))
     }
 }
 
@@ -552,18 +612,25 @@ enum TypeLeafWire {
 
 impl TypeLeafWire {
     /// Check all leaf payloads that do not need a checked package.
-    fn validate_shape(self) -> Result<(), ValueWireError> {
+    fn validate_shape(self, w: &WireLimits<'_>) -> Result<(), ValueWireError> {
         match self {
             Self::Boolean | Self::Integer => {}
             Self::Int { interval } => {
-                interval.read()?;
+                interval.read(w)?;
             }
             Self::Rational {
                 numerator,
                 denominator,
             } => {
-                RationalDomain::new(numerator.read()?, denominator.read()?)
-                    .map_err(|_| ValueWireError::Value("rational domain"))?;
+                refined(
+                    RationalDomain::construct(
+                        numerator.read(w)?,
+                        denominator.read(w)?,
+                        w.bounds,
+                        w.storage,
+                    ),
+                    "rational domain",
+                )?;
             }
             Self::Decimal {
                 lower,
@@ -572,20 +639,28 @@ impl TypeLeafWire {
                 max_scale,
                 rounding: mode,
             } => {
-                DecimalType::new(
-                    integer(&lower, "lower")?,
-                    integer(&upper, "upper")?,
-                    unsigned(&min_scale, "min_scale")?,
-                    unsigned(&max_scale, "max_scale")?,
-                    rounding(&mode)?,
-                )
+                refined(
+                    DecimalType::from_bounds(
+                        integer(&lower, "lower", w)?,
+                        integer(&upper, "upper", w)?,
+                        unsigned(&min_scale, "min_scale")?,
+                        unsigned(&max_scale, "max_scale")?,
+                        rounding(&mode)?,
+                        w.bounds,
+                        w.storage,
+                    ),
+                    "decimal type",
+                )?
                 .map_err(|_| ValueWireError::Value("decimal type"))?;
             }
             Self::Float { rounding: mode, .. } => {
                 rounding(&mode)?;
             }
             Self::Quantity { unit } => {
-                spelled(crate::identity_text::unit_from_text, &unit.identity, "unit")?;
+                spelled(
+                    crate::identity_text::unit_from_text(&unit.identity, w),
+                    "unit",
+                )?;
             }
             Self::Text { text_type } => {
                 text_type.read()?;
@@ -595,25 +670,30 @@ impl TypeLeafWire {
                 let variants = variants
                     .iter()
                     .map(|variant| {
-                        spelled(crate::identity_text::variant_from_text, variant, "variant")
+                        spelled(
+                            crate::identity_text::variant_from_text(variant, w),
+                            "variant",
+                        )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let shape = EnumShape::new(ordered, variants.iter().cloned());
-                if shape.variants().count() != variants.len() {
+                let expected = variants.len();
+                let shape = refined(
+                    EnumShape::construct(ordered, variants, w.bounds, w.storage),
+                    "variants",
+                )?;
+                if shape.variants().count() != expected {
                     return Err(ValueWireError::Value("variants"));
                 }
             }
             Self::Composite { declaration } => {
                 spelled(
-                    crate::identity_text::node_from_text,
-                    &declaration,
+                    crate::identity_text::node_from_text(&declaration, w),
                     "declaration",
                 )?;
             }
             Self::Reference { object_type } => {
                 spelled(
-                    crate::identity_text::effective_from_text,
-                    &object_type,
+                    crate::identity_text::effective_from_text(&object_type, w),
                     "type",
                 )?;
             }
@@ -626,20 +706,23 @@ impl TypeLeafWire {
         Ok(())
     }
 
-    pub(crate) fn of(value_type: &ValueType) -> Option<Self> {
-        Some(match value_type {
+    pub(crate) fn of(
+        value_type: &ValueType,
+        w: &WireLimits<'_>,
+    ) -> Result<Option<Self>, ValueWireError> {
+        Ok(Some(match value_type {
             ValueType::Boolean => Self::Boolean,
             ValueType::Integer => Self::Integer,
             ValueType::Int(interval) => Self::Int {
-                interval: IntervalWire::of(interval),
+                interval: IntervalWire::of(interval, w)?,
             },
             ValueType::Rational(domain) => Self::Rational {
-                numerator: IntervalWire::of(domain.numerator()),
-                denominator: IntervalWire::of(domain.denominator()),
+                numerator: IntervalWire::of(domain.numerator(), w)?,
+                denominator: IntervalWire::of(domain.denominator(), w)?,
             },
             ValueType::Decimal(decimal) => Self::Decimal {
-                lower: decimal.lower().to_string(),
-                upper: decimal.upper().to_string(),
+                lower: w.integer_text(decimal.lower())?,
+                upper: w.integer_text(decimal.upper())?,
                 min_scale: decimal.min_scale().to_string(),
                 max_scale: decimal.max_scale().to_string(),
                 rounding: decimal.rounding().as_str().to_owned(),
@@ -649,7 +732,7 @@ impl TypeLeafWire {
                 rounding: float.rounding().as_str().to_owned(),
             },
             ValueType::Quantity(unit) => Self::Quantity {
-                unit: UnitWire::of(unit),
+                unit: UnitWire::of(unit, w)?,
             },
             ValueType::Text(text_type) => Self::Text {
                 text_type: TextTypeWire::of(text_type),
@@ -659,11 +742,14 @@ impl TypeLeafWire {
                 ordered: shape.is_ordered(),
                 variants: shape
                     .variants()
-                    .map(|variant| crate::identity_text::variant_text(variant).unwrap_or_default())
-                    .collect(),
+                    .map(|variant| {
+                        crate::identity_text::variant_text(variant, w)
+                            .map(Option::unwrap_or_default)
+                    })
+                    .collect::<Result<_, _>>()?,
             },
             ValueType::Composite(declaration) => Self::Composite {
-                declaration: crate::identity_text::node_text(declaration).unwrap_or_default(),
+                declaration: crate::identity_text::node_text(declaration, w)?,
             },
             ValueType::Reference(object_type) => Self::Reference {
                 object_type: crate::identity_text::effective_text(object_type).unwrap_or_default(),
@@ -671,7 +757,7 @@ impl TypeLeafWire {
             ValueType::Population(maximum) => Self::Population {
                 maximum: maximum.map(|maximum| maximum.to_string()),
             },
-            ValueType::ClockReference => return None,
+            ValueType::ClockReference => return Ok(None),
             ValueType::Option(_)
             | ValueType::Collection(_)
             | ValueType::BoundedQuantity(_)
@@ -680,22 +766,29 @@ impl TypeLeafWire {
             | ValueType::Bytes
             | ValueType::JsonObject
             | ValueType::Uuid
-            | ValueType::Timestamp => return None,
-        })
+            | ValueType::Timestamp => return Ok(None),
+        }))
     }
 
     fn read(self, keys: ValueWireContext<'_>) -> Result<ValueType, ValueWireError> {
+        let limits = keys.limits();
+        let w = &limits;
         Ok(match self {
             Self::Boolean => ValueType::Boolean,
             Self::Integer => ValueType::Integer,
-            Self::Int { interval } => ValueType::Int(interval.read()?),
+            Self::Int { interval } => ValueType::Int(interval.read(w)?),
             Self::Rational {
                 numerator,
                 denominator,
-            } => ValueType::Rational(
-                RationalDomain::new(numerator.read()?, denominator.read()?)
-                    .map_err(|_| ValueWireError::Value("rational domain"))?,
-            ),
+            } => ValueType::Rational(refined(
+                RationalDomain::construct(
+                    numerator.read(w)?,
+                    denominator.read(w)?,
+                    w.bounds,
+                    w.storage,
+                ),
+                "rational domain",
+            )?),
             Self::Decimal {
                 lower,
                 upper,
@@ -703,13 +796,18 @@ impl TypeLeafWire {
                 max_scale,
                 rounding: mode,
             } => ValueType::Decimal(
-                DecimalType::new(
-                    integer(&lower, "lower")?,
-                    integer(&upper, "upper")?,
-                    unsigned(&min_scale, "min_scale")?,
-                    unsigned(&max_scale, "max_scale")?,
-                    rounding(&mode)?,
-                )
+                refined(
+                    DecimalType::from_bounds(
+                        integer(&lower, "lower", w)?,
+                        integer(&upper, "upper", w)?,
+                        unsigned(&min_scale, "min_scale")?,
+                        unsigned(&max_scale, "max_scale")?,
+                        rounding(&mode)?,
+                        w.bounds,
+                        w.storage,
+                    ),
+                    "decimal type",
+                )?
                 .map_err(|_| ValueWireError::Value("decimal type"))?,
             ),
             Self::Float {
@@ -723,13 +821,20 @@ impl TypeLeafWire {
                 let variants = variants
                     .iter()
                     .map(|variant| {
-                        spelled(crate::identity_text::variant_from_text, variant, "variant")
+                        spelled(
+                            crate::identity_text::variant_from_text(variant, w),
+                            "variant",
+                        )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let shape = EnumShape::new(ordered, variants.iter().cloned());
+                let expected = variants.len();
+                let shape = refined(
+                    EnumShape::construct(ordered, variants, w.bounds, w.storage),
+                    "variants",
+                )?;
                 // A repeated variant collapses in the shape: it was not one
                 // variant set.
-                if shape.variants().count() != variants.len() {
+                if shape.variants().count() != expected {
                     return Err(ValueWireError::Value("variants"));
                 }
                 ValueType::Enum(shape)
@@ -796,20 +901,36 @@ enum ScalarWire {
     },
 }
 
+/// The text `payload` admitted into `text_type` under the reader's bounds.
+fn admitted_text(
+    payload: &str,
+    text_type: TextType,
+    w: &WireLimits<'_>,
+) -> Result<filament_exact::Text, ValueWireError> {
+    let payload = refined(
+        TextPayload::construct(payload, None, w.bounds, w.storage),
+        "payload",
+    )?;
+    completed(
+        admit_text(&payload, &text_type, w.bounds, w.storage),
+        "payload",
+    )
+}
+
 impl ScalarWire {
     /// Check every package-independent payload invariant before a public
     /// reader returns a witness whose package may never be supplied.
-    fn validate_shape(self) -> Result<(), ValueWireError> {
+    fn validate_shape(self, w: &WireLimits<'_>) -> Result<(), ValueWireError> {
         match self {
             Self::Boolean { .. } => {}
             Self::Integer { decimal } => {
-                integer(&decimal, "decimal")?;
+                integer(&decimal, "decimal", w)?;
             }
             Self::Rational { value } => {
-                value.read()?;
+                value.read(w)?;
             }
             Self::Decimal { coefficient, .. } => {
-                integer(&coefficient, "coefficient")?;
+                integer(&coefficient, "coefficient", w)?;
             }
             Self::Float { width, bits } => {
                 let bits = unsigned(&bits, "bits")?;
@@ -818,24 +939,22 @@ impl ScalarWire {
                 }
             }
             Self::Quantity { magnitude, unit } => {
-                magnitude.read()?;
-                spelled(crate::identity_text::unit_from_text, &unit.identity, "unit")?;
+                magnitude.read(w)?;
+                spelled(
+                    crate::identity_text::unit_from_text(&unit.identity, w),
+                    "unit",
+                )?;
             }
             Self::Text { text_type, payload } => {
                 let text_type = text_type.read()?;
-                let payload = TextPayload::from_utf8(payload.as_bytes())
-                    .map_err(|_| ValueWireError::Value("payload"))?;
-                let mut meter = Meter::new(READER_LIMITS);
-                if !matches!(
-                    admit_text(&payload, &text_type, &mut meter),
-                    Outcome::Completed(_)
-                ) {
-                    return Err(ValueWireError::Value("payload"));
-                }
+                admitted_text(&payload, text_type, w)?;
             }
             Self::String { .. } => {}
             Self::Enum { variant, .. } => {
-                spelled(crate::identity_text::variant_from_text, &variant, "variant")?;
+                spelled(
+                    crate::identity_text::variant_from_text(&variant, w),
+                    "variant",
+                )?;
             }
             Self::Reference {
                 universe,
@@ -843,33 +962,35 @@ impl ScalarWire {
                 object_identity,
             } => {
                 spelled(
-                    crate::identity_text::universe_from_text,
-                    &universe,
+                    crate::identity_text::universe_from_text(&universe, w),
                     "universe",
                 )?;
                 spelled(
-                    crate::identity_text::effective_from_text,
-                    &object_type,
+                    crate::identity_text::effective_from_text(&object_type, w),
                     "type",
                 )?;
-                ObjectId::new(object_identity)
-                    .map_err(|_| ValueWireError::Empty("object_identity"))?;
+                ObjectId::construct(object_identity, w.bounds, w.storage).map_err(
+                    |stop| match stop {
+                        Stop::Semantic(_) => ValueWireError::Empty("object_identity"),
+                        other => ValueWireError::Stopped(other),
+                    },
+                )?;
             }
         }
         Ok(())
     }
 
-    pub(crate) fn of(value: &Value) -> Option<Self> {
-        Some(match value {
+    pub(crate) fn of(value: &Value, w: &WireLimits<'_>) -> Result<Option<Self>, ValueWireError> {
+        Ok(Some(match value {
             Value::Boolean(value) => Self::Boolean { value: *value },
             Value::Integer(integer) => Self::Integer {
-                decimal: integer.to_string(),
+                decimal: w.integer_text(integer)?,
             },
             Value::Rational(rational) => Self::Rational {
-                value: RationalWire::of(rational),
+                value: RationalWire::of(rational, w)?,
             },
             Value::Decimal(decimal) => Self::Decimal {
-                coefficient: decimal.representation().coefficient().to_string(),
+                coefficient: w.integer_text(decimal.representation().coefficient())?,
                 scale: decimal.representation().scale(),
             },
             Value::Float(float) => Self::Float {
@@ -877,26 +998,28 @@ impl ScalarWire {
                 bits: float.bits().to_string(),
             },
             Value::Quantity(quantity) => Self::Quantity {
-                magnitude: RationalWire::of(quantity.magnitude()),
-                unit: UnitWire::of(quantity.unit()),
+                magnitude: RationalWire::of(quantity.magnitude(), w)?,
+                unit: UnitWire::of(quantity.unit(), w)?,
             },
             Value::Text(text) => Self::Text {
                 text_type: TextTypeWire::of(text.text_type()),
                 payload: text.payload().as_str().to_owned(),
             },
-            Value::String(text) => Self::String { text: text.clone() },
+            Value::String(text) => Self::String {
+                text: text.as_str().to_owned(),
+            },
             Value::Enum(member) => Self::Enum {
-                variant: crate::identity_text::variant_text(member.variant()).unwrap_or_default(),
+                variant: crate::identity_text::variant_text(member.variant(), w)?
+                    .unwrap_or_default(),
                 rank: member.rank(),
             },
             Value::Reference(reference) => Self::Reference {
-                universe: crate::identity_text::universe_text(reference.universe())
-                    .unwrap_or_default(),
+                universe: crate::identity_text::universe_text(reference.universe(), w)?,
                 object_type: crate::identity_text::effective_text(reference.object_type())
                     .unwrap_or_default(),
                 object_identity: reference.object().as_str().to_owned(),
             },
-            Value::ClockReference(_) => return None,
+            Value::ClockReference(_) => return Ok(None),
             Value::Option(_)
             | Value::Composite(_)
             | Value::Collection(_)
@@ -907,18 +1030,26 @@ impl ScalarWire {
             | Value::JsonObject(_)
             | Value::Uuid(_)
             | Value::Timestamp(_)
-            | Value::UnavailableSequenceOccurrence => return None,
-        })
+            | Value::UnavailableSequenceOccurrence => return Ok(None),
+        }))
     }
 
     fn read(self, keys: ValueWireContext<'_>) -> Result<Value, ValueWireError> {
+        let limits = keys.limits();
+        let w = &limits;
         Ok(match self {
             Self::Boolean { value } => Value::Boolean(value),
-            Self::Integer { decimal } => Value::Integer(integer(&decimal, "decimal")?),
-            Self::Rational { value } => Value::Rational(value.read()?),
-            Self::Decimal { coefficient, scale } => {
-                Value::Decimal(Decimal::new(integer(&coefficient, "coefficient")?, scale))
-            }
+            Self::Integer { decimal } => Value::Integer(integer(&decimal, "decimal", w)?),
+            Self::Rational { value } => Value::Rational(value.read(w)?),
+            Self::Decimal { coefficient, scale } => Value::Decimal(refined(
+                Decimal::from_coefficient(
+                    integer(&coefficient, "coefficient", w)?,
+                    scale,
+                    w.bounds,
+                    w.storage,
+                ),
+                "decimal",
+            )?),
             Self::Float { width, bits } => {
                 let bits = unsigned(&bits, "bits")?;
                 Value::Float(match width {
@@ -929,23 +1060,25 @@ impl ScalarWire {
                 })
             }
             Self::Quantity { magnitude, unit } => {
-                Value::Quantity(Quantity::new(magnitude.read()?, keys.unit(&unit)?))
+                Value::Quantity(Quantity::new(magnitude.read(w)?, keys.unit(&unit)?))
             }
             Self::Text { text_type, payload } => {
                 let text_type = text_type.read()?;
-                let payload = TextPayload::from_utf8(payload.as_bytes())
-                    .map_err(|_| ValueWireError::Value("payload"))?;
-                let mut meter = Meter::new(READER_LIMITS);
-                match admit_text(&payload, &text_type, &mut meter) {
-                    Outcome::Completed(text) => Value::Text(text),
-                    _ => return Err(ValueWireError::Value("payload")),
-                }
+                Value::Text(admitted_text(&payload, text_type, w)?)
             }
-            Self::String { text } => Value::String(text),
-            Self::Enum { variant, rank } => Value::Enum(EnumMember::new(
-                spelled(crate::identity_text::variant_from_text, &variant, "variant")?,
-                rank,
-            )),
+            Self::String { text } => refined(Value::string(&text, w.bounds, w.storage), "text")?,
+            Self::Enum { variant, rank } => Value::Enum(refined(
+                EnumMember::construct(
+                    spelled(
+                        crate::identity_text::variant_from_text(&variant, w),
+                        "variant",
+                    )?,
+                    rank,
+                    w.bounds,
+                    w.storage,
+                ),
+                "variant",
+            )?),
             Self::Reference {
                 universe,
                 object_type,
@@ -964,10 +1097,12 @@ impl ScalarWire {
 /// holds in its place: written by [`encode_element`], and refused when a
 /// `filament-canonical` limit or number bound is reached.
 /// Encode a native value using the canonical iterative value writer.
-pub fn encode_element(value: &Value) -> Result<Box<RawValue>, ValueWireError> {
+pub fn encode_element(value: &Value, w: &WireLimits<'_>) -> Result<Box<RawValue>, ValueWireError> {
     let encode = ElementEncode {
         value,
+        limits: *w,
         unsupported: Cell::new(false),
+        stopped: core::cell::RefCell::new(None),
     };
     match filament_canonical::to_vec(&encode, Limits::new(u64::MAX)) {
         Ok(bytes) => {
@@ -975,15 +1110,14 @@ pub fn encode_element(value: &Value) -> Result<Box<RawValue>, ValueWireError> {
                 String::from_utf8(bytes).map_err(|_| ValueWireError::Value("canonical text"))?;
             Ok(RawValue::from_string(text)?)
         }
-        Err(_) if encode.unsupported.get() => Err(ValueWireError::UnsupportedElement),
-        Err(error) => Err(ValueWireError::Canonical(error)),
+        Err(error) => Err(encode.failure(error)),
     }
 }
 
 /// Count a value's canonical wire bytes without allocating the encoded text.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
 /// Count canonical value bytes without retaining the output.
-pub fn encoded_element_len(value: &Value) -> Result<usize, ValueWireError> {
+pub fn encoded_element_len(value: &Value, w: &WireLimits<'_>) -> Result<usize, ValueWireError> {
     struct Counter(u64);
     impl Sink for Counter {
         fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
@@ -994,13 +1128,14 @@ pub fn encoded_element_len(value: &Value) -> Result<usize, ValueWireError> {
 
     let encode = ElementEncode {
         value,
+        limits: *w,
         unsupported: Cell::new(false),
+        stopped: core::cell::RefCell::new(None),
     };
     let mut counter = Counter(0);
     match filament_canonical::encode(&mut counter, &encode, Limits::new(u64::MAX)) {
         Ok(_) => usize::try_from(counter.0).map_err(|_| ValueWireError::Value("canonical size")),
-        Err(_) if encode.unsupported.get() => Err(ValueWireError::UnsupportedElement),
-        Err(error) => Err(ValueWireError::Canonical(error)),
+        Err(error) => Err(encode.failure(error)),
     }
 }
 
@@ -1009,8 +1144,32 @@ pub fn encoded_element_len(value: &Value) -> Result<usize, ValueWireError> {
 /// type from an explicit heap stack of pending steps.
 struct ElementEncode<'v> {
     value: &'v Value,
+    limits: WireLimits<'v>,
     /// Set when the value holds a kind with no encoding.
     unsupported: Cell<bool>,
+    /// The kernel stop that ended the walk, when one did.
+    stopped: core::cell::RefCell<Option<Stop>>,
+}
+
+impl ElementEncode<'_> {
+    /// End the walk on a kernel stop, keeping the stop for the caller.
+    fn stop(&self, error: ValueWireError) -> filament_canonical::Error {
+        if let ValueWireError::Stopped(stop) = error {
+            *self.stopped.borrow_mut() = Some(stop);
+        }
+        filament_canonical::Error::Serialize("the wire codec stopped".to_owned())
+    }
+
+    /// The error an encode that failed reports.
+    fn failure(&self, error: filament_canonical::Error) -> ValueWireError {
+        if self.unsupported.get() {
+            return ValueWireError::UnsupportedElement;
+        }
+        match self.stopped.borrow_mut().take() {
+            Some(stop) => ValueWireError::Stopped(stop),
+            None => ValueWireError::Canonical(error),
+        }
+    }
 }
 
 /// One step of [`ElementEncode`].
@@ -1101,8 +1260,8 @@ impl filament_canonical::Encode for ElementEncode<'_> {
                         writer.string("composite")?;
                         writer.name("declaration")?;
                         writer.string(
-                            &crate::identity_text::node_text(composite.declaration())
-                                .unwrap_or_default(),
+                            &crate::identity_text::node_text(composite.declaration(), &self.limits)
+                                .map_err(|stop| self.stop(stop.into()))?,
                         )?;
                         writer.name("slots")?;
                         writer.begin_array()?;
@@ -1134,7 +1293,9 @@ impl filament_canonical::Encode for ElementEncode<'_> {
                             "this value kind has no deciding-element encoding".to_owned(),
                         ));
                     }
-                    scalar => match ScalarWire::of(scalar) {
+                    scalar => match ScalarWire::of(scalar, &self.limits)
+                        .map_err(|error| self.stop(error))?
+                    {
                         Some(wire) => writer.serialize(&wire)?,
                         None => {
                             return Err(filament_canonical::Error::Internal {
@@ -1170,7 +1331,9 @@ impl filament_canonical::Encode for ElementEncode<'_> {
                         ],
                         &mut pending,
                     )?,
-                    leaf => match TypeLeafWire::of(leaf) {
+                    leaf => match TypeLeafWire::of(leaf, &self.limits)
+                        .map_err(|error| self.stop(error))?
+                    {
                         Some(wire) => writer.serialize(&wire)?,
                         None => {
                             return Err(filament_canonical::Error::Internal {
@@ -1257,7 +1420,7 @@ fn fixed<T: serde::de::DeserializeOwned>(node: NodeRef<'_>) -> Result<T, ValueWi
 /// Declaration resolution remains a consumer's responsibility because a
 /// `/2` document does not carry the checked package.
 /// Validate the closed typed value form before semantic reconstruction.
-pub fn validate_element_shape(node: NodeRef<'_>) -> Result<(), ValueWireError> {
+pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(), ValueWireError> {
     enum Check<'a> {
         Value(NodeRef<'a>),
         Type(NodeRef<'a>),
@@ -1298,7 +1461,7 @@ pub fn validate_element_shape(node: NodeRef<'_>) -> Result<(), ValueWireError> {
                     work.push(Check::Collection(fields.require("type")?));
                 }
                 _ => {
-                    fixed::<ScalarWire>(node)?.validate_shape()?;
+                    fixed::<ScalarWire>(node)?.validate_shape(w)?;
                 }
             },
             Check::Type(node) => match kind_of(node) {
@@ -1311,7 +1474,7 @@ pub fn validate_element_shape(node: NodeRef<'_>) -> Result<(), ValueWireError> {
                     work.push(Check::Collection(fields.require("type")?));
                 }
                 _ => {
-                    fixed::<TypeLeafWire>(node)?.validate_shape()?;
+                    fixed::<TypeLeafWire>(node)?.validate_shape(w)?;
                 }
             },
             Check::Collection(node) => {
@@ -1386,6 +1549,8 @@ pub fn decode_element(
     node: NodeRef<'_>,
     keys: ValueWireContext<'_>,
 ) -> Result<Value, ValueWireError> {
+    let limits = keys.limits();
+    let w = &limits;
     let mut pending = vec![Decode::Value(node)];
     let mut values: Vec<Value> = Vec::new();
     let mut types: Vec<ValueType> = Vec::new();
@@ -1476,7 +1641,10 @@ pub fn decode_element(
             }
             Decode::OptionType => {
                 let payload = types.pop().ok_or_else(underflow)?;
-                types.push(ValueType::option(payload));
+                types.push(refined(
+                    ValueType::option(payload, w.bounds, w.storage),
+                    "option",
+                )?);
             }
             Decode::CollectionType { kind, bound } => {
                 let element = types.pop().ok_or_else(underflow)?;
@@ -1484,7 +1652,10 @@ pub fn decode_element(
             }
             Decode::WrapCollection => {
                 let collection = collections.pop().ok_or_else(underflow)?;
-                types.push(ValueType::collection(collection));
+                types.push(refined(
+                    ValueType::collection(collection, w.bounds, w.storage),
+                    "collection",
+                )?);
             }
             Decode::OptionValue { present } => {
                 let payload = if present {
@@ -1494,15 +1665,26 @@ pub fn decode_element(
                 };
                 let payload_type = types.pop().ok_or_else(underflow)?;
                 values.push(match payload {
-                    None => OptionValue::none(payload_type),
+                    None => completed(
+                        OptionValue::construct(payload_type, None, w.bounds, w.storage),
+                        "payload",
+                    )?,
                     // FR-359 item 5: admitted by conformance under the
                     // package's environment, so a child of the payload's
                     // record keeps its own declaration.
                     Some(payload) => {
-                        if !admitted(keys.types(), &payload_type, &payload, "payload")? {
+                        if !admitted(keys.types(), &payload_type, &payload, "payload", w)? {
                             return Err(ValueWireError::Value("payload"));
                         }
-                        OptionValue::from_admitted(payload_type, Some(payload))
+                        completed(
+                            OptionValue::construct_admitted(
+                                payload_type,
+                                Some(payload),
+                                w.bounds,
+                                w.storage,
+                            ),
+                            "payload",
+                        )?
                     }
                 });
             }
@@ -1529,19 +1711,25 @@ pub fn decode_element(
                 let collection_type = collections.pop().ok_or_else(underflow)?;
                 let elements =
                     values.split_off(values.len().checked_sub(count).ok_or_else(underflow)?);
-                let mut meter = Meter::new(READER_LIMITS);
                 // Each element is admitted by conformance (FR-359 item 5);
                 // forming checks the bound, and a collapsed duplicate means
                 // the document listed one twice.
                 if !all_fit(elements.iter().map(|element| {
-                    admitted(keys.types(), collection_type.element(), element, "elements")
+                    admitted(
+                        keys.types(),
+                        collection_type.element(),
+                        element,
+                        "elements",
+                        w,
+                    )
                 }))? {
                     return Err(ValueWireError::Value("elements"));
                 }
-                match form(&collection_type, elements, &mut meter) {
-                    Outcome::Completed(Value::Collection(formed))
-                        if formed.elements().len() == count =>
-                    {
+                match completed(
+                    form(&collection_type, elements, w.bounds, w.storage),
+                    "elements",
+                )? {
+                    Value::Collection(formed) if formed.elements().len() == count => {
                         values.push(Value::Collection(formed));
                     }
                     _ => return Err(ValueWireError::Value("elements")),
@@ -1558,14 +1746,19 @@ pub fn decode_element(
 #[cfg(test)]
 mod membership_tests {
     use super::*;
-    use filament_semantic_value::declaration::EnvironmentFailure;
+    use filament_semantic_value::declaration::{
+        EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
+    };
     /// A storage failure in a membership answer is reported as the storage
     /// failure, not read as a value outside its type; a `false` before it
     /// stops the walk first, as the `all` it replaces did.
     #[test]
     fn storage_failure_is_not_a_false_membership_answer() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        let failure = EnvironmentFailure::Allocation(StorageRequest::new(4, StorageUnit::Bytes));
+        let failure = EnvironmentFailure::Limit(EnvironmentLimit::new(
+            EnvironmentLimitKind::AncestorSteps,
+            4,
+            5,
+        ));
         let storage = || {
             Err(ValueWireError::Storage {
                 member: "slots",

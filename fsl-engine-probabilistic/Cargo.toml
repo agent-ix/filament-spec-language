@@ -32,7 +32,7 @@ default = []
 test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay-base/test-support"]
 
 [dev-dependencies]
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 fsl-cst = { path = "../fsl-cst" }
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-eval = { path = "../fsl-eval", features = ["test-support"] }

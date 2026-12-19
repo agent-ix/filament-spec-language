@@ -35,7 +35,7 @@ pub enum TaskTransitionAction {
 /// of which bound source operation activated it. `slot` and `generation`
 /// identify its storage while live. Certificate edges use FR-418's finite
 /// template instead.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskTransitionIdentity {
     /// The scheduler action.
     pub action: TaskTransitionAction,
@@ -67,7 +67,7 @@ pub struct TaskTransitionIdentity {
 
 /// A transition on the lowered task-product subject, preserving the existing
 /// source-transition and FR-364 task-transition wire arms.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum TaskProductTransition {
     /// A source transition that activates no checked task.
     Source(ModelTransition),

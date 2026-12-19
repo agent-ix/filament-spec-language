@@ -79,7 +79,7 @@ pub(super) fn prepare_package<'package>(
     let mut product = None;
     let mut failure = None;
     let original = producers.construct_value(
-        &mut |meter, _, admission| {
+        &mut |ctx, _, admission| {
             let result = (|| {
                 let mut prepared = PreparedPackage {
                     slots: Vec::new(),
@@ -93,7 +93,7 @@ pub(super) fn prepare_package<'package>(
                     // copies; each is funded, then native preparation runs once.
                     let selected = copy_selector(descriptor, admission).map_err(observation)?;
                     let (slot, projection) = package
-                        .prepare_protocol_slot_with(&selected, world, meter, admission)
+                        .prepare_protocol_slot_with(&selected, world, ctx, admission)
                         .map_err(SetupStop::Preparation)?;
                     let descriptor = copy_slot(descriptor, admission).map_err(observation)?;
                     let ready = PreparedSlot {
@@ -119,7 +119,7 @@ pub(super) fn prepare_package<'package>(
                                 &declaration.identity,
                                 &declaration.name,
                                 world,
-                                meter,
+                                ctx,
                                 admission,
                             )
                             .map_err(SetupStop::Preparation)?;
@@ -144,7 +144,7 @@ pub(super) fn prepare_package<'package>(
                         };
                         let projection =
                             fsl_package_read::BarePackage::prepare_clause_function_with(
-                                package, function, world, meter, admission,
+                                package, function, world, ctx, admission,
                             )
                             .map_err(SetupStop::Preparation)?;
                         field_setup_slot(owner, &mut prepared.joins).map_err(projection_stop)?;
@@ -564,10 +564,9 @@ fn collect_equality_inputs<'package>(
         projection,
         &mut |units| {
             owner
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(units)),
-                )
+                .bounds()
+                .poll()
+                .map_err(fsl_foundation::budget::BudgetStop::from)
                 .map_err(|original| projection_stop(ProjectionStop::Owned(original)))
         },
         &mut |left, right| {

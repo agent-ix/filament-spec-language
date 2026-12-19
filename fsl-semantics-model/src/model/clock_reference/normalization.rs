@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::model::fault::clock_declaration as fault;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Identifier, NodeKey};
+use filament_exact::{Bounds, Identifier, NodeKey, SemanticStop, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
@@ -69,6 +69,15 @@ pub enum ClockDeclarationResolutionError {
     /// An admitted path no longer agrees with its declaration metadata.
     #[error("clock declaration invariant: {0:?}")]
     Fault(InternalFault),
+    /// The caller's bounds or storage stopped the resolution.
+    #[error("clock declaration resolution stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ClockDeclarationResolutionError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl From<ClockDeclarationAmbiguity> for ClockDeclarationResolutionError {
@@ -224,9 +233,7 @@ pub struct SourceDeclarations {
 impl SourceDeclarations {
     /// Original declaration scopes for storage and accounting regressions.
     #[cfg(feature = "test-support")]
-    pub fn declarations_for_test(
-        &self,
-    ) -> &BTreeMap<DeclarationKey, DeclarationScope> {
+    pub fn declarations_for_test(&self) -> &BTreeMap<DeclarationKey, DeclarationScope> {
         &self.declarations
     }
 
@@ -252,9 +259,16 @@ impl SourceDeclarations {
 
     /// Normalize facts supplied by the checked-source or sealed-package
     /// adapter. Both routes retain source authority before rewriting URIs.
+    /// Checked node spellings are rendered under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop of rendering a node is the outer result; the inner
+    /// result keeps the InternalFault separate and unchanged.
     pub fn from_facts(
         facts: impl IntoIterator<Item = SourceDeclarationFact>,
-    ) -> Result<Self, InternalFault> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<Self, InternalFault>, Stop> {
         let mut result = Self::default();
         for fact in facts {
             let origin = OriginalClockMemberOrigin::Source {
@@ -287,7 +301,7 @@ impl SourceDeclarations {
                     std::collections::btree_map::Entry::Occupied(entry)
                         if entry.get() == &namespace => {}
                     std::collections::btree_map::Entry::Occupied(_) => {
-                        return Err(fault("source-package-has-one-authenticated-owner"));
+                        return Ok(Err(fault("source-package-has-one-authenticated-owner")));
                     }
                 }
                 result
@@ -297,10 +311,10 @@ impl SourceDeclarations {
             }
             result
                 .checked_nodes
-                .insert(fact.node.to_string(), declaration);
+                .insert(node_text(&fact.node, bounds, storage)?, declaration);
             result.node_scopes.insert(fact.node, scope);
         }
-        Ok(result)
+        Ok(Ok(result))
     }
 
     /// Original provenance of an actual checked declaration node, retaining
@@ -408,13 +422,19 @@ impl SourceDeclarations {
     /// Resolve the complete type identity already carried by a checked
     /// resolution row against actual declaration metadata. Distinct scopes
     /// sharing a rendering are refused rather than selected by map order.
+    /// Checked node spellings are rendered under the caller's bounds.
+    ///
+    /// # Errors
+    /// An ambiguity or invariant fault, or the kernel stop of rendering.
     pub fn row_scope(
         &self,
         text: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<DeclarationScope>, ClockDeclarationResolutionError> {
         let mut joined = None;
         for (node, scope) in self.node_scopes.iter().chain(&self.model_scopes) {
-            if node.to_string() == text {
+            if node.to_identity_text(bounds, storage)?.as_str() == text {
                 retain_scope(&mut joined, scope, self.node_origin(node, scope)?)?;
             }
         }
@@ -475,16 +495,22 @@ impl SourceDeclarations {
 
     /// Normalize the actual checked rows supplied by either route through
     /// the same original-declaration resolver and path normalizer.
+    ///
+    /// # Errors
+    /// An ambiguity or invariant fault, or the kernel stop of rendering a
+    /// checked node under the caller's bounds.
     pub fn clock_template_rows(
         &self,
         steps: &[filament_checked::model::timed::ClockPlaceStep],
         rows: &[crate::model::clock_reference::PlaceRow],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PlaceTemplate, ClockDeclarationResolutionError> {
         let first = rows
             .first()
             .ok_or_else(|| fault("clock-field-has-a-resolved-path"))?;
         let scope = self
-            .row_scope(&first.declaring_type)?
+            .row_scope(&first.declaring_type, bounds, storage)?
             .ok_or_else(|| fault("clock-field-has-original-declaring-scope"))?;
         super::path::normalize(
             scope,
@@ -492,17 +518,24 @@ impl SourceDeclarations {
             rows,
             |text| self.text(text),
             |declaring, member| self.member(declaring, member).map_err(Into::into),
-            |text| self.row_scope(text),
+            |text| self.row_scope(text, bounds, storage),
         )
     }
 
     /// Recover the same original inline member chain from either route's
     /// checked steps and resolution rows, without a second provenance join.
+    /// Member identifiers are built under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// An ambiguity or invariant fault of the declaration join, or the kernel
+    /// stop of building a member identifier.
     #[ix_trace_rs::string_edge]
     pub fn clock_origin_rows(
         &self,
         steps: &[filament_checked::model::timed::ClockPlaceStep],
         rows: &[crate::model::clock_reference::PlaceRow],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
         if steps.len() != rows.len() {
             return Err(fault("clock-path-and-resolution-rows-correspond").into());
@@ -524,7 +557,7 @@ impl SourceDeclarations {
             }
             let mut original = None;
             for (node, origin) in &self.original_nodes {
-                if node.to_string() == declaring {
+                if node.to_identity_text(bounds, storage)?.as_str() == declaring {
                     retain_original(&mut original, origin)?;
                 }
             }
@@ -540,7 +573,7 @@ impl SourceDeclarations {
                 // than its transient structural handle. Resolve that URI
                 // against authenticated metadata, then retain every matching
                 // original owner/name fact; distinct origins still refuse.
-                if let Some(scope) = self.row_scope(declaring)? {
+                if let Some(scope) = self.row_scope(declaring, bounds, storage)? {
                     for (node, origin) in &self.original_nodes {
                         if self.node_scopes.get(node) == Some(&scope) {
                             retain_original(&mut original, origin)?;
@@ -553,10 +586,14 @@ impl SourceDeclarations {
                     owner,
                     mut qualified_name,
                 }) => {
-                    qualified_name.push(
-                        Identifier::new(name.clone())
-                            .map_err(|_| fault("checked-clock-field-name-is-an-identifier"))?,
-                    );
+                    let member = match Identifier::construct(name.clone(), bounds, storage) {
+                        Ok(member) => member,
+                        Err(Stop::Semantic(SemanticStop::InvalidIdentifier)) => {
+                            return Err(fault("checked-clock-field-name-is-an-identifier").into())
+                        }
+                        Err(stop) => return Err(stop.into()),
+                    };
+                    qualified_name.push(member);
                     members.push(OriginalClockMemberOrigin::Source {
                         owner,
                         qualified_name,
@@ -567,7 +604,7 @@ impl SourceDeclarations {
                 }
                 None => {
                     let Some(DeclarationScope::Model { identity, .. }) =
-                        self.row_scope(declaring)?
+                        self.row_scope(declaring, bounds, storage)?
                     else {
                         return Err(fault("clock-member-joins-an-original-declaration").into());
                     };
@@ -586,26 +623,31 @@ impl SourceDeclarations {
     /// Retain a type handle whose actual checked/selected declaration join
     /// already resolved to `node`. This is transient lookup provenance, not
     /// an additional component of the persisted identity.
+    ///
+    /// # Errors
+    /// The kernel stop of rendering the handle is the outer result; the inner
+    /// result keeps the InternalFault separate and unchanged.
     pub fn retain_node_alias(
         &mut self,
         node: &NodeKey,
         handle: NodeKey,
-    ) -> Result<(), InternalFault> {
-        let scope = self
-            .node_scopes
-            .get(node)
-            .ok_or_else(|| fault("type-handle-joins-a-source-declaration"))?
-            .clone();
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<(), InternalFault>, Stop> {
+        let Some(scope) = self.node_scopes.get(node).cloned() else {
+            return Ok(Err(fault("type-handle-joins-a-source-declaration")));
+        };
         let declaration = match &scope {
             DeclarationScope::Source { declaration, .. }
             | DeclarationScope::Model { declaration, .. } => declaration.clone(),
         };
-        self.checked_nodes.insert(handle.to_string(), declaration);
+        self.checked_nodes
+            .insert(node_text(&handle, bounds, storage)?, declaration);
         if let Some(origin) = self.original_nodes.get(node).cloned() {
             self.original_nodes.insert(handle.clone(), origin);
         }
         self.node_scopes.insert(handle, scope);
-        Ok(())
+        Ok(Ok(()))
     }
 
     /// Resolve an actual catalog key only through retained declaration
@@ -620,17 +662,23 @@ impl SourceDeclarations {
     /// Resolve the same original catalog scope from borrowed key parts.
     /// Native descriptor owners need not materialize a DeclarationKey only
     /// to query the retained original provenance. No declaration is inferred.
+    ///
+    /// # Errors
+    /// The kernel stop of the caller's bounds or storage.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub fn catalog_scope_parts_with(
         &self,
         package: &str,
         node: &str,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
-    ) -> Result<
-        Option<&DeclarationScope>,
-        crate::model::object_environment::ReferenceOriginProjectionError,
-    > {
-        admission::catalog_parts(self, package, node, &mut admission::Funded(budget))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&DeclarationScope>, Stop> {
+        admission::catalog_parts(
+            self,
+            package,
+            node,
+            &mut admission::Bounded::new(bounds, storage)?,
+        )
     }
 
     /// Choose the original scope from actual declaration provenance, never
@@ -667,21 +715,25 @@ impl SourceDeclarations {
         }
     }
 
-    /// The same original resolution and copy sequence under caller admission.
+    /// The same resolution and copy sequence with cancellation polled at
+    /// every step and the copies reserved against `storage`.
     ///
     /// # Errors
-    /// Funding/allocation denial is the outer result. The inner result keeps
-    /// the original InternalFault separate and unchanged.
+    /// The kernel stop of the caller's bounds or storage is the outer result.
+    /// The inner result keeps the InternalFault separate and unchanged.
     pub fn population_scope_with(
         &self,
         declaration: &DeclarationKey,
         node: Option<&NodeKey>,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
-    ) -> Result<
-        Result<DeclarationScope, InternalFault>,
-        crate::model::object_environment::ReferenceOriginProjectionError,
-    > {
-        admission::population(self, declaration, node, &mut admission::Funded(budget))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<DeclarationScope, InternalFault>, Stop> {
+        admission::population(
+            self,
+            declaration,
+            node,
+            &mut admission::Bounded::new(bounds, storage)?,
+        )
     }
 
     /// Normalize declaration handles and selected private source URIs in a
@@ -767,4 +819,18 @@ fn declaration_uri(owner: &SourceOwner, name: &[filament_exact::Identifier]) -> 
             .collect::<Vec<_>>()
             .join("/")
     )
+}
+
+/// The checked node's canonical structural spelling, rendered under the
+/// caller's bounds and retained as declaration lookup text.
+fn node_text(node: &NodeKey, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
+    let text = node.to_identity_text(bounds, storage)?;
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.as_str().len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: text.as_str().len(),
+        })
+    })?;
+    owned.push_str(text.as_str());
+    Ok(owned)
 }

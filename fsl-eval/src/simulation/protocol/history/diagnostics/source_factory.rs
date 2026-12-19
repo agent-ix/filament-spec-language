@@ -657,7 +657,7 @@ fn mint_source_population(
                 admission,
                 &mut |original| -> ModelKeyExpansionError {
                     match original {
-                        NodeKeyConstructionError::Policy(_) => ModelKeyError::Denied.into(),
+                        NodeKeyConstructionError::Policy(_) => crate::simulation::protocol::history::admission::unwound().into(),
                         NodeKeyConstructionError::Construction(InvalidNodeKey::Allocation { requested }) => {
                             ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }).into()
                         }
@@ -667,7 +667,7 @@ fn mint_source_population(
                             shape_failure = Some(source_invariant(
                                 "the-original-admitted-source-population-mint-preserves-its-validated-shape",
                             ));
-                            ModelKeyError::Denied.into()
+                            crate::simulation::protocol::history::admission::unwound().into()
                         }
                     }
                 },
@@ -686,7 +686,12 @@ fn mint_source_population(
     // mint is its producer invariant; physical Allocation remains original.
     match built {
         Err(ValueConstructionStop::Projection(original)) => match (original, shape_failure) {
-            (ProjectionStop::Native(ModelKeyError::Denied), Some(original)) => Err(original),
+            (
+                ProjectionStop::Native(ModelKeyError::Unsupported(
+                    crate::simulation::protocol::history::admission::UNWOUND,
+                )),
+                Some(original),
+            ) => Err(original),
             (original, _) => Err(native::Stop::Projection(original)),
         },
         Err(ValueConstructionStop::Expansion(original)) => Err(native::Stop::Expansion(original)),
@@ -709,10 +714,9 @@ fn remember(first: &RefCell<Option<driver::Stop>>, original: driver::Stop) {
 #[implements("FR-226-AC-13")]
 fn source_work(owner: &DiagnosticBudget, units: u64) -> Result<(), native::Stop> {
     owner
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
-                .work(filament_exact::Integer::from(units)),
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(|original| native::Stop::Projection(ProjectionStop::Owned(original)))
 }
 #[implements("FR-226-AC-13")]

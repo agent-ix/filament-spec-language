@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original syntactic near-neighbours of timed declarations; no S2/S3 admission oracle.
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, Production};
+use fsl_cst::{CompleteCause, CompleteCode, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

@@ -12,40 +12,34 @@ use crate::diagnostic::LoadBufferingWarning;
 #[cfg(target_has_atomic = "64")]
 use crate::setting::{Setting, SettingLimits};
 #[cfg(target_has_atomic = "64")]
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 #[cfg(target_has_atomic = "64")]
 use alloc::vec;
 use alloc::vec::Vec;
-use filament_exact::{Cancel, CancelCause};
 #[cfg(target_has_atomic = "64")]
-use filament_exact::{Charge, Meter, ScalarLimits};
+use filament_exact::{Bounds, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
 
 mod grant;
-mod preparation;
 mod stop;
+mod stopped_wire;
 mod usage;
 mod wire;
 mod wire_context;
 mod wire_kernel;
 mod wire_stream;
 pub use grant::{DiagnosticGrant, RequestDiagnostics};
-pub use preparation::{
-    admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
-    admit_value_funding_request, admit_value_funding_request_using, DiagnosticPreparationBudget,
-};
-pub use stop::{diagnostic_configured_limit, DiagnosticContextUnavailable, DiagnosticStop};
+pub use stop::{DiagnosticContextUnavailable, DiagnosticStop};
 pub use wire::{
-    DiagnosticCause, DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
-    identity_code, identity_details, transition_code, transition_details,
+    identity_code, identity_details, transition_code, transition_details, DiagnosticCause,
+    DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
 };
 pub use wire_context::{DiagnosticItemContext, DiagnosticReadContext};
 
 /// The admitted usage of one diagnostic owner, separate from verdict usage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DiagnosticUsage {
-    /// Work admitted across all meters and invocations of this owner.
-    pub work_units: u64,
     /// Cumulative retained bytes; releasing storage does not refund them.
     pub retained_bytes: u64,
 }
@@ -106,54 +100,19 @@ impl VerdictCancellation {
 
 /// An explicit request-wide diagnostic allowance.
 ///
-/// Construction creates new counters and a new work scope, never clones a
-/// verdict allowance. Cancellation from the request is observed without polling
-/// or tripping its token. Diagnostic-local cancellation changes only this owner.
+/// Construction creates new counters, never clones a verdict allowance. The
+/// request's cancellation is observed without polling or tripping its token:
+/// every diagnostic operation first forwards a recorded request cause to this
+/// owner's own handle, which the kernel operations then poll. Diagnostic-local
+/// cancellation changes only this owner.
 #[derive(Clone, Debug)]
 #[cfg(target_has_atomic = "64")]
 pub struct DiagnosticBudget {
     budget: Budget,
     cancel: Arc<Cancel>,
-}
-
-/// A kernel meter retaining its diagnostic owner, including cancellation links.
-#[cfg(target_has_atomic = "64")]
-pub struct DiagnosticMeter {
-    meter: Meter,
-    owner: DiagnosticBudget,
-}
-
-#[cfg(target_has_atomic = "64")]
-impl core::ops::Deref for DiagnosticMeter {
-    type Target = Meter;
-
-    fn deref(&self) -> &Self::Target {
-        &self.meter
-    }
-}
-
-#[cfg(target_has_atomic = "64")]
-impl core::ops::DerefMut for DiagnosticMeter {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.meter
-    }
-}
-
-#[cfg(target_has_atomic = "64")]
-impl DiagnosticMeter {
-    /// Forward an already recorded signal to this owner without polling or
-    /// adopting the signal's accounting/cancellation state.
-    #[implements("FR-226-AC-13")]
-    pub fn observe_cancellation(&self, signal: &Cancel) {
-        self.owner.observe_cancellation(signal);
-    }
-
-    /// The admitted request-wide usage, including this meter's work.
-    #[must_use]
-    #[implements("FR-226-AC-13")]
-    pub fn usage(&self) -> DiagnosticUsage {
-        self.owner.usage()
-    }
+    request: Cancel,
+    bounds: Bounds,
+    workspace: StorageBudget,
 }
 
 #[cfg(target_has_atomic = "64")]
@@ -187,82 +146,51 @@ impl DiagnosticBudget {
         Arc::ptr_eq(&self.cancel, &other.cancel)
     }
 
-    /// Grant exactly these retained bytes and kernel limits to diagnostics.
+    /// Grant exactly these retained bytes and value limits to diagnostics.
     ///
-    /// `request_cancel` forwards its cause at every diagnostic charge without
-    /// acquiring diagnostic polls or a diagnostic tripped state itself. The
-    /// weak observer link avoids a cancellation-owner reference cycle.
+    /// `request_cancel` is forwarded at every diagnostic operation without
+    /// acquiring diagnostic polls or a diagnostic tripped state itself.
     #[must_use]
     #[implements("FR-226-AC-13")]
-    pub fn new(retained_bytes: u64, accounting: ScalarLimits, request_cancel: &Cancel) -> Self {
-        let request_cancel = request_cancel.clone();
-        let cancel = Arc::new_cyclic(|weak: &Weak<Cancel>| {
-            let weak = weak.clone();
-            Cancel::observing(move || {
-                if let (Some(cause), Some(cancel)) = (request_cancel.cause(), weak.upgrade()) {
-                    cancel.cancel(cause);
-                }
-            })
-        });
+    pub fn new(retained_bytes: u64, limits: ValueLimits, request_cancel: &Cancel) -> Self {
+        let cancel = Arc::new(Cancel::new());
         Self {
-            budget: Budget::from_settings(&RetainedGrant(retained_bytes), accounting, &cancel),
+            budget: Budget::from_settings(&RetainedGrant(retained_bytes), &cancel),
+            bounds: Bounds::new(limits, (*cancel).clone()),
+            workspace: StorageBudget::new(StorageClass::Workspace, retained_bytes),
+            request: request_cancel.clone(),
             cancel,
         }
+    }
+
+    /// Forward a recorded request cause to this owner without polling the
+    /// request or adopting its tripped state.
+    fn forward_request(&self) {
+        self.observe_cancellation(&self.request);
     }
 
     /// Charge retained storage before allocation, preserving the native stop.
     #[implements("FR-226-AC-13")]
     pub fn retain(&self, bytes: u64) -> Result<(), BudgetStop> {
+        self.forward_request();
         self.budget.charge(Setting::AnalysisRetainedBytes, bytes)
     }
 
-    /// A native expression meter drawing on this diagnostic owner's work.
+    /// The value bounds a native diagnostic evaluation runs under, with this
+    /// owner's own cancellation handle, after forwarding the request's cause.
     #[must_use]
     #[implements("FR-226-AC-13")]
-    pub fn meter(&self) -> DiagnosticMeter {
-        DiagnosticMeter {
-            meter: self.budget.meter(),
-            owner: self.clone(),
-        }
+    pub fn bounds(&self) -> &Bounds {
+        self.forward_request();
+        &self.bounds
     }
 
-    /// Run one native invocation on this owner's work scope.
-    ///
-    /// Its cancellation token is private to the invocation. A denied charge
-    /// in another invocation cannot relabel this invocation's earlier scalar
-    /// denial. Polls forward only through the diagnostic owner; they never
-    /// poll the caller's verdict token. The callback completes evaluation and
-    /// stop classification before returning; it does not retain meter clones.
+    /// The live byte owner of diagnostic workspace, bounded by the retained
+    /// grant.
+    #[must_use]
     #[implements("FR-226-AC-13")]
-    pub fn with_invocation_meter<T>(&self, evaluate: impl FnOnce(&mut Meter) -> T) -> T {
-        let owner = self.cancel.clone();
-        let invocation = Arc::new_cyclic(|weak: &Weak<Cancel>| {
-            let weak = weak.clone();
-            Cancel::observing(move || {
-                if let (true, Some(cause), Some(invocation)) =
-                    (owner.poll(), owner.tripped(), weak.upgrade())
-                {
-                    invocation.cancel(cause);
-                }
-            })
-        });
-        let mut meter = self.budget.meter().with_cancel((*invocation).clone());
-        let output = evaluate(&mut meter);
-        drop(invocation);
-        output
-    }
-
-    /// Charge diagnostic traversal work using the kernel's actual charge type.
-    #[implements("FR-226-AC-13")]
-    pub fn charge(&self, charge: Charge) -> Result<(), BudgetStop> {
-        self.with_invocation_meter(|meter| {
-            let result = meter.charge(charge);
-            match (result, meter.cancel().and_then(Cancel::tripped)) {
-                (Err(_), Some(cause)) => Err(BudgetStop::Cancelled(cause)),
-                (Err(incomplete), None) => Err(BudgetStop::Accounting(incomplete)),
-                (Ok(()), _) => Ok(()),
-            }
-        })
+    pub const fn workspace(&self) -> &StorageBudget {
+        &self.workspace
     }
 
     /// Cancel this diagnostic owner without cancelling the verdict/request.
@@ -279,7 +207,7 @@ impl DiagnosticBudget {
         }
     }
 
-    /// The cause observed by a diagnostic charge, if one has stopped on it.
+    /// The cause observed by a diagnostic operation, if one has stopped on it.
     #[must_use]
     #[implements("FR-226-AC-13")]
     pub fn cancellation_cause(&self) -> Option<CancelCause> {
@@ -288,8 +216,8 @@ impl DiagnosticBudget {
 
     /// The diagnostic-only token for a native evaluator owned by this grant.
     ///
-    /// This is not the request's token. The evaluator retains the grant while
-    /// using the token, so request-cause forwarding remains live.
+    /// This is not the request's token. The evaluator retains the grant and
+    /// calls [`Self::bounds`] to forward the request's cause.
     #[must_use]
     #[implements("FR-226-AC-13")]
     pub fn cancellation_token(&self) -> Cancel {
@@ -304,12 +232,11 @@ impl DiagnosticBudget {
             .held_bound(crate::held_setting!(Setting::AnalysisRetainedBytes))
     }
 
-    /// Snapshot the cumulative admitted work and retained bytes of this owner.
+    /// Snapshot the cumulative retained bytes of this owner.
     #[must_use]
     #[implements("FR-226-AC-13")]
     pub fn usage(&self) -> DiagnosticUsage {
         DiagnosticUsage {
-            work_units: self.budget.work_scope().consumed_work(),
             retained_bytes: self
                 .budget
                 .held_consumed(crate::held_setting!(Setting::AnalysisRetainedBytes)),
@@ -323,44 +250,30 @@ mod tests {
     use crate::budget::{Budget, BudgetStop};
     use crate::diagnostic::LimitExceeded;
     use crate::setting::Setting;
-    use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind};
+    use filament_exact::{Cancel, CancelCause, ValueLimits};
     use ix_trace_rs::trace;
 
-    fn work() -> Charge {
-        Charge::new(ChargePoint::CollectionVisit).work(Integer::one())
-    }
-
-    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-78")]
-    #[test]
-    fn diagnostic_invocations_share_work_without_polling_the_verdict() {
-        let request = Cancel::new();
-        let _counting = request.count_charges();
-        let owner = DiagnosticBudget::new(0, super::super::tests::accounting(2), &request);
-        for invocation in [owner.clone(), owner.clone()] {
-            invocation
-                .with_invocation_meter(|meter| meter.charge(work()))
-                .expect("the two invocations share exactly two work units");
+    pub(crate) fn limits() -> ValueLimits {
+        ValueLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 64,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 64,
+            value_occurrences: 64,
         }
-        assert!(matches!(
-            owner.charge(work()),
-            Err(BudgetStop::Accounting(ref denied))
-                if denied.limit_kind == LimitKind::WorkUnits
-                    && denied.limit == 2 && denied.consumed == 2
-        ));
-        assert_eq!(owner.usage().work_units, 2);
-        assert_eq!(owner.usage().retained_bytes, 0);
-        assert_eq!(request.tripped(), None);
-        assert_eq!(request.charges(), 0);
     }
 
     #[trace("FR-226-AC-13")]
     #[test]
     fn diagnostic_clones_share_exact_grants_without_consuming_verdict_allowance() {
         let request = Cancel::new();
-        let accounting = super::super::tests::accounting(2);
-        let verdict = Budget::from_settings(&super::RetainedGrant(3), accounting, &request);
-        let diagnostic = DiagnosticBudget::new(3, accounting, &request);
+        let verdict = Budget::from_settings(&super::RetainedGrant(3), &request);
+        let diagnostic = DiagnosticBudget::new(3, limits(), &request);
         let sibling = diagnostic.clone();
+        assert!(diagnostic.shares_owner_with(&sibling));
         diagnostic.retain(2).expect("two diagnostic bytes");
         sibling.retain(1).expect("exact diagnostic byte boundary");
         assert_eq!(
@@ -371,33 +284,12 @@ mod tests {
                 4
             )))
         );
-        diagnostic.charge(work()).expect("first work unit");
-        sibling.charge(work()).expect("exact work boundary");
-        let BudgetStop::Accounting(stop) = diagnostic.charge(work()).expect_err("no third unit")
-        else {
-            panic!("work exhaustion retains its native accounting record");
-        };
-        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(stop.limit, 2);
-        assert_eq!(stop.consumed, 2);
-        assert_eq!(stop.next_charge, Integer::one());
-        assert_eq!(
-            diagnostic.usage(),
-            DiagnosticUsage {
-                work_units: 2,
-                retained_bytes: 3
-            }
-        );
+        assert_eq!(diagnostic.usage(), DiagnosticUsage { retained_bytes: 3 });
         assert_eq!(sibling.usage(), diagnostic.usage());
         assert_eq!(verdict.consumed(Setting::AnalysisRetainedBytes), Some(0));
-        assert_eq!(verdict.work_scope().consumed_work(), 0);
         verdict
             .charge(Setting::AnalysisRetainedBytes, 3)
             .expect("verdict retains its whole grant");
-        verdict
-            .meter()
-            .charge(work())
-            .expect("verdict retains its work");
     }
 
     #[trace("FR-226-AC-13")]
@@ -405,47 +297,39 @@ mod tests {
     fn diagnostic_cancel_and_forwarded_request_cause_never_trip_the_verdict_token() {
         for source in [CancelCause::Requested, CancelCause::Deadline] {
             let request = Cancel::new();
-            let _counting = request.count_charges();
-            let diagnostic = DiagnosticBudget::new(1, super::super::tests::accounting(2), &request);
+            let diagnostic = DiagnosticBudget::new(1, limits(), &request);
             diagnostic.cancel(source);
             assert_eq!(diagnostic.retain(1), Err(BudgetStop::Cancelled(source)));
             assert_eq!(request.cause(), None);
             assert_eq!(request.tripped(), None);
-            assert_eq!(request.charges(), 0);
-            assert_eq!(
-                diagnostic.usage(),
-                DiagnosticUsage {
-                    work_units: 0,
-                    retained_bytes: 0
-                }
-            );
+            assert_eq!(diagnostic.usage(), DiagnosticUsage { retained_bytes: 0 });
 
-            let diagnostic = DiagnosticBudget::new(1, super::super::tests::accounting(2), &request);
+            let diagnostic = DiagnosticBudget::new(1, limits(), &request);
             request.cancel(source);
-            assert_eq!(
-                diagnostic.charge(work()),
-                Err(BudgetStop::Cancelled(source))
-            );
+            assert_eq!(diagnostic.retain(1), Err(BudgetStop::Cancelled(source)));
             assert_eq!(diagnostic.cancellation_cause(), Some(source));
             assert_eq!(
                 request.tripped(),
                 None,
                 "diagnostics cannot acquire verdict stop authority"
             );
-            assert_eq!(request.charges(), 0);
         }
     }
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn a_native_meter_retains_cancellation_authority_after_the_grant_handle_is_dropped() {
+    fn kernel_bounds_see_the_forwarded_request_cause() {
         let request = Cancel::new();
-        let diagnostic = DiagnosticBudget::new(1, super::super::tests::accounting(2), &request);
-        let mut meter = diagnostic.meter();
-        drop(diagnostic);
+        let diagnostic = DiagnosticBudget::new(1, limits(), &request);
+        assert_eq!(diagnostic.bounds().poll(), Ok(()));
         request.cancel(CancelCause::Deadline);
-        assert!(meter.charge(work()).is_err());
-        assert_eq!(meter.usage().work_units, 0);
+        let stop = diagnostic.bounds().poll().expect_err("forwarded");
+        assert_eq!(
+            stop,
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }
+        );
         assert_eq!(request.tripped(), None);
     }
 
@@ -455,20 +339,17 @@ mod tests {
     {
         for source in [CancelCause::Requested, CancelCause::Deadline] {
             let request = Cancel::new();
-            assert!(!request.poll(), "the actual verdict charge succeeds");
+            assert!(!request.poll(), "the actual verdict poll succeeds");
             let settled = VerdictCancellation::capture(&request);
-            let diagnostic = DiagnosticBudget::new(1, super::super::tests::accounting(2), &request);
+            let diagnostic = DiagnosticBudget::new(1, limits(), &request);
             request.cancel(source);
-            assert_eq!(
-                diagnostic.charge(work()),
-                Err(BudgetStop::Cancelled(source))
-            );
+            assert_eq!(diagnostic.retain(1), Err(BudgetStop::Cancelled(source)));
             assert_eq!(settled.cause(), None);
             assert_eq!(request.tripped(), None);
 
             assert!(
                 request.poll(),
-                "a real verdict-phase charge observes the request stop"
+                "a real verdict-phase poll observes the request stop"
             );
             let stopped = VerdictCancellation::capture(&request);
             assert_eq!(stopped.cause(), Some(source));
@@ -478,11 +359,10 @@ mod tests {
                 Some(source),
                 "diagnostics never clear genuine authority"
             );
-            assert_eq!(stopped.cause(), Some(source));
             assert_eq!(
                 settled.cause(),
                 None,
-                "later charges cannot rewrite the earlier boundary"
+                "later polls cannot rewrite the earlier boundary"
             );
         }
     }

@@ -31,14 +31,12 @@ mod tests {
         assert!(matches!(
             model_findings_equal_for_request(&actual, &recorded, &owner),
             Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            limit: 3,
-                            consumed: 3,
-                            requested: 1,
-                        },
-                    ),
+                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::Admission(
+                    fsl_foundation::budget::OutputAdmissionFailure::Work {
+                        limit: 3,
+                        consumed: 3,
+                        requested: 1,
+                    },
                 ),
             ))
         ));
@@ -89,14 +87,12 @@ mod tests {
                 &owner,
             ),
             Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            limit: 3,
-                            consumed: 3,
-                            requested: 1,
-                        },
-                    ),
+                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::Admission(
+                    fsl_foundation::budget::OutputAdmissionFailure::Work {
+                        limit: 3,
+                        consumed: 3,
+                        requested: 1,
+                    },
                 ),
             ))
         ));
@@ -148,16 +144,12 @@ mod tests {
             "family refusal remains a distinct outcome"
         );
         assert!(
-            ClauseOutcome::Incomplete(Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 0,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: filament_exact::ChargePoint::FunctionCall,
+            ClauseOutcome::KernelStopped(Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
             })
             .into_family_incomplete(|cause| cause)
             .is_none(),
-            "meter incompleteness remains a distinct outcome"
+            "a kernel stop remains a distinct outcome"
         );
     }
 
