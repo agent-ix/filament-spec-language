@@ -858,9 +858,7 @@ pub fn execute(
             run,
             cancel,
         }),
-        ExecuteSelection::Clause { clause, input } => {
-            prepared.evaluate(clause, input, ctx, cancel)
-        }
+        ExecuteSelection::Clause { clause, input } => prepared.evaluate(clause, input, ctx, cancel),
         ExecuteSelection::Expression {
             expression,
             arguments,

@@ -204,7 +204,10 @@ pub trait ModelLetters {
     ) -> Result<(), LetterStop> {
         self.begin_position(state).map_err(|stop| match stop {
             AtomStop::Refused(outcome) => match *outcome {
-                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused { at: position, refusal },
+                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused {
+                    at: position,
+                    refusal,
+                },
                 outcome => AtomStop::Refused(Box::new(outcome)).into(),
             },
             stop => stop.into(),

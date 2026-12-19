@@ -15,26 +15,25 @@ pub mod collections;
 pub mod composite;
 mod expression;
 pub mod stop;
-pub(crate) use expression::temporal_population_refusal;
+pub(crate) use expression::call_prepared_package_function;
 pub(crate) use expression::evaluate_bare_history_update;
+pub(crate) use expression::evaluate_bare_model_capture;
+pub(crate) use expression::evaluate_bound_frame;
 #[cfg(feature = "test-support")]
 pub use expression::evaluate_funded_state_clause;
-pub(crate) use expression::call_prepared_package_function;
-pub(crate) use expression::OperationClause;
-pub(crate) use expression::evaluate_bound_frame;
-pub(crate) use expression::evaluate_bare_model_capture;
-pub(crate) use expression::{evaluate_clause_set, evaluate_plan_clause_set, ClauseHost};
-pub(crate) use expression::evaluate_source_clause_with_observation;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 #[cfg(test)]
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
 pub(crate) use expression::evaluate_protocol_slot_diagnostic;
+pub(crate) use expression::evaluate_source_clause_with_observation;
 pub(crate) use expression::native_frame_key_work;
 pub(crate) use expression::native_frame_keys_equal;
 pub(crate) use expression::native_protocol_session_policy;
 pub(crate) use expression::package_node_reads_diagnostic;
 pub(crate) use expression::package_operation_footprint_diagnostic;
 pub(crate) use expression::package_operation_footprint_diagnostic_selecting;
+pub(crate) use expression::temporal_population_refusal;
+pub(crate) use expression::OperationClause;
 pub(crate) use expression::PreparedDiagnosticPointOwner;
 pub use expression::PreparedDiagnosticPoints;
 pub(crate) use expression::PreparedDiagnosticSelection;
@@ -42,9 +41,10 @@ pub use expression::{
     convert_text_value, evaluate_model_relation, evaluate_model_relation_transitions,
     ModelRelationEvaluation, S6aRewardEvaluator,
 };
+pub(crate) use expression::{evaluate_clause_set, evaluate_plan_clause_set, ClauseHost};
 pub(crate) use expression::{
-    evaluate_clause_set_policy,
-    evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple, ClauseSetPolicy,
+    evaluate_clause_set_policy, evaluate_hyper_holds_with_component_bindings,
+    evaluate_model_relation_tuple, ClauseSetPolicy,
 };
 pub(crate) use expression::{
     evaluate_join_predicate_with_points_diagnostic,
@@ -124,12 +124,12 @@ pub(crate) use expression::evaluate_bare_join_predicate;
 pub(crate) use expression::evaluate_capture_with_reference_bindings;
 pub(crate) use expression::evaluate_generated_package_protocol_proof;
 pub use expression::evaluate_holds_traced_at_claim;
+pub(crate) use expression::evaluate_join_predicate;
 pub(crate) use expression::evaluate_over_admitted_environment;
 pub(crate) use expression::evaluate_prepared_package_join_with_points_diagnostic;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
 pub(crate) use expression::evaluate_state_predicate_with_reference_bindings;
-pub(crate) use expression::evaluate_join_predicate;
 pub use expression::object_environment_refusal;
 pub use expression::post_targets::{PostTarget, PostTargets};
 pub use expression::{

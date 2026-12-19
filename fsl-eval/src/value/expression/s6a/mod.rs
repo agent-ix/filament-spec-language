@@ -12,8 +12,8 @@
 //! (`fsl_semantics::check::ValueFunctionFamily`) sits in the trait's own crate once
 //! `check` is `fsl-semantics`, which the orphan rule (E0117) requires.
 
-use filament_eval::EvalOutcome;
 use crate::context::EvalContext;
+use filament_eval::EvalOutcome;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::family::{FamilyContract, FamilyKind};
 

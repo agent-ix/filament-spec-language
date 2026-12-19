@@ -36,8 +36,8 @@ pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, 
 pub(crate) use policy_native::subtract_policy_times;
 pub use policy_native::{
     append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_integer,
-    copy_policy_stamps, copy_policy_trace, grow_policy_storage, plan_clock_bound,
-    plan_clock_ratio, plan_clock_scale, plan_stamps, policy_plan_quiescence, policy_states_equal,
+    copy_policy_stamps, copy_policy_trace, grow_policy_storage, plan_clock_bound, plan_clock_ratio,
+    plan_clock_scale, plan_stamps, policy_plan_quiescence, policy_states_equal,
     policy_tick_duration, policy_tick_trace, policy_timed_initial, retain_complete_plan_actions,
     retain_policy_trace, PolicyTraceIndex,
 };

@@ -2558,7 +2558,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     match value.checked_copy(self.ctx.bounds(), self.ctx.builder()) {
                         Ok(copy) => observed.push((location.clone(), copy)),
                         Err(stop) => {
-                            let evaluation = self.stopped_owned(stop, located.location().cloned())?;
+                            let evaluation =
+                                self.stopped_owned(stop, located.location().cloned())?;
                             return Ok(self.preserved::<PRESERVE>(
                                 evaluation,
                                 ReferenceOrigins::default(),
@@ -6727,12 +6728,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         ctx: &EvalContext<'_>,
     ) -> Result<Value, Halt> {
         Ok(composite::project(
-            types,
-            slot,
-            optional,
-            value_type,
-            witnessed,
-            ctx,
+            types, slot, optional, value_type, witnessed, ctx,
         )?)
     }
 
@@ -7502,19 +7498,17 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let mut cursor = 0usize;
         let mut sources = Vec::with_capacity(produced.len());
         for element in produced {
-            let Some(offset) = source.elements()[cursor..]
-                .iter()
-                .position(|candidate| {
-                    key_order(self.ctx, candidate, element) == Some(Ordering::Equal)
-                })
-            else {
+            let Some(offset) = source.elements()[cursor..].iter().position(|candidate| {
+                key_order(self.ctx, candidate, element) == Some(Ordering::Equal)
+            }) else {
                 return;
             };
             sources.push(cursor + offset);
             cursor += offset + 1;
         }
         let kind = collection.collection_type().kind();
-        let Some(positions) = formed_sources(self.ctx, kind, &sources, produced, collection.elements())
+        let Some(positions) =
+            formed_sources(self.ctx, kind, &sources, produced, collection.elements())
         else {
             return;
         };
@@ -7543,7 +7537,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return;
         };
         let kind = collection.collection_type().kind();
-        let Some(positions) = formed_sources(self.ctx, kind, sources, results, collection.elements()) else {
+        let Some(positions) =
+            formed_sources(self.ctx, kind, sources, results, collection.elements())
+        else {
             return;
         };
         if let (Some(selected), Some(trail)) = (provenance.select(&positions), self.trail.as_mut())

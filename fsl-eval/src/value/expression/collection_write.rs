@@ -185,7 +185,10 @@ impl Walk<'_, '_, '_, '_> {
             graph,
             Some(self.clocks),
             self.setup.current,
-            PreObservation { pre_objects: self.setup.pre, reads: Some(&reads) },
+            PreObservation {
+                pre_objects: self.setup.pre,
+                reads: Some(&reads),
+            },
             self.ctx,
             graph.dispatch_tables(),
         )

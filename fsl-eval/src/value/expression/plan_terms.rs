@@ -3,11 +3,11 @@
 
 use super::evaluate::{Machine, World};
 use super::plan_nodes::{PlanNode, ReaderNode};
+use crate::context::EvalContext;
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::{CheckedBody, CheckedNode};
 use filament_eval::Evaluation;
 use filament_exact::Value;
-use crate::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::BareSynthesis;
 use fsl_semantics::model::object_environment::ObjectEnvironment;

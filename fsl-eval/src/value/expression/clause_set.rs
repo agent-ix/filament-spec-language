@@ -305,7 +305,8 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, '_, '_, H> {
         name: &QualifiedName,
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure> {
-        self.package.clause_observation(name, observations, self.types)
+        self.package
+            .clause_observation(name, observations, self.types)
     }
 
     #[implements("FR-940-AC-78", "FR-1012-AC-19")]

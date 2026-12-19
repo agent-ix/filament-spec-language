@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Preflight the bounded populations even for walks skipped by Boolean evaluation.
 
+use crate::context::EvalContext;
+use crate::value::stop::refused;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::AuthoredBound;
 use filament_eval::{Evaluation, FamilyOutcome};
-use crate::context::EvalContext;
-use crate::value::stop::refused;
 use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Outcome, Refusal};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
@@ -170,7 +170,10 @@ pub(super) fn bound_refusal(
     population: &PopulationKey,
     maximum: u64,
 ) -> Result<Option<Refusal>, InternalFault> {
-    let Some(count) = objects.population_size(population).filter(|count| *count > maximum) else {
+    let Some(count) = objects
+        .population_size(population)
+        .filter(|count| *count > maximum)
+    else {
         return Ok(None);
     };
     excessive_count(maximum, count).map(Some)

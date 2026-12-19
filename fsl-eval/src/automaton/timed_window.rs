@@ -13,8 +13,8 @@ use crate::temporal::{
     UndefinedEvaluation,
 };
 
-pub use fsl_eval_kernel::automaton::timed_window::{Stamp, WindowFault, WindowRefusal};
 use fsl_eval_kernel::automaton::timed_window::WindowValue;
+pub use fsl_eval_kernel::automaton::timed_window::{Stamp, WindowFault, WindowRefusal};
 /// A window read that stopped with an undefined atom.
 pub type Undefined = fsl_eval_kernel::automaton::timed_window::Undefined<UndefinedCause>;
 /// FSL-instantiated source-free window automaton.

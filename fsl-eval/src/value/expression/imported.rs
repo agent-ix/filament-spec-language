@@ -3,12 +3,12 @@
 
 use std::borrow::Borrow;
 
+use crate::context::EvalContext;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_eval::Evaluation;
 use filament_exact::{EffectiveId, Value};
 use filament_semantic_value::catalog::InternalFault;
-use crate::context::EvalContext;
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::{BareImportedOperationClause, BareWorld};
@@ -93,14 +93,8 @@ impl OperationClause<'_> {
                 })
                 .collect()
         });
-        let machine = Machine::with_world(
-            World::Bytes(world),
-            current,
-            pre,
-            reads.as_ref(),
-            ctx,
-            &[],
-        );
+        let machine =
+            Machine::with_world(World::Bytes(world), current, pre, reads.as_ref(), ctx, &[]);
         let machine = match clocks {
             Some(table) => machine.with_clock_declarations(table.clone()),
             None => machine,

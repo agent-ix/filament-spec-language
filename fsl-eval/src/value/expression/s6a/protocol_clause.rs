@@ -8,6 +8,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use crate::context::EvalContext;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::CheckedGraph;
@@ -16,7 +17,6 @@ use filament_exact::{NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::ProtocolClauseFamily;
-use crate::context::EvalContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
 
