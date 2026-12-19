@@ -347,10 +347,10 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
     use crate::statistical::{
         Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod, StatisticalProvenance,
     };
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Integer;
     use filament_semantic_value::selection::DefinitionRef;
 
-    let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
+    let half = crate::shared_wire::rational_of(&Integer::one(), &Integer::from(2_u64)).unwrap();
     StatisticalVerdict {
         decision,
         bound: crate::statistical::VerdictBound {
@@ -400,11 +400,7 @@ fn a_spelled_witness_counts_toward_the_reader_bound() {
         test: 0,
         trace: 0,
         steps: Vec::new(),
-        path_probability: filament_exact::Rational::new(
-            filament_exact::Integer::one(),
-            filament_exact::Integer::one(),
-        )
-        .expect("one"),
+        path_probability: crate::shared_wire::whole_rational(&filament_exact::Integer::one()).expect("one"),
         value: WitnessValue::Event(false),
         end: None,
         wire: wire.map(Ok),
@@ -1263,7 +1259,7 @@ fn to_source_refuses_envelopes_from_distinct_source_documents() {
 #[test]
 fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
     let json = serde_json::json!({
-        "lower": ExactRational::new(Rational::from_integer(1_i64.into())),
+        "lower": ExactRational::new(crate::shared_wire::whole_rational(&1_i64.into()).unwrap()),
         "upper": ExactBound::Infinity,
         "exploration": BoundsExploration::Partial,
     });
@@ -1286,7 +1282,7 @@ fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
         binding: Some(reference("m")),
         instance: Some(reference("é")),
         value: ExactOrBounds::Bounds {
-            lower: ExactRational::new(Rational::from_integer(1_i64.into())),
+            lower: ExactRational::new(crate::shared_wire::whole_rational(&1_i64.into()).unwrap()),
             upper: ExactBound::Infinity,
         },
         extremum: Some(Extremum::Min),

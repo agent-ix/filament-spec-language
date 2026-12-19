@@ -66,6 +66,7 @@ pub(crate) use diagnostic_measure::{
 pub use located_reason::LocatedReason;
 pub use locus::{WireLocus, WireNode, WireNodeExt};
 pub use rational::RationalObject;
+pub(crate) use rational::{rational_of, whole_rational};
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 #[doc(hidden)]
 pub use transition::validate_protocol_value;

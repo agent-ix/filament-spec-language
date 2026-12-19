@@ -3,10 +3,47 @@
 //! every certificate form writes its exact numbers in (FSpec FR-331, FR-418,
 //! FR-652).
 
-use filament_exact::{Integer, Rational};
+use std::sync::OnceLock;
+
+use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
 use serde_json::{json, Value};
 
 use super::{closed_object, member, WireDefect, WireDefectKind};
+
+/// The bounds a value with no check context yet is built under: no limit and
+/// no cancellation. A reader of a wire value or a request admits its size
+/// against its own cap afterwards, where the check that owns the cap runs.
+fn unbounded() -> &'static (Bounds, StorageBudget) {
+    static UNBOUNDED: OnceLock<(Bounds, StorageBudget)> = OnceLock::new();
+    UNBOUNDED.get_or_init(|| {
+        let limits = ValueLimits {
+            integer_bits: u64::MAX,
+            decimal_digits: u64::MAX,
+            scale_expansion: u64::MAX,
+            text_input_bytes: u64::MAX,
+            text_scalars: u64::MAX,
+            normalized_scalars: u64::MAX,
+            unit_edges: u64::MAX,
+            value_occurrences: u64::MAX,
+        };
+        (
+            Bounds::new(limits, Cancel::new()),
+            StorageBudget::new(StorageClass::Workspace, u64::MAX),
+        )
+    })
+}
+
+/// The reduced rational `numerator / denominator`; `None` for a zero
+/// denominator.
+pub(crate) fn rational_of(numerator: &Integer, denominator: &Integer) -> Option<Rational> {
+    let (bounds, storage) = unbounded();
+    Rational::from_parts(numerator, denominator, bounds, storage).ok()
+}
+
+/// The rational `value / 1`.
+pub(crate) fn whole_rational(value: &Integer) -> Option<Rational> {
+    rational_of(value, &Integer::one())
+}
 
 /// The `Rational` object: two canonical integer strings, the denominator
 /// positive.
@@ -66,7 +103,7 @@ fn parts(value: &Value) -> Result<(Integer, Integer, Rational), WireDefect> {
     if denominator.is_zero() || denominator.is_negative() {
         return Err(invalid());
     }
-    let reduced = Rational::new(numerator.clone(), denominator.clone()).map_err(|_| invalid())?;
+    let reduced = rational_of(&numerator, &denominator).ok_or_else(invalid)?;
     Ok((numerator, denominator, reduced))
 }
 
@@ -80,7 +117,8 @@ mod tests {
     use crate::shared_wire::{WireDefect, WireDefectKind};
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+        super::rational_of(&Integer::from(numerator), &Integer::from(denominator))
+            .expect("nonzero")
     }
 
     // The checked-package v2 `Rational`: `numerator` an `IntegerString`,

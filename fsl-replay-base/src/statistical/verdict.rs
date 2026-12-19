@@ -2,7 +2,7 @@
 //! The completed statistical verdict, its basis, provenance and sampled
 //! witness (FR-191 to FR-193): the values a result envelope carries.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::{Draw, SampleEnd, SampledStep};
@@ -301,9 +301,9 @@ impl StatisticalVerdict {
 }
 
 fn in_unit_open(value: &Rational) -> bool {
-    let zero = Rational::from_integer(Integer::zero());
-    let one = Rational::from_integer(Integer::one());
-    *value > zero && *value < one
+    // The denominator is positive, so the value is in the open unit interval
+    // exactly when its numerator is positive and below it.
+    !value.is_zero() && !value.numerator().is_negative() && value.numerator() < value.denominator()
 }
 
 /// Why three rationals are not a claim's confidence parameters: the one
