@@ -12,18 +12,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
+use filament_exact::{EffectiveId, NodeKey, ValueType};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 
 use super::state::OperationBinding;
 use super::NodeRef;
 use super::SemanticGraph;
-use super::{fault, refuse, LoweredClause, Lowering};
+use super::{fault, LoweredClause, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupTerm, LawRole, LeafTerm, MemberTerm, NodeTag, Operation,
 };
-use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::{DomainPackageRecord, NativeValueType, ValueTypeRef};
 use crate::value::member::Member;
 use filament_checked::key::DeclarationKey;
@@ -335,14 +335,7 @@ impl Lowering<'_> {
             .collect();
 
         let law = self.law(LawRole::ProtocolProfile, location)?;
-        let operator = Identifier::new("transition".to_owned()).map_err(|_| {
-            refuse(
-                location,
-                CheckCause::NodePreimage(
-                    crate::check::node_key::NodeKeyRefusal::EmptyQualifiedName,
-                ),
-            )
-        })?;
+        let operator = super::identifier("transition", location, self.exact())?;
         let key = self.insert(
             location,
             NodeTag::State,
@@ -619,7 +612,7 @@ mod stack_safe_tests {
     use super::super::NodeContent;
     use super::*;
     use crate::small_stack::on_small_stack;
-    use filament_exact::PathSegment;
+    use filament_exact::{Identifier, PathSegment};
     use ix_trace_rs::trace;
 
     fn key(label: &str) -> NodeKey {

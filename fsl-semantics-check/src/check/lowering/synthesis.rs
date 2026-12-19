@@ -56,11 +56,13 @@ impl<'a> Lowering<'a> {
                 );
             }
         }
-        let candidate_type = checked.plan().map_or_else(
-            || checked.domain.clone(),
-            |plan| ValueType::Composite(plan.shape().plan().clone()),
-        );
-        let candidate_type = self.type_node(&candidate_type, &claim_at)?;
+        let candidate_type = match checked.plan() {
+            None => self.type_node(&checked.domain, &claim_at)?,
+            Some(plan) => self.type_node(
+                &ValueType::Composite(plan.shape().plan().clone()),
+                &claim_at,
+            )?,
+        };
         let candidate = self.parameter(&form.name.name, 0, candidate_type.clone(), &claim_at)?;
         let mut binders = Binders::new(
             &checked.slot_names,
@@ -144,7 +146,9 @@ impl<'a> Lowering<'a> {
             return Ok(None);
         }
         let models = self.models;
-        let model = models.iter().find(|model| model.alias() == synthesis.grammar_model())
+        let model = models
+            .iter()
+            .find(|model| model.alias() == synthesis.grammar_model())
             .ok_or_else(|| super::temporal::stage_fault(location, "plan-population-bound-model"))?;
         let mut ordered: Vec<(&filament_checked::node::AuthoredBound, _)> = Vec::new();
         for population in model.named_populations() {
@@ -168,9 +172,12 @@ impl<'a> Lowering<'a> {
             members.push(GroupMember::Leaf(LeafTerm::reference(declared)));
             members.push(GroupMember::Leaf(LeafTerm::reference(domain)));
         }
-        Ok((!members.is_empty()).then(|| MemberTerm::binding(
-            "population_bounds", BindingValue::Group(GroupTerm::new(members)),
-        )))
+        Ok((!members.is_empty()).then(|| {
+            MemberTerm::binding(
+                "population_bounds",
+                BindingValue::Group(GroupTerm::new(members)),
+            )
+        }))
     }
 }
 
