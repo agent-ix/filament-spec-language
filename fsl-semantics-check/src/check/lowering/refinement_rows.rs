@@ -372,7 +372,9 @@ mod tests {
     use crate::check::family::DeclarationOccurrences;
     use crate::check::lowering::generated_location;
     use crate::check::lowering::test_support::view::preimage;
+    use crate::check::exact_ops::completed;
     use crate::check::node_key::SourceOwner;
+    use crate::check::test_exact::{bounds, copied, exact, option_of, storage};
 
     /// A present option holding an absent one, of type
     /// `Option<Option<Int[0, 1]>>`, is an `option_value` node whose member
@@ -391,7 +393,11 @@ mod tests {
             &std::collections::BTreeMap::new(),
             &[],
             &[],
-            scope.types().units().clone(),
+            scope
+                .types()
+                .units()
+                .checked_copy(exec.bounds(), exec.storage())
+                .expect("within the fixture limits"),
             None,
             0,
             &mut occurrences,
@@ -400,11 +406,21 @@ mod tests {
         );
         let location = generated_location();
         let int = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(1_i64)).expect("an interval"),
+            exact()
+                .interval(Integer::from(0_i64), Integer::from(1_i64))
+                .expect("an interval"),
         );
-        let inner = ValueType::Option(Arc::new(int.clone()));
-        let declared = ValueType::Option(Arc::new(inner.clone()));
-        let initial = OptionValue::present(inner.clone(), OptionValue::none(int))
+        let inner = option_of(copied(&int));
+        let declared = option_of(copied(&inner));
+        let initial = completed(OptionValue::construct(
+            copied(&inner),
+            Some(
+                completed(OptionValue::construct(int, None, bounds(), storage()))
+                    .expect("an absent option"),
+            ),
+            bounds(),
+            storage(),
+        ))
             .expect("a present option of an absent one");
 
         let term = lowering
@@ -429,7 +445,7 @@ mod tests {
         assert_eq!(outer["semantic_form"], "option_value", "{outer}");
         assert_eq!(
             outer["semantic_type"]["digest"],
-            json!(declared_node.to_string())
+            json!(key_text(&declared_node))
         );
         let member = &outer["body"]["members"][0];
         assert_eq!(member["name"], "value", "{outer}");
@@ -437,14 +453,14 @@ mod tests {
         let payload = graph
             .nodes()
             .find(|candidate| {
-                member["value"]["target"]["digest"] == json!(candidate.key().to_string())
+                member["value"]["target"]["digest"] == json!(key_text(candidate.key()))
             })
             .map(preimage)
             .expect("the member names a node of this graph");
         assert_eq!(payload["semantic_form"], "literal", "{payload}");
         assert_eq!(
             payload["semantic_type"]["digest"],
-            json!(inner_node.to_string())
+            json!(key_text(&inner_node))
         );
         assert_eq!(payload["body"]["value_kind"], "none", "{payload}");
         assert_eq!(payload["body"]["value"], serde_json::Value::Null);

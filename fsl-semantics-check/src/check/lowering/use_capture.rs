@@ -680,7 +680,12 @@ mod tests {
     }
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("capture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
+        crate::check::test_exact::node_key_of(
+            "capture",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+        )
+        .expect("fixture key")
     }
 
     fn fixture() -> (Captures, DeclarationOccurrences<Location>) {
@@ -688,17 +693,28 @@ mod tests {
         let claim = key("claim");
         let application = key("shared");
         let declaration = Location::root(ExpressionOwner::Expression);
-        let claim_origin = occurrences.record(claim.clone(), OccurrenceRole::Claim, declaration);
+        let claim_origin = occurrences
+            .record(
+                claim.clone(),
+                OccurrenceRole::Claim,
+                declaration,
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
         let first = occurrences.record(
             application.clone(),
             OccurrenceRole::Expression,
             Location::at(ExpressionOwner::Expression, &[9]),
-        );
+            crate::check::test_exact::exact(),
+        )
+        .expect("within the fixture limits");
         let second = occurrences.record(
             application.clone(),
             OccurrenceRole::Expression,
             Location::at(ExpressionOwner::Expression, &[1]),
-        );
+            crate::check::test_exact::exact(),
+        )
+        .expect("within the fixture limits");
         let records = vec![
             Record {
                 node: claim.into(),
@@ -842,7 +858,9 @@ mod tests {
                 node.clone(),
                 OccurrenceRole::Expression,
                 Location::root(ExpressionOwner::Expression),
-            );
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
             captures.records.push(Record {
                 node: node.into(),
                 origin: Some(origin),
