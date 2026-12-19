@@ -36,7 +36,7 @@ use ix_trace_rs::implements;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::preparation::native_type::{
-    NativeTypePreparation, NativeTypeProvision,
+    exact_with, NativeTypePreparation, NativeTypeProvision,
 };
 use crate::reader_protocol_projection::{declared_value_type, TypeError, TypeReader};
 use crate::BarePackage;
@@ -147,12 +147,15 @@ pub enum SourceModelFault {
         /// The broken invariant.
         fault: InternalFault,
     },
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    #[error("the source-model read stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 impl SourceModelFault {
-    /// The source-object row's node the fault is at.
-    pub fn node(&self) -> &CheckedNodeId {
-        match self {
+    /// The source-object row's node the fault is at; a stop is at no row.
+    pub fn node(&self) -> Option<&CheckedNodeId> {
+        Some(match self {
             Self::UnknownSupertype { node, .. }
             | Self::MalformedOperation { node, .. }
             | Self::UnownedObject { node, .. }
@@ -164,7 +167,8 @@ impl SourceModelFault {
             | Self::UnreadField { node, .. }
             | Self::ParameterTypeFault { node, .. } => node,
             Self::FieldTypeFault { node, .. } => node,
-        }
+            Self::Stopped(_) => return None,
+        })
     }
 
     /// The invalid-package cause for an absent or nonunique FR-496 source
@@ -237,7 +241,10 @@ impl From<filament_exact::Stop> for SourceModelInputReadError {
 
 enum SourceReadFailure {
     Source(SourceModelFault),
-    Stopped,
+    /// The native preparation stopped and retains its first failure.
+    Preparation,
+    /// The plain caller's bounds, cancellation or storage owner stopped.
+    Stopped(filament_exact::Stop),
 }
 
 impl From<SourceModelFault> for SourceReadFailure {
@@ -254,8 +261,43 @@ fn ordinary<T>(result: SourceReadResult<T>) -> Result<T, SourceModelFault> {
     match result {
         Ok(value) => Ok(value),
         Err(SourceReadFailure::Source(original)) => Err(original),
-        Err(SourceReadFailure::Stopped) => {
+        Err(SourceReadFailure::Stopped(stop)) => Err(SourceModelFault::Stopped(stop)),
+        Err(SourceReadFailure::Preparation) => {
             unreachable!("the ordinary reader has no native preparation stop")
+        }
+    }
+}
+
+/// Where a read builds its kernel values: under the native preparation's
+/// bounds and storage owner, or the plain caller's.
+#[derive(Clone, Copy)]
+enum Route<'a, 'input> {
+    Native(&'a NativeTypePreparation<'input>),
+    Plain(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget),
+}
+
+impl<'a, 'input> Route<'a, 'input> {
+    fn prepared(self) -> Option<&'a NativeTypePreparation<'input>> {
+        match self {
+            Self::Native(native) => Some(native),
+            Self::Plain(..) => None,
+        }
+    }
+
+    /// `construct`'s value under this route's bounds and storage owner.
+    fn exact<T>(
+        self,
+        construct: impl FnOnce(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<T, filament_exact::Stop>,
+    ) -> SourceReadResult<T> {
+        match self {
+            Self::Native(native) => exact_with(native, construct)
+                .map_err(|_| SourceReadFailure::Preparation),
+            Self::Plain(bounds, storage) => {
+                construct(bounds, storage).map_err(SourceReadFailure::Stopped)
+            }
         }
     }
 }
@@ -263,7 +305,7 @@ fn ordinary<T>(result: SourceReadResult<T>) -> Result<T, SourceModelFault> {
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn input_work(native: Option<&NativeTypePreparation<'_>>, units: usize) -> SourceReadResult<()> {
     if let Some(native) = native {
-        native.work(units).map_err(|_| SourceReadFailure::Stopped)?;
+        native.work(units).map_err(|_| SourceReadFailure::Preparation)?;
     }
     Ok(())
 }
@@ -276,7 +318,7 @@ fn input_room<T>(
     if let Some(native) = native {
         native
             .room(values)
-            .map_err(|_| SourceReadFailure::Stopped)?;
+            .map_err(|_| SourceReadFailure::Preparation)?;
     }
     Ok(())
 }
@@ -284,7 +326,7 @@ fn input_room<T>(
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn input_text(native: Option<&NativeTypePreparation<'_>>, value: &str) -> SourceReadResult<String> {
     match native {
-        Some(native) => native.text(value).map_err(|_| SourceReadFailure::Stopped),
+        Some(native) => native.text(value).map_err(|_| SourceReadFailure::Preparation),
         None => Ok(value.to_owned()),
     }
 }
@@ -297,7 +339,7 @@ fn input_id(
     match native {
         Some(native) => native
             .copy_id(value)
-            .map_err(|_| SourceReadFailure::Stopped),
+            .map_err(|_| SourceReadFailure::Preparation),
         None => Ok(value.clone()),
     }
 }
@@ -312,7 +354,7 @@ fn input_same(
         Some(native) => native
             .compare_ids(left, right)
             .map(|order| order.is_eq())
-            .map_err(|_| SourceReadFailure::Stopped),
+            .map_err(|_| SourceReadFailure::Preparation),
         None => Ok(left == right),
     }
 }
@@ -428,7 +470,7 @@ impl BarePackage<'_> {
                 if let Some(native) = native {
                     native
                         .storage(1, std::mem::size_of::<UnitRows>())
-                        .map_err(|_| SourceReadFailure::Stopped)?;
+                        .map_err(|_| SourceReadFailure::Preparation)?;
                 }
                 entry.insert(UnitRows {
                     identity: String::new(),
@@ -468,10 +510,10 @@ impl BarePackage<'_> {
             if let Some(native) = native {
                 native
                     .storage(1, bytes)
-                    .map_err(|_| SourceReadFailure::Stopped)?;
+                    .map_err(|_| SourceReadFailure::Preparation)?;
                 native
                     .permit(bytes)
-                    .map_err(|_| SourceReadFailure::Stopped)?;
+                    .map_err(|_| SourceReadFailure::Preparation)?;
             }
             unit.identity = source_identity(package.name(), position);
             input_room(native, &mut units)?;
@@ -482,40 +524,51 @@ impl BarePackage<'_> {
 
     /// The admitted source-object node to the effective type identity the
     /// source route builds for its declaring unit.
+    ///
+    /// # Errors
+    /// A [`SourceModelFault`], [`SourceModelFault::Stopped`] carrying a stop
+    /// of `bounds` or `storage`.
     pub(crate) fn source_object_effective_ids(
         &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BTreeMap<CheckedNodeId, EffectiveId>, SourceModelFault> {
         let units = self.source_units()?;
         if self.witness().is_err() {
             return Ok(BTreeMap::new());
         }
-        let mut identities = BTreeMap::new();
-        for unit in units {
-            for (object, node) in unit.objects.iter().zip(unit.nodes) {
-                identities.insert(
-                    node,
-                    source_object_effective_id(&unit.identity, &object.name),
-                );
-            }
-        }
-        Ok(identities)
+        ordinary(source_object_ids_in(&units, Route::Plain(bounds, storage)))
     }
 
+    /// The effective identities [`Self::source_object_effective_ids`] reads,
+    /// under `native`. A stop `native` retains is the caller's to take first.
     pub(crate) fn prepared_source_object_ids(
         &self,
         native: &NativeTypePreparation<'_>,
     ) -> Result<BTreeMap<CheckedNodeId, EffectiveId>, crate::BareSelectionFailure> {
+        const FORM: &str = "source-object-rows-have-declaring-unit-identities";
         self.source_units_in(Some(native))
-            .and_then(|units| source_object_ids_in(&units, Some(native)))
-            .map_err(|_| crate::bare_term::fault("source-object-rows-have-declaring-unit-identities"))
+            .and_then(|units| source_object_ids_in(&units, Route::Native(native)))
+            .map_err(|failure| match failure {
+                SourceReadFailure::Stopped(stop) => crate::BareSelectionFailure::stopped(FORM)(stop),
+                SourceReadFailure::Source(_) | SourceReadFailure::Preparation => {
+                    crate::bare_term::fault(FORM)
+                }
+            })
     }
 
     /// The object types of the source units as declarations of a type
     /// environment, keyed under the same source-unit identities as source
     /// evaluation.
+    ///
+    /// # Errors
+    /// A [`SourceModelFault`], [`SourceModelFault::Stopped`] carrying a stop
+    /// of `bounds` or `storage`.
     #[implements("FR-531-AC-64")]
     pub(crate) fn source_object_declarations(
         &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>, SourceModelFault>
     {
         let units = self.source_units()?;
@@ -532,11 +585,14 @@ impl BarePackage<'_> {
             .iter()
             .map(|node| (&node.node_id, node))
             .collect();
-        let graph = wire_graph(package).map_err(|_| SourceModelFault::FieldTypeFault {
-            node: first.clone(),
-            fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
+        let graph = wire_graph(package, bounds, storage).map_err(|error| match error {
+            fsl_package_base::wire_id::WireIdError::Stopped(stop) => SourceModelFault::Stopped(stop),
+            _ => SourceModelFault::FieldTypeFault {
+                node: first.clone(),
+                fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
+            },
         })?;
-        let object_ids = self.source_object_effective_ids()?;
+        let object_ids = self.source_object_effective_ids(bounds, storage)?;
         let types = TypeReader::new(
             package,
             identities,
@@ -547,21 +603,24 @@ impl BarePackage<'_> {
             None,
             None,
             None,
-        );
+        )
+        .with_exact(bounds, storage);
+        let route = Route::Plain(bounds, storage);
         let rows = supply.identities.source_objects();
         let member_facts = supply.identities.source_object_member_facts();
         let mut declarations = Vec::new();
         for unit in units {
             for ((object, row_index), node) in unit.objects.iter().zip(&unit.rows).zip(&unit.nodes)
             {
-                let fields = direct_fields(
+                let fields = ordinary(direct_fields_in(
                     &types,
                     &unit.identity,
                     &object.name,
                     &rows[*row_index],
                     &member_facts[*row_index],
                     node,
-                )?
+                    route,
+                ))?
                 .into_iter()
                 // Clock places are carried by the timed model rather than the
                 // value type environment, as S3's declarations carry them.
@@ -576,11 +635,13 @@ impl BarePackage<'_> {
                 let supertypes = object
                     .supertypes
                     .iter()
-                    .map(|name| source_object_effective_id(&unit.identity, name))
-                    .collect();
+                    .map(|name| source_object_effective_id(&unit.identity, name, bounds, storage))
+                    .collect::<Result<_, _>>()
+                    .map_err(SourceModelFault::Stopped)?;
                 declarations.push(
                     filament_semantic_value::declaration::ObjectTypeDeclaration::new(
-                        source_object_effective_id(&unit.identity, &object.name),
+                        source_object_effective_id(&unit.identity, &object.name, bounds, storage)
+                            .map_err(SourceModelFault::Stopped)?,
                         object.name.clone(),
                         fields,
                     )
@@ -598,11 +659,16 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     ///
-    /// A [`SourceModelFault`] when the rows do not describe such packages.
+    /// A [`SourceModelFault`] when the rows do not describe such packages,
+    /// [`SourceModelFault::Stopped`] carrying a stop of `bounds` or `storage`.
     #[implements("FR-740-AC-6")]
-    pub fn source_model(&self) -> Result<SourceModel, SourceModelFault> {
+    pub fn source_model(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SourceModel, SourceModelFault> {
         let mut source = SourceModel::default();
-        for input in self.source_model_inputs()? {
+        for input in self.source_model_inputs(bounds, storage)? {
             let model = input.input?;
             source.packages.extend(model.packages);
             source.unread.extend(model.unread);
@@ -616,8 +682,12 @@ impl BarePackage<'_> {
     /// Returns the original fault when shared identity or type authority cannot
     /// be read; a model-local failure remains beside that model's declarations.
     #[implements("FR-940-AC-77")]
-    pub(crate) fn source_model_inputs(&self) -> Result<Vec<SourceModelInput>, SourceModelFault> {
-        ordinary(self.source_model_inputs_in(None, None))
+    pub(crate) fn source_model_inputs(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<SourceModelInput>, SourceModelFault> {
+        ordinary(self.source_model_inputs_in(Route::Plain(bounds, storage), None))
     }
 
     /// Construct the same carried source rows under the invocation's original
@@ -659,14 +729,15 @@ impl BarePackage<'_> {
                 form: "source-model-input",
             },
         ));
-        let result = self.source_model_inputs_in(Some(&native), keys);
+        let result = self.source_model_inputs_in(Route::Native(&native), keys);
         if let Some(original) = native.take_failure() {
             return Err(SourceModelInputReadError::Preparation(original));
         }
         match result {
             Ok(inputs) => Ok(inputs),
             Err(SourceReadFailure::Source(original)) => Err(original.into()),
-            Err(SourceReadFailure::Stopped) => {
+            Err(SourceReadFailure::Stopped(stop)) => Err(stop.into()),
+            Err(SourceReadFailure::Preparation) => {
                 unreachable!("a native unwind retains its first original stop")
             }
         }
@@ -675,9 +746,10 @@ impl BarePackage<'_> {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn source_model_inputs_in(
         &self,
-        native: Option<&NativeTypePreparation<'_>>,
+        route: Route<'_, '_>,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> SourceReadResult<Vec<SourceModelInput>> {
+        let native = route.prepared();
         let units = self.source_units_in(native)?;
         input_work(native, 1)?;
         let Ok((supply, identities)) = self.witness() else {
@@ -712,8 +784,8 @@ impl BarePackage<'_> {
         let graph = if let Some(keys) = keys {
             keys
         } else {
-            owned_graph = match native {
-                Some(native) => native
+            owned_graph = match route {
+                Route::Native(native) => native
                     .apply(|input| {
                         crate::wire_id::WireGraph::try_with_operand_rows_native(
                             package
@@ -726,15 +798,23 @@ impl BarePackage<'_> {
                         )
                         .map_err(InputPreparationFailure::Graph)
                     })
-                    .map_err(|_| SourceReadFailure::Stopped)?,
-                None => wire_graph(package).map_err(|_| SourceModelFault::ParameterTypeFault {
-                    node: first.clone(),
-                    fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
-                })?,
+                    .map_err(|_| SourceReadFailure::Preparation)?,
+                Route::Plain(bounds, storage) => {
+                    wire_graph(package, bounds, storage).map_err(|error| match error {
+                        fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+                            SourceReadFailure::Stopped(stop)
+                        }
+                        _ => SourceModelFault::ParameterTypeFault {
+                            node: first.clone(),
+                            fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
+                        }
+                        .into(),
+                    })?
+                }
             };
             &owned_graph
         };
-        let object_ids = source_object_ids_in(&units, native)?;
+        let object_ids = source_object_ids_in(&units, route)?;
         let types = TypeReader::new(
             package,
             identities,
@@ -746,6 +826,10 @@ impl BarePackage<'_> {
             None,
             native.map(|native| native as &dyn NativeTypeProvision),
         );
+        let types = match route {
+            Route::Native(_) => types,
+            Route::Plain(bounds, storage) => types.with_exact(bounds, storage),
+        };
         let source_type_keys = source_object_declaration_keys_in(&units, native)?;
         let member_facts = supply.identities.source_object_member_facts();
         let mut inputs = Vec::new();
@@ -764,12 +848,12 @@ impl BarePackage<'_> {
                 member_facts,
                 &types,
                 &source_type_keys,
-                native,
+                route,
             );
             let input = match input {
                 Ok(model) => Ok(model),
                 Err(SourceReadFailure::Source(original)) => Err(original),
-                Err(SourceReadFailure::Stopped) => return Err(SourceReadFailure::Stopped),
+                Err(stop) => return Err(stop),
             };
             input_room(native, &mut inputs)?;
             inputs.push(SourceModelInput {
@@ -788,8 +872,9 @@ impl BarePackage<'_> {
         member_facts: &[Vec<fsl_package_base::SourceObjectMemberFacts>],
         types: &TypeReader<'_>,
         source_type_keys: &BTreeMap<CheckedNodeId, DeclarationKey>,
-        native: Option<&NativeTypePreparation<'_>>,
+        route: Route<'_, '_>,
     ) -> SourceReadResult<SourceModel> {
+        let native = route.prepared();
         let mut model = SourceModel::default();
         for (object, &index) in unit.objects.iter_mut().zip(&unit.rows) {
             input_work(native, 1)?;
@@ -803,7 +888,7 @@ impl BarePackage<'_> {
                 row,
                 &member_facts[index],
                 node,
-                native,
+                route,
             )? {
                 input_work(native, 1)?;
                 input_room(native, &mut fields)?;
@@ -812,10 +897,10 @@ impl BarePackage<'_> {
                         if let Some(native) = native {
                             native
                                 .storage(1, std::mem::size_of::<ValueType>())
-                                .map_err(|_| SourceReadFailure::Stopped)?;
+                                .map_err(|_| SourceReadFailure::Preparation)?;
                             native
                                 .permit(std::mem::size_of::<ValueType>())
-                                .map_err(|_| SourceReadFailure::Stopped)?;
+                                .map_err(|_| SourceReadFailure::Preparation)?;
                             native
                                 .rows(|rows| {
                                     fsl_package_base::internal::native_row::value_type(
@@ -827,10 +912,12 @@ impl BarePackage<'_> {
                                         &value_type,
                                     )
                                 })
-                                .map_err(|_| SourceReadFailure::Stopped)?;
-                            native.work(0).map_err(|_| SourceReadFailure::Stopped)?;
+                                .map_err(|_| SourceReadFailure::Preparation)?;
+                            native.work(0).map_err(|_| SourceReadFailure::Preparation)?;
                         }
-                        SourceRowField::declared(name, presence, &value_type)
+                        route.exact(|bounds, storage| {
+                            SourceRowField::declared(name, presence, &value_type, bounds, storage)
+                        })?
                     }
                     None => SourceRowField::clock(name, presence),
                 };
@@ -860,7 +947,7 @@ impl BarePackage<'_> {
                             break;
                         }
                     }
-                    let read = row_parameter_in(types, parameter, clock, node, native)?;
+                    let read = row_parameter_in(types, parameter, clock, node, route)?;
                     match read {
                         Some(read) => {
                             input_room(native, &mut parameters)?;
@@ -877,12 +964,19 @@ impl BarePackage<'_> {
                                     .saturating_add(object.name.len())
                                     .saturating_add(8),
                             )?;
-                            let declaring =
-                                source_type_node_key(self.package().name(), &object.name)
-                                    .ok_or_else(|| SourceModelFault::UnownedObject {
-                                        object: object.name.clone(),
-                                        node: node.clone(),
-                                    })?;
+                            let declaring = route
+                                .exact(|bounds, storage| {
+                                    source_type_node_key(
+                                        self.package().name(),
+                                        &object.name,
+                                        bounds,
+                                        storage,
+                                    )
+                                })?
+                                .ok_or_else(|| SourceModelFault::UnownedObject {
+                                    object: object.name.clone(),
+                                    node: node.clone(),
+                                })?;
                             model.unread.push(UnreadSourceParameter {
                                 object: input_text(native, &object.name)?,
                                 declaring,
@@ -928,19 +1022,6 @@ impl BarePackage<'_> {
 /// value type and is given as `None`. The effective row also carries
 /// inherited members; an original identity equal to this object's canonical
 /// direct field key is the producer's ownership fact.
-fn direct_fields(
-    types: &TypeReader<'_>,
-    unit: &str,
-    object: &str,
-    row: &filament_contract_model::SelectedSourceObjectRow,
-    facts: &[fsl_package_base::SourceObjectMemberFacts],
-    node: &CheckedNodeId,
-) -> Result<Vec<(String, Option<ValueType>, filament_exact::Presence)>, SourceModelFault> {
-    ordinary(direct_fields_in(
-        types, unit, object, row, facts, node, None,
-    ))
-}
-
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn direct_fields_in(
     types: &TypeReader<'_>,
@@ -949,9 +1030,10 @@ fn direct_fields_in(
     row: &filament_contract_model::SelectedSourceObjectRow,
     facts: &[fsl_package_base::SourceObjectMemberFacts],
     node: &CheckedNodeId,
-    native: Option<&NativeTypePreparation<'_>>,
+    route: Route<'_, '_>,
 ) -> SourceReadResult<Vec<(String, Option<ValueType>, filament_exact::Presence)>> {
     use fsl_semantics::source::SourceRowFunding as _;
+    let native = route.prepared();
     let mut fields = Vec::new();
     for (member, fact) in row.members.iter().zip(facts) {
         input_work(native, 1)?;
@@ -976,7 +1058,8 @@ fn direct_fields_in(
         };
         let checked_type = match declared_value_type(types, type_node) {
             Ok(value) => value,
-            Err(TypeError::Preparation) => return Err(SourceReadFailure::Stopped),
+            Err(TypeError::Preparation) => return Err(SourceReadFailure::Preparation),
+            Err(TypeError::Stopped(stop)) => return Err(SourceReadFailure::Stopped(stop)),
             Err(TypeError::Unsupported) => {
                 return Err(SourceModelFault::UnreadField {
                     field: member.name.to_string(),
@@ -995,7 +1078,7 @@ fn direct_fields_in(
         let agrees = match native {
             Some(native) => native
                 .equal_types(&checked_type, exact_type)
-                .map_err(|_| SourceReadFailure::Stopped)?,
+                .map_err(|_| SourceReadFailure::Preparation)?,
             None => &checked_type == exact_type,
         };
         if !agrees {
@@ -1008,8 +1091,8 @@ fn direct_fields_in(
         let value = match native {
             Some(native) => native
                 .copy_type(exact_type)
-                .map_err(|_| SourceReadFailure::Stopped)?,
-            None => exact_type.clone(),
+                .map_err(|_| SourceReadFailure::Preparation)?,
+            None => route.exact(|bounds, storage| exact_type.checked_copy(bounds, storage))?,
         };
         fields.push((input_text(native, &member.name)?, Some(value), presence));
     }
@@ -1020,9 +1103,10 @@ fn direct_fields_in(
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn source_object_ids_in(
     units: &[UnitRows],
-    native: Option<&NativeTypePreparation<'_>>,
+    route: Route<'_, '_>,
 ) -> SourceReadResult<BTreeMap<CheckedNodeId, EffectiveId>> {
     use fsl_semantics::source::SourceRowFunding as _;
+    let native = route.prepared();
     let mut identities = BTreeMap::new();
     for unit in units {
         input_work(native, 1)?;
@@ -1032,9 +1116,11 @@ fn source_object_ids_in(
             if let Some(native) = native {
                 native
                     .storage(1, std::mem::size_of::<EffectiveId>())
-                    .map_err(|_| SourceReadFailure::Stopped)?;
+                    .map_err(|_| SourceReadFailure::Preparation)?;
             }
-            let identity = source_object_effective_id(&unit.identity, &object.name);
+            let identity = route.exact(|bounds, storage| {
+                source_object_effective_id(&unit.identity, &object.name, bounds, storage)
+            })?;
             identities.insert(input_id(native, node)?, identity);
         }
     }
@@ -1057,7 +1143,7 @@ fn source_object_declaration_keys_in(
             if let Some(native) = native {
                 native
                     .storage(1, std::mem::size_of::<DeclarationKey>())
-                    .map_err(|_| SourceReadFailure::Stopped)?;
+                    .map_err(|_| SourceReadFailure::Preparation)?;
             }
             keys.insert(
                 input_id(native, node)?,
@@ -1227,13 +1313,15 @@ fn row_parameter_in(
     parameter: &SelectedSourceObjectMember,
     clock: bool,
     owner: &CheckedNodeId,
-    native: Option<&NativeTypePreparation<'_>>,
+    route: Route<'_, '_>,
 ) -> SourceReadResult<Option<SourceRowParameter>> {
+    let native = route.prepared();
     input_work(native, 1)?;
     if let Some(node) = &parameter.type_node {
         let declared = match declared_value_type(types, node) {
             Ok(declared) => declared,
-            Err(TypeError::Preparation) => return Err(SourceReadFailure::Stopped),
+            Err(TypeError::Preparation) => return Err(SourceReadFailure::Preparation),
+            Err(TypeError::Stopped(stop)) => return Err(SourceReadFailure::Stopped(stop)),
             Err(TypeError::Unsupported) => return Ok(None),
             Err(TypeError::Fault(fault)) => {
                 return Err(SourceModelFault::ParameterTypeFault {
@@ -1246,10 +1334,10 @@ fn row_parameter_in(
         if let Some(native) = native {
             native
                 .storage(1, std::mem::size_of::<ValueType>())
-                .map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
             native
                 .permit(std::mem::size_of::<ValueType>())
-                .map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
             native
                 .rows(|rows| {
                     fsl_package_base::internal::native_row::value_type(
@@ -1261,14 +1349,15 @@ fn row_parameter_in(
                         &declared,
                     )
                 })
-                .map_err(|_| SourceReadFailure::Stopped)?;
-            native.work(0).map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
+            native.work(0).map_err(|_| SourceReadFailure::Preparation)?;
         }
-        return Ok(Some(SourceRowParameter::declared(
-            input_text(native, &parameter.name)?,
-            parameter.optional,
-            &declared,
-        )));
+        let name = input_text(native, &parameter.name)?;
+        return route
+            .exact(|bounds, storage| {
+                SourceRowParameter::declared(name, parameter.optional, &declared, bounds, storage)
+            })
+            .map(Some);
     }
     let value_type = if clock {
         Some(ValueTypeRef::Clock)
@@ -1276,19 +1365,12 @@ fn row_parameter_in(
         match parameter.member_type.as_deref() {
             None => None,
             Some(rendering) => {
-                let value = rendered_scalar(rendering, &parameter.collections, native)?;
-                match value {
-                    Some(value) => {
-                        if let Some(native) = native {
-                            native
-                                .storage(1, std::mem::size_of::<ValueType>())
-                                .map_err(|_| SourceReadFailure::Stopped)?;
-                            native
-                                .permit(std::mem::size_of::<ValueType>())
-                                .map_err(|_| SourceReadFailure::Stopped)?;
-                        }
-                        Some(ValueTypeRef::Resolved(Box::new(value)))
-                    }
+                match rendered_scalar(rendering, &parameter.collections, route)? {
+                    // The admitted box reserves its allocation under the
+                    // route's storage owner.
+                    Some(value) => Some(ValueTypeRef::Resolved(route.exact(|bounds, storage| {
+                        filament_exact::StorageBox::admitted(value, bounds, storage)
+                    })?)),
                     None => None,
                 }
             }
@@ -1310,12 +1392,17 @@ fn row_parameter_in(
 /// The original checked declaration identity of a source object admitted by
 /// its source-object row. The synthetic `source/<package>` identity used for
 /// rebuilding the source model is a separate intake identity.
-pub(crate) fn source_object_effective_id(source_identity: &str, name: &str) -> EffectiveId {
+pub(crate) fn source_object_effective_id(
+    source_identity: &str,
+    name: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<EffectiveId, filament_exact::Stop> {
     let original = filament_checked::key::DeclarationKey {
         package: source_identity.to_owned(),
         node: format!("ix://{source_identity}/{name}"),
     };
-    fsl_semantics::model::key::effective_id_of(None, &original)
+    fsl_semantics::model::key::effective_id_of(None, &original, bounds, storage)
 }
 
 /// The value type a source operation's parameter row renders, for the types
@@ -1331,35 +1418,69 @@ pub(crate) fn source_object_effective_id(source_identity: &str, name: &str) -> E
 fn rendered_scalar(
     rendering: &str,
     layers: &[filament_contract_model::SelectedClockCollectionLayer],
-    native: Option<&NativeTypePreparation<'_>>,
+    route: Route<'_, '_>,
 ) -> SourceReadResult<Option<ValueType>> {
-    let stopped = std::cell::Cell::new(false);
-    let step = |units: usize| -> Option<()> {
-        match native {
-            Some(native) if native.work(units).is_err() => {
-                stopped.set(true);
-                None
-            }
-            _ => Some(()),
-        }
+    let parts = RenderedParts {
+        route,
+        failure: std::cell::Cell::new(None),
     };
-    let integer = |text: &str| -> Option<Integer> {
-        match native {
-            Some(native) => match native.parse_integer(text) {
-                Ok(value) => value,
-                Err(_) => {
-                    stopped.set(true);
-                    None
-                }
-            },
-            None => text.parse().ok(),
-        }
-    };
-    let value = rendered_scalar_parts(rendering, layers, step, integer);
-    if stopped.get() {
-        return Err(SourceReadFailure::Stopped);
+    let value = rendered_scalar_parts(rendering, layers, &parts);
+    match parts.failure.into_inner() {
+        Some(failure) => Err(failure),
+        None => Ok(value),
     }
-    Ok(value)
+}
+
+/// The bounded steps of reading a rendering: each gives `None` either for a
+/// part that is no such value or after recording the route's stop.
+struct RenderedParts<'a, 'input> {
+    route: Route<'a, 'input>,
+    failure: std::cell::Cell<Option<SourceReadFailure>>,
+}
+
+impl RenderedParts<'_, '_> {
+    fn stopped<T>(&self, result: SourceReadResult<Option<T>>) -> Option<T> {
+        result.unwrap_or_else(|failure| {
+            self.failure.set(Some(failure));
+            None
+        })
+    }
+
+    fn step(&self, units: usize) -> Option<()> {
+        self.stopped(input_work(self.route.prepared(), units).map(Some))
+    }
+
+    fn integer(&self, text: &str) -> Option<Integer> {
+        self.stopped(match self.route {
+            Route::Native(native) => native
+                .parse_integer(text)
+                .map_err(|_| SourceReadFailure::Preparation),
+            Route::Plain(..) => self
+                .route
+                .exact(|bounds, storage| crate::exact::integer(text, bounds, storage)),
+        })
+    }
+
+    fn interval(&self, lower: Integer, upper: Integer) -> Option<IntegerInterval> {
+        self.stopped(
+            self.route
+                .exact(|bounds, storage| crate::exact::interval(lower, upper, bounds, storage)),
+        )
+    }
+
+    fn decimal(
+        &self,
+        (lower, upper): (Integer, Integer),
+        (min_scale, max_scale): (u64, u64),
+        rounding: filament_exact::RoundingMode,
+    ) -> Option<filament_exact::DecimalType> {
+        self.stopped(self.route.exact(|bounds, storage| {
+            filament_exact::DecimalType::from_bounds(
+                lower, upper, min_scale, max_scale, rounding, bounds, storage,
+            )
+            .map(Result::ok)
+        }))
+    }
 }
 
 #[implements("FR-740-AC-6", "FR-940-AC-67", "FR-940-AC-77")]
@@ -1376,16 +1497,15 @@ fn scalar_bounds(text: &str) -> Option<(&str, &str, Option<&str>)> {
 fn rendered_scalar_parts(
     rendering: &str,
     layers: &[filament_contract_model::SelectedClockCollectionLayer],
-    step: impl Fn(usize) -> Option<()>,
-    integer: impl Fn(&str) -> Option<Integer>,
+    parts: &RenderedParts<'_, '_>,
 ) -> Option<ValueType> {
-    use filament_exact::{DecimalType, RoundingMode, TextProfile, TextType};
-    step(rendering.len())?;
+    use filament_exact::{RoundingMode, TextProfile, TextType};
+    parts.step(rendering.len())?;
     let rendering = rendering.strip_prefix("resolved:")?;
     let rendering = match layers {
         [] => rendering,
         [layer] => {
-            step(layer.kind.len())?;
+            parts.step(layer.kind.len())?;
             rendering
                 .strip_prefix(collection_wrapper(&layer.kind)?)?
                 .strip_prefix('<')?
@@ -1403,22 +1523,22 @@ fn rendered_scalar_parts(
         "JsonObject" => Some(ValueType::JsonObject),
         other => {
             if let Some(rest) = other.strip_prefix("Int[") {
-                step(rest.len())?;
+                parts.step(rest.len())?;
                 let (lower, upper, tail) = scalar_bounds(rest)?;
                 tail.is_none().then_some(())?;
-                let lower = integer(lower)?;
-                let upper = integer(upper)?;
-                step(
+                let lower = parts.integer(lower)?;
+                let upper = parts.integer(upper)?;
+                parts.step(
                     usize::try_from(lower.magnitude_bits().div_ceil(32))
                         .ok()?
                         .checked_add(usize::try_from(upper.magnitude_bits().div_ceil(32)).ok()?)?,
                 )?;
-                IntegerInterval::new(lower, upper).ok().map(ValueType::Int)
+                parts.interval(lower, upper).map(ValueType::Int)
             } else if let Some(rest) = other.strip_prefix("Text[") {
-                step(rest.len())?;
+                parts.step(rest.len())?;
                 let (min, max, profile) = scalar_bounds(rest)?;
                 let profile = profile?;
-                step(profile.len())?;
+                parts.step(profile.len())?;
                 let profile = match profile {
                     "nfc" => TextProfile::Nfc,
                     "nfd" => TextProfile::Nfd,
@@ -1428,40 +1548,38 @@ fn rendered_scalar_parts(
                     "binary-utf8" => TextProfile::BinaryUtf8,
                     _ => return None,
                 };
-                step(min.len().checked_add(max.len())?)?;
+                parts.step(min.len().checked_add(max.len())?)?;
                 TextType::new(min.parse().ok()?, max.parse().ok()?, profile)
                     .ok()
                     .map(ValueType::Text)
             } else if let Some(rest) = other.strip_prefix("Decimal[") {
-                step(rest.len())?;
+                parts.step(rest.len())?;
                 let (lower, upper, tail) = scalar_bounds(rest)?;
                 let tail = tail?;
-                step(tail.len())?;
+                parts.step(tail.len())?;
                 let (scales, rounding) = tail.split_once("; ")?;
-                step(scales.len())?;
+                parts.step(scales.len())?;
                 let (min_scale, max_scale) = scales.split_once(", ")?;
-                let lower = integer(lower)?;
-                let upper = integer(upper)?;
-                step(
+                let lower = parts.integer(lower)?;
+                let upper = parts.integer(upper)?;
+                parts.step(
                     usize::try_from(lower.magnitude_bits().div_ceil(32))
                         .ok()?
                         .checked_add(usize::try_from(upper.magnitude_bits().div_ceil(32)).ok()?)?,
                 )?;
-                step(
+                parts.step(
                     min_scale
                         .len()
                         .checked_add(max_scale.len())?
                         .checked_add(rounding.len())?,
                 )?;
-                DecimalType::new(
-                    lower,
-                    upper,
-                    min_scale.parse().ok()?,
-                    max_scale.parse().ok()?,
-                    RoundingMode::from_code(rounding)?,
-                )
-                .ok()
-                .map(ValueType::Decimal)
+                parts
+                    .decimal(
+                        (lower, upper),
+                        (min_scale.parse().ok()?, max_scale.parse().ok()?),
+                        RoundingMode::from_code(rounding)?,
+                    )
+                    .map(ValueType::Decimal)
             } else {
                 None
             }
