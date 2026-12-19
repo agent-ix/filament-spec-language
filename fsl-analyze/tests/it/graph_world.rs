@@ -912,6 +912,7 @@ impl World {
         limits: ModelCheckLimits,
     ) -> StateGraphRequest<'w> {
         StateGraphRequest {
+            session_limits: fsl_eval::execution::resolved_session_limits(1_048_576),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             subject: self.subject(keys, UNLIMITED),

@@ -175,6 +175,17 @@ pub enum StatisticalRefusal {
     /// FR-191: the request selected no sample workers.
     #[error("statistical.workers must be greater than zero")]
     Workers,
+    /// FR-1055: the explicit audit sample count is absent, zero, or exceeds
+    /// the available evaluations in the request's canonical sample prefix.
+    #[error(
+        "invalid_runtime_input/invalid-value: statistical.audit_samples requested {requested:?}, available {available:?}"
+    )]
+    AuditSamples {
+        /// The supplied count, including `None` and zero.
+        requested: Option<u64>,
+        /// The fixed or observed number of available evaluations, when known.
+        available: Option<u64>,
+    },
     /// The method does not decide the claim's form (FR-189, FR-190).
     #[error("{method:?} does not decide a {form:?} claim")]
     NotStatistical {

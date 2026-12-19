@@ -856,8 +856,8 @@ mod tests {
     #[test]
     fn prepared_symmetry_metadata_readmits_the_callers_byte_allowance() {
         use super::{ModelKeyError, ModelKeyExpansionError};
-        use fsl_foundation::diagnostic::EncodingRefusal;
         use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_foundation::diagnostic::EncodingRefusal;
 
         let (world, group) = fixture();
         let system = world.system();
@@ -904,8 +904,8 @@ mod tests {
     #[test]
     fn symmetry_canonicalisation_preserves_keys_and_typed_byte_refusals() {
         use super::{ModelKeyError, ModelKeyExpansionError};
-        use fsl_foundation::diagnostic::EncodingRefusal;
         use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_foundation::diagnostic::EncodingRefusal;
 
         let (world, group) = fixture();
         let system = world.system();

@@ -1599,6 +1599,41 @@ pub fn check_sampled<S: BehaviourSampler>(
     )
 }
 
+/// The method's fixed sample ceiling for FR-1055's audit-count preflight.
+/// A fixed-sample request can reject `K > N` before any draw; methods whose
+/// stopping point depends on sampled values return `None` and are checked
+/// against their completed canonical trace ranges before publication.
+#[implements("FR-1055-AC-2")]
+pub(crate) fn fixed_sample_count(
+    claim: &StatisticalClaim,
+    method: StatisticalMethod,
+    test_count: usize,
+) -> Result<Option<Integer>, StatisticalRefusal> {
+    if test_count == 0 {
+        return Ok(None);
+    }
+    let tests = u32::try_from(test_count).map_err(|_| StatisticalRefusal::TooManyTests {
+        count: test_count,
+    })?;
+    let divisor = int(i64::from(tests));
+    let alpha = quotient(claim.confidence().alpha(), &divisor)
+        .map_err(StatisticalRefusal::Internal)?;
+    let beta = quotient(claim.confidence().beta(), &divisor)
+        .map_err(StatisticalRefusal::Internal)?;
+    let indifference = claim.confidence().indifference();
+    match method {
+        StatisticalMethod::Okamoto => okamoto_sample_count(&alpha, &beta, indifference)
+            .map(Some)
+            .map_err(StatisticalRefusal::Internal),
+        StatisticalMethod::ClopperPearson => {
+            clopper_pearson_sample_count(&alpha, &beta, indifference)
+                .map(Some)
+                .map_err(StatisticalRefusal::Internal)
+        }
+        StatisticalMethod::Sprt | StatisticalMethod::Regenerative { .. } => Ok(None),
+    }
+}
+
 #[implements("FR-621-AC-15")]
 fn check_sampled_with_meter<S: BehaviourSampler>(
     request: SampledRequest<'_>,

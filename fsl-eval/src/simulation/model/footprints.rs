@@ -1350,11 +1350,31 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         withhold: &dyn Fn(&ModelTransition) -> BTreeSet<Location>,
     ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, WithinStop> {
+        self.successors_within_using(state, withhold, None)
+    }
+
+    /// [`Self::successors_within`] with the selected worker-local scalar
+    /// evaluator carried into every clause call.
+    pub(crate) fn successors_within_with_binding(
+        &self,
+        state: &ModelSimState,
+        withhold: &dyn Fn(&ModelTransition) -> BTreeSet<Location>,
+        binding: &dyn super::BoundScalarEvaluator,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, WithinStop> {
+        self.successors_within_using(state, withhold, Some(binding))
+    }
+
+    fn successors_within_using(
+        &self,
+        state: &ModelSimState,
+        withhold: &dyn Fn(&ModelTransition) -> BTreeSet<Location>,
+        binding: Option<&dyn super::BoundScalarEvaluator>,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, WithinStop> {
         let enforcement = Enforcement {
             withhold,
             fault: RefCell::new(None),
         };
-        match super::walk::expand_state(self, state, Some(&enforcement)) {
+        match super::walk::expand_state_with_binding(self, state, Some(&enforcement), binding) {
             Ok(expansion) => Ok(expansion),
             Err(stopped) => Err(match enforcement.fault.into_inner() {
                 Some(Fault::Footprint(error)) => WithinStop::Footprint(error),

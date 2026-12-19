@@ -189,6 +189,54 @@ impl From<AtomStop> for LetterStop {
 /// ([`crate::simulation::model::ModelSystem::instances`]), never supplied
 /// here.
 pub trait ModelLetters {
+    /// The exact checked expression roots evaluated by the selected atoms,
+    /// including request-selected guard and event atoms. Implementations that
+    /// do not carry checked expression roots return an empty list.
+    #[implements("FR-1054-AC-1")]
+    fn execution_entries(
+        &self,
+        _atoms: &[filament_checked::model::temporal::FormulaNodeId],
+        _include_activation_guard: bool,
+    ) -> Vec<crate::execution::EntrySelection> {
+        Vec::new()
+    }
+
+    /// Whether this letter implementation can create a selected-backend
+    /// reader. Callers use this capability during whole-run preflight.
+    fn supports_execution_binding(&self) -> bool {
+        false
+    }
+
+    /// Create a reader that evaluates this clause through the already
+    /// selected, prepared backend. Implementations without a prepared-entry
+    /// route refuse; callers must not fall back after selection.
+    fn with_execution_binding<'s>(
+        &'s self,
+        evaluator: &'s dyn crate::simulation::model::BoundScalarEvaluator,
+        limits: crate::execution::CallLimits,
+        cancel: &'s filament_exact::Cancel,
+    ) -> Result<Box<dyn ModelLetters + 's>, filament_eval::UnsupportedEntry> {
+        let _ = (limits, cancel);
+        Err(filament_eval::UnsupportedEntry {
+            backend: evaluator.backend(),
+            cause: filament_eval::UnsupportedCause::NotSupplied,
+        })
+    }
+
+    /// Retain an original selected-backend call failure, if one stopped a
+    /// letter read.
+    fn take_execution_call_failure(&self) -> Option<filament_eval::CallFailure> {
+        None
+    }
+
+    /// Retain an original selected-backend consuming-use refusal, if one
+    /// stopped a letter read.
+    fn take_execution_use_failure(
+        &self,
+    ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
+        None
+    }
+
     /// Admit the live state before reading a generated or replayed letter.
     fn begin_position(&self, _state: &ModelSimState) -> Result<(), AtomStop> {
         Ok(())
@@ -202,7 +250,10 @@ pub trait ModelLetters {
     ) -> Result<(), LetterStop> {
         self.begin_position(state).map_err(|stop| match stop {
             AtomStop::Refused(outcome) => match *outcome {
-                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused { at: position, refusal },
+                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused {
+                    at: position,
+                    refusal,
+                },
                 outcome => AtomStop::Refused(Box::new(outcome)).into(),
             },
             stop => stop.into(),

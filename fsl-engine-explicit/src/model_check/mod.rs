@@ -21,6 +21,7 @@ mod cycle_reads;
 pub mod digital;
 #[doc(hidden)]
 pub mod digitisable;
+pub mod execution;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use fsl_engine_kernel::model_check::scripted;
@@ -51,6 +52,7 @@ mod state_graph;
     reason = "the collision fixture tests this standalone index helper"
 )]
 mod state_key_index;
+mod worker_expansion;
 mod zero_progress;
 
 pub use ample::{Atoms, Por};
@@ -63,8 +65,10 @@ pub use check::check_protocol_finalizing;
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
-    ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_model_retaining_system_with_execution, check_model_with_execution,
+    check_protocol, check_protocol_constrained, model_check_evaluation_requirement,
+    protocol_evaluation_requirement, ModelCheckRequest, ModelCheckRequestIdentity,
+    ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{
@@ -92,7 +96,8 @@ pub use hyper::check_hyper_capturing_reductions;
 #[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
 pub use hyper::{
-    alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
+    alias_provisions, alias_system, check_hyper, check_single_existential,
+    hyper_evaluation_requirements, single_existential_evaluation_requirement, HyperCheckRequest,
     SingleExistentialRequest, SingleExistentialRun,
 };
 #[cfg(feature = "test-support")]
@@ -115,13 +120,15 @@ pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;
 pub use relation::{
-    check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
-    ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
+    check_model_relation, check_model_relation_input, model_relation_evaluation_requirements,
+    ModelRelationCheckRequest, ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal,
+    ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
 pub(crate) use scc::component_visits;
 pub use state_graph::{
-    check_state_graph, check_state_graph_with_accounting, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest,
-    StateGraphRun,
+    check_state_graph, check_state_graph_with_accounting, check_state_graph_with_execution,
+    state_graph_evaluation_requirement, ExploredStateGraph, GraphEdge, GraphNode, GraphStats,
+    PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
+    StateGraphRunWithSystem,
 };

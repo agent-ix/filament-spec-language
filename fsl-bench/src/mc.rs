@@ -302,6 +302,7 @@ fn run_state_graph_subject(
     );
     let run = check_state_graph(
         StateGraphRequest {
+            session_limits: fsl_eval::execution::resolved_session_limits(1_048_576),
             subject,
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
@@ -980,6 +981,8 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Some(1),
+            execution: None,
         },
         &Cancel::new(),
     )

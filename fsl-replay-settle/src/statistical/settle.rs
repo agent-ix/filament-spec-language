@@ -246,6 +246,9 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::MissingConfidence => {
             request(StatisticalRequestRefusal::MissingConfidence)
         }
+        StatisticalRefusal::AuditSamples { .. } => {
+            request(StatisticalRequestRefusal::AuditSamples)
+        }
         StatisticalRefusal::Workers => return Err(UnsettledRefusal::Workers),
         StatisticalRefusal::ConfidenceBeyondPrecision => statistical_record_of(
             TerminalValue::Unsupported(UnavailabilityCause::ConfidenceBeyondPrecision),

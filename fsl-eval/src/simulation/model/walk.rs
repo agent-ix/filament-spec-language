@@ -613,6 +613,8 @@ pub(super) struct Walk<'s, 'a> {
     pub(super) key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
     pub(super) cancel: Option<filament_exact::Cancel>,
     pub(super) system: &'s ModelSystem<'a>,
+    /// Worker-local selected scalar evaluator for alternate-capable runs.
+    pub(super) evaluator_binding: Option<&'s dyn super::BoundScalarEvaluator>,
     pub(super) state: &'s ModelSimState,
     pub(super) observation: Cow<'s, Observation>,
     pub(super) rows: Vec<Row>,
@@ -2053,6 +2055,7 @@ fn walk_with_prepared_rows<'s, 'a>(
         cancel: None,
         key_policy: None,
         system,
+        evaluator_binding: None,
         state,
         observation,
         rows,
@@ -2144,7 +2147,7 @@ pub(super) fn expand_state(
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
-    expand_state_with_cancel(system, state, enforcement, None)
+    expand_state_with_binding_and_cancel(system, state, enforcement, None, None)
 }
 
 pub(super) fn expand_state_with_cancel(
@@ -2152,6 +2155,27 @@ pub(super) fn expand_state_with_cancel(
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,
     caller: Option<&filament_exact::Cancel>,
+) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+    expand_state_with_binding_and_cancel(system, state, enforcement, caller, None)
+}
+
+/// [`expand_state`] with a selected evaluator whose prepared values belong to
+/// the calling worker.
+pub(super) fn expand_state_with_binding(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    enforcement: Option<&Enforcement<'_>>,
+    binding: Option<&dyn super::BoundScalarEvaluator>,
+) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+    expand_state_with_binding_and_cancel(system, state, enforcement, None, binding)
+}
+
+pub(super) fn expand_state_with_binding_and_cancel(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    enforcement: Option<&Enforcement<'_>>,
+    caller: Option<&filament_exact::Cancel>,
+    binding: Option<&dyn super::BoundScalarEvaluator>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     let cancel = system
         .request_cancel
@@ -2166,6 +2190,7 @@ pub(super) fn expand_state_with_cancel(
         ExpansionSelection::default(),
         caller.or(cancel.as_ref()),
         None,
+        binding,
     )
 }
 
@@ -2186,6 +2211,7 @@ pub(super) fn expand_relation_state(
         },
         Some(cancel),
         None,
+        None,
     )
 }
 
@@ -2205,6 +2231,7 @@ pub(super) fn expand_state_omitting_clause(
             omitted_clause: Some(clause),
             ..ExpansionSelection::default()
         },
+        None,
         None,
         None,
     )
@@ -2234,6 +2261,7 @@ pub(super) fn expand_state_for_test(
             ..ExpansionSelection::default()
         },
         cancel.as_ref(),
+        None,
         None,
     )
 }
@@ -2304,6 +2332,7 @@ pub(super) fn expand_enabled_with_context<'s>(
         },
         cancel,
         key_policy,
+        None,
     )?;
     Ok((expansion, enabled))
 }
@@ -2321,6 +2350,7 @@ pub(super) fn expand_enabled_with_cancel<'s>(
         Some(&mut enabled),
         ExpansionSelection::default(),
         Some(cancel),
+        None,
         None,
     )?;
     Ok((expansion, enabled))
@@ -2341,6 +2371,7 @@ pub(super) fn expand_enabled_with_key_policy<'s>(
         ExpansionSelection::default(),
         Some(cancel),
         Some(key_policy),
+        None,
     )?;
     Ok((expansion, enabled))
 }
@@ -2365,6 +2396,7 @@ fn expand<'s>(
     selection: ExpansionSelection<'s>,
     cancel: Option<&filament_exact::Cancel>,
     key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+    evaluator_binding: Option<&'s dyn super::BoundScalarEvaluator>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     // FR-120: every expansion entry point runs the bound check first, so an
     // expansion never meets a granted field with no finite domain.
@@ -2381,6 +2413,7 @@ fn expand<'s>(
         "FR-120: a system the requires-bound check refuses is never expanded"
     );
     let mut walk = walk_of(system, state, enforcement)?;
+    walk.evaluator_binding = evaluator_binding;
     walk.result_policy = selection.result_policy;
     walk.cancel = system.evaluation_cancel(cancel);
     walk.key_policy = key_policy;

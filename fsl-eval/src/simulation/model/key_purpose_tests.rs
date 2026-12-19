@@ -88,7 +88,8 @@ pub(super) fn fixture_with_source(
         "key-purpose.native",
         source,
         fsl_cst::SyntaxLimits::default(),
-    ).expect("original native source parses");
+    )
+    .expect("original native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("original source forms");
     let models = fsl_semantics::model::intake::admit_unit(

@@ -162,7 +162,10 @@ impl TimedSystem<'_, '_> {
             .model()
             .clock(holder.clock)
             .ok_or_else(|| stop(BROKEN))?;
-        if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+        if let Some(shape) = self
+            .system
+            .selected_record_clock_shape(field, stored, policy)?
+        {
             return super::super::clock_size::held_clock_slots(shape, policy, receive);
         }
         let Some((ClockPlaceStep::Field(first), path)) = field.path().split_first() else {

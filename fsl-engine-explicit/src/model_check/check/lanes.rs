@@ -279,7 +279,7 @@ pub(super) fn keyable(declared: &ValueType) -> bool {
 
 impl<S> Run<'_, '_, S>
 where
-    S: SubjectSystem + RetainedTransitionSystem + Sync,
+    S: SearchSystem,
     S::State: Send,
     S::TransitionId: Send,
 {
@@ -433,7 +433,9 @@ where
         }
         if reads_position {
             self.poll()?;
-            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| self.lane_stop(stop))?;
+            letters
+                .begin_position(&self.system.atom_state(state))
+                .map_err(|stop| self.lane_stop(stop))?;
         }
         let mut guard = None;
         if let Some(when) = (*when).filter(|_| reads_position) {

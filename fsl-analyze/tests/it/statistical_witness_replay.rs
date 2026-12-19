@@ -44,6 +44,8 @@ fn decide(
             max_witnesses,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
@@ -524,6 +526,8 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
                     max_witnesses: 3,
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                    audit_samples: Default::default(),
+                    execution: None,
                 },
             }],
             &Cancel::new(),
@@ -586,6 +590,8 @@ fn routed<'a>(
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
     }
 }

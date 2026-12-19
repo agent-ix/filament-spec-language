@@ -710,11 +710,16 @@ impl<'a> ModelSystem<'a> {
 
         if !state.populations.is_empty()
             || self.model.is_abstract(context)
-            || !self.model.members_declaring(context).is_some_and(|members| members.populations.is_empty())
+            || !self
+                .model
+                .members_declaring(context)
+                .is_some_and(|members| members.populations.is_empty())
         {
             return Err(malformed_contract_state());
         }
-        let declared = self.fields_of(context).ok_or_else(malformed_contract_state)?;
+        let declared = self
+            .fields_of(context)
+            .ok_or_else(malformed_contract_state)?;
         if fields.len() != declared.len() {
             if let Some(missing) = declared.get(fields.len()) {
                 refused_field(&missing.name);
@@ -728,7 +733,8 @@ impl<'a> ModelSystem<'a> {
             if let Some(cause) = cancel.tripped() {
                 return Err(super::ModelKeyError::Cancelled(cause).into());
             }
-            let value = row.get("value")
+            let value = row
+                .get("value")
                 .filter(|_| row.get("name").and_then(Json::as_str) == Some(&field.name))
                 .ok_or_else(|| {
                     refused_field(&field.name);
@@ -737,20 +743,26 @@ impl<'a> ModelSystem<'a> {
             let slot = if value.is_null() && field.optional {
                 FieldValue::Absent
             } else {
-                let value = self.contract_value_of_with_cancel(value, &field.value_type, cancel)
+                let value = self
+                    .contract_value_of_with_cancel(value, &field.value_type, cancel)
                     .inspect_err(|_| refused_field(&field.name))?;
-                bounds_hold &= self.member_bounds.iter()
+                bounds_hold &= self
+                    .member_bounds
+                    .iter()
                     .filter(|bound| bound.member == field.key)
                     .all(|bound| bound.violation(&value, self.types).is_none());
                 FieldValue::Present(value)
             };
             slots.push((field.name.as_str(), slot));
         }
-        let receiver = self.object_reference(context, "$contract-replay-root")
+        let receiver = self
+            .object_reference(context, "$contract-replay-root")
             .map_err(|_| malformed_contract_state())?;
         let closure = ObjectClosure::new(self.types, [(receiver.clone(), slots)], &[])
             .map_err(|_| malformed_contract_state())?;
-        let original = self.model.observation(state, super::state_document())
+        let original = self
+            .model
+            .observation(state, super::state_document())
             .map_err(|_| malformed_contract_state())?;
         let mut environment = ObjectEnvironment::new(closure);
         if let Some(extents) = original.environment.extents() {

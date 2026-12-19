@@ -60,6 +60,10 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
+    /// Caller-requested and selected evaluator plans, kept beside semantic
+    /// outcomes so execution provenance cannot affect outcome identity.
+    pub execution_plans:
+        std::collections::BTreeMap<RequestIndex, crate::analyze::ExecutionProvenance>,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
 }
@@ -167,7 +171,62 @@ pub fn run(
     cancel: &Cancel,
     certification: CertificationPolicy,
 ) -> ProviderResults {
-    let run = crate::analyze::RunInput::source(package);
+    run_input(
+        crate::analyze::RunInput::source(package),
+        binding,
+        provision,
+        items,
+        engines,
+        limits,
+        cancel,
+        certification,
+    )
+}
+
+/// Run negotiated provider items with an explicit caller-selected execution
+/// plan. The existing [`run`] entry remains interpreter-only by default.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the public boundary takes the checked subject, its items, the engines and the caller's limits, cancellation, certification and execution options"
+)]
+#[implements("FSpec-FR-520-AC-11", "FR-296-AC-4")]
+pub fn run_with_execution(
+    package: &CheckedPackage,
+    binding: &SubjectBinding<'_>,
+    provision: &SourceProvision,
+    items: &[NegotiatedItem],
+    engines: &Engines,
+    limits: &AnalyzeLimits,
+    cancel: &Cancel,
+    certification: CertificationPolicy,
+    execution: crate::analyze::ExecutionOptions<'_>,
+) -> ProviderResults {
+    run_input(
+        crate::analyze::RunInput::source(package).with_execution(execution),
+        binding,
+        provision,
+        items,
+        engines,
+        limits,
+        cancel,
+        certification,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "keeps the provider boundary and its strict and execution-aware entrypoints on one staging path"
+)]
+fn run_input(
+    run: crate::analyze::RunInput<'_>,
+    binding: &SubjectBinding<'_>,
+    provision: &SourceProvision,
+    items: &[NegotiatedItem],
+    engines: &Engines,
+    limits: &AnalyzeLimits,
+    cancel: &Cancel,
+    certification: CertificationPolicy,
+) -> ProviderResults {
     match analyze_bound(
         run,
         binding,
@@ -188,6 +247,7 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
+                execution_plans: outcome.execution_plans,
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
@@ -259,6 +319,7 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
+                execution_plans: Default::default(),
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
@@ -3620,6 +3681,7 @@ mod item_projection_tests {
             )],
             counterexamples: vec![],
             diagnostics: vec![],
+            execution_plans: Default::default(),
             output_admission: std::cell::RefCell::new(OutputAdmission::new(
                 OutputAdmissionLimits {
                     work_units: 100_000,

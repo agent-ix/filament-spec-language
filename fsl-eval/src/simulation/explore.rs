@@ -17,13 +17,13 @@ use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
 
 /// A finite-branching transition system the engine explores.
@@ -720,14 +720,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(
-        system,
-        limits,
-        identity,
-        max_depth,
-        SuccessorOrder::plain(),
-        poll,
-    )
+    explore(system, limits, identity, max_depth, SuccessorOrder::plain(), poll)
 }
 
 #[cfg(test)]
@@ -783,7 +776,8 @@ mod packed_queue_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        explore, ExplorationLimits, Limit, Outcome, PackedPayload, Stats, TransitionSystem,
+        explore, ExplorationLimits, Limit, Outcome, PackedPayload, Stats,
+        TransitionSystem,
     };
     use crate::simulation::order::SuccessorOrder;
     use crate::simulation::trace::replay_under;
@@ -821,8 +815,7 @@ mod packed_queue_tests {
         fn successors(
             &self,
             state: &Self::State,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
-        {
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
             let mut successors = Vec::new();
             if *state == 0 {
                 if self.distinct {
@@ -839,7 +832,7 @@ mod packed_queue_tests {
 
     #[trace("FR-101-AC-5", "FR-101-AC-7", "FSpec-FR-181-AC-16")]
     #[test]
-    fn duplicate_successor_does_not_spend_a_transition() {
+    fn duplicate_successors_are_coalesced_before_transition_accounting() {
         let identity = IdentityLimits::default();
         let run = |distinct| {
             explore(
@@ -884,11 +877,7 @@ mod packed_queue_tests {
         assert_eq!(
             inconsistent.outcome,
             Outcome::Stopped {
-                stats: Stats {
-                    states: 1,
-                    transitions: 0,
-                    depth: 0
-                },
+                stats: Stats { states: 1, transitions: 0, depth: 0 },
                 frontier: vec![key(0)],
                 cause: filament_semantic_value::catalog::CatalogCode::new(
                     "runtime_invariant",

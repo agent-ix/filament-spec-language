@@ -90,6 +90,8 @@ fn statistical_interval(world: &World, seed: u64) -> (Rational, Rational, Decisi
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )

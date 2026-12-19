@@ -573,7 +573,13 @@ impl ReferenceBindings {
         })?;
         self.with_policy_literals(
             literals,
-            ReferenceLiteralContext { model, types, populations, universes, initial },
+            ReferenceLiteralContext {
+                model,
+                types,
+                populations,
+                universes,
+                initial,
+            },
             budget,
         )
     }

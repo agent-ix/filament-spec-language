@@ -49,13 +49,20 @@ where
     let Ok(len) = u64::try_from(states.len()) else {
         return Err(E::from(TemporalRefusal::TraceTooLong));
     };
-    read_prepared_policy(prepared, instances, states, false, meter, |letters, meter| {
-        if closed {
-            crate::temporal::evaluate_plan_stutter(prepared.clause(), len, letters, meter)
-        } else {
-            crate::temporal::evaluate_open_prefix(prepared.clause(), len, letters, meter)
-        }
-    })
+    read_prepared_policy(
+        prepared,
+        instances,
+        states,
+        false,
+        meter,
+        |letters, meter| {
+            if closed {
+                crate::temporal::evaluate_plan_stutter(prepared.clause(), len, letters, meter)
+            } else {
+                crate::temporal::evaluate_open_prefix(prepared.clause(), len, letters, meter)
+            }
+        },
+    )
 }
 
 /// Read the producer's original tick policy over its time-stamped plan word.
@@ -76,13 +83,27 @@ where
     if states.is_empty() || states.len() != trace.stamps().len() {
         return Err(E::from(crate::temporal::TemporalRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
-                "plan-policy", "tick-plan-retains-original-states-and-stamps",
+                "plan-policy",
+                "tick-plan-retains-original-states-and-stamps",
             ),
         )));
     }
-    read_prepared_policy(prepared, instances, states, trace.is_lasso(), meter, |letters, meter| {
-        crate::temporal::evaluate_timed_clause(prepared.clause(), trace, letters, meter, |_, _, _, _| {})
-    })
+    read_prepared_policy(
+        prepared,
+        instances,
+        states,
+        trace.is_lasso(),
+        meter,
+        |letters, meter| {
+            crate::temporal::evaluate_timed_clause(
+                prepared.clause(),
+                trace,
+                letters,
+                meter,
+                |_, _, _, _| {},
+            )
+        },
+    )
 }
 
 fn read_prepared_policy<E>(
@@ -91,7 +112,13 @@ fn read_prepared_policy<E>(
     states: &[ModelSimState],
     plan_stutter: bool,
     meter: &mut Meter,
-    mut evaluate: impl FnMut(&mut ModelTemporalLetters<'_, '_, '_>, &mut Meter) -> Result<crate::temporal::TemporalOutcome, crate::temporal::TemporalRefusal>,
+    mut evaluate: impl FnMut(
+        &mut ModelTemporalLetters<'_, '_, '_>,
+        &mut Meter,
+    ) -> Result<
+        crate::temporal::TemporalOutcome,
+        crate::temporal::TemporalRefusal,
+    >,
 ) -> Result<crate::temporal::TemporalOutcome, E>
 where
     E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,

@@ -25,7 +25,10 @@ pub(crate) use expression::OperationClause;
 pub(crate) use expression::evaluate_bound_frame;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::{evaluate_clause_set, evaluate_plan_clause_set, ClauseHost};
-pub(crate) use expression::evaluate_source_clause_with_observation_using_allocation;
+pub(crate) use expression::{
+    evaluate_checked_clause_with_session_limits,
+    evaluate_source_clause_with_observation_using_allocation,
+};
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 #[cfg(test)]
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
@@ -129,7 +132,10 @@ pub(crate) use expression::evaluate_over_admitted_environment;
 pub(crate) use expression::evaluate_prepared_package_join_with_points_diagnostic;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
-pub(crate) use expression::evaluate_state_predicate_with_reference_bindings;
+pub(crate) use expression::{
+    evaluate_state_predicate_with_reference_bindings,
+    evaluate_state_predicate_with_reference_bindings_and_session_limits,
+};
 pub(crate) use expression::evaluate_join_predicate;
 pub use expression::object_environment_refusal;
 pub use expression::post_targets::{PostTarget, PostTargets};

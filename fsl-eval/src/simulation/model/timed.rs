@@ -76,7 +76,9 @@ struct TimedCandidateInput<'v, 'i> {
 }
 
 use filament_checked::key::DeclarationKey;
-use fsl_semantics::model::object_environment::{ClockSlotKey, ClockSlotObservation, PlacePresences};
+use fsl_semantics::model::object_environment::{
+    ClockSlotKey, ClockSlotObservation, PlacePresences,
+};
 use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
@@ -96,11 +98,11 @@ mod layout;
 mod plan_regions;
 pub use plan_regions::{advance_native_plan_frontier, native_plan_regions, PlanRegionFailure};
 mod weighted_plan_regions;
+use layout::Layout;
 pub use weighted_plan_regions::{
     native_weighted_draw_regions, weighted_plan_regions, NativeWeightedPlanHistory,
     NativeWeightedPlanScenario,
 };
-use layout::Layout;
 pub(super) mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};
 use local_admission::{map_entry, text_copy, visit};
@@ -1208,7 +1210,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             else {
                 continue;
             };
-            if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+            if let Some(shape) = self
+                .system
+                .selected_record_clock_shape(field, stored, policy)?
+            {
                 live = live.saturating_add(super::clock_size::held_clock_count(shape, policy)?);
                 continue;
             }
@@ -1669,7 +1674,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 self.live_in_policy(place, state, policy)?,
             );
         }
-        if let Some(observations) = self.system.clock_size_observations(state, slots.len(), policy)? {
+        if let Some(observations) =
+            self.system
+                .clock_size_observations(state, slots.len(), policy)?
+        {
             slots.insert(
                 ClockSlotKey::SelectedSizes,
                 ClockSlotObservation::Sizes(observations),
@@ -1891,7 +1899,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
             return Ok(false);
         };
-        if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+        if let Some(shape) = self
+            .system
+            .selected_record_clock_shape(field, stored, policy)?
+        {
             return super::clock_size::held_clock_at(shape, &place.slots, policy);
         }
         if let Some(map) = self.system.selected_clock_map(field, stored, policy)? {
@@ -1901,9 +1912,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             // A coordinate addresses a held typed entry. It never supplies
             // the key of a Map or makes an absent key live.
             visit(policy, 1)?;
-            return Ok(map.entries().get(*coordinate).is_some_and(|(_key, occupancy)| {
-                matches!(occupancy, filament_exact::Value::Boolean(true))
-            }));
+            return Ok(map
+                .entries()
+                .get(*coordinate)
+                .is_some_and(|(_key, occupancy)| {
+                    matches!(occupancy, filament_exact::Value::Boolean(true))
+                }));
         }
         // An `Option<Clock>` place is live while its presence bit is set
         // (FR-230 "Presence bit").
@@ -3249,7 +3263,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut steps = Vec::new();
         for instance in self.instances(&vector, state, &before) {
             if let Some(step) = self.guarded_step_for_candidate(
-                TimedCandidateInput { vector: &vector, instance: &instance },
+                TimedCandidateInput {
+                    vector: &vector,
+                    instance: &instance,
+                },
                 state,
                 invocation,
                 post,
@@ -3489,7 +3506,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let after = self.within_max_clocks(post, key_policy)?;
                 for instance in &instances {
                     if let Some(step) = self.guarded_step_for_candidate(
-                        TimedCandidateInput { vector: &vector, instance },
+                        TimedCandidateInput {
+                            vector: &vector,
+                            instance,
+                        },
                         state,
                         transition,
                         post,
@@ -4984,7 +5004,8 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
         &mut self,
         position: crate::temporal::TemporalPosition,
     ) -> Result<(), crate::temporal::LetterStop> {
-        self.letters.begin_temporal_position(self.state_at(position), position)
+        self.letters
+            .begin_temporal_position(self.state_at(position), position)
     }
 
     fn atom(

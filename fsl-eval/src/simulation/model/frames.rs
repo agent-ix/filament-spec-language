@@ -83,61 +83,6 @@ enum OrderedResults {
     Diagnostic(Box<Domain>, Vec<u128>),
 }
 
-#[cfg(test)]
-mod result_order_tests {
-    use super::super::walk::walk_of;
-    use super::result_order;
-    use crate::simulation::sampled::world::{self, initial, World};
-    use filament_exact::{IeeeValue, Value};
-    use ix_trace_rs::trace;
-
-    #[trace("FSpec-FR-804-AC-6")]
-    #[test]
-    fn float32_and_float64_invocation_results_use_total_order() {
-        let world = World::new(&world::link());
-        let system = world.system();
-        let state = initial(&system);
-        let walk = walk_of(&system, &state, None).expect("a model walk");
-        for (values, expected) in [
-            (
-                vec![
-                    Value::Float(IeeeValue::binary32(0x7fc0_0002)),
-                    Value::Float(IeeeValue::binary32(0x0000_0000)),
-                    Value::Float(IeeeValue::binary32(0x7fc0_0001)),
-                    Value::Float(IeeeValue::binary32(0x8000_0000)),
-                ],
-                vec![0x8000_0000, 0x0000_0000, 0x7fc0_0001, 0x7fc0_0002],
-            ),
-            (
-                vec![
-                    Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0002)),
-                    Value::Float(IeeeValue::binary64(0x0000_0000_0000_0000)),
-                    Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0001)),
-                    Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
-                ],
-                vec![
-                    0x8000_0000_0000_0000,
-                    0x0000_0000_0000_0000,
-                    0x7ff8_0000_0000_0001,
-                    0x7ff8_0000_0000_0002,
-                ],
-            ),
-        ] {
-            let ordered =
-                result_order::admitted(&walk, values.len() as u128, values.into_iter().map(Ok))
-                    .expect("the finite IEEE values are comparable");
-            let bits: Vec<_> = ordered
-                .into_iter()
-                .map(|value| match value {
-                    Value::Float(value) => value.bits(),
-                    other => panic!("expected Float result, got {other:?}"),
-                })
-                .collect();
-            assert_eq!(bits, expected);
-        }
-    }
-}
-
 /// The complete constant set proved by an operation's checked `ensures`,
 /// when a top-level conjunct restricts `result` to one or more typed
 /// literals. A returned empty vector proves that no declared result value

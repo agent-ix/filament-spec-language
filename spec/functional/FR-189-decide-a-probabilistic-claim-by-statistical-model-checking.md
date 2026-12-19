@@ -62,11 +62,12 @@ pub struct StatisticalRequest<'a> {
     pub claim: &'a CheckedProbabilisticClaim,       // FR-186, scheduler Workload, confidence Some
     pub method: StatisticalMethod,
     pub seed: u64,
-    pub audit_samples: Option<u64>,                 // phase 2, FR-1055; statistical.audit_samples; explicit positive count required for a non-interpreter backend
+    pub audit_samples: Option<u64>,                 // phase 2, FR-1055; statistical.audit_samples; explicit positive count required for every backend
     pub sampler: DefinitionRef,                     // checked by identity: filament.simulation.sampler/v1 (FR-188)
     pub limits: StatisticalLimits,                  // FR-191
     pub max_witnesses: u32,                         // FR-193; default 8
     pub workers: usize,                             // FR-191 "Workers": setting `statistical.workers`, default 1
+    pub execution: Option<ExecutionPlanRequest>,     // FR-1054; strict interpreter when absent
 }
 pub enum StatisticalMethod { Okamoto, Sprt, ClopperPearson, Regenerative { min_cycles: u64 } }
 
@@ -78,10 +79,22 @@ pub fn check_statistical(
 
 The phase-2 backend seam uses this existing request for the caller's
 interpreter-audit sample count. `audit_samples` is not a budget and enters
-neither the probabilistic claim nor its obligation identity. Its explicit
-presence policy, valid counts, typed request refusals and deterministic
-selection are [FR-1055](FR-1055-keep-certificate-checks-and-replay-on-the-interpreter.md).
+neither the probabilistic claim nor its obligation identity. Every request,
+including an interpreter-only request, requires an explicit positive count;
+omission and zero are typed request refusals before any sample draw. An
+interpreter-only run with a positive count performs no duplicate evaluation.
+Its valid counts, refusal precedence and deterministic selection are
+[FR-1055](FR-1055-keep-certificate-checks-and-replay-on-the-interpreter.md).
 No numeric default or existing-source implementation is implied.
+
+`execution` is engine-control metadata, not a statistical method, budget,
+claim input or obligation-identity input. When absent, EN-4 uses a strict
+interpreter primary. When present, its primary is strict and its optional
+single alternate is attempted only after an eligible typed preflight refusal,
+before any sample draw or semantic debit. A semantic admission refusal,
+prepare Limit, Cancelled or Fault stops the run without trying the alternate.
+The outer analyze item reports the requested plan, primary refusal when one
+occurred, and actual selected plan separately from the measured result.
 
 ## Outputs
 

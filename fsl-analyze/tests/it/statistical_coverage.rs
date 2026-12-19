@@ -75,6 +75,8 @@ fn decide(world: &World, seed: u64) -> StatisticalVerdict {
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
@@ -98,6 +100,8 @@ fn completed_decision(world: &World, seed: u64, method: StatisticalMethod) -> St
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )

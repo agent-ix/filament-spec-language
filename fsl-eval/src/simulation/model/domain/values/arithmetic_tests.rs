@@ -6,9 +6,9 @@ use super::copy_tests::with_native_routes;
 use super::text_tests::{CopyAdmission, LIMITS};
 use super::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::trace;
 
 #[derive(Clone, Copy)]

@@ -396,6 +396,7 @@ impl World {
         };
         let run = check_state_graph(
             StateGraphRequest {
+                session_limits: fsl_eval::execution::resolved_session_limits(1_048_576),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 subject: self.subject(&package, universes),

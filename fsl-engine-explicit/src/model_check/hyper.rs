@@ -111,6 +111,7 @@ use std::rc::Rc;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
@@ -118,7 +119,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::execution_plan::ModelEvaluationRequirement;
 use fsl_eval::automaton::{AutomatonError, PropertyAutomaton};
+use fsl_eval::execution::EntrySelection;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
@@ -242,6 +245,65 @@ pub struct HyperCheckRequest<'a> {
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
     /// bytes"); `None` runs on the published default.
     pub retained: Option<&'a Budget>,
+}
+
+/// Derive the model entries used by one hypercheck: every selected subject's
+/// transition and invariant clauses plus the checked package roots for the
+/// hyper clause's `holds` and aggregate atoms.
+pub fn hyper_evaluation_requirements<'a>(
+    request: &HyperCheckRequest<'a>,
+) -> Result<Vec<ModelEvaluationRequirement<'a>>, InternalFault> {
+    evaluation_requirements_for_hyper_clause(request.evaluator_clause, &request.subjects)
+}
+
+/// Derive the model entries used by one single-existential hypercheck.
+pub fn single_existential_evaluation_requirement<'a>(
+    request: &SingleExistentialRequest<'a>,
+) -> Result<ModelEvaluationRequirement<'a>, InternalFault> {
+    let mut requirements = evaluation_requirements_for_hyper_clause(
+        request.evaluator_clause,
+        std::slice::from_ref(&request.subject),
+    )?;
+    requirements
+        .pop()
+        .ok_or_else(|| InternalFault::new("execution-plan", "one-hyper-subject-requirement"))
+}
+
+fn evaluation_requirements_for_hyper_clause<'a>(
+    evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
+    subjects: &[ModelSubject<'a>],
+) -> Result<Vec<ModelEvaluationRequirement<'a>>, InternalFault> {
+    let mut atom_entries = Vec::new();
+    for (index, node) in evaluator_clause.formula().nodes().iter().enumerate() {
+        if !matches!(node, FormulaNode::Holds | FormulaNode::Aggregate) {
+            continue;
+        }
+        let atom = FormulaNodeId::from_arena_index(index);
+        let entry = evaluator_clause.package_atoms().get(&index).map_or_else(
+            || EntrySelection::expression(None),
+            |(key, _)| EntrySelection::expression(Some(key.clone())),
+        );
+        if !atom_entries.contains(&entry) {
+            atom_entries.push(entry);
+        }
+        // Keep this conversion checked against the formula arena's canonical
+        // indexing; it also documents that package atom keys use node indices.
+        if atom.index() != index {
+            return Err(InternalFault::new(
+                "execution-plan",
+                "hyper-atom-index-matches-formula-arena",
+            ));
+        }
+    }
+    subjects
+        .iter()
+        .map(|subject| {
+            super::execution::model_evaluation_requirement_for_subject(
+                subject,
+                atom_entries.iter().cloned(),
+            )
+        })
+        .collect()
 }
 
 type CombineHyperInstances = fn(

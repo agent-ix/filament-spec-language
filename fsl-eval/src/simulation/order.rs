@@ -6,8 +6,8 @@
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 
 /// One initial state, keyed before admission.
@@ -108,7 +108,9 @@ impl<S> SuccessorOrder<S> {
         Self::checking(|_, _| true)
     }
 
-    pub(super) const fn checking(same_payload: fn(&S, &S) -> bool) -> Self {
+    pub(super) const fn checking(
+        same_payload: fn(&S, &S) -> bool,
+    ) -> Self {
         Self { same_payload }
     }
 }
@@ -121,8 +123,8 @@ impl<S> Clone for SuccessorOrder<S> {
     }
 }
 
-/// Expand in canonical order, retaining one occurrence of each transition and
-/// state key pair.
+/// Expand in canonical order under the run's accounting contract. The
+/// successor contract retains one occurrence of each transition and state key.
 pub(super) fn expand_under<S: TransitionSystem>(
     system: &S,
     state: &S::State,
@@ -141,7 +143,7 @@ type RawExpansion<S> = Result<
     ExpansionStop,
 >;
 
-/// Order an expansion produced with the caller's live cancellation handle.
+/// Order, validate and coalesce an expansion under the single accounting.
 #[implements("FSpec-FR-181-AC-16")]
 pub(super) fn order_expansion<S: TransitionSystem>(
     system: &S,

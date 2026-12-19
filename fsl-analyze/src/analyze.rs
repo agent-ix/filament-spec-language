@@ -72,9 +72,9 @@ pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
 pub use fsl_replay_base::source_provision::SourceProvision;
 pub use request::{
-    analyze, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem, HybridItem, ItemForm,
-    ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, ProvisionRefusal,
-    TemporalItem,
+    analyze, analyze_with_execution, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem,
+    HybridItem, ItemForm, ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits,
+    ProvisionRefusal, TemporalItem,
 };
 
 use filament_checked::model::capability::Capability;
@@ -724,6 +724,234 @@ pub struct RunInput<'a> {
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation identity for function-target replay.
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// Caller-selected evaluator plans and supplied implementations.
+    /// This is execution context only; it is not part of a semantic request
+    /// or outcome identity. When absent, EN-1 and EN-4 use their strict
+    /// interpreter paths.
+    pub execution: Option<ExecutionOptions<'a>>,
+}
+
+/// Optional caller-selected evaluator plans for one analyze run.
+///
+/// Each eligible EN-1 and EN-4 engine item preflights this primary/alternate
+/// request for its whole route run. EN-1 consumes its exploration selection;
+/// EN-4 has no exploration mode. The supplied implementations are borrowed
+/// for this analyze operation and are never serialized.
+#[derive(Clone)]
+pub struct ExecutionOptions<'a> {
+    /// The required plan and the sole eligible-preflight alternate.
+    pub plans: fsl_engine_kernel::execution_plan::ExecutionPlanRequest<
+        filament_eval::ExecutionBackendChoice,
+    >,
+    /// Caller-supplied AOT/JIT implementations. Interpreter is always
+    /// available without a supplied implementation.
+    pub backends: fsl_eval::execution::SuppliedBackends<'a>,
+    /// Compile bounds applied during backend preparation.
+    pub prepare_limits: fsl_eval::execution::PrepareLimits,
+    pub(crate) provenance: std::sync::Arc<
+        std::sync::Mutex<std::collections::BTreeMap<RequestIndex, ExecutionProvenance>>,
+    >,
+}
+
+impl<'a> ExecutionOptions<'a> {
+    /// Construct caller-selected execution options with an empty run-scoped
+    /// provenance collector.
+    #[must_use]
+    pub fn new(
+        plans: fsl_engine_kernel::execution_plan::ExecutionPlanRequest<
+            filament_eval::ExecutionBackendChoice,
+        >,
+        backends: fsl_eval::execution::SuppliedBackends<'a>,
+        prepare_limits: fsl_eval::execution::PrepareLimits,
+    ) -> Self {
+        Self {
+            plans,
+            backends,
+            prepare_limits,
+            provenance: std::sync::Arc::default(),
+        }
+    }
+
+    /// Borrow the shared kernel execution context for one route call.
+    pub(crate) fn context<'b>(
+        &'b self,
+        cancel: &'b filament_exact::Cancel,
+        call_limits: &'b fsl_eval::execution::CallLimits,
+    ) -> fsl_engine_kernel::execution_plan::PlanExecutionContext<
+        'b,
+        filament_eval::ExecutionBackendChoice,
+    > {
+        fsl_engine_kernel::execution_plan::PlanExecutionContext {
+            request: self.plans,
+            backends: &self.backends,
+            prepare_limits: &self.prepare_limits,
+            call_limits,
+            cancel,
+        }
+    }
+
+    /// Record one route's ordered preflight attempts and selected plan.
+    pub(crate) fn record(
+        &self,
+        index: RequestIndex,
+        requested: fsl_engine_kernel::execution_plan::ExecutionPlanRequest<
+            filament_eval::ExecutionBackendChoice,
+        >,
+        actual: fsl_engine_kernel::execution_plan::ExecutionPlan<
+            filament_eval::ExecutionBackendChoice,
+        >,
+        attempts: impl IntoIterator<
+            Item = fsl_engine_kernel::execution_plan::PlanAttempt<
+                filament_eval::ExecutionBackendChoice,
+                fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+                    fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+                >,
+            >,
+        >,
+    ) {
+        use fsl_engine_kernel::execution_plan::PlanAttemptOutcome;
+        let attempted = attempts
+            .into_iter()
+            .map(|attempt| ExecutionAttempt {
+                plan: attempt.plan,
+                refusal: match &attempt.outcome {
+                    PlanAttemptOutcome::EligibleRefusal(refusal)
+                    | PlanAttemptOutcome::TerminalRefusal(refusal) => Some(refusal.clone()),
+                    PlanAttemptOutcome::Selected | PlanAttemptOutcome::PreparationStopped => None,
+                },
+                outcome: match attempt.outcome {
+                    PlanAttemptOutcome::Selected => ExecutionAttemptOutcome::Selected,
+                    PlanAttemptOutcome::EligibleRefusal(_) => {
+                        ExecutionAttemptOutcome::EligibleRefusal
+                    }
+                    PlanAttemptOutcome::TerminalRefusal(_) => {
+                        ExecutionAttemptOutcome::TerminalRefusal
+                    }
+                    PlanAttemptOutcome::PreparationStopped => {
+                        ExecutionAttemptOutcome::PreparationStopped
+                    }
+                },
+            })
+            .collect();
+        self.provenance
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                index,
+                ExecutionProvenance {
+                    requested,
+                    attempted,
+                    actual: Some(actual),
+                    failure: None,
+                },
+            );
+    }
+
+    /// Preserve a typed plan-selection failure beside the item's ordinary
+    /// terminal record, without putting it in semantic outcome identity.
+    pub(crate) fn record_failure(
+        &self,
+        index: RequestIndex,
+        failure: fsl_engine_kernel::execution_plan::PlanSelectionFailure<
+            filament_eval::ExecutionBackendChoice,
+            fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+                fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+            >,
+            fsl_engine_kernel::execution_plan::WorkerPlanStop<
+                fsl_eval::execution::PrepareFailure,
+            >,
+        >,
+    ) {
+        use fsl_engine_kernel::execution_plan::{PlanAttemptOutcome, PlanSelectionFailure};
+        let (requested, attempts, failure_kind) = match failure {
+            PlanSelectionFailure::InvalidAlternate { request } => (
+                request,
+                Vec::new(),
+                ExecutionSelectionFailure::InvalidAlternate,
+            ),
+            PlanSelectionFailure::Refused { request, attempts } => {
+                (request, attempts, ExecutionSelectionFailure::Refused)
+            }
+            PlanSelectionFailure::TerminalRefusal { request, attempts } => (
+                request,
+                attempts,
+                ExecutionSelectionFailure::TerminalRefusal,
+            ),
+            PlanSelectionFailure::PreparationStopped {
+                request,
+                attempts,
+                plan,
+                stop,
+            } => (
+                request,
+                attempts,
+                ExecutionSelectionFailure::PreparationStopped { plan, stop },
+            ),
+        };
+        let attempted = attempts
+            .into_iter()
+            .map(|attempt| ExecutionAttempt {
+                plan: attempt.plan,
+                refusal: match &attempt.outcome {
+                    PlanAttemptOutcome::EligibleRefusal(refusal)
+                    | PlanAttemptOutcome::TerminalRefusal(refusal) => Some(refusal.clone()),
+                    PlanAttemptOutcome::Selected | PlanAttemptOutcome::PreparationStopped => None,
+                },
+                outcome: match attempt.outcome {
+                    PlanAttemptOutcome::Selected => ExecutionAttemptOutcome::Selected,
+                    PlanAttemptOutcome::EligibleRefusal(_) => {
+                        ExecutionAttemptOutcome::EligibleRefusal
+                    }
+                    PlanAttemptOutcome::TerminalRefusal(_) => {
+                        ExecutionAttemptOutcome::TerminalRefusal
+                    }
+                    PlanAttemptOutcome::PreparationStopped => {
+                        ExecutionAttemptOutcome::PreparationStopped
+                    }
+                },
+            })
+            .collect();
+        self.provenance
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                index,
+                ExecutionProvenance {
+                    requested,
+                    attempted,
+                    actual: None,
+                    failure: Some(failure_kind),
+                },
+            );
+    }
+
+    /// Record an invariant fault while deriving a route's execution roots,
+    /// before the shared selector can begin.
+    pub(crate) fn record_requirement_fault(
+        &self,
+        index: RequestIndex,
+        cause: fsl_foundation::diagnostic::CatalogCode,
+    ) {
+        self.provenance
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                index,
+                ExecutionProvenance {
+                    requested: self.plans,
+                    attempted: Vec::new(),
+                    actual: None,
+                    failure: Some(ExecutionSelectionFailure::RequirementFault(cause)),
+                },
+            );
+    }
+
+    fn provenance_snapshot(&self) -> std::collections::BTreeMap<RequestIndex, ExecutionProvenance> {
+        self.provenance
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl<'a> RunInput<'a> {
@@ -735,6 +963,7 @@ impl<'a> RunInput<'a> {
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
             invocation: None,
             source_observation: None,
+            execution: None,
         }
     }
 
@@ -758,6 +987,16 @@ impl<'a> RunInput<'a> {
         source_observation: fsl_semantics::model::observation::DocumentRef,
     ) -> Self {
         self.source_observation = Some(source_observation);
+        self
+    }
+
+    /// Select the evaluator plan for eligible EN-1 and EN-4 requests in this
+    /// run. Existing callers that omit this option retain interpreter-only
+    /// execution.
+    #[must_use]
+    #[implements("FR-296-AC-4")]
+    pub fn with_execution(mut self, execution: ExecutionOptions<'a>) -> Self {
+        self.execution = Some(execution);
         self
     }
 }
@@ -1865,10 +2104,83 @@ pub struct AnalyzeOutcome {
     /// EN-7's closed-form outcome, with its evidence, for each item it
     /// settled (FR-247, FR-633).
     pub closed_form: std::collections::BTreeMap<RequestIndex, fsl_replay::ClosedFormOutcome>,
+    /// Caller-requested and selected evaluator plans, kept beside semantic
+    /// outcomes so execution provenance cannot affect outcome identity.
+    pub execution_plans: std::collections::BTreeMap<RequestIndex, ExecutionProvenance>,
     /// The package graphs a result document writes its node ids against.
     pub graphs: DocumentGraphs,
     /// One request-owned budget shared across every document projection.
     pub(crate) output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
+}
+
+/// Per-item evaluator selection metadata reported outside semantic outcome
+/// and qualification identity.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutionProvenance {
+    /// The caller's original primary and optional alternate.
+    pub requested: fsl_engine_kernel::execution_plan::ExecutionPlanRequest<
+        filament_eval::ExecutionBackendChoice,
+    >,
+    /// Plans attempted during preflight, in caller-visible order.
+    pub attempted: Vec<ExecutionAttempt>,
+    /// The plan selected for this item, if one reached execution.
+    pub actual: Option<
+        fsl_engine_kernel::execution_plan::ExecutionPlan<filament_eval::ExecutionBackendChoice>,
+    >,
+    /// Typed preflight failure, when no plan was selected.
+    pub failure: Option<ExecutionSelectionFailure>,
+}
+
+/// Outcome class for one plan preflight attempt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutionAttempt {
+    /// The exact plan attempted.
+    pub plan:
+        fsl_engine_kernel::execution_plan::ExecutionPlan<filament_eval::ExecutionBackendChoice>,
+    /// Typed eligible or terminal refusal for this attempt, when present.
+    pub refusal: Option<
+        fsl_engine_kernel::execution_plan::WorkerPlanRefusal<
+            fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+        >,
+    >,
+    /// Whether this attempt selected the run or ended preflight.
+    pub outcome: ExecutionAttemptOutcome,
+}
+
+/// Stable route-independent preflight result class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutionAttemptOutcome {
+    /// This plan was selected for execution.
+    Selected,
+    /// This plan had an eligible refusal and the alternate was tried.
+    EligibleRefusal,
+    /// This plan had a terminal refusal.
+    TerminalRefusal,
+    /// Preparation stopped because of a limit, cancellation or fault.
+    PreparationStopped,
+}
+
+/// Typed reason plan selection stopped without choosing a plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ExecutionSelectionFailure {
+    /// The route could not derive its authenticated evaluator roots.
+    RequirementFault(fsl_foundation::diagnostic::CatalogCode),
+    /// The alternate duplicated the primary plan.
+    InvalidAlternate,
+    /// Every offered plan had an eligible preflight refusal.
+    Refused,
+    /// A terminal typed refusal stopped selection.
+    TerminalRefusal,
+    /// Preparation reached a limit, cancellation or fault.
+    PreparationStopped {
+        /// The plan whose preparation stopped.
+        plan:
+            fsl_engine_kernel::execution_plan::ExecutionPlan<filament_eval::ExecutionBackendChoice>,
+        /// The original typed prepare stop.
+        stop: fsl_engine_kernel::execution_plan::WorkerPlanStop<
+            fsl_eval::execution::PrepareFailure,
+        >,
+    },
 }
 
 /// The node graphs of the packages a run analyzed, which index the node ids of
@@ -4219,6 +4531,7 @@ type Work<'a> = Box<
             Option<&OccurrenceKey>,
             Option<DiagnosticExecution<'diagnostic>>,
             &mut fsl_foundation::budget::OutputAdmission,
+            Option<&ExecutionOptions<'a>>,
         ) -> Result<EngineReport, AnalyzeRefusal>
         + 'a,
 >;
@@ -4261,6 +4574,8 @@ pub struct AnalyzeItem<'a> {
     operation_contract_finite_bound_available: Option<bool>,
     /// The built native work may generate RA load-buffering diagnostics.
     diagnostic_grant_required: bool,
+    /// Caller-selected evaluator plan shared with eligible EN-1/EN-4 work.
+    execution: Option<ExecutionOptions<'a>>,
 }
 
 impl<'a> AnalyzeItem<'a> {
@@ -4339,6 +4654,7 @@ impl<'a> AnalyzeItem<'a> {
             hybrid: false,
             operation_contract_finite_bound_available: None,
             diagnostic_grant_required: false,
+            execution: None,
         }
     }
 
@@ -4379,7 +4695,9 @@ impl<'a> AnalyzeItem<'a> {
             family,
             mode,
             backend,
-            move |cancel, engine, _claim, _diagnostic, _output_owner| Ok(work(cancel, engine)),
+            move |cancel, engine, _claim, _diagnostic, _output_owner| {
+                Ok(work(cancel, engine))
+            },
         )
     }
 
@@ -4406,7 +4724,7 @@ impl<'a> AnalyzeItem<'a> {
             disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, _claim, diagnostic, _output| {
+                move |cancel, engine, _claim, diagnostic, _output, _execution| {
                     Ok(work(cancel, engine, diagnostic))
                 },
             ))),
@@ -4415,6 +4733,7 @@ impl<'a> AnalyzeItem<'a> {
             hybrid: false,
             operation_contract_finite_bound_available: None,
             diagnostic_grant_required: false,
+            execution: None,
         }
     }
 
@@ -4443,7 +4762,7 @@ impl<'a> AnalyzeItem<'a> {
             disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, claim, diagnostic, owner| {
+                move |cancel, engine, claim, diagnostic, owner, _execution| {
                     work(cancel, engine, claim, diagnostic, owner)
                 },
             ))),
@@ -4452,6 +4771,42 @@ impl<'a> AnalyzeItem<'a> {
             hybrid: false,
             operation_contract_finite_bound_available: None,
             diagnostic_grant_required: false,
+            execution: None,
+        }
+    }
+
+    /// Engine work that may use the caller-selected evaluator plan.
+    #[implements("FR-281-AC-1")]
+    pub(crate) fn new_with_execution(
+        index: RequestIndex,
+        kind: Capability,
+        family: Option<DeclarationFamily>,
+        mode: Mode,
+        backend: &str,
+        work: impl for<'diagnostic> FnOnce(
+                &Cancel,
+                &Engine,
+                Option<&OccurrenceKey>,
+                Option<DiagnosticExecution<'diagnostic>>,
+                &mut fsl_foundation::budget::OutputAdmission,
+                Option<&ExecutionOptions<'a>>,
+            ) -> Result<EngineReport, AnalyzeRefusal>
+            + 'a,
+    ) -> Self {
+        Self {
+            index,
+            kind,
+            family,
+            mode,
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
+            diagnostic: None,
+            work: Some(ItemWork::Engine(Box::new(work))),
+            required: false,
+            claim: None,
+            hybrid: false,
+            operation_contract_finite_bound_available: None,
+            diagnostic_grant_required: false,
+            execution: None,
         }
     }
 
@@ -4474,6 +4829,7 @@ impl<'a> AnalyzeItem<'a> {
             hybrid: false,
             operation_contract_finite_bound_available: None,
             diagnostic_grant_required: false,
+            execution: None,
         }
     }
 
@@ -6282,6 +6638,7 @@ fn run(
         hybrid,
         operation_contract_finite_bound_available,
         diagnostic_grant_required: _,
+        execution,
     } = item;
     let record = |settlement| Ok::<_, AnalyzeRefusal>(AnalyzeRecord::of(index, settlement));
     let disposed = |kind, diagnostic| {
@@ -6376,6 +6733,7 @@ fn run(
             claim.as_ref(),
             diagnostic_execution.filter(|_| diagnostic_route),
             output_admission,
+            execution.as_ref(),
         )?,
         ItemWork::Provider(work) => crate::provider::finish(
             *work,

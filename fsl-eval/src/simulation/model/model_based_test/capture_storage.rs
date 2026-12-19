@@ -65,9 +65,9 @@ pub(super) fn retain_capture(
                 .results(admitted_bytes),
         )?;
         if values.try_reserve_exact(1).is_err() {
-            return Err(LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested: bytes,
-            }));
+            return Err(LetterStop::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
+            ));
         }
     }
     meter.charge(

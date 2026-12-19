@@ -229,6 +229,8 @@ fn run_workers(
             max_witnesses,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
@@ -526,6 +528,8 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
         )
@@ -1072,6 +1076,8 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
         )
@@ -1125,6 +1131,8 @@ fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
         )
@@ -1178,6 +1186,8 @@ fn model_worker_request_is_capped_to_available_parallelism() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
         move |_, event| match event {
@@ -1234,6 +1244,8 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
         move |_, event| match event {
@@ -1284,6 +1296,8 @@ fn parallel_model_workers_are_reused_across_sample_batches() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
         move |_, event| {
@@ -1330,6 +1344,8 @@ fn model_worker_panic_terminates_the_ordered_batch() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
             |trace, event| {
@@ -1383,6 +1399,8 @@ fn model_worker_cancellation_keeps_the_one_worker_prefix() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &cancel,
             move |trace, event| {
@@ -1729,6 +1747,8 @@ fn run_timed_method_with_limits(
             max_witnesses,
             symmetry: Vec::new(),
             timed_sampling,
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
@@ -1972,6 +1992,8 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
@@ -3101,6 +3123,8 @@ fn two_symmetric_servers_run_one_test() {
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry,
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         }
     }
     let verdict = completed(check_statistical(
@@ -3162,6 +3186,8 @@ fn two_symmetric_servers_run_one_test_under_any_operation_weights() {
                 max_witnesses: DEFAULT_MAX_WITNESSES,
                 symmetry: interchangeable(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
         ));
@@ -3200,6 +3226,8 @@ fn mirrored_initial_states_merge_into_two_orbits() {
                 max_witnesses: DEFAULT_MAX_WITNESSES,
                 symmetry,
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
         ))
@@ -3238,6 +3266,8 @@ fn another_sampler_is_refused() {
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     );
@@ -4637,6 +4667,8 @@ fn served_over(
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )

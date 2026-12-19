@@ -435,6 +435,7 @@ impl PreparedEntries for PreparedJit<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         meter: &mut Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -486,7 +487,7 @@ impl PreparedEntries for PreparedJit<'_> {
                 .as_ref()
                 .map(|observation| &observation.environment),
             peak_live_occurrences,
-            SessionLimits::default().live_occurrences,
+            limits.session.live_occurrences,
         );
         let arguments = registers(compiled, &clause_arguments, &mut frame)?;
         let status = compiled.entry.call(&mut frame, &arguments);

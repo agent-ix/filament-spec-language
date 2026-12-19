@@ -22,7 +22,7 @@ use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
-    sample_model_walk_observed_keyed, ModelSimState, ModelSystem, ModelWalkSettings,
+    sample_model_walk_observed_keyed_for_execution, ModelSimState, ModelWalkSettings,
     PredicateReading,
 };
 use fsl_eval::simulation::{
@@ -150,16 +150,17 @@ impl<T: Clone + Eq> ObservedClosure<T> {
 }
 
 /// Phase 0 of one run.
-pub(super) struct Phase<'r, 'a> {
-    pub(super) system: &'r ModelSystem<'a>,
+pub(super) struct Phase<'r, System> {
+    pub(super) system: &'r System,
     pub(super) limits: &'r ModelCheckLimits,
     pub(super) horizon: Option<usize>,
     pub(super) seed: u64,
     pub(super) cancel: &'r Cancel,
+    pub(super) call_limits: &'r fsl_eval::execution::CallLimits,
     pub(super) budgets: Budgets,
 }
 
-impl Phase<'_, '_> {
+impl<'a, System: super::super::check::ModelRunSystem<'a>> Phase<'_, System> {
     /// Run phase 0 for `instances`, the `possible` item instances of the
     /// request, retaining its accumulated walk evidence when a cancellation, a meter or an
     /// overflowing trace index stopped it, before the first walk in the last
@@ -298,7 +299,7 @@ impl Phase<'_, '_> {
         let mut halt: Option<Result<Halt, ModelCheckRefusal>> = None;
         let mut position = 0;
         let mut closure = ObservedClosure::<ModelTransition>::default();
-        let walked = sample_model_walk_observed_keyed(
+        let walked = sample_model_walk_observed_keyed_for_execution(
             self.system,
             initial,
             ModelWalkSettings {
@@ -321,9 +322,12 @@ impl Phase<'_, '_> {
                     .filter(|index| found[*index].is_none())
                     .collect();
                 let asked: Vec<Target<'_>> = open.iter().map(|index| targets[*index]).collect();
-                let evaluated = self
-                    .system
-                    .state_graph_predicates_with_cancel(state, &asked, self.cancel);
+                let evaluated = self.system.state_graph_predicates_for_execution(
+                    state,
+                    &asked,
+                    self.cancel,
+                    self.call_limits,
+                );
                 let mut readings = match evaluated {
                     Ok(readings) => readings,
                     Err(stop) => {

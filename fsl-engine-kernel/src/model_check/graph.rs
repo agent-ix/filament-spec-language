@@ -6,7 +6,9 @@
 //! it is keyed, and each retained edge keeps the permutation its target was
 //! canonicalised by: the annotated quotient (AQ-1).
 
-use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_eval::simulation::model::{
+    BoundModelSystem, BoundScalarEvaluator, ModelKeyError, ModelKeyExpansionError,
+};
 use std::collections::BTreeMap;
 
 use filament_canonical::Encode;
@@ -229,6 +231,54 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
                 .restore_state_key_for_reconstruction(key, identity)
                 .map_err(model_restore_error),
         }
+    }
+}
+
+impl<Binding: BoundScalarEvaluator> RetainedTransitionSystem
+    for BoundModelSystem<'_, Binding>
+{
+    type Reconstruction = ModelReconstruction;
+
+    #[implements("FR-101-AC-21")]
+    fn reconstruction(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        RetainedTransitionSystem::reconstruction(self.model_system(), state)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn reconstruction_with_identity(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        RetainedTransitionSystem::reconstruction_with_identity(
+            self.model_system(),
+            state,
+            identity,
+        )
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        RetainedTransitionSystem::restore(self.model_system(), reconstruction)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn restore_with_identity(
+        &self,
+        reconstruction: &Self::Reconstruction,
+        identity: IdentityLimits,
+    ) -> Result<Self::State, StateRebuildError> {
+        RetainedTransitionSystem::restore_with_identity(
+            self.model_system(),
+            reconstruction,
+            identity,
+        )
     }
 }
 

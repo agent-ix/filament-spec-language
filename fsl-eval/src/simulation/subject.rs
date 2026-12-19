@@ -14,7 +14,10 @@ use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
+use crate::simulation::model::{
+    BoundModelSystem, BoundScalarEvaluator, ModelFinding, ModelSimState, ModelSystem,
+    TerminalClass,
+};
 use crate::simulation::protocol::{
     AccessRecord, BlockedThread, DataRace, ProtocolFairness, ProtocolFairnessError,
     ProtocolLoopProofViolation, ProtocolTransition,
@@ -562,5 +565,109 @@ impl SubjectSystem for ModelSystem<'_> {
         _prefix: &[&Self::TransitionId],
     ) -> Result<Vec<BlockedThread>, ExpansionStop> {
         Ok(Vec::new())
+    }
+}
+
+impl<Binding: BoundScalarEvaluator> SubjectSystem for BoundModelSystem<'_, Binding> {
+    #[cfg(feature = "test-support")]
+    #[implements("FR-126-AC-26")]
+    fn generated_model_initial_states(&self) -> u64 {
+        self.model_system().generated_initial_count()
+    }
+
+    fn initial_for_check(
+        &self,
+        max_states: usize,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + '_ {
+        self.model_system().generated_initial_for_check(max_states, None)
+    }
+
+    fn initial_for_check_with_symmetry<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: &'a crate::simulation::SymmetryGroup,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+        self.model_system()
+            .generated_initial_for_check(max_states, Some(symmetry))
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    fn initial_for_check_with_identity<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: &'a crate::simulation::SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+        self.model_system()
+            .generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn initial_for_search<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: Option<&'a crate::simulation::SymmetryGroup>,
+        identity: Option<IdentityLimits>,
+        observed_distinct: Option<&'a std::cell::Cell<usize>>,
+    ) -> Box<dyn Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a> {
+        self.model_system().generated_initial_for_search(
+            max_states,
+            symmetry,
+            identity.unwrap_or_default(),
+            observed_distinct,
+        )
+    }
+
+    fn state_key(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
+        SubjectSystem::state_key(self.model_system(), state)
+    }
+
+    fn canonical_state_key(&self, state: &ModelSimState) -> Result<StateKey, EncodingRefusal> {
+        SubjectSystem::canonical_state_key(self.model_system(), state)
+    }
+
+    fn transition_key(&self, transition: &Self::TransitionId) -> Result<Vec<u8>, EncodingRefusal> {
+        SubjectSystem::transition_key(self.model_system(), transition)
+    }
+
+    fn terminal_class(
+        &self,
+        state: &ModelSimState,
+        expansion: &Expansion<Self::TransitionId, ModelSimState, ModelFinding>,
+        cut: Cut,
+    ) -> Result<TerminalClass, ExpansionStop> {
+        SubjectSystem::terminal_class(self.model_system(), state, expansion, cut)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn clause_constraints(
+        &self,
+        authored: &[FairnessConstraint],
+        authored_targets: &[CheckedProtocolFairness],
+        transitions: &[Self::TransitionId],
+        identity: &TransitionNumbering<'_, Self::TransitionId>,
+    ) -> Result<Vec<Constraint>, ConstraintError> {
+        SubjectSystem::clause_constraints(
+            self.model_system(),
+            authored,
+            authored_targets,
+            transitions,
+            identity,
+        )
+    }
+
+    fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState> {
+        SubjectSystem::atom_state(self.model_system(), state)
+    }
+
+    fn blocked(
+        &self,
+        state: &Self::State,
+        prefix: &[&Self::TransitionId],
+    ) -> Result<Vec<BlockedThread>, ExpansionStop> {
+        SubjectSystem::blocked(self.model_system(), state, prefix)
     }
 }

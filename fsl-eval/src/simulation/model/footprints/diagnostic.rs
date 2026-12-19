@@ -599,7 +599,9 @@ fn push<T>(
     let admitted = values.storage(bytes);
     values.required(admitted)?;
     list.try_reserve_exact(1).map_err(|_| {
-        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
+        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested,
+        })
     })?;
     list.push(value);
     Ok(())

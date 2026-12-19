@@ -2237,10 +2237,10 @@ pub(crate) fn recording_subject_refusal<'a>(
 
 /// Decline a global request before analysis when a static role has no
 /// selected model implementation.
-pub(crate) fn missing_role_item(
+pub(crate) fn missing_role_item<'a>(
     index: fsl_foundation::RequestIndex,
     role: &str,
-) -> crate::analyze::AnalyzeItem<'static> {
+) -> crate::analyze::AnalyzeItem<'a> {
     let role = role.to_owned();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,

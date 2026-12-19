@@ -304,11 +304,10 @@ impl Restore<'_, '_, '_> {
             }
         }
         let formed = if collection.kind() == CollectionKind::Bag {
-            completed(filament_exact::form_grouped(
-                collection,
-                data,
-                self.budget.meter(),
-            ), self.cancel)?
+            completed(
+                filament_exact::form_grouped(collection, data, self.budget.meter()),
+                self.cancel,
+            )?
         } else {
             completed(
                 filament_exact::form(collection, data, self.budget.meter()),

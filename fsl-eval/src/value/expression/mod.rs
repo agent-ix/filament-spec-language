@@ -784,6 +784,30 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_state_predicate_with_reference_bindings_and_session_limits(
+        package,
+        predicate,
+        current,
+        over,
+        further,
+        reference_bindings,
+        SessionLimits::default(),
+        meter,
+    )
+}
+
+/// [`evaluate_state_predicate_with_reference_bindings`] under the selected
+/// execution plan's live-occurrence ceiling.
+pub(crate) fn evaluate_state_predicate_with_reference_bindings_and_session_limits(
+    package: &CheckedPackage,
+    predicate: &(impl filament_checked::model::state_graph::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    over: Option<filament_exact::ObjectReference>,
+    further: Vec<Value>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    session: SessionLimits,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     evaluate_checked_state_predicate(
         package,
         predicate.body(),
@@ -794,6 +818,7 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
             .chain(further)
             .collect(),
         reference_bindings,
+        session,
         meter,
     )
 }
@@ -810,6 +835,7 @@ fn evaluate_checked_state_predicate(
     current: &ObjectEnvironment,
     arguments: Vec<Value>,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    session: SessionLimits,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
@@ -821,7 +847,8 @@ fn evaluate_checked_state_predicate(
         PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
-    );
+    )
+    .with_session_limits(session);
     let machine = match reference_bindings {
         Some(bindings) => machine.with_reference_bindings(bindings),
         None => machine,
@@ -3976,6 +4003,28 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     limits: Option<ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_source_clause_with_observation_using_allocation_and_session(
+        package,
+        clause,
+        observations,
+        types,
+        meter,
+        limits,
+        allocation,
+        None,
+    )
+}
+
+pub(crate) fn evaluate_source_clause_with_observation_using_allocation_and_session(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: Option<&TypeEnvironment>,
+    meter: &mut Meter,
+    limits: Option<ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+    session_limits: Option<SessionLimits>,
+) -> Result<ClauseEvaluation, CallFailure> {
     let mut setup = ClauseSetup::of(package, clause, observations)?;
     setup.trail.consequents = limits.map(ConsequentObservation::new);
     let identity = setup.declaration.identity();
@@ -3990,7 +4039,7 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
             return Ok(population::clause_refusal(refusal, setup.trail, setup.receiver_path));
         }
     };
-    let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
+    let env = s6a::protocol_clause::ProtocolClauseEnv::new(
         package,
         Some(setup.declaration),
         setup.current,
@@ -4002,6 +4051,10 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     .with_checked_population_bounds(bounds)
     .with_reference_origins(setup.reference_origins)
     .with_ordinary_allocation(allocation);
+    let mut env = match session_limits {
+        Some(limits) => env.with_session_limits(limits),
+        None => env,
+    };
     let evaluation = evaluate_declaration(
         S6aFamilyKind::ProtocolClause,
         identity,
@@ -4020,6 +4073,29 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
         trail,
         setup.receiver_path,
     ))
+}
+
+/// Evaluate a checked state clause with the caller's request-owned evaluator
+/// session limits. This is the prepared-interpreter route used by EN-1.
+pub(crate) fn evaluate_checked_clause_with_session_limits(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    meter: &mut Meter,
+    session_limits: SessionLimits,
+) -> Result<Evaluation, CallFailure> {
+    let mut allocation = fsl_foundation::native_allocation::NoQuotaReservation;
+    evaluate_source_clause_with_observation_using_allocation_and_session(
+        package,
+        clause,
+        observations,
+        None,
+        meter,
+        None,
+        &mut allocation,
+        Some(session_limits),
+    )
+    .map(|clause| clause.evaluation)
 }
 
 impl CheckedPackageEvaluation for CheckedPackage {
@@ -4092,6 +4168,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             objects,
             holds_bindings(clause, over, captures),
             None,
+            SessionLimits::default(),
             meter,
         )
         .map(Some)
