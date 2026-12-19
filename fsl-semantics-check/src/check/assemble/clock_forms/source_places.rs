@@ -92,7 +92,7 @@ pub(in crate::check::assemble) fn source_places(
     names: &impl TypeNames,
     inherited: &BTreeMap<NodeKey, SourceClockLayout>,
     needed: &BTreeSet<NodeKey>,
-) -> BTreeMap<NodeKey, SourceClockLayout> {
+) -> Result<BTreeMap<NodeKey, SourceClockLayout>, filament_exact::Stop> {
     let declarations: BTreeMap<&str, &DeclarationForm> = forms
         .iter()
         .filter_map(|form| {
@@ -210,14 +210,14 @@ pub(in crate::check::assemble) fn source_places(
             result.insert(
                 key.clone(),
                 SourceClockLayout {
-                    identity: key.to_string(),
+                    identity: names.exact().key_text(key)?,
                     members: clock_members(declaration, &declarations, &render),
                     places,
                 },
             );
         }
     }
-    result
+    Ok(result)
 }
 
 /// The type text of a member rendered `declared` whose authored field is

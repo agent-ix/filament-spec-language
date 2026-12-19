@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use filament_exact::{
     Bounds, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
     EnumShape, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, InvalidNodeKey, NodeKey,
-    LimitKind, Needed, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBudget,
-    ValueType,
+    LimitKind, Needed, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBox,
+    StorageBudget, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -122,6 +122,7 @@ use filament_semantic_value::semantic_node::{
     IdentityRefusal, InvalidSemanticGraph, SemanticGraphCause,
 };
 use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
+use super::exact_ops::Exact;
 use units::Assembled;
 
 /// What one assembly run carries besides its inputs: the caller's [`Cancel`]
@@ -221,7 +222,6 @@ impl Default for AssemblyLimits {
             // FR-255's published default, 16777216 edges and units.
             environment: TypeEnvironmentLimits {
                 ancestor_steps: DEFAULT_ENVIRONMENT_STEPS,
-                work_units: DEFAULT_ENVIRONMENT_STEPS,
             },
             identity: IdentityLimits::default(),
         }
@@ -268,9 +268,9 @@ pub enum TopologyRetained {
     /// A target name exactly as written.
     TargetName(String),
     /// A unit's reduced scale.
-    Scale(filament_exact::Rational),
+    Scale(StorageBox<filament_exact::Rational>),
     /// A unit's reduced offset.
-    Offset(filament_exact::Rational),
+    Offset(StorageBox<filament_exact::Rational>),
     /// A retained cycle edge, in the order required by FR-142.
     Edge {
         /// The declaring unit.
@@ -1338,9 +1338,11 @@ impl Names {
         &'a self,
         spellings: &'a ModelSpellings,
         unit: Option<&'a RawSourceRef>,
+        exact: Exact<'a>,
     ) -> UnitNames<'a> {
         UnitNames {
             names: self,
+            exact,
             spellings,
             unit,
             authoring: None,
@@ -1354,6 +1356,7 @@ struct UnitNames<'a> {
     spellings: &'a ModelSpellings,
     unit: Option<&'a RawSourceRef>,
     authoring: Option<(&'a super::AuthoringObservation, &'a Unit)>,
+    exact: Exact<'a>,
 }
 
 impl<'a> UnitNames<'a> {
@@ -1439,6 +1442,10 @@ impl<'a> UnitNames<'a> {
 }
 
 impl TypeNames for UnitNames<'_> {
+    fn exact(&self) -> Exact<'_> {
+        self.exact
+    }
+
     fn named_types(&self, name: &str) -> &[ValueType] {
         self.spellings.types(self.unit, name, &self.names.types)
     }
@@ -1486,26 +1493,44 @@ impl TypeNames for UnitNames<'_> {
         self.spellings.object_type(self.unit, name)
     }
 
-    fn unit_value(
+    fn with_unit<T>(
         &self,
         id: filament_exact::UnitId,
-    ) -> Option<filament_semantic_value::quantity::QuantityUnit> {
-        self.names.unit_table.borrow().get(id).cloned()
+        read: impl FnOnce(&filament_semantic_value::quantity::QuantityUnit) -> T,
+    ) -> Option<T> {
+        self.names.unit_table.borrow().get(id).map(read)
     }
 
-    fn nominal_unit_node(
+    fn with_quantity<T>(
+        &self,
+        quantity: &filament_exact::Quantity,
+        read: impl FnOnce(filament_semantic_value::quantity::UnitQuantity<'_>) -> T,
+    ) -> Option<T> {
+        self.names.unit_table.borrow().resolve(quantity).map(read)
+    }
+
+    fn with_nominal_node<T>(
         &self,
         key: &NodeKey,
-    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
-        self.names.unit_table.borrow().nominal_node(key).cloned()
+        read: impl FnOnce(&filament_semantic_value::unit::NominalUnitNode) -> T,
+    ) -> Option<T> {
+        self.names.unit_table.borrow().nominal_node(key).map(read)
     }
 
+    /// Form `unit` against the units already held, recording it when it is
+    /// new.
     fn retain_unit(
         &self,
-        unit: filament_semantic_value::quantity::QuantityUnit,
-    ) -> Result<filament_exact::UnitId, filament_semantic_value::semantic_node::IdentityRefusal>
-    {
-        self.names.unit_table.borrow_mut().insert(unit)
+        unit: filament_semantic_value::quantity::IdentifiedUnit,
+    ) -> Result<filament_exact::UnitId, Stop> {
+        let (id, formed) = {
+            let table = self.names.unit_table.borrow();
+            let mut scope = filament_semantic_value::quantity::UnitScope::new(&table);
+            let id = scope.form(unit, self.exact.bounds(), self.exact.storage())?;
+            (id, scope.into_formed())
+        };
+        self.names.unit_table.borrow_mut().append(formed);
+        Ok(id)
     }
 
     fn unit_named(&self, name: &str) -> Option<filament_exact::UnitId> {
@@ -3328,6 +3353,7 @@ fn operation_clause_declarations(
     alias: &str,
     model: &SelectedModel,
     table: &OperationTable,
+    exact: Exact<'_>,
 ) -> Result<Vec<OperationClauseDeclaration>, AssemblyCause> {
     let package = model.view.domain_package();
     let identities = model.view.type_identities();
@@ -3363,7 +3389,11 @@ fn operation_clause_declarations(
                 clause: clause.clone(),
                 owner: operation.owner.clone(),
                 context: owner.clone(),
-                operation: construct::clause_operation(owner, declaration.clone()),
+                operation: construct::clause_operation(
+                    owner,
+                    declaration_copy::operation(declaration, exact.bounds(), exact.storage())
+                        .map_err(AssemblyCause::Stopped)?,
+                ),
             })
         })
         .collect()
@@ -3559,6 +3589,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
 /// rounding mode must be spellable (FR-091-OQ-4: floating types are admitted).
 #[implements("FR-091-AC-79")]
 fn check_names(
+    exact: Exact<'_>,
     unit: &Unit,
     names: &Names,
     spellings: &ModelSpellings,
@@ -3608,7 +3639,7 @@ fn check_names(
             }
             TypeFormHead::Builtin(BuiltinType::Quantity) => {
                 if let Some(target) = form.arguments.first() {
-                    let scope = names.in_unit(spellings, source);
+                    let scope = names.in_unit(spellings, source, exact);
                     if let Err(error) = super::type_form::quantity_unit(&scope, target) {
                         errors.push(resolution_error(unit, error));
                     }
@@ -3753,6 +3784,7 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
             AssemblyCause::handle(NodeKeyRefusal::Identity(cause))
         }
         TypeFormFault::ClockNotChecked => AssemblyCause::TimedNotChecked(TimedConstruct::Clock),
+        TypeFormFault::Stopped(stop) => AssemblyCause::Stopped(stop),
     };
     AssemblyError {
         cause,
@@ -3771,6 +3803,7 @@ struct SourceObjectTypeContext<'a> {
     source_owners: &'a BTreeMap<String, RawSourceRef>,
     object_sources: &'a [Option<RawSourceRef>],
     authoring: Option<&'a super::AuthoringObservation>,
+    exact: Exact<'a>,
 }
 
 #[implements("FR-096-AC-1", "FR-569-AC-6", "FSpec-FR-450-AC-8")]
@@ -3788,6 +3821,7 @@ fn resolve_source_object_members(
         source_owners,
         object_sources,
         authoring,
+        exact,
     } = context;
     let mut normalized_fields = BTreeMap::new();
     let mut normalized_operations = BTreeMap::new();
@@ -3835,7 +3869,7 @@ fn resolve_source_object_members(
                     .then(|| object_type.key.clone())
                 })
         });
-        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name))
+        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name), exact)
             .with_authoring(authoring, unit);
         let mut fields = Vec::new();
         for member in &object.members {
@@ -3979,11 +4013,14 @@ fn resolve_source_object_members(
             construct::declare_operations(operations, key, resolved_operations);
         }
     }
-    let source_spellings: BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>> = models
+    let source_spellings: Result<
+        BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>>,
+        Stop,
+    > = models
         .iter()
         .filter(|model| model.alias.is_empty())
         .map(|model| {
-            (
+            Ok((
                 model.view.domain_package().model_selection.identity.clone(),
                 Arc::new(source_spellings::build(
                     unit,
@@ -3992,10 +4029,25 @@ fn resolve_source_object_members(
                     source_owners,
                     model,
                     models,
-                )),
-            )
+                    exact,
+                )?),
+            ))
         })
         .collect();
+    let source_spellings = match source_spellings {
+        Ok(source_spellings) => source_spellings,
+        Err(stop) => {
+            let span = unit
+                .objects
+                .first()
+                .map_or(Span { start: 0, end: 0 }, |object| object.name.span);
+            errors.push(AssemblyError {
+                cause: AssemblyCause::Stopped(stop),
+                span,
+            });
+            return operation_spans;
+        }
+    };
     for model in models.iter_mut().filter(|model| model.alias.is_empty()) {
         model.view = model.view.with_resolved_source_member_types(
             &normalized_fields,
@@ -5528,6 +5580,7 @@ impl PackageDeclarations {
     ) -> Result<(AssemblyStage1, QuantityResult), AssemblyRefusal> {
         // The selected packages' dimensions, which a source dimension's
         // terms may name.
+        let exact = Exact::new(stage_0.bounds, stage_0.storage);
         let imported = units::Imported::new(
             &stage_0
                 .selections
@@ -5545,7 +5598,16 @@ impl PackageDeclarations {
                     ))
                 })
                 .collect::<Vec<_>>(),
-        );
+            exact,
+        )
+        .map_err(|stop| {
+            let span = stage_0
+                .selections
+                .models
+                .first()
+                .map_or(Span { start: 0, end: 0 }, |selection| selection.span);
+            stopped(span, stop)
+        })?;
         let quantity_result = units::assemble(
             &stage_0.unit.dimensions,
             &stage_0.unit.units,
@@ -5557,6 +5619,7 @@ impl PackageDeclarations {
             },
             &stage_0.package_name,
             stage_0.limits,
+            exact,
         );
         // Each `model` declaration's admitted domain package, and its
         // object types by name.
@@ -5601,7 +5664,16 @@ impl PackageDeclarations {
         let model_units = quantity_result
             .as_ref()
             .ok()
-            .map(|quantities| super::check::declared_unit_ids(&quantities.graph, &package_unit_ids))
+            .map(|quantities| {
+                super::check::declared_unit_ids(
+                    &quantities.graph,
+                    &package_unit_ids,
+                    stage_0.bounds,
+                    stage_0.storage,
+                )
+            })
+            .transpose()
+            .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?
             .unwrap_or_default();
         for (selection, source_unit) in stage_0
             .selections
@@ -5735,7 +5807,12 @@ impl PackageDeclarations {
                     model_relationships.extend(types.relationships);
                     model_untyped_members.extend(types.untyped_members);
                     let handles = types.handles;
-                    match operation_clause_declarations(&selection.alias, model, &operations) {
+                    match operation_clause_declarations(
+                        &selection.alias,
+                        model,
+                        &operations,
+                        Exact::new(stage_0.bounds, stage_0.storage),
+                    ) {
                         Ok(resolved) => operation_clauses.extend(resolved),
                         Err(cause) => stage_0.errors.push(AssemblyError {
                             cause,
@@ -6104,6 +6181,7 @@ impl PackageDeclarations {
         // dimension equivalences over them and those of its selected
         // packages, in FR-091's phases: the base pairs before the first
         // dimension turn, every other pair after the last.
+        let exact = Exact::new(stage_0.bounds, stage_0.storage);
         let owners = std::mem::take(&mut stage_0.quantity_owners);
         let (quantities, equivalences) = match quantity_result {
             Ok(quantities) => {
@@ -6120,6 +6198,7 @@ impl PackageDeclarations {
                     },
                     stage_0.limits,
                     equivalence::Phase::All,
+                    exact,
                 )
                 .unwrap_or_else(|found| {
                     stage_0.errors.extend(found);
@@ -6141,6 +6220,7 @@ impl PackageDeclarations {
                     },
                     stage_0.limits,
                     equivalence::Phase::Base,
+                    exact,
                 )
                 .err()
                 .unwrap_or_default();
@@ -6156,19 +6236,29 @@ impl PackageDeclarations {
         };
 
         let runtime_units = if let Some(quantities) = quantities.as_ref() {
-            let classes = EquivalenceClasses::new(&equivalences);
+            let span = equivalences
+                .first()
+                .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span);
+            let (bounds, storage) = (stage_0.bounds, stage_0.storage);
+            let memberships = EquivalenceClasses::new(&equivalences, bounds, storage)
+                .and_then(|classes| classes.memberships(bounds, storage))
+                .map_err(|stop| stopped(span, stop))?;
             let graph = quantities
                 .graph
-                .with_dimension_equivalences(&classes.memberships())
-                .map_err(|refusal| {
-                    AssemblyRefusal::one(AssemblyError {
-                        span: equivalences
-                            .first()
-                            .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span),
-                        cause: AssemblyCause::DimensionClassProjection(refusal),
-                    })
+                .with_dimension_equivalences(&memberships, bounds, storage)
+                .map_err(|error| match error {
+                    filament_semantic_value::unit::DimensionEquivalenceError::Refused(refusal) => {
+                        AssemblyRefusal::one(AssemblyError {
+                            span,
+                            cause: AssemblyCause::DimensionClassProjection(refusal),
+                        })
+                    }
+                    filament_semantic_value::unit::DimensionEquivalenceError::Stopped(stop) => {
+                        stopped(span, stop)
+                    }
                 })?;
-            filament_semantic_value::quantity::UnitTable::declared(&graph)
+            filament_semantic_value::quantity::UnitTable::declared(&graph, bounds, storage)
+                .map_err(|stop| stopped(span, stop))?
         } else {
             filament_semantic_value::quantity::UnitTable::default()
         };
@@ -6186,8 +6276,15 @@ impl PackageDeclarations {
             units: quantities
                 .as_ref()
                 .map(|assembled| {
-                    super::check::declared_unit_ids(&assembled.graph, &stage_1.package_unit_ids)
+                    super::check::declared_unit_ids(
+                        &assembled.graph,
+                        &stage_1.package_unit_ids,
+                        stage_0.bounds,
+                        stage_0.storage,
+                    )
                 })
+                .transpose()
+                .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?
                 .unwrap_or_default(),
             ambiguous_units,
             ..Names::default()
@@ -6197,6 +6294,7 @@ impl PackageDeclarations {
         // object and record/event types.
         for alias in &stage_0.unit.aliases {
             check_names(
+ exact,
                 &stage_0.unit,
                 &names,
                 &stage_1.model_spellings,
@@ -6211,6 +6309,7 @@ impl PackageDeclarations {
                 Members::Record(fields) => {
                     for field in fields {
                         check_names(
+ exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6224,6 +6323,7 @@ impl PackageDeclarations {
                 Members::Tuple(elements) => {
                     for element in elements {
                         check_names(
+ exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6237,6 +6337,7 @@ impl PackageDeclarations {
                 Members::Union(members) => {
                     for payload in members.iter().flat_map(|member| &member.payload) {
                         check_names(
+ exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6252,6 +6353,7 @@ impl PackageDeclarations {
         for function in &stage_0.unit.functions {
             for form in signature_type_forms(function) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6263,6 +6365,7 @@ impl PackageDeclarations {
             }
             for form in body_type_forms(function) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6276,6 +6379,7 @@ impl PackageDeclarations {
         for (body_index, body) in stage_0.unit.operation_bodies.iter().enumerate() {
             for form in expression_type_forms([&body.body]) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6297,6 +6401,7 @@ impl PackageDeclarations {
                 .map(|operand| &operand.expression);
             for form in expression_type_forms(operands) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6310,6 +6415,7 @@ impl PackageDeclarations {
         for clause in &stage_0.unit.state_clauses {
             for form in expression_type_forms([&clause.body]) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6464,6 +6570,7 @@ impl PackageDeclarations {
         stage_1: &mut AssemblyStage1,
         stage_2: &mut AssemblyStage2,
     ) -> Result<AssemblyStage3, AssemblyRefusal> {
+        let exact = Exact::new(stage_0.bounds, stage_0.storage);
         // Aliases, each after every alias it names; a cycle is refused.
         let edges: Vec<Vec<usize>> = stage_0
             .unit
@@ -6512,6 +6619,7 @@ impl PackageDeclarations {
                     .in_unit(
                         &stage_1.model_spellings,
                         stage_0.source_owners.get(&alias.name.name),
+                        exact,
                     )
                     .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
                 match resolve_form(&alias_names, &alias.target) {
@@ -6549,6 +6657,7 @@ impl PackageDeclarations {
                     names: &stage_2.names,
                     spellings: &stage_1.model_spellings,
                     source_owners: &stage_0.source_owners,
+                    exact,
                 },
                 &mut stage_0.models,
                 &mut stage_1.object_types,
@@ -6562,7 +6671,7 @@ impl PackageDeclarations {
 
         for model in &stage_0.models {
             if model.alias.is_empty() {
-                let source_names = stage_2.names.in_unit(&stage_1.model_spellings, None);
+                let source_names = stage_2.names.in_unit(&stage_1.model_spellings, None, exact);
                 let (clock_roots, needed_clock_types) = clock_forms::needed_types(
                     &stage_0.unit.source_types,
                     &source_names,
@@ -6612,7 +6721,8 @@ impl PackageDeclarations {
                             &source_names,
                             &inherited_clock_layouts,
                             &clock_roots,
-                        ),
+                        )
+                        .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?,
                         field_spans,
                     );
                 }
@@ -6707,6 +6817,7 @@ impl PackageDeclarations {
                 .in_unit(
                     &stage_1.model_spellings,
                     stage_0.source_owners.get(&composite.name.name),
+                    exact,
                 )
                 .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
             let shape = match &composite.members {
@@ -6804,6 +6915,7 @@ impl PackageDeclarations {
                 .in_unit(
                     &stage_1.model_spellings,
                     stage_0.source_owners.get(&function.name),
+                    exact,
                 )
                 .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
             let mut parameters = Vec::with_capacity(function.parameters.len());
@@ -6831,7 +6943,7 @@ impl PackageDeclarations {
         }
         if let Some(query) = &stage_0.authoring {
             stage_2.names
-                .in_unit(&stage_1.model_spellings, Some(query.source().reference()))
+                .in_unit(&stage_1.model_spellings, Some(query.source().reference()), exact)
                 .with_authoring(Some(query), &stage_0.unit)
                 .settle_type_site();
         }
@@ -6874,6 +6986,7 @@ impl PackageDeclarations {
             types: &types,
             operations: &stage_1.operations,
             selected: &stage_0.models,
+            exact: Exact::new(stage_0.bounds, stage_0.storage),
         };
         // FR-380: a bound applies to the whole package, so every model holds
         // its bounds before any clause resolves the population it ranges
@@ -6935,6 +7048,7 @@ impl PackageDeclarations {
             &types,
             &stage_1.operations,
             &admitted,
+            Exact::new(stage_0.bounds, stage_0.storage),
         );
         let terminals = terminal_declarations(
             std::mem::take(&mut stage_0.unit.terminals),
@@ -7615,6 +7729,7 @@ struct Resolve<'a> {
     types: &'a TypeEnvironment,
     operations: &'a OperationTable,
     selected: &'a [SelectedModel],
+    exact: Exact<'a>,
 }
 
 /// FR-104 "Resolution": each state clause's `using` alias resolved to one
@@ -7641,6 +7756,7 @@ fn state_clauses(
         types,
         operations,
         selected,
+        exact,
     } = *resolve;
     let selects_model = model_gate::selects_model(profiles);
     let mut errors = Vec::new();
@@ -7684,7 +7800,16 @@ fn state_clauses(
         let mut operation_key = None;
         let operation = match &form.operation {
             None => None,
-            Some(operation) => match operations.resolve(types, context.clone(), &operation.name) {
+            Some(operation) => match operations
+                .resolve(
+                    types,
+                    context.clone(),
+                    &operation.name,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(operation.span, stop))?
+            {
                 OperationLookup::Declared {
                     declaring,
                     operation: declaration,
@@ -7704,7 +7829,10 @@ fn state_clauses(
                         ));
                         continue;
                     }
-                    Some(construct::clause_operation(declaring, declaration.clone()))
+                    let declaration =
+                        declaration_copy::operation(declaration, exact.bounds(), exact.storage())
+                            .map_err(|stop| stopped(operation.span, stop))?;
+                    Some(construct::clause_operation(declaring, declaration))
                 }
                 OperationLookup::Missing => {
                     errors.push(error(
@@ -8396,6 +8524,7 @@ fn operation_bodies(
         types,
         operations,
         selected,
+        exact,
         ..
     } = *resolve;
     let selects_model = model_gate::selects_model(profiles);
@@ -8454,11 +8583,24 @@ fn operation_bodies(
             continue;
         };
         let (declaring, declaration) =
-            match operations.resolve(types, context.clone(), &member.name) {
+            match operations
+                .resolve(
+                    types,
+                    context.clone(),
+                    &member.name,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(member.span, stop))?
+            {
                 OperationLookup::Declared {
                     declaring,
                     operation,
-                } => (declaring, operation),
+                } => (
+                    declaring,
+                    declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                        .map_err(|stop| stopped(member.span, stop))?,
+                ),
                 OperationLookup::Missing => {
                     errors.push(error(
                         AssemblyCause::UnresolvedOperation {
@@ -8503,7 +8645,7 @@ fn operation_bodies(
             label: form.label,
             selection,
             context,
-            operation: construct::clause_operation(declaring, declaration.clone()),
+            operation: construct::clause_operation(declaring, declaration),
             parameters: form.parameters,
             body: form.body,
             spans: form.spans,
@@ -8549,6 +8691,7 @@ fn protocol_attempts(
     types: &TypeEnvironment,
     operations: &OperationTable,
     models: &[AdmittedModel],
+    exact: Exact<'_>,
 ) -> Result<Vec<Vec<AttemptDeclaration>>, AssemblyRefusal> {
     let mut errors = Vec::new();
     let mut resolved = Vec::with_capacity(protocols.len());
@@ -8570,11 +8713,24 @@ fn protocol_attempts(
                 continue;
             };
             let operation =
-                match operations.resolve(types, context.clone(), &attempt.operation.name) {
+                match operations
+                    .resolve(
+                        types,
+                        context.clone(),
+                        &attempt.operation.name,
+                        exact.bounds(),
+                        exact.storage(),
+                    )
+                    .map_err(|stop| stopped(attempt.operation.span, stop))?
+                {
                     OperationLookup::Declared {
                         declaring,
                         operation,
-                    } => construct::clause_operation(declaring, operation.clone()),
+                    } => construct::clause_operation(
+                        declaring,
+                        declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                            .map_err(|stop| stopped(attempt.operation.span, stop))?,
+                    ),
                     OperationLookup::Missing => {
                         errors.push(error(
                             AssemblyCause::UnresolvedOperation {

@@ -145,3 +145,36 @@ pub(crate) fn objects(
     }
     Ok(copy)
 }
+
+/// A bounded copy of the model operation `declaration`: its parameter and
+/// result types copied under `bounds` and `storage`, its effect, optional
+/// parameters and clock places kept.
+pub(crate) fn operation(
+    declaration: &filament_checked::model::operation::OperationDeclaration,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<filament_checked::model::operation::OperationDeclaration, Stop> {
+    use filament_checked::construct;
+    let mut parameters = vector(declaration.parameters().len())?;
+    let mut optional = vector(declaration.parameters().len())?;
+    for (index, (name, value_type)) in declaration.parameters().iter().enumerate() {
+        parameters.push((name.clone(), value_type.checked_copy(bounds, storage)?));
+        optional.push(declaration.parameter_is_optional(index));
+    }
+    let result = declaration
+        .result()
+        .map(|value_type| value_type.checked_copy(bounds, storage))
+        .transpose()?;
+    let copy = construct::operation_declaration(
+        declaration.name(),
+        parameters,
+        result,
+        declaration.effect().clone(),
+    );
+    let copy = construct::operation_declaration_with_optional_parameters(copy, &optional);
+    Ok(construct::operation_declaration_with_clocks(
+        copy,
+        declaration.clock_parameters().to_vec(),
+        declaration.clock_result(),
+    ))
+}

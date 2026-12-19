@@ -550,23 +550,31 @@ pub fn is_clock_unit_node(unit: &NodeKey, timestamp_unit: &str) -> bool {
 pub(crate) fn package_unit_scale(
     start: &PackageUnitRecord,
     units: &[PackageUnitRecord],
-) -> Option<(Rational, Rational)> {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Option<(Rational, Rational)>, filament_exact::Stop> {
     let mut current = start;
-    let mut scale = Rational::from_integer(Integer::one());
-    let mut offset = Rational::from_integer(Integer::zero());
+    let mut scale = exact.rational_one()?;
+    let mut offset = exact.of_integer(&Integer::zero())?;
     let mut seen = BTreeSet::new();
     loop {
         if !seen.insert(current.key.clone()) {
-            return None;
+            return Ok(None);
         }
-        let edge_scale = rational(&current.scale)?;
-        let edge_offset = rational(&current.offset)?;
-        offset = edge_scale.mul(&offset).add(&edge_offset);
-        scale = edge_scale.mul(&scale);
-        let Some(target) = &current.target else {
-            return Some((scale, offset));
+        let (Some(edge_scale), Some(edge_offset)) = (
+            rational(&current.scale, exact)?,
+            rational(&current.offset, exact)?,
+        ) else {
+            return Ok(None);
         };
-        current = units.iter().find(|unit| unit.key == *target)?;
+        offset = exact.rational_add(&exact.rational_mul(&edge_scale, &offset)?, &edge_offset)?;
+        scale = exact.rational_mul(&edge_scale, &scale)?;
+        let Some(target) = &current.target else {
+            return Ok(Some((scale, offset)));
+        };
+        let Some(next) = units.iter().find(|unit| unit.key == *target) else {
+            return Ok(None);
+        };
+        current = next;
     }
 }
 
@@ -687,13 +695,24 @@ fn package_unit_nominal_nodes(
 }
 
 /// A canonical FCD integer or `n/d` coefficient as an exact rational.
-pub(crate) fn rational(spelling: &str) -> Option<Rational> {
+pub(crate) fn rational(
+    spelling: &str,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Option<Rational>, filament_exact::Stop> {
     let (numerator, denominator) = spelling.split_once('/').unwrap_or((spelling, "1"));
-    Rational::new(
-        Integer::from_str(numerator).ok()?,
-        Integer::from_str(denominator).ok()?,
-    )
-    .ok()
+    // Only the canonical spelling `^(0|-?[1-9][0-9]*)$` is a number.
+    let canonical = |text: &str| {
+        fsl_forms::IntegerLiteral::parse(text).filter(|literal| literal.as_str() == text)
+    };
+    let (Some(numerator), Some(denominator)) = (canonical(numerator), canonical(denominator)) else {
+        return Ok(None);
+    };
+    let denominator = denominator.to_integer(exact.bounds(), exact.storage())?;
+    if denominator.is_zero() {
+        return Ok(None);
+    }
+    let numerator = numerator.to_integer(exact.bounds(), exact.storage())?;
+    exact.ratio(&numerator, &denominator).map(Some)
 }
 
 /// A time unit as a conversion target ([`TimeUnits::target`]).

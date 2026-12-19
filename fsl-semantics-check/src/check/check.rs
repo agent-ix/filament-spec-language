@@ -1069,6 +1069,8 @@ pub(crate) struct SourceScope<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) source: Option<&'a RawSourceRef>,
     domain_owner: Option<&'a DeclarationKey>,
+    /// The bounds and storage the types this unit resolves are built under.
+    pub(crate) exact: super::exact_ops::Exact<'a>,
 }
 
 impl<'a> SourceScope<'a> {
@@ -1790,7 +1792,7 @@ impl Scope {
     /// the payload of an option, empty for any other type (FSpec FR-154-AC-31).
     #[implements("FSpec-FR-154-AC-31")]
     pub(crate) fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
-        self.in_source(None).form_bounds(form)
+        self.form_bounds_by(form, |name| self.alias_declaration(name))
     }
 
     fn form_bounds_by(
@@ -1978,8 +1980,12 @@ impl Scope {
 
     /// This scope as the unit declaring the top-level declaration `name`
     /// reads its type names.
-    pub(crate) fn for_declaration(&self, name: &str) -> SourceScope<'_> {
-        self.in_source(self.source_of(name))
+    pub(crate) fn for_declaration<'a>(
+        &'a self,
+        name: &str,
+        exact: super::exact_ops::Exact<'a>,
+    ) -> SourceScope<'a> {
+        self.in_source(self.source_of(name), exact)
     }
 
     pub(crate) fn with_complete_model(mut self, complete_model: bool) -> Self {
@@ -2144,11 +2150,16 @@ impl Scope {
 
     /// This scope as the source unit `source` (the primary unit when `None`)
     /// reads its type names.
-    pub(crate) fn in_source<'a>(&'a self, source: Option<&'a RawSourceRef>) -> SourceScope<'a> {
+    pub(crate) fn in_source<'a>(
+        &'a self,
+        source: Option<&'a RawSourceRef>,
+        exact: super::exact_ops::Exact<'a>,
+    ) -> SourceScope<'a> {
         SourceScope {
             scope: self,
             source,
             domain_owner: None,
+            exact,
         }
     }
 
@@ -3607,7 +3618,10 @@ impl<'a> Typer<'a> {
     pub(crate) fn source_scope(&self) -> SourceScope<'_> {
         SourceScope {
             domain_owner: self.domain_owner,
-            ..self.scope.in_source(self.source_owner.as_ref())
+            ..self.scope.in_source(
+                self.source_owner.as_ref(),
+                super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage()),
+            )
         }
     }
 
@@ -7870,8 +7884,10 @@ mod source_scope_tests {
                 (("x".to_owned(), "out".to_owned()), port("x")),
                 (("y".to_owned(), "out".to_owned()), port("y")),
             ]));
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
         for (protocol, identity) in [("Pa", "x"), ("Pb", "y"), ("Unowned", "x")] {
-            let unit = scope.for_declaration(protocol);
+            let unit = scope.for_declaration(protocol, exact);
             assert_eq!(
                 unit.model_selection("N")
                     .map(|selection| selection.identity.as_str()),
