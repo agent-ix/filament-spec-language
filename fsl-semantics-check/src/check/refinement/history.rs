@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, OptionValue, Outcome, Rational,
+    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, OptionValue, Rational, Stop,
     TextPayload, Value, ValueType,
 };
 use filament_semantic_value::location::{
@@ -27,7 +27,8 @@ use fsl_forms::{
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{Checker, RefinementCause, RowContext, RowDraft};
+use super::{copy_parameters, Checker, RefinementCause, RowContext, RowDraft};
+use crate::check::exact_ops::{completed, Exact};
 use crate::check::check::ScopedHistory;
 use crate::check::refusal::CheckCause;
 use crate::check::state_clause::ClauseDeclarations;
@@ -122,11 +123,44 @@ fn mismatch() -> RefinementCause {
     RefinementCause::Check(CheckCause::IllTyped(IllTypedCause::TypeMismatch))
 }
 
+/// Why a history literal is no value of its declared type.
+#[derive(Debug)]
+pub(super) enum LiteralRefused {
+    /// The refusal that says why the literal is not one.
+    Refused(RefinementCause),
+    /// The kernel stop of building the value.
+    Stopped(Stop),
+}
+
+impl From<RefinementCause> for LiteralRefused {
+    fn from(cause: RefinementCause) -> Self {
+        Self::Refused(cause)
+    }
+}
+
+impl From<Stop> for LiteralRefused {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// A kernel stop of building a literal value: a semantic stop is the
+/// literal's mismatch with its type, any other stop is the stop.
+fn literal_stop(stop: Stop) -> LiteralRefused {
+    match stop {
+        Stop::Semantic(_) => LiteralRefused::Refused(mismatch()),
+        stop => LiteralRefused::Stopped(stop),
+    }
+}
+
 impl<'c, 'a> Checker<'c, 'a> {
     /// The history rows of `form` whose type, name and initial literal
     /// check. Their fields are in the typer's scope from here on, so every
     /// row and update is typed with every field in view.
-    pub(super) fn history_headers(&mut self, form: &'c RefinementForm) -> Vec<Header<'c>> {
+    pub(super) fn history_headers(
+        &mut self,
+        form: &'c RefinementForm,
+    ) -> Result<Vec<Header<'c>>, Stop> {
         let types = self.types();
         let concrete_types = {
             let found = self.concrete_side.object_types(types);
@@ -148,22 +182,30 @@ impl<'c, 'a> Checker<'c, 'a> {
                 continue;
             };
             let name = row.field.name.as_str();
+            let (bounds, storage) = (&self.bounds, &self.storage);
             // The type, its ancestors and every subtype declare the name: a
             // history field would shadow a subtype's own field in a row.
-            let declared_by_type = concrete_types.iter().any(|other| {
-                types.conforms(other.id.clone(), object.id.clone())
+            let mut declared_by_type = false;
+            for other in &concrete_types {
+                if types.conforms(&other.id, &object.id, bounds, storage)?
                     && types.attribute(other.id.clone(), name).is_some()
-            });
+                {
+                    declared_by_type = true;
+                    break;
+                }
+            }
             // A field of a type and a field of its ancestor or subtype with one
             // name would be one name on the subtype's objects.
-            let earlier = seen
-                .iter()
-                .find(|(other, other_name, _)| {
-                    *other_name == name
-                        && (types.conforms(other.clone(), object.id.clone())
-                            || types.conforms(object.id.clone(), other.clone()))
-                })
-                .map(|(_, _, span)| *span);
+            let mut earlier = None;
+            for (other, other_name, span) in &seen {
+                if *other_name == name
+                    && (types.conforms(other, &object.id, bounds, storage)?
+                        || types.conforms(&object.id, other, bounds, storage)?)
+                {
+                    earlier = Some(*span);
+                    break;
+                }
+            }
             if declared_by_type || earlier.is_some() {
                 self.findings.refuse(
                     row.field.span,
@@ -177,36 +219,44 @@ impl<'c, 'a> Checker<'c, 'a> {
             seen.push((object.id.clone(), name, row.field.span));
             let location = Location::root(Origin::Expression);
             let declared = match resolve_type_form(
-                &self.declarations.scope.for_declaration(&form.name.name),
+                &self
+                    .declarations
+                    .scope
+                    .for_declaration(&form.name.name, self.exact()),
                 &row.ty,
                 &location,
             ) {
                 Ok(declared) => declared,
-                Err(refusal) => {
-                    self.findings
-                        .refuse(row.ty.span, RefinementCause::Check(*refusal.cause));
-                    continue;
-                }
+                Err(refusal) => match *refusal.cause {
+                    CheckCause::Stopped(stop) => return Err(stop),
+                    cause => {
+                        self.findings
+                            .refuse(row.ty.span, RefinementCause::Check(cause));
+                        continue;
+                    }
+                },
             };
             if !history_value_type_is_bounded(&declared) {
                 self.findings.refuse(row.ty.span, mismatch());
                 continue;
             }
-            let initial = match Self::literal(&row.initial, &declared, Some(&row.ty)) {
-                Ok(initial) if declared.admits(&initial) => initial,
-                Ok(_) => {
-                    self.findings.refuse(row.initial_span, mismatch());
-                    continue;
-                }
-                Err(cause) => {
+            let exact = self.exact();
+            let initial = match Self::literal(&row.initial, &declared, Some(&row.ty), exact) {
+                Ok(initial) => initial,
+                Err(LiteralRefused::Refused(cause)) => {
                     self.findings.refuse(row.initial_span, cause);
                     continue;
                 }
+                Err(LiteralRefused::Stopped(stop)) => return Err(stop),
             };
+            if !declared.admits(&initial, exact.bounds(), exact.storage())? {
+                self.findings.refuse(row.initial_span, mismatch());
+                continue;
+            }
             self.history.push(ScopedHistory {
                 object_type: object.id.clone(),
                 name: name.to_owned(),
-                value_type: declared.clone(),
+                value_type: declared.checked_copy(exact.bounds(), exact.storage())?,
             });
             headers.push(Header {
                 form: row,
@@ -217,17 +267,20 @@ impl<'c, 'a> Checker<'c, 'a> {
                 initial,
             });
         }
-        headers
+        Ok(headers)
     }
 
-    /// `literal` as a value of `declared`, or the refusal that says why it
-    /// is not one (FSpec FR-375's history-literal rule). Whether the value
-    /// is a member of the declared type's value set is the caller's check.
-    fn literal(
+    /// `literal` as a value of `declared`, built under `exact`, or the
+    /// refusal that says why it is not one (FSpec FR-375's history-literal
+    /// rule). Whether the value is a member of the declared type's value set
+    /// is the caller's check.
+    pub(super) fn literal(
         literal: &HistoryLiteralForm,
         declared: &ValueType,
         written: Option<&TypeForm>,
-    ) -> Result<Value, RefinementCause> {
+        exact: Exact<'_>,
+    ) -> Result<Value, LiteralRefused> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
         // Each `Option` level descends into its payload (FR-356 Behavior 5:
         // no native recursion per level), and the present values are built on
         // the way back up, innermost first.
@@ -244,7 +297,13 @@ impl<'c, 'a> Checker<'c, 'a> {
                         .to_u64()
                         .and_then(|scale| u32::try_from(scale).ok())
                         .ok_or_else(mismatch)?;
-                    Ok(Value::Decimal(Decimal::new(number.first.clone(), scale)))
+                    let coefficient = number.first.to_integer(bounds, storage)?;
+                    Ok(Value::Decimal(Decimal::from_coefficient(
+                        coefficient,
+                        scale,
+                        bounds,
+                        storage,
+                    )?))
                 }
                 (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
                     let (case, owner) = name.segments.split_last().ok_or_else(mismatch)?;
@@ -252,38 +311,48 @@ impl<'c, 'a> Checker<'c, 'a> {
                         .and_then(enum_name)
                         .and_then(|written| written.segments.last());
                     if owner.last() != named {
-                        return Err(mismatch());
+                        return Err(mismatch().into());
                     }
                     let variant = shape
                         .variants()
                         .find(|variant| variant.case() == case)
                         .ok_or_else(mismatch)?;
-                    let rank = shape.rank(variant).ok_or_else(mismatch)?;
-                    Ok(Value::Enum(EnumMember::new(variant.clone(), rank)))
+                    let rank = shape
+                        .checked_rank(variant, bounds, storage)?
+                        .ok_or_else(mismatch)?;
+                    Ok(Value::Enum(EnumMember::construct(
+                        variant.clone(),
+                        rank,
+                        bounds,
+                        storage,
+                    )?))
                 }
                 (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
-                    Ok(Value::Integer(integer.clone()))
+                    Ok(Value::Integer(integer.to_integer(bounds, storage)?))
                 }
                 (HistoryLiteralForm::Boolean(value), ValueType::Boolean) => {
                     Ok(Value::Boolean(*value))
                 }
                 (HistoryLiteralForm::None, ValueType::Option(payload)) => {
-                    Ok(OptionValue::none((**payload).clone()))
+                    let payload_type = payload.payload().checked_copy(bounds, storage)?;
+                    completed(OptionValue::construct(payload_type, None, bounds, storage))
+                        .map_err(literal_stop)
                 }
                 (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
-                    let payload = TextPayload::from_source_literal(text.text(), text.spelling());
-                    let exec = crate::check::stage_exec::StageExec::roomy();
-                    match admit_text(&payload, text_type, exec.bounds(), exec.storage()) {
-                        Outcome::Completed(text) => Ok(Value::Text(text)),
-                        _ => Err(mismatch()),
-                    }
+                    let payload =
+                        TextPayload::construct(text.text(), Some(text.spelling()), bounds, storage)?;
+                    completed(admit_text(&payload, text_type, bounds, storage))
+                        .map(Value::Text)
+                        .map_err(literal_stop)
                 }
                 (HistoryLiteralForm::Exact(number), ValueType::Rational(_))
                     if number.kind == ExactNumberKind::Rational =>
                 {
-                    Rational::new(number.first.clone(), number.second.clone())
+                    let numerator = number.first.to_integer(bounds, storage)?;
+                    let denominator = number.second.to_integer(bounds, storage)?;
+                    Rational::from_parts(&numerator, &denominator, bounds, storage)
                         .map(Value::Rational)
-                        .map_err(|_| mismatch())
+                        .map_err(literal_stop)
                 }
                 (_, ValueType::Option(payload)) => {
                     payloads.push(payload);
@@ -291,13 +360,20 @@ impl<'c, 'a> Checker<'c, 'a> {
                     written = written.and_then(|written| written.arguments.first());
                     continue;
                 }
-                _ => Err(mismatch()),
+                _ => Err(mismatch().into()),
             };
             break step;
         };
         let mut value = base?;
         for payload in payloads.into_iter().rev() {
-            value = OptionValue::present(payload.clone(), value).map_err(|_| mismatch())?;
+            let payload_type = payload.checked_copy(bounds, storage)?;
+            value = completed(OptionValue::construct(
+                payload_type,
+                Some(value),
+                bounds,
+                storage,
+            ))
+            .map_err(literal_stop)?;
         }
         Ok(value)
     }
@@ -307,7 +383,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         headers: Vec<Header<'c>>,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Vec<HistoryRowDraft> {
+    ) -> Result<Vec<HistoryRowDraft>, Stop> {
         let types = self.types();
         let concrete_types = {
             let found = self.concrete_side.object_types(types);
@@ -320,7 +396,7 @@ impl<'c, 'a> Checker<'c, 'a> {
             let mut complete = true;
             for update in &header.form.updates {
                 let Some((object, declaring, concrete)) =
-                    self.operation_named(&update.operation, &concrete_types, None)
+                    self.operation_named(&update.operation, &concrete_types, None)?
                 else {
                     complete = false;
                     continue;
@@ -346,7 +422,14 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
                 firsts.insert(concrete.name().to_owned(), update.span);
                 let key = self.concrete_side.model.operation_key(
-                    &filament_checked::construct::clause_operation(declaring, concrete.clone()),
+                    &filament_checked::construct::clause_operation(
+                        declaring,
+                        crate::check::declaration_copy::operation(
+                            concrete,
+                            &self.bounds,
+                            &self.storage,
+                        )?,
+                    ),
                 );
                 let Some(key) = key.cloned() else {
                     self.fault("concrete-operation-has-a-declaration-key");
@@ -355,7 +438,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 };
                 let mut parameters =
                     vec![("self".to_owned(), ValueType::Reference(object.id.clone()))];
-                parameters.extend(concrete.parameters().iter().cloned());
+                parameters.extend(copy_parameters(concrete.parameters(), self.exact())?);
                 let expression = self.check_row(
                     &update.value,
                     &header.declared,
@@ -386,7 +469,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 });
             }
         }
-        rows
+        Ok(rows)
     }
 }
 

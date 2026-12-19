@@ -58,7 +58,8 @@ pub(super) fn protocol_classes(
     checked_protocols: &[protocol_clause::ProtocolDraft],
     lowered_protocol_members: &BTreeMap<String, crate::check::lowering::AdmittedProtocolMembers>,
     types: &TypeEnvironment,
-) -> BTreeMap<String, refinement::ImportedProtocolClasses> {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<BTreeMap<String, refinement::ImportedProtocolClasses>, filament_exact::Stop> {
     self_protocols
         .iter()
         .enumerate()
@@ -71,7 +72,7 @@ pub(super) fn protocol_classes(
             ))
         })
         .map(|(form, attempts, checked)| {
-            let mut classes = refinement::ProtocolClasses::of(form, checked, attempts, types);
+            let mut classes = refinement::ProtocolClasses::of(form, checked, attempts, types, exact)?;
             if let Some(keys) = lowered_protocol_members
                 .iter()
                 .find(|(name, _)| *name == &form.name.name)
@@ -98,7 +99,7 @@ pub(super) fn protocol_classes(
                     fsl_forms::ActivationForm::Origin => None,
                 };
             }
-            (
+            Ok((
                 form.name.name.clone(),
                 refinement::ImportedProtocolClasses {
                     classes,
@@ -113,7 +114,7 @@ pub(super) fn protocol_classes(
                         .filter_map(|role| role.context().cloned())
                         .collect(),
                 },
-            )
+            ))
         })
         .collect()
 }

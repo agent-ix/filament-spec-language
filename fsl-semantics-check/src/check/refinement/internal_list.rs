@@ -17,10 +17,11 @@ use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
 use ix_trace_rs::string_edge;
 use serde_json::Value;
 
-use filament_exact::ValueType;
+use filament_exact::{Stop, StorageBox, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
-use super::catalog::{RefinementCatalogClass, RefinementCatalogNode};
+use super::catalog::{CatalogFailure, RefinementCatalogClass, RefinementCatalogNode};
+use crate::check::exact_ops::Exact;
 use super::protocol::MemoryStep;
 use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
 use filament_checked::model::protocol::{CheckedLifetime, CheckedProtocolNodeKeys, ProtocolNodeId};
@@ -425,20 +426,26 @@ impl ParsedLists {
 }
 
 /// The fields of a binder of type `binder_type`: one per field of a record
-/// type, in declaration order, and otherwise the one field of that type.
-fn binder_record(types: &TypeEnvironment, binder_type: &ValueType) -> Vec<ValueType> {
+/// type, in declaration order, and otherwise the one field of that type,
+/// copied under `exact`.
+fn binder_record(
+    types: &TypeEnvironment,
+    binder_type: &ValueType,
+    exact: Exact<'_>,
+) -> Result<Vec<ValueType>, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
     if let ValueType::Composite(key) = binder_type {
         if let Some(CompositeShape::Record(fields)) = types
-            .composite(key.clone())
+            .composite(key, bounds, storage)?
             .map(|declared| declared.shape())
         {
             return fields
                 .iter()
-                .map(|field| field.value_type().clone())
+                .map(|field| field.value_type().checked_copy(bounds, storage))
                 .collect();
         }
     }
-    vec![binder_type.clone()]
+    Ok(vec![binder_type.checked_copy(bounds, storage)?])
 }
 
 /// What one node declaration is, as a step class (ADR-027 ST-1 to ST-12).
@@ -464,7 +471,7 @@ pub(crate) struct ProtocolClasses {
     node_ids: BTreeMap<String, ProtocolNodeId>,
     /// The binder record of each node that has one (FSpec FR-432 "The
     /// binder record of an abstract node"): the field types in order.
-    records: BTreeMap<String, Vec<ValueType>>,
+    records: BTreeMap<String, StorageBox<Vec<ValueType>>>,
     /// Channel name to (admits `duplicate`, admits `lose`).
     channels: BTreeMap<String, (bool, bool)>,
     /// Replicated role name to whether its lifetime is `until`.
@@ -476,7 +483,7 @@ pub(crate) struct ProtocolClasses {
     /// binder types, per FR-432's binder-record table ("`activate`: as
     /// `event`, over the declared type of the clause's `on each` trigger")
     /// and FR-375-AC-27. `None` for an `origin` clause.
-    trigger: Option<Vec<ValueType>>,
+    trigger: Option<StorageBox<Vec<ValueType>>>,
     memory: BTreeSet<&'static str>,
     /// Every distinct source-default model of the clause's `parallel`
     /// controls; each defines a `memory drain` class (FR-375-AC-23).
@@ -512,18 +519,22 @@ impl ProtocolClasses {
         checked: &ProtocolDraft,
         attempts: &[BoundAttempt],
         types: &TypeEnvironment,
-    ) -> Self {
-        let mut records: BTreeMap<String, Vec<ValueType>> = BTreeMap::new();
+        exact: Exact<'_>,
+    ) -> Result<Self, Stop> {
+        let mut records: BTreeMap<String, StorageBox<Vec<ValueType>>> = BTreeMap::new();
         for bound in attempts {
             let Some(declaration) = form.declarations.get(bound.declaration) else {
                 continue;
             };
-            let operation = &bound.operation.declaration();
-            let record = std::iter::once(ValueType::Reference(bound.receiver.clone()))
-                .chain(operation.parameters().iter().map(|(_, ty)| ty.clone()))
-                .chain(operation.result().cloned())
-                .collect();
-            records.insert(declaration.name.name.clone(), record);
+            let operation = bound.operation.declaration();
+            let mut record = vec![ValueType::Reference(bound.receiver.clone())];
+            for (_, value_type) in operation.parameters() {
+                record.push(value_type.checked_copy(exact.bounds(), exact.storage())?);
+            }
+            if let Some(result) = operation.result() {
+                record.push(result.checked_copy(exact.bounds(), exact.storage())?);
+            }
+            records.insert(declaration.name.name.clone(), exact.retain(record)?);
         }
         for (index, declaration) in form.declarations.iter().enumerate() {
             let node = ProtocolNodeId::new(index);
@@ -551,9 +562,11 @@ impl ProtocolClasses {
                 _ => None,
             };
             if let Some(binder_type) = binder_type {
-                records
-                    .entry(declaration.name.name.clone())
-                    .or_insert_with(|| binder_record(types, binder_type));
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    records.entry(declaration.name.name.clone())
+                {
+                    entry.insert(exact.retain(binder_record(types, binder_type, exact)?)?);
+                }
             }
         }
         let mut nodes = BTreeMap::new();
@@ -640,7 +653,18 @@ impl ProtocolClasses {
                     .map(|channel| channel.name().to_owned()),
             )
             .collect();
-        Self {
+        let trigger = match form.activation {
+            ActivationForm::Each { .. } => match checked.slots.binders.get(1) {
+                Some(trigger) => Some(exact.retain(binder_record(
+                    types,
+                    trigger.value_type(),
+                    exact,
+                )?)?),
+                None => None,
+            },
+            ActivationForm::Origin => None,
+        };
+        Ok(Self {
             protocol: form.name.name.clone(),
             node_keys: None,
             dependency: None,
@@ -653,17 +677,10 @@ impl ProtocolClasses {
             channels,
             roles,
             activates: matches!(form.activation, ActivationForm::Each { .. }),
-            trigger: match form.activation {
-                ActivationForm::Each { .. } => checked
-                    .slots
-                    .binders
-                    .get(1)
-                    .map(|trigger| binder_record(types, trigger.value_type())),
-                ActivationForm::Origin => None,
-            },
+            trigger,
             memory,
             memory_models,
-        }
+        })
     }
 
     /// Whether `name` is a binder, node or queue of the protocol's state.
@@ -673,26 +690,29 @@ impl ProtocolClasses {
 
     /// The field types of the binder record of the node `name`.
     pub(crate) fn record(&self, name: &str) -> Option<&[ValueType]> {
-        self.records.get(name).map(Vec::as_slice)
+        self.records.get(name).map(|record| record.as_slice())
     }
 
     /// The source classes represented by this checked protocol clause,
     /// independent of any refinement step rows.
     pub(crate) fn catalog_classes(
         &self,
-    ) -> Result<Vec<RefinementCatalogClass>, filament_semantic_value::catalog::InternalFault> {
+        exact: Exact<'_>,
+    ) -> Result<Vec<RefinementCatalogClass>, CatalogFailure> {
+        let none: StorageBox<Vec<ValueType>> = exact.retain(Vec::new())?;
         let mut classes = BTreeMap::new();
         for (name, class_kind) in &self.nodes {
             let Some(&node) = self.node_ids.get(name) else {
                 return Err(filament_semantic_value::catalog::InternalFault::new(
                     "check.refinement-class-catalog",
                     "checked-protocol-step-class-has-node-identity",
-                ));
+                )
+                .into());
             };
-            let binder_types = self.records.get(name).cloned().unwrap_or_default();
+            let binder_types = self.records.get(name).cloned().unwrap_or_else(|| none.clone());
             let mut add_node =
                 |spelling: String,
-                 binder_types: Vec<ValueType>|
+                 binder_types: StorageBox<Vec<ValueType>>|
                  -> Result<(), filament_semantic_value::catalog::InternalFault> {
                     let entry = RefinementCatalogClass::declared(
                         spelling.clone(),
@@ -720,15 +740,15 @@ impl ProtocolClasses {
             match class_kind {
                 NodeClass::Bare(_) => add_node(format!("{}::{name}", self.protocol), binder_types)?,
                 NodeClass::Parallel => {
-                    add_node(format!("fork {}::{name}", self.protocol), Vec::new())?;
-                    add_node(format!("join {}::{name}", self.protocol), Vec::new())?;
+                    add_node(format!("fork {}::{name}", self.protocol), none.clone())?;
+                    add_node(format!("join {}::{name}", self.protocol), none.clone())?;
                 }
                 // The template's bare path is its `cattempt`. Its other
                 // classes have no binder types (FR-375-AC-28 for `cend`).
                 NodeClass::Template => {
                     add_node(format!("{}::{name}", self.protocol), binder_types)?;
                     for prefix in ["cend", "cfail", "ctimeout", "cexpire"] {
-                        add_node(format!("{prefix} {}::{name}", self.protocol), Vec::new())?;
+                        add_node(format!("{prefix} {}::{name}", self.protocol), none.clone())?;
                     }
                 }
             }
@@ -742,7 +762,7 @@ impl ProtocolClasses {
                         RefinementCatalogClass::declared(
                             class,
                             self.channel_node(channel),
-                            Vec::new(),
+                            none.clone(),
                         ),
                     );
                 }
@@ -754,7 +774,7 @@ impl ProtocolClasses {
                     let class = format!("{prefix} {}::{role}", self.protocol);
                     classes.insert(
                         class.clone(),
-                        RefinementCatalogClass::declared(class, self.role_node(role), Vec::new()),
+                        RefinementCatalogClass::declared(class, self.role_node(role), none.clone()),
                     );
                 }
             }
@@ -764,7 +784,8 @@ impl ProtocolClasses {
                 return Err(filament_semantic_value::catalog::InternalFault::new(
                     "check.refinement-class-catalog",
                     "checked-each-clause-has-a-trigger-binder",
-                ));
+                )
+                .into());
             };
             let class = format!("activate {}", self.protocol);
             let entry = RefinementCatalogClass::declared(
@@ -777,7 +798,8 @@ impl ProtocolClasses {
                     return Err(filament_semantic_value::catalog::InternalFault::new(
                         "check.refinement-class-catalog",
                         "imported-protocol-trigger-binder-types-match-exact-keys",
-                    ));
+                    )
+                    .into());
                 }
                 entry.with_binder_type_nodes(nodes.clone())
             } else {
@@ -788,7 +810,7 @@ impl ProtocolClasses {
         let mut memory = Vec::new();
         for model in &self.memory_models {
             for kind in CheckedMemoryStepKind::of_model(*model) {
-                memory.push(RefinementCatalogClass::memory(*kind, *model));
+                memory.push(RefinementCatalogClass::memory(*kind, *model, none.clone()));
             }
         }
         Ok(classes.into_values().chain(memory).collect())

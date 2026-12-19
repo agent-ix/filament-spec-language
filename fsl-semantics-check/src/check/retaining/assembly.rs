@@ -100,7 +100,17 @@ pub(in crate::check) fn assemble(
         &protocols.checked_protocols,
         &lowered.lowered_protocol_members,
         scope.types(),
-    );
+        crate::check::exact_ops::Exact::new(
+            budget.contract_exec.bounds(),
+            budget.contract_exec.storage(),
+        ),
+    )
+    .map_err(|stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let mut dependency_references = dependency_references(
         budget.contract_diagnostics.take_dependency_references(),
         &Referring {
