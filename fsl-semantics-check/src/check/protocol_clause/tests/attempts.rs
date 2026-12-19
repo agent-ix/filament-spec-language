@@ -51,6 +51,7 @@ fn a_contract_entry_naming_two_clauses_of_one_name_refuses() {
         &assembled.protocol_attempts[0],
         &assembled.state_clauses,
         super::super::Selections::default(),
+        crate::check::test_exact::exact(),
     )
     .map(|_| ())
     .expect_err("an ambiguous contracts entry refuses");

@@ -123,6 +123,8 @@ fn assemble_with(
         unit,
         vec![model],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     let assembled = if unwritten {
@@ -334,10 +336,10 @@ fn the_activation_is_checked_and_recorded() {
     assert!(guard.is_some());
 
     let graph = checked(&plain("on origin", "capture order: M::Total = view.total;"));
-    assert_eq!(
+    assert!(matches!(
         graph.checked().protocols()[0].obligations().activation(),
-        &CheckedActivation::Origin
-    );
+        CheckedActivation::Origin
+    ));
 
     let graph = checked(&plain("on each (opened: M::Tick)", ""));
     let CheckedActivation::OnEach { guard, .. } =
