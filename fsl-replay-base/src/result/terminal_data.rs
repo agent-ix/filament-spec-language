@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain terminal-result data shared by engine owners.
 
-use filament_exact::{CancelCause, Integer, LimitKind, Rational};
 use crate::limits::statistical_limits::StatisticalLimit;
+use filament_exact::{CancelCause, Integer, Rational};
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request
@@ -48,11 +48,6 @@ pub enum ModelCheckLimit {
     /// EN-5 region product constraint constant; setting
     /// `exact_prob.max_clock_cap`.
     ExactProbMaxClockCap,
-    /// The subject's evaluation meter budget.
-    EvaluationMeter {
-        /// The denied accounting counter.
-        counter: LimitKind,
-    },
     /// The subject's `ExpansionLimits::max_candidates`.
     MaxCandidates,
     /// FR-250: a hybrid solver's step budget.
@@ -218,6 +213,12 @@ pub enum IncompleteCause {
     Cancelled {
         /// The caller-owned cancellation handle's FR-276 cause.
         source: CancelCause,
+    },
+    /// A bound, deadline or cancellation stopped the run (FR-286): it has no
+    /// verdict, and the record names the setting that raises the bound.
+    Stopped {
+        /// The common stop record.
+        stop: fsl_foundation::stop_record::StopRecord,
     },
     /// The run exhausted a configured resource bound before completing.
     ResourceExhausted,

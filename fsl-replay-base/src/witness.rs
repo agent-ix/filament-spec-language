@@ -19,7 +19,7 @@ use std::fmt;
 
 #[cfg(test)]
 use filament_exact::Origin;
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, ProfileSelection, TracePosition};
@@ -548,7 +548,7 @@ pub struct WitnessEnvelope<P: FamilyPayload> {
     clause_node: NodeKey,
     replay_target: ReplayTarget,
     profile_selections: Vec<ProfileSelection>,
-    run_limits: ScalarLimits,
+    run_limits: ValueLimits,
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
     trace_position: Option<TracePosition>,
@@ -588,7 +588,7 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     /// The proving run's `filament.value.accounting/v1` limits (ADR-014 B-2).
     /// They are resource limits, not proof bounds: the finite domains the
     /// run was requested over are [`Self::declared_domains`].
-    pub fn run_limits(&self) -> ScalarLimits {
+    pub fn run_limits(&self) -> ValueLimits {
         self.run_limits
     }
     /// The parameter domains declared for the proving run.
@@ -913,7 +913,7 @@ pub struct WitnessPacket<P: FamilyPayload> {
     /// The semantic profile selections in effect for the proving run.
     pub profile_selections: Option<Vec<ProfileSelection>>,
     /// The proving run's `filament.value.accounting/v1` limits (ADR-014 B-2).
-    pub run_limits: Option<ScalarLimits>,
+    pub run_limits: Option<ValueLimits>,
     /// The parameter domains declared for the proving run.
     pub declared_domains: Option<Vec<DeclaredDomain>>,
     /// The provider identity of the backend that produced this
@@ -1237,8 +1237,8 @@ mod envelope_tests {
     use fsl_foundation::QualifiedName;
     use ix_trace_rs::trace;
 
-    fn scalar_limits(seed: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn scalar_limits(seed: u64) -> ValueLimits {
+        ValueLimits {
             integer_bits: seed,
             decimal_digits: seed,
             scale_expansion: seed,
@@ -1247,9 +1247,6 @@ mod envelope_tests {
             normalized_scalars: seed,
             unit_edges: seed,
             value_occurrences: seed,
-            work_units: seed,
-            result_units: seed,
-            projection_bytes: seed,
         }
     }
 

@@ -37,6 +37,8 @@ pub const DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS: u64 = 65_536;
 pub const DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS: u64 = 10_000;
 /// FR-203's published finite witness path budget.
 pub const DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS: u64 = 1_024;
+/// FR-203's published item-wide count of state and edge visits.
+pub const DEFAULT_EXACT_PROB_MAX_STATE_EDGE_VISITS: u64 = 1_000_000_000;
 /// FR-922's published region clock-count bound: the model clocks plus the
 /// claim clock.
 pub const DEFAULT_EXACT_PROB_MAX_CLOCKS: u64 = 10;
@@ -105,6 +107,10 @@ pub struct ExactProbLimits {
     pub max_policy_iterations: u64,
     /// Maximum emitted finite witness paths.
     pub max_witness_paths: u64,
+    /// Cumulative state and edge visits of one item across production,
+    /// checking, witness replay and re-exploration
+    /// (`exact_prob.max_state_edge_visits`).
+    pub max_state_edge_visits: u64,
     /// Maximum clock count of a region product: model clocks plus the claim
     /// clock (FR-922, `exact_prob.max_clocks`).
     pub max_clocks: u64,
@@ -127,6 +133,7 @@ impl Default for ExactProbLimits {
             max_rational_bits: DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS,
             max_policy_iterations: DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS,
             max_witness_paths: DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
+            max_state_edge_visits: DEFAULT_EXACT_PROB_MAX_STATE_EDGE_VISITS,
             max_clocks: DEFAULT_EXACT_PROB_MAX_CLOCKS,
             max_clock_scale: DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE,
             max_clock_cap: DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
@@ -135,11 +142,6 @@ impl Default for ExactProbLimits {
 }
 
 impl ExactProbLimits {
-    /// Create a meter under the caller's ordinary accounting ceilings.
-    pub fn accounting_meter(&self, limits: filament_exact::ScalarLimits) -> filament_exact::Meter {
-        filament_exact::Meter::new(limits)
-    }
-
     /// The configured value for a limit owned by this EN-5 request. ExplorationLimits
     /// owned by the subject or by operation context have no value here.
     pub fn value_of(&self, limit: ExactProbLimit) -> Option<u64> {
@@ -151,12 +153,13 @@ impl ExactProbLimits {
                 Some(u64::try_from(self.model.limits.max_transitions).unwrap_or(u64::MAX))
             }
             ExactProbLimit::MaxAutomatonStates => Some(self.model.max_automaton_states),
+            ExactProbLimit::MaxStateEdgeVisits => Some(self.max_state_edge_visits),
             ExactProbLimit::MaxIterations => Some(self.max_iterations),
             ExactProbLimit::MaxPrecisionBits => Some(u64::from(self.max_precision_bits)),
             ExactProbLimit::MaxRationalBits => Some(self.max_rational_bits),
             ExactProbLimit::MaxPolicyIterations => Some(self.max_policy_iterations),
             ExactProbLimit::Time
-            | ExactProbLimit::ClauseMeter
+            | ExactProbLimit::MaxClauseInvocations
             | ExactProbLimit::MaxCandidates
             | ExactProbLimit::Cancelled => None,
         }
@@ -178,6 +181,10 @@ impl SettingLimits for ExactProbLimits {
                 Setting::ExactProbMaxAutomatonStates,
                 self.model.max_automaton_states,
             ),
+            (
+                Setting::ExactProbMaxStateEdgeVisits,
+                self.max_state_edge_visits,
+            ),
             (Setting::ExactProbMaxRationalBits, self.max_rational_bits),
             (
                 Setting::ExactProbMaxPolicyIterations,
@@ -197,6 +204,7 @@ impl SettingLimits for ExactProbLimits {
             Setting::ExactProbMaxAutomatonStates => {
                 self.model.max_automaton_states = bound;
             }
+            Setting::ExactProbMaxStateEdgeVisits => self.max_state_edge_visits = bound,
             Setting::ExactProbMaxRationalBits => self.max_rational_bits = bound,
             Setting::ExactProbMaxPolicyIterations => self.max_policy_iterations = bound,
             _ => return false,
@@ -214,6 +222,8 @@ pub enum ExactProbLimit {
     MaxTransitions,
     /// Monitor states, from `exact_prob.max_automaton_states`.
     MaxAutomatonStates,
+    /// Item-wide state and edge visits, from `exact_prob.max_state_edge_visits`.
+    MaxStateEdgeVisits,
     /// Interval-iteration sweeps.
     MaxIterations,
     /// Dyadic precision.
@@ -224,8 +234,8 @@ pub enum ExactProbLimit {
     MaxPolicyIterations,
     /// Operation deadline.
     Time,
-    /// A typed clause accounting meter.
-    ClauseMeter,
+    /// Clause invocations of one expansion.
+    MaxClauseInvocations,
     /// Candidate expansion bound.
     MaxCandidates,
     /// Cancellation.

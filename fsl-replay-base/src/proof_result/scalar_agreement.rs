@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Scalar claim data and the checked comparison retained by an inconclusive record.
+use crate::result::{same_element, value_bytes, ReplaySource, ReplaySourceExt as _};
 use filament_exact::NodeKey;
-use filament_exact::{
-    Integer, IntegerInterval, Origin, ScalarLimits, Value,
-};
+use filament_exact::{Integer, IntegerInterval, Origin, Value, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
-use crate::result::{same_element, value_bytes, ReplaySource, ReplaySourceExt as _};
 use fsl_foundation::QualifiedName;
 use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
@@ -278,7 +276,7 @@ pub struct OperatorClaim {
     /// The proving package's range the result must lie in.
     pub result_range: IntegerInterval,
     /// The accounting limits the exact evaluation runs under.
-    pub limits: ScalarLimits,
+    pub limits: ValueLimits,
     /// The native outcome of the same proved generated artifact at the
     /// operands.
     pub generated: NativeOutcome,
@@ -319,7 +317,7 @@ pub struct OperatorIdentity {
     /// The result range.
     pub result_range: IntegerInterval,
     /// The limits the exact evaluation ran under.
-    pub limits: ScalarLimits,
+    pub limits: ValueLimits,
     /// The native outcome the claim says the exact one equals.
     pub generated: NativeOutcome,
 }
@@ -355,7 +353,7 @@ pub struct ValueIdentity {
     /// parameters, as supplied.
     pub source: ReplaySource,
     /// The accounting limits the exact evaluation runs under.
-    pub limits: ScalarLimits,
+    pub limits: ValueLimits,
     /// The effective supplied-value ceilings A, H and B, each omitted
     /// ceiling resolved to its published default.
     pub supplied: SuppliedLimits,
@@ -521,7 +519,7 @@ mod value_tests {
             ),
             occurrence_key: None,
             source: ReplaySource::Input(Vec::new()),
-            limits: ScalarLimits {
+            limits: ValueLimits {
                 integer_bits: 1,
                 decimal_digits: 1,
                 scale_expansion: 1,
@@ -530,9 +528,6 @@ mod value_tests {
                 normalized_scalars: 1,
                 unit_edges: 1,
                 value_occurrences: 1,
-                work_units: 1,
-                result_units: 1,
-                projection_bytes: 1,
             },
             supplied: SuppliedLimits::default(),
             generated,

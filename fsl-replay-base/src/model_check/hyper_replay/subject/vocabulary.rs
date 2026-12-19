@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain request data shared by the hyper replay facade and engine callers.
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 
 use crate::certificate::subject::CheckedProductSubject;
 
@@ -13,7 +13,7 @@ pub struct HyperReplayRequest<'p, 'r> {
     /// The selected native parameter names and universe keys, in declaration order.
     pub instance: Vec<(String, String)>,
     /// Original per-expression accounting limits.
-    pub meter: ScalarLimits,
+    pub meter: ValueLimits,
     /// Original witness-set bound.
     pub max_witness_set: u64,
     /// The caller's effective identity limits.

@@ -30,6 +30,7 @@ impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessErro
                 limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
                 value: limit,
             },
+            QualifiedBoundedError::Automaton(AutomatonError::Stopped(stop)) => Self::Stopped(stop),
             QualifiedBoundedError::Automaton(AutomatonError::Cancelled(cause)) => {
                 ExactProbabilityGraphError::Cancelled(cause).into()
             }
@@ -157,7 +158,7 @@ pub enum ProbabilityCertificateLocus {
 pub enum ProbabilityWitnessError {
     /// Independent original-subject admission retained its native cause.
     Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
-    /// A subject expansion stopped with its original accounting or failure cause.
+    /// A subject expansion stopped with its original failure cause.
     Build(Box<ExactProbBuildIssue>),
     /// Model admission, graph enumeration, unsupported shape or cancellation.
     Graph(ExactProbabilityGraphError),
@@ -172,6 +173,8 @@ pub enum ProbabilityWitnessError {
         /// Its configured bound.
         value: u64,
     },
+    /// A bound, deadline or cancellation stopped replay; no verdict.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
 }
 
 impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {

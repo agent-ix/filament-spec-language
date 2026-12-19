@@ -163,10 +163,7 @@ pub fn validate_diagnostic_context<'a>(
                     return Err(DiagnosticReadError::UsageExceeded(item.request_index));
                 }
                 let usage = stream.usage();
-                if previous.is_some_and(|previous| {
-                    usage.work_units < previous.work_units
-                        || usage.retained_bytes < previous.retained_bytes
-                }) {
+                if previous.is_some_and(|previous| usage.retained_bytes < previous.retained_bytes) {
                     return Err(DiagnosticReadError::UsageDecreased(item.request_index));
                 }
                 previous = Some(usage);
@@ -272,10 +269,9 @@ impl DiagnosticWhere {
             type Error = DiagnosticProjectionError;
             fn visit(&mut self) -> Result<(), Self::Error> {
                 self.owner
-                    .charge(filament_exact::Charge::new(
-                        filament_exact::ChargePoint::ModelCandidate,
-                    ))
-                    .map_err(Into::into)
+                    .bounds()
+                    .poll()
+                    .map_err(|stop| DiagnosticProjectionError::Budget(BudgetStop::from(stop)))
             }
             fn reserve(&mut self, bytes: u64) -> Result<(), Self::Error> {
                 self.owner.retain(bytes.saturating_sub(self.stack))?;
@@ -604,8 +600,7 @@ impl RecordedDiagnosticStream {
     #[implements("FSpec-FR-331-AC-81")]
     pub fn usage_within(&self, grant: &DiagnosticGrant) -> bool {
         let usage = self.usage();
-        usage.work_units <= grant.scalar_limits.work_units
-            && usage.retained_bytes <= grant.retained_bytes
+        usage.retained_bytes <= grant.retained_bytes
     }
 
     #[implements("FR-069-AC-4")]

@@ -96,8 +96,8 @@ pub struct ProbabilityDocumentLimits {
     pub edges: usize,
     /// Maximum numerator or denominator bits.
     pub scalar_bits: u64,
-    /// Shared exact-arithmetic accounting ceilings, including work and storage.
-    pub accounting: filament_exact::ScalarLimits,
+    /// Item-wide state and edge visits (`exact_prob.max_state_edge_visits`).
+    pub state_edge_visits: u64,
 }
 
 /// The scalar bits a document may carry per bit of interval precision. A
@@ -109,31 +109,28 @@ const INTERVAL_BITS_PER_PRECISION_BIT: u64 = 16;
 
 impl ProbabilityDocumentLimits {
     /// Project the existing exact-probability ceilings into the document checker
-    /// while retaining the caller's actual scalar accounting scope.
-    pub fn for_exact(limits: &ExactProbLimits, accounting: filament_exact::ScalarLimits) -> Self {
+    /// including the item-wide state and edge visit count.
+    pub fn for_exact(limits: &ExactProbLimits) -> Self {
         Self {
             bytes: limits.document.bytes,
             storage_bytes: limits.document.storage_bytes,
             states: limits.model.limits.max_states,
             edges: limits.model.limits.max_transitions,
             scalar_bits: limits.max_rational_bits,
-            accounting,
+            state_edge_visits: limits.max_state_edge_visits,
         }
     }
 
     /// The ceilings of a dyadic value-bounds document: `for_exact`'s, with the
     /// scalar bound widened to the larger of `max_rational_bits` and
     /// `INTERVAL_BITS_PER_PRECISION_BIT` times `max_precision_bits`.
-    pub fn for_interval(
-        limits: &ExactProbLimits,
-        accounting: filament_exact::ScalarLimits,
-    ) -> Self {
+    pub fn for_interval(limits: &ExactProbLimits) -> Self {
         Self {
             scalar_bits: limits.max_rational_bits.max(
                 INTERVAL_BITS_PER_PRECISION_BIT
                     .saturating_mul(u64::from(limits.max_precision_bits)),
             ),
-            ..Self::for_exact(limits, accounting)
+            ..Self::for_exact(limits)
         }
     }
 
@@ -154,35 +151,6 @@ impl ProbabilityDocumentLimits {
                 limits.max_rational_bits,
             )
         }
-    }
-}
-
-/// Internal operations on [`ProbabilityDocumentLimits`] used by higher replay layers.
-#[doc(hidden)]
-pub trait ProbabilityDocumentLimitsExt: Sized {
-    /// Create a checker meter using this document's scalar accounting ceilings.
-    fn accounting_meter(&self, cancel: &Cancel) -> filament_exact::Meter;
-    fn accounting_meter_in_scope(
-        &self,
-        cancel: &Cancel,
-        work: Option<&filament_exact::WorkScope>,
-    ) -> filament_exact::Meter;
-}
-
-impl ProbabilityDocumentLimitsExt for ProbabilityDocumentLimits {
-    fn accounting_meter(&self, cancel: &Cancel) -> filament_exact::Meter {
-        filament_exact::Meter::new(self.accounting).with_cancel(cancel.clone())
-    }
-    fn accounting_meter_in_scope(
-        &self,
-        cancel: &Cancel,
-        work: Option<&filament_exact::WorkScope>,
-    ) -> filament_exact::Meter {
-        work.map_or_else(
-            || filament_exact::Meter::new(self.accounting),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone())
     }
 }
 
@@ -317,9 +285,9 @@ pub enum ProbabilityDocumentError {
     /// Cancellation retains the caller's cause.
     #[error("probability certificate cancelled: {0:?}")]
     Cancelled(CancelCause),
-    /// Shared exact arithmetic exhausted a named accounting charge.
-    #[error("probability certificate arithmetic stopped: {0:?}")]
-    Accounting(Box<filament_exact::Incomplete>),
+    /// A bound, deadline or cancellation stopped the operation; no verdict.
+    #[error("probability certificate stopped: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// Decimal text proves that an integer exceeds the bit ceiling before parsing it.
     #[error(
         "exact_prob.max_rational_bits exhausted: {decimal_digits} decimal digits exceed the {bit_bound}-bit ceiling"
@@ -411,7 +379,7 @@ impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
                     fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(*cause),
                 ),
             )),
-            fsl_eval::probabilistic::MeasureError::Accounting(error) => Self::Accounting(error),
+            fsl_eval::probabilistic::MeasureError::Stopped(stop) => Self::Stopped(stop),
             fsl_eval::probabilistic::MeasureError::Broken(_) => Self::Malformed,
         }
     }
@@ -431,12 +399,7 @@ impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
             }
             ProbabilityDocumentError::Graph(error) => Self::Graph(error),
             ProbabilityDocumentError::Build(issue) => Self::Build(issue),
-            ProbabilityDocumentError::Accounting(incomplete) => Self::Limit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                value: incomplete.limit,
-            },
+            ProbabilityDocumentError::Stopped(stop) => Self::Stopped(stop),
             ProbabilityDocumentError::IntegerText { bit_bound, .. } => Self::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
                 value: bit_bound,

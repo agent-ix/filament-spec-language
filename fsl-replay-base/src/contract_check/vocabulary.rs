@@ -453,7 +453,7 @@ pub type ContractCompletion<Refutation> = crate::outcome::engine::ContractOutcom
     ContractCheckUnsupported,
     filament_exact::CancelCause,
     ExpansionStop,
-    filament_exact::ScalarLimits,
+    filament_exact::ValueLimits,
 >;
 
 /// The original checked request and selected claim retained with a producer
