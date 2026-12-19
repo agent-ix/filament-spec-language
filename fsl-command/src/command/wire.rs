@@ -61,6 +61,8 @@ pub(super) struct Envelope<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CompileRequest {
+    #[serde(default, deserialize_with = "deadline")]
+    pub deadline_ms: Option<u64>,
     #[serde(default, deserialize_with = "optional_objects")]
     pub models: Option<Vec<Model>>,
     #[serde(deserialize_with = "compile_program")]

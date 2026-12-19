@@ -3487,8 +3487,9 @@ pub fn generate_from_path<E: GenerateExecutor>(
         cancel,
         Duration::from_millis(caller_limits.deadline_ms()),
         |deadline| {
-            let bytes = super::read_file(request_path, read_limits.request_bytes)
-                .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
+            let bytes =
+                super::read_file_with_cancel(request_path, read_limits.request_bytes, cancel)
+                    .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
             let directory = request_path.parent().unwrap_or_else(|| Path::new("."));
             generate_bytes_under_deadline(
                 directory,
@@ -3585,34 +3586,12 @@ fn publish_artifacts(
             return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
         }
         poll()?;
-        rename_directory_noreplace(&stage, path)
+        super::output_file::rename_noreplace(&stage, path)
     })();
     if built.is_err() {
         let _ = fs::remove_dir_all(&stage);
     }
     built
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[implements("FSpec-FR-834-AC-13")]
-fn rename_directory_noreplace(stage: &Path, target: &Path) -> std::io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        stage,
-        rustix::fs::CWD,
-        target,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(|error| std::io::Error::from_raw_os_error(error.raw_os_error()))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-#[implements("FSpec-FR-834-AC-13")]
-fn rename_directory_noreplace(_stage: &Path, _target: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "atomic no-replace directory publication is unsupported on this platform",
-    ))
 }
 
 #[implements("FR-286-AC-44")]

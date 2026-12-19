@@ -2712,19 +2712,42 @@ fn check_source_read_ceiling(s1_source_bytes: usize) -> usize {
 }
 
 fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let read = || -> io::Result<Vec<u8>> {
-        let file = File::open(path)?;
-        let mut bytes = Vec::new();
-        // Limits are internal constants or their checked remainder, well below u64.
-        let ceiling = u64::try_from(limit).map_err(io::Error::other)?;
-        file.take(ceiling.saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = read().map_err(|error| RunCause::Io {
+    read_file_with_cancel(path, limit, &filament_exact::Cancel::new())
+}
+
+fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
+    if let Some(cause) = cancel.cause() {
+        return Err(RunCause::SpineRun(Box::new(
+            fsl_replay::spine::RunRefusal::Cancelled(cause),
+        )));
+    }
+    Ok(())
+}
+
+fn read_file_with_cancel(
+    path: &Path,
+    limit: usize,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>> {
+    let io = |error| RunCause::Io {
         path: path.into(),
         error,
-    })?;
+    };
+    poll_cancel(cancel)?;
+    let file = File::open(path).map_err(io)?;
+    let ceiling = u64::try_from(limit).map_err(|error| io(io::Error::other(error)))?;
+    let mut input = file.take(ceiling.saturating_add(1));
+    let mut bytes = Vec::new();
+    let mut block = [0; 64 * 1024];
+    loop {
+        poll_cancel(cancel)?;
+        let read = input.read(&mut block).map_err(io)?;
+        if read == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&block[..read]);
+    }
+    poll_cancel(cancel)?;
     if bytes.len() > limit {
         return Err(RunCause::Limit(IntakeLimitKind::FileBytes));
     }
@@ -2740,6 +2763,7 @@ struct Intake<'a> {
     prefetched_observations: std::collections::BTreeMap<String, Vec<u8>>,
     sources: Vec<Source>,
     additional_files: usize,
+    cancel: filament_exact::Cancel,
 }
 
 #[derive(Clone, Copy)]
@@ -2749,6 +2773,10 @@ enum DependentLimit {
 }
 
 impl Intake<'_> {
+    fn with_cancel(mut self, cancel: &filament_exact::Cancel) -> Self {
+        self.cancel = cancel.clone();
+        self
+    }
     fn parser_context(&self) -> &fsl_cst::ParserContext {
         &self.parser
     }
@@ -2770,6 +2798,7 @@ impl Intake<'_> {
         Ok(())
     }
     fn file(&mut self, path: &str, ceiling: usize) -> Result<Vec<u8>> {
+        poll_cancel(&self.cancel)?;
         if let Some(bytes) = self.prefetched_observations.remove(path) {
             return Ok(bytes);
         }
@@ -2777,12 +2806,15 @@ impl Intake<'_> {
     }
 
     fn bounded_file(&mut self, path: &str, ceiling: usize) -> Result<Vec<u8>> {
-        let bytes = read_file(&self.directory.join(path), ceiling.min(self.remaining)).map_err(
-            |cause| match cause {
-                RunCause::Limit(IntakeLimitKind::FileBytes) => self.dependent_bytes_refusal(),
-                cause => cause,
-            },
-        )?;
+        let bytes = read_file_with_cancel(
+            &self.directory.join(path),
+            ceiling.min(self.remaining),
+            &self.cancel,
+        )
+        .map_err(|cause| match cause {
+            RunCause::Limit(IntakeLimitKind::FileBytes) => self.dependent_bytes_refusal(),
+            cause => cause,
+        })?;
         self.admit_dependent_bytes(bytes.len())?;
         Ok(bytes)
     }
@@ -2827,7 +2859,8 @@ impl Intake<'_> {
         ceiling: usize,
     ) -> Result<FormalSource> {
         let identity = selected.identity.bind(request_member)?;
-        let bytes = read_file(&self.directory.join(&selected.file), ceiling)?;
+        let bytes =
+            read_file_with_cancel(&self.directory.join(&selected.file), ceiling, &self.cancel)?;
         self.admit_source(selected, identity, &bytes, ceiling)
     }
 
@@ -3055,10 +3088,11 @@ fn run_with_deadline(
             entry,
             path,
             limits.request_bytes,
+            cancel,
             |bytes| export::check_selected(bytes, selection),
             |directory, bytes| {
                 deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
-                export::run_selected_bytes(directory, bytes, selection, limits, overrides)
+                export::run_selected_bytes(directory, bytes, selection, limits, overrides, cancel)
             },
         );
     }
@@ -3123,8 +3157,12 @@ fn run_configured(
     // FR-865: the sources an items request admitted locate its refusal.
     let mut item_sources = crate::Sources::default();
     let maximum = limits.request_bytes;
-    let special_request_outcome =
-        execution::with_input(execution, path, maximum, |directory, bytes, operation| {
+    let special_request_outcome = execution::with_input(
+        execution,
+        path,
+        maximum,
+        cancel,
+        |directory, bytes, operation| {
             deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
@@ -3141,6 +3179,7 @@ fn run_configured(
                     &mut item_sources,
                     None,
                     backend,
+                    cancel,
                 )?;
                 item_sources = prepared.admitted_sources();
                 return execute_prepared(prepared, &settle, execution, execution_cancel)
@@ -3178,7 +3217,9 @@ fn run_configured(
                         reason: "member is repeated".to_owned(),
                     });
                 }
-                if let Some(result) = export::run_bytes(directory, bytes, limits, overrides)? {
+                if let Some(result) =
+                    export::run_bytes(directory, bytes, limits, overrides, cancel)?
+                {
                     return Ok((Some(result), engines));
                 }
                 plan::check_member(bytes)?;
@@ -3222,7 +3263,8 @@ fn run_configured(
                     Ok((None, engines))
                 }
             }
-        });
+        },
+    );
     let (special, engines) = special_request_outcome.map_err(|mut error| {
         if !item_sources.is_empty() {
             error.sources = item_sources;
@@ -3237,7 +3279,7 @@ fn run_configured(
         engines: &engines,
         cancel,
     };
-    let prepared = prepare_selected(path, limits, overrides)?;
+    let prepared = prepare_selected(path, limits, overrides, cancel)?;
     let operation = prepared.operation();
     let sources = prepared.admitted_sources();
     execute_prepared(prepared, &settle, execution, execution_cancel)
@@ -3964,7 +4006,16 @@ fn inspect_handoff_position(
 /// request file, and its selected files without executing it (FR-640). Only
 /// `path`, `limits` and `overrides` are read.
 pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun, Box<RunError>> {
-    prepare_selected(request.path, request.limits, &request.overrides)
+    let cancel = request
+        .cancel
+        .or(request.execution_cancel)
+        .cloned()
+        .unwrap_or_default();
+    analyze::deadline::with_route_deadline(
+        &cancel,
+        std::time::Duration::from_millis(request.overrides.deadline_ms()),
+        |_| prepare_selected(request.path, request.limits, &request.overrides, &cancel),
+    )
 }
 
 #[implements("FR-287-AC-15")]
@@ -3972,12 +4023,14 @@ fn prepare_selected(
     path: &Path,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> std::result::Result<PreparedRun, Box<RunError>> {
     let mut sources = crate::Sources::default();
     execution::with_run_input(
         path,
         limits.request_bytes,
         request_shape::Family::RunReader,
+        cancel,
         |directory, bytes, _| {
             prepare_run_bytes_with_sources(
                 directory,
@@ -3987,6 +4040,7 @@ fn prepare_selected(
                 &mut sources,
                 None,
                 fsl_replay::ExecutionBackendChoice::Interpreter,
+                cancel,
             )
         },
     )
@@ -4323,17 +4377,33 @@ impl<'a> CompileRequest<'a> {
 /// retaining the actual core outcome document and package bytes. Failures
 /// expose no partial artifact.
 pub fn compile(request: &CompileRequest<'_>) -> std::result::Result<CompileOutcome, Box<RunError>> {
+    compile_with_cancel(request, &filament_exact::Cancel::new())
+}
+
+/// Compile a request under the caller's cancellation handle and finite intake deadline.
+pub fn compile_with_cancel(
+    request: &CompileRequest<'_>,
+    cancel: &filament_exact::Cancel,
+) -> std::result::Result<CompileOutcome, Box<RunError>> {
     #[cfg(feature = "test-support")]
     let mut probe = request.probe.map(std::cell::RefCell::borrow_mut);
-    compile_outcome_inner(
-        request.path,
-        request.limits.unwrap_or_default(),
-        &request.overrides,
-        request.limits.is_some(),
-        #[cfg(feature = "test-support")]
-        probe
-            .as_mut()
-            .map(|probe| &mut **probe as &mut dyn fsl_package::test_support::EmitProbe),
+    analyze::deadline::with_route_deadline(
+        cancel,
+        std::time::Duration::from_millis(request.overrides.deadline_ms()),
+        |deadline| {
+            compile_outcome_inner(
+                request.path,
+                request.limits.unwrap_or_default(),
+                &request.overrides,
+                request.limits.is_some(),
+                cancel,
+                deadline,
+                #[cfg(feature = "test-support")]
+                probe
+                    .as_mut()
+                    .map(|probe| &mut **probe as &mut dyn fsl_package::test_support::EmitProbe),
+            )
+        },
     )
 }
 
@@ -4369,16 +4439,19 @@ fn compile_outcome_inner(
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
+    cancel: &filament_exact::Cancel,
+    deadline: &analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] mut probe: Option<
         &mut dyn fsl_package::test_support::EmitProbe,
     >,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
     let operation = fsl_replay::Operation::Package;
     let maximum = run_limits.request_bytes;
-    let result = with_request_limits(operation, path, maximum, move |directory, bytes| {
+    let result = with_request_limits(operation, path, maximum, cancel, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
+        deadline.shorten(request.deadline_ms);
         // FR-767: a malformed or unknown law refuses before any file is read.
         let integer_division = request_integer_division(request.integer_division.clone())?;
         if !request.program.sources.is_empty()
@@ -4448,7 +4521,8 @@ fn compile_outcome_inner(
             intake_with_bytes(directory, counts, run_limits.dependent_bytes)?
         } else {
             intake_with_fixed_bytes(directory, counts, run_limits.dependent_bytes)?
-        };
+        }
+        .with_cancel(cancel);
         // Every unit's edition is decided before any model is read: a
         // `1-draft` program takes domain packages only, and a request
         // selecting a native rule model for it refuses whatever state the
@@ -4483,6 +4557,7 @@ fn compile_outcome_inner(
                 }
             }
             let compiled = compile_formal_model_unit(intake.parser_context(), &sources[0])?;
+            poll_cancel(cancel)?;
             let document = fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Package,
                 Some(fsl_replay::OutcomeStage::I1),
@@ -4500,7 +4575,7 @@ fn compile_outcome_inner(
                 .as_deref()
                 .map(|output| output.to_string_lossy().into_owned());
             if let Some(output) = &output {
-                output_file::write_new_file(output, outcome.artifact.bytes())?;
+                output_file::write_new_file_cancellable(output, outcome.artifact.bytes(), cancel)?;
             }
             outcome.document =
                 outcome
@@ -4526,6 +4601,7 @@ fn compile_outcome_inner(
             probe.take(),
         )?;
         outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+        poll_cancel(cancel)?;
         if let Some(handoff) = &request.handoff {
             let compiled =
                 outcome
@@ -4548,7 +4624,7 @@ fn compile_outcome_inner(
             .as_deref()
             .map(|output| output.to_string_lossy().into_owned());
         if let Some(output) = &output {
-            output_file::write_new_file(output, outcome.artifact.bytes())?;
+            output_file::write_new_file_cancellable(output, outcome.artifact.bytes(), cancel)?;
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
             directory
@@ -5422,10 +5498,15 @@ fn check_sources<T>(
         fsl_replay::spine::preflight_unit_list(&parse_requests, &dependencies)
             .map_err(|refusal| spine_failure(*refusal))?;
     }
-    let cancel = filament_exact::Cancel::new();
-    let failure = |failure| match fsl_replay::spine::refusal_or_fault(failure) {
-        Ok(refusal) => spine_failure(*refusal),
-        Err(fault) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault))),
+    let cancel = intake.cancel.clone();
+    let failure = |failure| match failure {
+        fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+        }
+        failure => match fsl_replay::spine::refusal_or_fault(failure) {
+            Ok(refusal) => spine_failure(*refusal),
+            Err(fault) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault))),
+        },
     };
     let parsed = parse_requests
         .iter()
@@ -5726,15 +5807,19 @@ fn with_request<T>(
     path: &Path,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    with_request_limits(fsl_replay::Operation::Monitor, path, REQUEST_BYTES, action).map_err(
-        |mut error| {
-            if let RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) = &error.cause {
-                error.cause =
-                    RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum: *maximum });
-            }
-            error
-        },
+    with_request_limits(
+        fsl_replay::Operation::Monitor,
+        path,
+        REQUEST_BYTES,
+        &filament_exact::Cancel::new(),
+        action,
     )
+    .map_err(|mut error| {
+        if let RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) = &error.cause {
+            error.cause = RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum: *maximum });
+        }
+        error
+    })
 }
 
 #[implements("FR-287-AC-15")]
@@ -5742,9 +5827,10 @@ fn with_request_limits<T>(
     operation: fsl_replay::Operation,
     path: &Path,
     request_bytes: usize,
+    cancel: &filament_exact::Cancel,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    with_checked_request(operation, path, request_bytes, |_| Ok(()), action)
+    with_checked_request(operation, path, request_bytes, cancel, |_| Ok(()), action)
 }
 
 /// [`with_request_limits`] with an entry's own check of the bytes, run before
@@ -5754,10 +5840,11 @@ fn with_checked_request<T>(
     operation: fsl_replay::Operation,
     path: &Path,
     request_bytes: usize,
+    cancel: &filament_exact::Cancel,
     check: impl FnOnce(&[u8]) -> Result<()>,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    let bytes = read_request(operation, path, request_bytes)?;
+    let bytes = read_request(operation, path, request_bytes, cancel)?;
     check(&bytes)
         .and_then(|()| runtime_sources::validate_bytes(&bytes))
         .and_then(|()| action(path.parent().unwrap_or(Path::new(".")), &bytes))
@@ -5769,8 +5856,9 @@ fn read_request(
     operation: fsl_replay::Operation,
     path: &Path,
     request_bytes: usize,
+    cancel: &filament_exact::Cancel,
 ) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    read_file(path, request_bytes).map_err(|cause| {
+    read_file_with_cancel(path, request_bytes, cancel).map_err(|cause| {
         let cause = match cause {
             RunCause::Limit(IntakeLimitKind::FileBytes) => {
                 RunCause::Limit(IntakeLimitKind::RequestBytes {
@@ -5955,6 +6043,7 @@ fn intake(directory: &Path, counts: FileCounts) -> Result<Intake<'_>> {
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        cancel: filament_exact::Cancel::new(),
         parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
@@ -5971,6 +6060,7 @@ fn intake_with_bytes(directory: &Path, counts: FileCounts, maximum: usize) -> Re
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        cancel: filament_exact::Cancel::new(),
         parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
@@ -5991,6 +6081,7 @@ fn intake_with_fixed_bytes(
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        cancel: filament_exact::Cancel::new(),
         parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
@@ -6130,7 +6221,9 @@ fn prepare_run_bytes_with_sources(
     admitted_sources: &mut crate::Sources,
     cache: Option<&package_run::AdmissionCache>,
     backend: fsl_replay::ExecutionBackendChoice,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedRun> {
+    poll_cancel(cancel)?;
     let (request, prepare) = read_run_selection(bytes, overrides, backend)?;
     // FR-100, FR-1039: a selected checked package runs from its own records,
     // refusing every member that would restate them before any file is read.
@@ -6143,6 +6236,7 @@ fn prepare_run_bytes_with_sources(
             overrides,
             cache,
         );
+        poll_cancel(cancel)?;
         if let Ok(prepared) = &prepared {
             *admitted_sources = prepared.sources();
         }
@@ -6200,7 +6294,8 @@ fn prepare_run_bytes_with_sources(
                 extensions: request.extensions.len(),
             },
             dependent_bytes,
-        )?;
+        )?
+        .with_cancel(cancel);
         let source = intake.source(&program.source, "program.source")?;
         require_native_header(source.source())?;
         return Ok(PreparedRun::RefinementTransfer(Box::new(
@@ -6226,7 +6321,8 @@ fn prepare_run_bytes_with_sources(
             reason: "a verification plan is run by the plan coordinator route".to_owned(),
         });
     }
-    let mut intake = intake_with_bytes(directory, run_file_counts(&request), dependent_bytes)?;
+    let mut intake = intake_with_bytes(directory, run_file_counts(&request), dependent_bytes)?
+        .with_cancel(cancel);
     let prepared = (|| {
         reject_current_parameters_before_sources(&mut intake, request.clause.as_ref())?;
         // The program source is read exactly once; its declared edition decides
@@ -6655,7 +6751,7 @@ fn prepare_complete_run(
             path: source.source().path(),
             bytes: source.source().text().as_bytes(),
         };
-        let cancel = filament_exact::Cancel::new();
+        let cancel = intake.cancel.clone();
         let parsed = fsl_replay::spine::parse_selecting_extensions_context(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
@@ -6667,8 +6763,11 @@ fn prepare_complete_run(
             intake.parser_context(),
         )
         .map(|stage| stage.into_value())
-        .map_err(
-            |failure| match fsl_replay::spine::refusal_or_fault(failure) {
+        .map_err(|failure| match failure {
+            fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+            }
+            failure => match fsl_replay::spine::refusal_or_fault(failure) {
                 Ok(refusal) => spine_run_failure(
                     &source,
                     libraries.iter().map(|(_, source)| source),
@@ -6678,7 +6777,7 @@ fn prepare_complete_run(
                     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
                 }
             },
-        )?;
+        })?;
         Some(relationships::validate_package_mappings(
             selection,
             parsed
@@ -6873,6 +6972,7 @@ fn execute_prepared(
     execution: Option<RunExecution<'_>>,
     execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    poll_cancel(execution_cancel)?;
     let execution_backend = execution.map(|selected| selected.backend);
     if !matches!(prepared, PreparedRun::Function(_)) {
         require_interpreter(execution_backend)?;
@@ -6911,10 +7011,13 @@ fn execute_prepared(
             // emission's map, and JSON rendering never reads it, so only text
             // witness lines pay for it.
             let mut source_map = None;
-            let report = fsl_replay::spine::run_clause(fsl_replay::spine::ClauseRun {
-                source_map: Some(&mut source_map),
-                ..fsl_replay::spine::ClauseRun::from(*request)
-            })
+            let report = fsl_replay::spine::run_clause_with_cancel(
+                fsl_replay::spine::ClauseRun {
+                    source_map: Some(&mut source_map),
+                    ..fsl_replay::spine::ClauseRun::from(*request)
+                },
+                execution_cancel,
+            )
             .map_err(|error| RunCause::ClauseRequest {
                 member: "clause".to_owned(),
                 reason: error.to_string(),

@@ -82,6 +82,7 @@ pub(super) fn run(
     member: &Value,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let host = fsl_export::tools::HostTools::from_env();
     run_with_host(
@@ -90,6 +91,7 @@ pub(super) fn run(
         member,
         limits,
         overrides,
+        cancel,
         &host,
         fsl_export::evidence::run_with_host,
     )
@@ -109,6 +111,7 @@ fn run_with_host(
     member: &Value,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
     host: &fsl_export::tools::HostTools,
     settle: impl FnOnce(
         &Path,
@@ -182,10 +185,12 @@ fn run_with_host(
         }
     }
     super::super::overrides::admit(super::super::overrides::RunRoute::ExportEvidence, overrides)?;
-    let assembled = match binding::bind(directory, bytes, body, limits, overrides)? {
+    super::super::poll_cancel(cancel)?;
+    let assembled = match binding::bind(directory, bytes, body, limits, overrides, cancel)? {
         binding::Binding::Unchanged(result) => return Ok(*result),
         binding::Binding::Bound(assembled) => *assembled,
     };
+    super::super::poll_cancel(cancel)?;
     let outcome = settle(
         directory,
         member,
@@ -196,6 +201,7 @@ fn run_with_host(
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(settlement_error)?;
+    super::super::poll_cancel(cancel)?;
     Ok(result::command_result(outcome))
 }
 
@@ -322,6 +328,7 @@ mod tests {
                 selection,
                 RunLimits::default(),
                 overrides,
+                &filament_exact::Cancel::new(),
             )
         }
 
@@ -364,6 +371,7 @@ mod tests {
                 member,
                 RunLimits::default(),
                 &RequestOverrides::default(),
+                &filament_exact::Cancel::new(),
                 host,
                 fsl_export::evidence::run_with_host,
             )
@@ -448,6 +456,7 @@ mod tests {
                 &member,
                 RunLimits::default(),
                 &overrides,
+                &filament_exact::Cancel::new(),
                 &fsl_export::tools::HostTools::default(),
                 |directory, member, body, assembled, host, limits, version| {
                     delivered = Some(limits);
@@ -475,6 +484,7 @@ mod tests {
             body,
             RunLimits::default(),
             &RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
         )
         .unwrap()
         {
@@ -594,10 +604,12 @@ mod tests {
     #[test]
     #[trace("FR-262-AC-14", "FR-286-AC-43")]
     fn native_export_replay_allocation_precedes_inconclusive_evidence() {
-        let error = settlement_error(fsl_export::evidence::settle::SettlementError::NativeConstruction {
-            requested: 9191,
-            location: None,
-        });
+        let error = settlement_error(
+            fsl_export::evidence::settle::SettlementError::NativeConstruction {
+                requested: 9191,
+                location: None,
+            },
+        );
         assert!(matches!(
             &error,
             RunCause::NativeConstruction {
@@ -790,6 +802,7 @@ mod tests {
             &request,
             RunLimits::default(),
             &RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
         )
         .unwrap()
         {

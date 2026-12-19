@@ -451,6 +451,7 @@ pub(super) fn run_bytes(
                 admitted_sources,
                 Some(&admission),
                 fsl_replay::ExecutionBackendChoice::Interpreter,
+                settle.cancel,
             ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();
@@ -534,7 +535,9 @@ pub(super) fn run_bytes(
                         package.bind_population_argument(parameter, selected_object(object)?)?;
                     }
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
-                        *package, settle, settle.cancel,
+                        *package,
+                        settle,
+                        settle.cancel,
                     )))
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
@@ -620,35 +623,37 @@ pub(super) fn run_bytes(
     }
     if !batch_selections.is_empty() {
         let compilation = compilation.ok_or(RunCause::ItemsFault)?;
-        let batch = fsl_replay::spine::run_program_batch(compilation, batch_selections).map_err(
-            |error| match error {
-                fsl_replay::spine::ProgramBatchRefusal::DifferentCompilation => refused(
-                    "items.selections",
-                    "selections did not share one compilation",
-                ),
-                // FR-651: the one compile's refusal is the whole request's,
-                // at its refusing stage, as a single run reports it.
-                fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
-                    match report.disposition {
-                        fsl_replay::spine::ClauseDisposition::Compile(_) => report
-                            .disposition
-                            .into_compile_refusal()
-                            .map_or(RunCause::ItemsFault, |refusal| {
-                                located_compile_refusal(refusal, admitted_sources, batch_source)
-                            }),
-                        fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
-                            .disposition
-                            .into_evaluation_fault()
-                            .map_or(RunCause::ItemsFault, |fault| {
-                                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
-                                    fault,
-                                )))
-                            }),
-                        _ => RunCause::ItemsFault,
-                    }
+        let batch = fsl_replay::spine::run_program_batch_with_cancel(
+            compilation,
+            batch_selections,
+            settle.cancel,
+        )
+        .map_err(|error| match error {
+            fsl_replay::spine::ProgramBatchRefusal::DifferentCompilation => refused(
+                "items.selections",
+                "selections did not share one compilation",
+            ),
+            // FR-651: the one compile's refusal is the whole request's,
+            // at its refusing stage, as a single run reports it.
+            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
+                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) => {
+                    RunCause::SpineRun(refusal)
                 }
+                fsl_replay::spine::ClauseDisposition::Compile(_) => report
+                    .disposition
+                    .into_compile_refusal()
+                    .map_or(RunCause::ItemsFault, |refusal| {
+                        located_compile_refusal(refusal, admitted_sources, batch_source)
+                    }),
+                fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
+                    .disposition
+                    .into_evaluation_fault()
+                    .map_or(RunCause::ItemsFault, |fault| {
+                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                    }),
+                _ => RunCause::ItemsFault,
             },
-        )?;
+        })?;
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
@@ -883,7 +888,8 @@ fn prepare_value_invariants(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let source = intake.source(&program.source, "program.source")?;
     super::require_native_header(source.source())?;
     let inputs = super::clause::read_observation_inputs(

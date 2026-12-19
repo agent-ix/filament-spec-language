@@ -984,7 +984,8 @@ pub(super) fn run_bytes(
         observations: usize::from(requested.has_initial()),
         extensions: 0,
     };
-    let mut intake = super::intake_with_bytes(directory, counts, run_limits.dependent_bytes)?;
+    let mut intake = super::intake_with_bytes(directory, counts, run_limits.dependent_bytes)?
+        .with_cancel(settle.cancel);
     let source = intake.source(&program.source, "/request/program/source")?;
     super::require_native_header(source.source())?;
     let model_sources = request

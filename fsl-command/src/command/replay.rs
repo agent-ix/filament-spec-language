@@ -157,28 +157,35 @@ pub fn replay_with_limits_and_cancel(
         cancel,
         Duration::from_millis(caller.deadline_ms()),
         |deadline| {
-            super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-                deadline.shorten(super::analyze::deadline::request_milliseconds(bytes)?);
-                if let Some(format) = request_format(bytes) {
-                    if format != fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str() {
-                        return Err(RunCause::FormatNotRead {
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
+                cancel,
+                |directory, bytes| {
+                    deadline.shorten(super::analyze::deadline::request_milliseconds(bytes)?);
+                    if let Some(format) = request_format(bytes) {
+                        if format != fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str()
+                        {
+                            return Err(RunCause::FormatNotRead {
                     message: format!(
                         "invalid request: format {format} is not read by replay; replay reads native-replay/1"
                     ),
                     accepted: vec![fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str()],
                 });
+                        }
                     }
-                }
-                super::request_shape::admit(super::request_shape::Family::Run, bytes)?;
-                run_bytes(
-                    directory,
-                    path.to_str(),
-                    bytes,
-                    limits.dependent_bytes,
-                    caller,
-                    cancel,
-                )
-            })
+                    super::request_shape::admit(super::request_shape::Family::Run, bytes)?;
+                    run_bytes(
+                        directory,
+                        path.to_str(),
+                        bytes,
+                        limits.dependent_bytes,
+                        caller,
+                        cancel,
+                    )
+                },
+            )
         },
     )
 }
@@ -222,7 +229,8 @@ pub(super) fn run_bytes(
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
-    let mut intake = intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?;
+    let mut intake =
+        intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?.with_cancel(cancel);
     let mut files = 0_usize;
     let mut request = crate::replay_request::read(
         envelope.request.get().as_bytes(),

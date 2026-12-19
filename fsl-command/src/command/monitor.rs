@@ -923,10 +923,12 @@ fn drive(
             extensions: 0,
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
+        deadline_ms: None,
         models: Some(std::mem::take(&mut request.models)),
         program: wire::CompileProgram {
             sources: Vec::new(),
@@ -1496,30 +1498,36 @@ where
         cancel,
     };
     let operation = fsl_replay::Operation::Monitor;
-    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-        super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
-        opening.shorten(deadline::request_milliseconds(bytes)?);
-        drive(
-            DriveRequest {
-                directory,
-                bytes,
-                dependent_bytes: limits.dependent_bytes,
-                caller,
-                overrides: &RequestOverrides::default(),
-                opening: Some(opening),
-            },
-            Records::Stream(Box::new(records.map(|line| {
-                line.map_err(|error| RunCause::Io {
-                    path: path.to_path_buf(),
-                    error,
-                })
-            }))),
-            sink,
-            &settle,
-            cancel,
-            target_preparer,
-        )
-    })
+    super::with_request_limits(
+        operation,
+        path,
+        limits.request_bytes,
+        cancel,
+        |directory, bytes| {
+            super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
+            opening.shorten(deadline::request_milliseconds(bytes)?);
+            drive(
+                DriveRequest {
+                    directory,
+                    bytes,
+                    dependent_bytes: limits.dependent_bytes,
+                    caller,
+                    overrides: &RequestOverrides::default(),
+                    opening: Some(opening),
+                },
+                Records::Stream(Box::new(records.map(|line| {
+                    line.map_err(|error| RunCause::Io {
+                        path: path.to_path_buf(),
+                        error,
+                    })
+                }))),
+                sink,
+                &settle,
+                cancel,
+                target_preparer,
+            )
+        },
+    )
 }
 
 /// FR-644 batch form: a `native-monitor/1` request whose `records` file is the

@@ -484,18 +484,38 @@ pub fn prepare_analyze(
     limits: RunLimits,
 ) -> std::result::Result<PreparedAnalyze, Box<RunError>> {
     let operation = fsl_replay::Operation::Analyze;
-    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-        prepare_bytes(directory, bytes, limits)
-    })
+    let cancel = Cancel::new();
+    with_route_deadline(
+        &cancel,
+        Duration::from_millis(deadline::DEFAULT_DEADLINE_MS),
+        |deadline| {
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
+                &cancel,
+                |directory, bytes| {
+                    deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    prepare_bytes(directory, bytes, limits, &cancel)
+                },
+            )
+        },
+    )
 }
 
-fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
+fn prepare_bytes(
+    directory: &Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    cancel: &Cancel,
+) -> Result<PreparedAnalyze> {
     match read(
         directory,
         bytes,
         limits,
         &CommandLimits::analyze(),
         super::request_shape::Family::Analyze,
+        cancel,
     )? {
         Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
@@ -1138,6 +1158,7 @@ fn read<'d>(
     limits: RunLimits,
     caller: &CommandLimits,
     family: super::request_shape::Family,
+    cancel: &Cancel,
 ) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
     let format = match family {
@@ -1166,8 +1187,14 @@ fn read<'d>(
     let engine_set = read_engine_set(request.engine_set.take())?;
     let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
-        let (admitted, mut intake) =
-            admit_package(directory, dependent_bytes, &request, package, caller)?;
+        let (admitted, mut intake) = admit_package(
+            directory,
+            dependent_bytes,
+            &request,
+            package,
+            caller,
+            cancel,
+        )?;
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
@@ -1197,7 +1224,8 @@ fn read<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let source = intake.source(&program.source, "program.source")?;
     require_native_header(source.source())?;
     let RunMembers {
@@ -1210,6 +1238,7 @@ fn read<'d>(
     } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
+        deadline_ms: None,
         models: Some(request.models),
         program: wire::CompileProgram {
             sources: Vec::new(),
@@ -1288,6 +1317,7 @@ pub(super) fn admit_generate_inputs(
         limits,
         caller,
         super::request_shape::Family::Analyze,
+        cancel,
     )?;
     match readout {
         Readout::Source(input, mut intake) => {
@@ -1695,37 +1725,44 @@ pub fn with_analyze_execution<R>(
         cancel,
         Duration::from_millis(caller.deadline_ms()),
         |deadline| {
-            super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-                deadline.shorten(deadline::request_milliseconds(bytes)?);
-                match read(
-                    directory,
-                    bytes,
-                    limits,
-                    caller,
-                    super::request_shape::Family::Analyze,
-                )? {
-                    Readout::Source(input, mut intake) => run_input_with(
-                        &mut intake,
-                        *input,
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
+                cancel,
+                |directory, bytes| {
+                    deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    match read(
+                        directory,
+                        bytes,
+                        limits,
                         caller,
-                        negotiate,
-                        providers,
-                        options,
+                        super::request_shape::Family::Analyze,
                         cancel,
-                        fsl_replay::Operation::Analyze,
-                        visit,
-                    ),
-                    Readout::Package(selection) => run_package_with(
-                        *selection,
-                        negotiate,
-                        providers,
-                        options,
-                        cancel,
-                        fsl_replay::Operation::Analyze,
-                        visit,
-                    ),
-                }
-            })
+                    )? {
+                        Readout::Source(input, mut intake) => run_input_with(
+                            &mut intake,
+                            *input,
+                            caller,
+                            negotiate,
+                            providers,
+                            options,
+                            cancel,
+                            fsl_replay::Operation::Analyze,
+                            visit,
+                        ),
+                        Readout::Package(selection) => run_package_with(
+                            *selection,
+                            negotiate,
+                            providers,
+                            options,
+                            cancel,
+                            fsl_replay::Operation::Analyze,
+                            visit,
+                        ),
+                    }
+                },
+            )
         },
     )
 }
@@ -1875,54 +1912,61 @@ pub(super) fn run_prove(
         cancel,
         Duration::from_millis(caller.deadline_ms()),
         |deadline| {
-            super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-                deadline.shorten(deadline::request_milliseconds(bytes)?);
-                let (input, mut intake) = match read(
-                    directory,
-                    bytes,
-                    limits,
-                    caller,
-                    super::request_shape::Family::Prove,
-                )? {
-                    Readout::Source(mut input, intake) => {
-                        input.certification_override = apply_certification_override(
-                            certification_override,
-                            input.certification_override,
-                        );
-                        prepare_prove_options(input.items.as_mut(), directory);
-                        (*input, intake)
-                    }
-                    Readout::Package(mut selection) => {
-                        selection.certification_override = apply_certification_override(
-                            certification_override,
-                            selection.certification_override,
-                        );
-                        prepare_prove_options(selection.items.as_mut(), directory);
-                        return run_package_with(
-                            *selection,
-                            negotiate,
-                            providers,
-                            options,
-                            cancel,
-                            operation,
-                            |execution| execution.settle_prove(),
-                        )?;
-                    }
-                };
-                let (settled, _) = run_input_with(
-                    &mut intake,
-                    input,
-                    caller,
-                    negotiate,
-                    providers,
-                    options,
-                    cancel,
-                    operation,
-                    |execution| execution.settle_prove(),
-                )??;
-                let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-                Ok((settled, sources))
-            })
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
+                cancel,
+                |directory, bytes| {
+                    deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    let (input, mut intake) = match read(
+                        directory,
+                        bytes,
+                        limits,
+                        caller,
+                        super::request_shape::Family::Prove,
+                        cancel,
+                    )? {
+                        Readout::Source(mut input, intake) => {
+                            input.certification_override = apply_certification_override(
+                                certification_override,
+                                input.certification_override,
+                            );
+                            prepare_prove_options(input.items.as_mut(), directory);
+                            (*input, intake)
+                        }
+                        Readout::Package(mut selection) => {
+                            selection.certification_override = apply_certification_override(
+                                certification_override,
+                                selection.certification_override,
+                            );
+                            prepare_prove_options(selection.items.as_mut(), directory);
+                            return run_package_with(
+                                *selection,
+                                negotiate,
+                                providers,
+                                options,
+                                cancel,
+                                operation,
+                                |execution| execution.settle_prove(),
+                            )?;
+                        }
+                    };
+                    let (settled, _) = run_input_with(
+                        &mut intake,
+                        input,
+                        caller,
+                        negotiate,
+                        providers,
+                        options,
+                        cancel,
+                        operation,
+                        |execution| execution.settle_prove(),
+                    )??;
+                    let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+                    Ok((settled, sources))
+                },
+            )
         },
     )
 }
@@ -3048,6 +3092,7 @@ fn admit_package<'d>(
     request: &wire::AnalyzeRequest,
     package: &wire::HandoffSelection,
     caller: &CommandLimits,
+    cancel: &Cancel,
 ) -> Result<(AdmittedHandoff, super::Intake<'d>)> {
     if request.program.is_some() {
         return Err(invalid(
@@ -3083,7 +3128,8 @@ fn admit_package<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let handoff = handoff_directory(&package.directory)?;
     // FR-850 "Admission": an absent handoff directory or package file is a
     // package refusal, not an I/O failure.

@@ -76,8 +76,9 @@ fn read_run_input(
     path: &Path,
     maximum: usize,
     family: request_shape::Family,
+    cancel: &filament_exact::Cancel,
 ) -> std::result::Result<(Vec<u8>, fsl_replay::Operation), Box<RunError>> {
-    let bytes = super::read_request(fsl_replay::Operation::Execute, path, maximum)?;
+    let bytes = super::read_request(fsl_replay::Operation::Execute, path, maximum, cancel)?;
     super::runtime_sources::validate_bytes(&bytes).map_err(before_admission)?;
     let operation = request_shape::admit(family, &bytes).map_err(before_admission)?;
     Ok((bytes, operation))
@@ -110,8 +111,19 @@ pub fn preflight_execution(
         .check_supply()
         .map_err(before_admission)?;
     if backend != ExecutionBackendChoice::Interpreter {
-        let (bytes, operation) =
-            read_run_input(path, limits.request_bytes, request_shape::Family::Run)?;
+        let cancel = filament_exact::Cancel::new();
+        let (bytes, operation) = super::analyze::deadline::with_route_deadline(
+            &cancel,
+            std::time::Duration::from_millis(super::analyze::deadline::DEFAULT_DEADLINE_MS),
+            |_| {
+                read_run_input(
+                    path,
+                    limits.request_bytes,
+                    request_shape::Family::Run,
+                    &cancel,
+                )
+            },
+        )?;
         request_shape::require_source_call(backend, &bytes)
             .map_err(|cause| RunError::unlocated(operation, cause))?;
         linked.input = Some(AdmittedInput {
@@ -129,9 +141,10 @@ pub(super) fn with_run_input<T>(
     path: &Path,
     maximum: usize,
     family: request_shape::Family,
+    cancel: &filament_exact::Cancel,
     action: impl FnOnce(&Path, &[u8], &mut fsl_replay::Operation) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    let (bytes, mut operation) = read_run_input(path, maximum, family)?;
+    let (bytes, mut operation) = read_run_input(path, maximum, family, cancel)?;
     action(
         path.parent().unwrap_or(Path::new(".")),
         &bytes,
@@ -146,6 +159,7 @@ pub(super) fn with_input<T>(
     execution: Option<RunExecution<'_>>,
     path: &Path,
     maximum: usize,
+    cancel: &filament_exact::Cancel,
     action: impl FnOnce(&Path, &[u8], &mut fsl_replay::Operation) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
     let Some(input) = execution.and_then(|selection| selection.input) else {
@@ -153,6 +167,7 @@ pub(super) fn with_input<T>(
             path,
             maximum,
             request_shape::Family::Run,
+            cancel,
             |directory, bytes, operation| {
                 if let Some(selected) = execution
                     .filter(|selection| selection.backend != ExecutionBackendChoice::Interpreter)
