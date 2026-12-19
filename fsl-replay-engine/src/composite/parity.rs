@@ -15,8 +15,11 @@
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
-use filament_exact::{plan_equality, planned_equality, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{plan_equality, planned_equality, Outcome, Stop, Value};
 use filament_exact::{Cancel, IntegerInterval};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::supplied_stop::{
@@ -39,7 +42,7 @@ use crate::execute::refusal::fault;
 use crate::execute::scalar_site::operand_identities;
 use crate::execute::ScalarIdentityMismatch;
 use crate::execute::{
-    consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
+    function_target, recompile, request_limits, stop_refusal, Recompiled, ReplayRefusal,
 };
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_certificate_check::request::ReplayRequest;
@@ -61,14 +64,18 @@ struct Prepared {
     covered: bool,
 }
 
-/// FR-358's common steps, in order, stopping at the first refusal.
-fn prepare(
+/// FR-358's common steps, in order, stopping at the first refusal, then the
+/// settlement `settle` of the prepared claim. The request's accounting limits
+/// and the caller's `cancel` make the one context both run under.
+fn prepare<T>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     claim: &CompositeParityClaim,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Prepared, ReplayRefusal> {
+    settle: impl FnOnce(&Prepared, &Exec) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
     let limits = request_limits(
@@ -76,10 +83,12 @@ fn prepare(
         request.accounting_limits(),
         replay_limits,
     )?;
+    let bounds = route_bounds(request.accounting_limits(), cancel);
+    let exec = route_exec(&bounds);
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
-        &Cancel::new(),
+        &exec,
         output_owner,
     )?;
     let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
@@ -89,6 +98,7 @@ fn prepare(
         &claim.node,
         &claim.occurrence,
         claim.operator,
+        &exec,
     )?;
     let package = compiled.checked.package();
     let parameters = distinct_parameters(&site);
@@ -98,12 +108,13 @@ fn prepare(
     let harness = positions.harness(&claim.harness_bounds)?;
     identity_tie(&request, &compiled, &site, claim)?;
     let covered = positions.covered(&harness);
-    Ok(Prepared {
+    let prepared = Prepared {
         request,
         compiled,
         operands: site.operands,
         covered,
-    })
+    };
+    settle(&prepared, &exec)
 }
 
 /// The distinct parameter operands of the claimed node, ascending by node id,
@@ -251,6 +262,7 @@ pub fn replay_composite_parity(
     claim: CompositeParityClaim,
     falsified: FalsifiedParity,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> CompositeParityReport {
     let obligation = wire.obligation_identity.clone();
@@ -259,9 +271,15 @@ pub fn replay_composite_parity(
         &claim,
         CompositeEvidence::Falsified(Box::new(falsified.clone())),
     );
-    let result = match prepare(wire, packages, &claim, replay_limits, output_owner)
-        .and_then(|prepared| falsified_rows(&prepared, &claim, &identity, falsified))
-    {
+    let result = match prepare(
+        wire,
+        packages,
+        &claim,
+        replay_limits,
+        cancel,
+        output_owner,
+        |prepared, exec| falsified_rows(prepared, &claim, &identity, falsified, exec),
+    ) {
         Ok(result) => result,
         Err(refusal) => CompositeParityResult::Refused(Box::new(refusal)),
     };
@@ -273,6 +291,7 @@ fn falsified_rows(
     claim: &CompositeParityClaim,
     identity: &CompositeIdentity,
     falsified: FalsifiedParity,
+    exec: &Exec,
 ) -> Result<CompositeParityResult, ReplayRefusal> {
     // F-1.
     if falsified.refinement == Refinement::Disagreed {
@@ -288,7 +307,7 @@ fn falsified_rows(
         NativeParityObservation::Completed(_) | NativeParityObservation::Refused(_) => {}
     }
     // F-3 and F-4.
-    let admitted = match admit(prepared, &falsified.operands)? {
+    let admitted = match admit(prepared, &falsified.operands, exec)? {
         Admission::Admitted(admitted) => admitted,
         Admission::Refused(index) => {
             return Ok(CompositeParityResult::RefusedInput(OperandRefusal {
@@ -303,11 +322,13 @@ fn falsified_rows(
     };
     // F-5.
     let [left, right] = admitted.as_ref();
-    let (exact, charges) = match exact_equality(left, right, claim.operator, claim.limits)? {
-        Exact::Outcome(exact, charges) => (exact, charges),
-        Exact::Stopped(incomplete) => {
+    let claim_bounds = route_bounds(claim.limits, exec.bounds().cancel());
+    let claim_exec = route_exec(&claim_bounds);
+    let exact = match exact_equality(left, right, claim.operator, &claim_exec)? {
+        Exact::Outcome(exact) => exact,
+        Exact::Stopped(record) => {
             return Ok(CompositeParityResult::Incomplete {
-                stage: IncompleteStage::ExactEvaluation(incomplete),
+                stage: IncompleteStage::ExactEvaluation(record),
             })
         }
     };
@@ -322,8 +343,8 @@ fn falsified_rows(
         ScalarClaim::CompositeEquality(Box::new(identity.clone())),
         ScalarOutcome::Equality(exact),
     ) {
-        Ok(agreement) => CompositeParityResult::Agrees { agreement, charges },
-        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow, charges },
+        Ok(agreement) => CompositeParityResult::Agrees { agreement },
+        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow },
     })
 }
 
@@ -340,11 +361,18 @@ enum Admission {
 /// S6a admission, under the request's accounting limits: a parameter operand
 /// against its declared type, a literal operand when it equals the
 /// package's literal under the kernel's equality relation.
-fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission, ReplayRefusal> {
+fn admit(
+    prepared: &Prepared,
+    operands: &[WitnessValue; 2],
+    exec: &Exec,
+) -> Result<Admission, ReplayRefusal> {
     let package = prepared.compiled.checked.package();
-    let limits = prepared.request.accounting_limits();
     // One run for both operands: the helper budgets are cumulative.
-    let mut run = SuppliedRun::new(prepared.request.supplied_limits(), Cancel::new())
+    let mut run = SuppliedRun::new(
+        prepared.request.supplied_limits(),
+        exec.bounds().clone(),
+        exec.storage().budget().clone(),
+    )
         .map_err(ReplayRefusal::Supplied)?;
     let mut admitted = Vec::with_capacity(2);
     for (index, (operand, witness)) in prepared.operands.iter().zip(operands).enumerate() {
@@ -353,7 +381,7 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             package,
             declared,
             std::slice::from_ref(witness),
-            &limits,
+            exec,
             &mut run,
             &argument::reference_model(&prepared.compiled, package),
         ) {
@@ -383,13 +411,17 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             return stopped(index, failure);
         }
         if let Operand::Literal { value: literal, .. } = operand {
-            let mut meter = Meter::new(argument::UNLIMITED);
-            match planned_equality(&value, literal, &mut meter) {
+            match planned_equality(&value, literal, exec.bounds(), exec.storage().budget()) {
                 Outcome::Completed(true) => {}
-                Outcome::Completed(false)
-                | Outcome::Undefined(_)
-                | Outcome::Refused(_)
-                | Outcome::Incomplete(_) => return Ok(Admission::Refused(index)),
+                Outcome::Completed(false) | Outcome::Stopped(Stop::Semantic(_)) => {
+                    return Ok(Admission::Refused(index));
+                }
+                // A cancel, deadline, bound or storage stop decided nothing
+                // about the operand: it is the replay's stop, never a refused
+                // input.
+                Outcome::Stopped(stop) => {
+                    return Err(stop_refusal(stop, exec, "replay", "literal-equality-stop"));
+                }
             }
         }
         admitted.push(value);
@@ -418,11 +450,11 @@ fn stopped(index: usize, failure: SuppliedFailure) -> Result<Admission, ReplayRe
 
 /// FSL's exact equality.
 enum Exact {
-    Outcome(EqualityOutcome, ScalarLimits),
-    Stopped(Box<filament_exact::Incomplete>),
+    Outcome(EqualityOutcome),
+    Stopped(Box<StopRecord>),
 }
 
-/// The kernel's equality relation on `left` and `right` under `limits`: the
+/// The kernel's equality relation on `left` and `right` under `exec`: the
 /// verdict under `operator` (`NotEqual` negates `Equal`, with the same pair
 /// count) and the occurrence-pair count, counted with no early exit after an
 /// unequal pair (FSpec FR-149).
@@ -430,14 +462,16 @@ fn exact_equality(
     left: &Value,
     right: &Value,
     operator: EqualityOperator,
-    limits: ScalarLimits,
+    exec: &Exec,
 ) -> Result<Exact, ReplayRefusal> {
-    let mut meter = Meter::new(limits);
-    let verdict = match planned_equality(left, right, &mut meter) {
+    let verdict = match planned_equality(left, right, exec.bounds(), exec.storage().budget()) {
         Outcome::Completed(verdict) => verdict,
-        Outcome::Incomplete(incomplete) => return Ok(Exact::Stopped(Box::new(incomplete))),
-        Outcome::Undefined(_) | Outcome::Refused(_) => {
-            return Err(fault("admitted-operands-compare"))
+        Outcome::Stopped(Stop::Semantic(_)) => return Err(fault("admitted-operands-compare")),
+        Outcome::Stopped(stop) => {
+            return match exec.stop_record(stop) {
+                Ok(record) => Ok(Exact::Stopped(record)),
+                Err(_) => Err(fault("physical-stop-has-no-record")),
+            };
         }
     };
     let pairs = plan_equality(left, right)
@@ -449,13 +483,10 @@ fn exact_equality(
         EqualityOperator::Equal => verdict,
         EqualityOperator::NotEqual => !verdict,
     };
-    Ok(Exact::Outcome(
-        EqualityOutcome {
-            equal,
-            pair_count: pairs,
-        },
-        consumed(&meter),
-    ))
+    Ok(Exact::Outcome(EqualityOutcome {
+        equal,
+        pair_count: pairs,
+    }))
 }
 
 /// FR-358: settle a verified composite `bounded_shadow` item.
@@ -473,13 +504,22 @@ pub fn settle_verified_shadow(
     claim: CompositeParityClaim,
     verified: VerifiedShadow,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> VerifiedShadowReport {
     let obligation = wire.obligation_identity.clone();
     let identity =
         CompositeIdentity::new(obligation, &claim, CompositeEvidence::Verified(verified));
-    let result = match prepare(wire, packages, &claim, replay_limits, output_owner) {
-        Ok(prepared) => verified_rows(&prepared, verified),
+    let result = match prepare(
+        wire,
+        packages,
+        &claim,
+        replay_limits,
+        cancel,
+        output_owner,
+        |prepared, _| Ok(verified_rows(prepared, verified)),
+    ) {
+        Ok(result) => result,
         Err(refusal) => VerifiedShadowResult::Refused(Box::new(refusal)),
     };
     VerifiedShadowReport::new(identity, result)

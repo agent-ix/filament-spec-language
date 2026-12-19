@@ -2,7 +2,9 @@
 //! Engine-side witness/separation helpers shared by replay and derivation.
 
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome};
+use filament_exact::{Outcome, Stop};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopClass;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{CheckedPackageEvaluation, Separation, WitnessClaim};
@@ -56,8 +58,8 @@ pub fn separating_records_equal_with_funding(
 
 /// FR-269: the witness check of a matching `record` whose separation check
 /// ended `outcome`: it agrees when the check holds, disagrees naming the
-/// failing step and reason when it fails, and `None` when the meter was
-/// exhausted.
+/// failing step and reason when it fails, and `None` when a bound stopped
+/// the check.
 #[doc(hidden)]
 pub fn settle_separation(
     outcome: SeparationOutcome,
@@ -122,7 +124,7 @@ pub fn clone_witness_with_funding(
 }
 
 /// FR-268's separation check, settled: it holds, it fails at a step for a
-/// reason (FR-269), or the meter was exhausted (`NoValue`).
+/// reason (FR-269), or a bound stopped the check (`NoValue`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[doc(hidden)]
 pub enum SeparationOutcome {
@@ -130,15 +132,17 @@ pub enum SeparationOutcome {
     Holds,
     /// The step failed, for the reason.
     Failed(SeparationStep, SeparationReason),
-    /// The meter was exhausted during a step.
+    /// A value, search or storage bound stopped the check during a step. It
+    /// proves nothing about the record. A cancel or deadline stop is
+    /// [`ReplayRefusal::Stopped`], never this outcome.
     Exhausted,
 }
 
 /// FR-268: run the separation check of `record` over the state clause
-/// named `clause` and its admitted `observations`, charged to `meter`, and
+/// named `clause` and its admitted `observations` under `exec`, and
 /// settle the answer: an `undefined` step evaluation as
 /// `UndefinedEvaluation` naming the expression and its reason, a refused
-/// one as its refusal record, an exhausted meter as
+/// one as its refusal record, a bound stop as
 /// [`SeparationOutcome::Exhausted`].
 #[doc(hidden)]
 pub fn separate(
@@ -147,7 +151,7 @@ pub fn separate(
     observations: &AdmittedObservations,
     record: &SeparatingWitnessRecord,
     sources: &[Source],
-    meter: &mut Meter,
+    exec: &Exec,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
@@ -157,7 +161,7 @@ pub fn separate(
             clause,
             observations,
             record,
-            meter,
+            exec,
             output_admission,
         );
     }
@@ -170,7 +174,10 @@ pub fn separate(
         ));
     };
     let qualified =
-        QualifiedName::unqualified(clause).map_err(|_| fault("state-clause-name-qualifies"))?;
+        QualifiedName::unqualified(clause, exec.bounds(), exec.storage().budget())
+            .map_err(|error| {
+                super::name_refusal(error, exec, "replay", "state-clause-name-qualifies")
+            })?;
     // A state clause's record always names its quantifier and a kernel value.
     let (Some(quantifier), DecidingElement::Value(element)) =
         (&record.quantifier, &record.deciding_element)
@@ -186,7 +193,7 @@ pub fn separate(
         index,
         value_path: &record.value_path,
     };
-    let separation = match package.check_separation(&qualified, observations, claim, meter) {
+    let separation = match package.check_separation(&qualified, observations, claim, exec) {
         Ok(separation) => separation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
         // Separation evaluates the checked package through the interpreter;
@@ -207,8 +214,15 @@ pub fn separate(
         Err(CallFailure::Admission(_)) => {
             return Err(fault("separation-check-has-no-protocol-slot-admission"));
         }
-        // This meter holds no `Cancel` handle, so no charge is cancelled.
-        Err(CallFailure::Cancelled(_)) => return Err(fault("cancelled-without-a-handle")),
+        // The caller's handle stopped the check: no separation was decided.
+        Err(CallFailure::Cancelled(cause)) => {
+            return Err(super::stop_refusal(
+                Stop::Cancelled { cause },
+                exec,
+                "replay",
+                "cancellation-has-a-stop-record",
+            ));
+        }
         // Clause separation admits no supplied-value argument: the admission
         // phase never runs here.
         Err(CallFailure::Supplied(_) | CallFailure::UnsupportedHelper(_)) => {
@@ -242,7 +256,7 @@ fn separate_comparison(
     clause: &str,
     observations: &AdmittedObservations,
     record: &SeparatingWitnessRecord,
-    meter: &mut Meter,
+    exec: &Exec,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let failed = |step| SeparationOutcome::Failed(step, SeparationReason::Unmet);
@@ -257,19 +271,39 @@ fn separate_comparison(
     {
         return Ok(failed(SeparationStep::Quantifier));
     }
-    let name = QualifiedName::unqualified(clause).map_err(|_| {
-        ReplayRefusal::Fault(InternalFault::new("replay", "state-clause-name-qualifies"))
-    })?;
-    let evaluation = match package.evaluate_clause(&name, observations, meter) {
+    let name = QualifiedName::unqualified(clause, exec.bounds(), exec.storage().budget())
+        .map_err(|error| {
+            super::name_refusal(error, exec, "replay", "state-clause-name-qualifies")
+        })?;
+    let evaluation = match package.evaluate_clause(&name, observations, exec) {
         Ok(evaluation) => evaluation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
+        Err(CallFailure::Cancelled(cause)) => {
+            return Err(super::stop_refusal(
+                Stop::Cancelled { cause },
+                exec,
+                "replay",
+                "cancellation-has-a-stop-record",
+            ));
+        }
         Err(_) => return Ok(failed(SeparationStep::Domain)),
     };
-    if matches!(
-        evaluation.evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-    ) {
-        return Ok(SeparationOutcome::Exhausted);
+    if let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &evaluation.evaluation.outcome {
+        match stop {
+            // The caller's handle stopped the check: no separation was decided.
+            Stop::Cancelled { .. } => {
+                return Err(super::stop_refusal(
+                    stop.clone(),
+                    exec,
+                    "replay",
+                    "cancellation-has-a-stop-record",
+                ));
+            }
+            Stop::ValueLimit { .. } | Stop::Physical(_) => {
+                return Ok(SeparationOutcome::Exhausted);
+            }
+            Stop::Semantic(_) => {}
+        }
     }
     let Some(declaration) = package.checked().state_clause(clause) else {
         return Err(ReplayRefusal::Fault(InternalFault::new(
@@ -335,6 +369,13 @@ pub fn stopped_reason(
     Ok(match outcome {
         CallOutcome::FamilyIncomplete(cause) => {
             return Err(ReplayRefusal::FamilyIncomplete(Box::new(cause)));
+        }
+        // A cancel or deadline stop decided nothing and is the replay's own
+        // stop; a bound stop leaves the separation undecided.
+        CallOutcome::Incomplete(incomplete)
+            if incomplete.record.cause.class() == StopClass::Interrupted =>
+        {
+            return Err(ReplayRefusal::Stopped(incomplete.record));
         }
         CallOutcome::Incomplete(_)
         | CallOutcome::RelationshipIncomplete(_)

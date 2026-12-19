@@ -10,7 +10,7 @@
 //! generated code, never a property of a spec, so no result here is
 //! `Refuted`.
 
-use filament_exact::{Incomplete, ScalarLimits};
+use fsl_foundation::stop_record::StopRecord;
 
 use crate::execute::ReplayRefusal;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
@@ -30,16 +30,16 @@ pub use parity::{replay_composite_parity, settle_verified_shadow};
 /// Which limit stage left a replay incomplete. The report keeps it apart
 /// from the terminal value, which is `Incomplete(ResourceExhausted)` for
 /// both.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum IncompleteStage {
     /// Admitting an operand reached a pre-call limit of the request: the
     /// phase, the parameter, the actual event, the counter, its configured
     /// value, the successful spend and the denied amount (FR-277). No exact
     /// evaluation ran and no charge point is named.
     Admission(Box<filament_semantic_value::supplied_stop::SuppliedStop>),
-    /// FSL's exact evaluation reached a limit: FSL's counter, its configured
-    /// value and the count reached.
-    ExactEvaluation(Box<Incomplete>),
+    /// FSL's exact evaluation stopped: a bound, storage, deadline or
+    /// cancellation stop record.
+    ExactEvaluation(Box<StopRecord>),
     /// The refinement run reached a ceiling before it finished (CG
     /// FR-028-AC-24).
     RefinementCeiling,
@@ -74,16 +74,12 @@ pub enum CompositeParityResult {
         exact: EqualityOutcome,
         /// The retained shadow outcome.
         shadow: EqualityOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// Row F-7: the exact outcome equals the shadow's: the counterexample
     /// does not reproduce, `Inconclusive(ScalarAgrees)`.
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// A common step refused: the request is not this claim.
     Refused(Box<ReplayRefusal>),
@@ -102,7 +98,7 @@ impl CompositeParityResult {
             Self::Incomplete { .. } => {
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
             }
-            Self::Agrees { agreement, .. } => {
+            Self::Agrees { agreement } => {
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
             }
             Self::Refused(refusal) => TerminalValue::from(&**refusal),

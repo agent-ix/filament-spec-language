@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admitted package selection and native finite record-sample execution.
 
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{NodeKey, Origin, Role, Stop};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
@@ -46,10 +48,10 @@ pub struct PackageSampledRequest<'a> {
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
-    /// The caller's cancellation handle, observed by the evaluation meter.
+    /// The caller's cancellation handle, which the run's context carries.
     pub cancel: &'a filament_exact::Cancel,
-    /// The evaluation meter's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
+    /// The value limits of the run's context.
+    pub accounting: filament_exact::ValueLimits,
 }
 
 /// A run the package route reads no verdict for, and why.
@@ -70,6 +72,9 @@ pub enum PackageSelectionNotRead {
     Run(Box<RunRefusal>),
     /// Attribution is unavailable beside the original evaluated result.
     Attribution(Box<fsl_replay_spine::spine::PackageAtomAttributionFailure>),
+    /// A bound, storage, deadline or cancellation stop ended the selection.
+    /// It names no refusal of the package.
+    Stopped(Box<StopRecord>),
 }
 
 impl PackageSelectionNotRead {
@@ -79,14 +84,34 @@ impl PackageSelectionNotRead {
     }
 }
 
+/// The selection stop of a kernel construction `stop`: a bound, storage,
+/// deadline or cancellation stop is the run's stop, never a selection refusal.
+fn construction_stop(stop: Stop, exec: &Exec) -> PackageSelectionNotRead {
+    match exec.stop_record(stop) {
+        Ok(record) => PackageSelectionNotRead::Stopped(record),
+        Err(_) => PackageSelectionNotRead::selection(
+            "clause.selection",
+            "a physical stop has no stop record",
+        ),
+    }
+}
+
 /// Retain the original admitted clause occurrence and declaration region.
 #[implements("FR-531-AC-65", "FR-531-AC-70")]
 pub fn package_subject_binding(
     package: &fsl_package::BarePackage<'_>,
     key: &NodeKey,
     name: &str,
+    exec: &Exec,
 ) -> Result<(OccurrenceKey, SourceRegion), PackageSelectionNotRead> {
-    let claim = |ordinal| OccurrenceKey::new(key.clone(), Origin::new(Role::new("claim"), ordinal));
+    let claim = |ordinal| -> Result<OccurrenceKey, PackageSelectionNotRead> {
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let role = Role::construct("claim".to_owned(), bounds, storage)
+            .map_err(|stop| construction_stop(stop, exec))?;
+        let origin = Origin::construct(role, ordinal, bounds, storage)
+            .map_err(|stop| construction_stop(stop, exec))?;
+        Ok(OccurrenceKey::new(key.clone(), origin))
+    };
     let row = package
         .package()
         .temporal_clause_names()
@@ -99,7 +124,7 @@ pub fn package_subject_binding(
                 "the selected clause has no admitted name row",
             )
         })?;
-    let selected = claim(row.occurrence);
+    let selected = claim(row.occurrence)?;
     let declaration_node = package.temporal_clause_node(key).map_err(|_| {
         package_attribution_failure(
             &selected,
@@ -199,8 +224,6 @@ pub struct PackageFiniteSubjectRun<'request, 'package> {
     pub context: PackageSubjectContext<'request, 'package>,
     /// The original evaluator observations and typed stop.
     pub observed: fsl_eval::temporal::ObservedRun,
-    /// The same meter, before diagnostic and counterexample work.
-    pub meter: filament_exact::Meter,
     /// The original admitted values, retained until the report is finished.
     pub samples: Vec<filament_exact::Value>,
 }
@@ -234,6 +257,7 @@ pub fn admit_package_samples(
 #[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_package_finite_subject<'request, 'package>(
     request: &'request PackageSampledRequest<'package>,
+    exec: &Exec,
 ) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
     use crate::trace_refusal::{PackageClauseSite, TraceSite};
     use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
@@ -261,8 +285,6 @@ pub fn run_package_finite_subject<'request, 'package>(
     if documents.is_empty() {
         return Err(Refusal::Trace(site.empty_trace("finite")));
     }
-    let mut meter =
-        filament_exact::Meter::new(request.accounting).with_cancel(request.cancel.clone());
     let (filament_exact::ValueType::Composite(record), Some(shape)) =
         (&clause.over().1, request.trace.shape())
     else {
@@ -283,6 +305,7 @@ pub fn run_package_finite_subject<'request, 'package>(
         request.name,
         request.sources,
         native_join_budget,
+        exec,
     )
     .map_err(Refusal::Selection)?;
     let input = fsl_eval::temporal::PackagePositionsInput {
@@ -291,7 +314,7 @@ pub fn run_package_finite_subject<'request, 'package>(
         key,
         positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
         trace: shape,
-        meter: &mut meter,
+        exec,
     };
     let observed = if !clause.aggregates().is_empty() {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
@@ -322,13 +345,12 @@ pub fn run_package_finite_subject<'request, 'package>(
             key,
             &samples,
             shape,
-            &mut meter,
+            exec,
         )
     };
     Ok(PackageFiniteSubjectRun {
         context,
         observed,
-        meter,
         samples,
     })
 }

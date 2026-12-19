@@ -3,7 +3,8 @@
 
 use super::PackageSelectionNotRead;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
-use filament_exact::{Meter, NodeKey};
+use filament_exact::NodeKey;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, SourceIdentity, Span};
@@ -45,8 +46,9 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
         name: &'a str,
         sources: &'a [Source],
         native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+        exec: &Exec,
     ) -> Result<Self, PackageSelectionNotRead> {
-        let (claim, declaration) = super::package_subject_binding(package, key, name)?;
+        let (claim, declaration) = super::package_subject_binding(package, key, name, exec)?;
         Ok(Self {
             package,
             evaluator,
@@ -204,7 +206,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
         &self,
         evaluation: filament_eval::Evaluation,
         slot: &filament_contract_model::CheckedUseLocationSlot,
-        _meter: &mut Meter,
+        _exec: &Exec,
     ) -> Result<CallOutcome, PackageSelectionNotRead> {
         let selected = (|| {
             let Some(location) = &evaluation.location else {
@@ -373,7 +375,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     pub fn refused(
         &self,
         evaluation: filament_eval::Evaluation,
-        _meter: &mut Meter,
+        _exec: &Exec,
     ) -> Result<CallOutcome, PackageSelectionNotRead> {
         let mut selected = None;
         if let Some(location) = &evaluation.location {
