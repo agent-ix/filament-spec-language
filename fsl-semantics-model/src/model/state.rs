@@ -11,15 +11,11 @@
 //! directly over the model's [`StateModel::population_index`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ix_trace_rs::implements;
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
+use filament_contract_model::NativeJoinBudget;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::population::PopulationDomain;
@@ -1204,41 +1200,29 @@ pub enum RetainedModelFailure {
         /// The original normalization refusal, unchanged.
         incomplete: crate::model::accounting::NormalizationIncomplete,
     },
-    /// The invocation's native allowance refused wrapper work or storage.
-    #[error("retained model wrapper charge was denied")]
-    Native {
-        /// The original first unpaid charge.
-        denied: NativeJoinDeniedCharge,
-        /// The original first unpaid location.
-        locus: Option<NativeJoinLocus>,
-        /// The original configured bound for the denied resource.
-        configured_bound: u64,
-    },
+    /// The invocation's bounds stopped wrapper work or refused its storage.
+    #[error("retained model wrapper charge was stopped")]
+    Stopped(Stop),
     /// Wrapper allocation failed after its reservation was admitted.
     #[error("retained model wrapper allocation failed")]
     Allocation,
 }
 
-fn retain_charge(
-    budget: &mut NativeJoinBudget,
-    kind: NativeJoinChargeKind,
-    amount: u128,
-    source: NativeJoinLocusSource,
-) -> Result<(), RetainedModelFailure> {
-    let locus = NativeJoinLocus {
-        source,
-        form: "retained-normalized-model",
-    };
+/// One step of wrapper work under the invocation's bounds.
+fn retain_work(budget: &NativeJoinBudget) -> Result<(), RetainedModelFailure> {
     budget
-        .accounted_charge(kind, amount, locus)
-        .map_err(|denied| RetainedModelFailure::Native {
-            denied,
-            locus: budget.first_unpaid_locus(),
-            configured_bound: match denied.kind {
-                NativeJoinChargeKind::Work => budget.work_limit(),
-                NativeJoinChargeKind::Storage => budget.storage_limit(),
-            },
-        })
+        .bounds()
+        .poll()
+        .map_err(RetainedModelFailure::Stopped)
+}
+
+/// Reserve `bytes` of wrapper storage on the invocation's storage owner.
+fn retain_storage(budget: &NativeJoinBudget, bytes: usize) -> Result<(), RetainedModelFailure> {
+    budget
+        .storage()
+        .reserve(filament_exact::length_amount(bytes))
+        .map(drop)
+        .map_err(RetainedModelFailure::Stopped)
 }
 
 impl StateModel {
@@ -1414,20 +1398,12 @@ impl StateModel {
     /// Returns the original native denial before allocating the shared owner.
     pub fn retain_normalized_models(
         models: Vec<NormalizedModel>,
-        budget: &mut NativeJoinBudget,
+        budget: &NativeJoinBudget,
     ) -> Result<Arc<Vec<NormalizedModel>>, RetainedModelFailure> {
-        retain_charge(
+        retain_work(budget)?;
+        retain_storage(
             budget,
-            NativeJoinChargeKind::Work,
-            1,
-            NativeJoinLocusSource::Package,
-        )?;
-        retain_charge(
-            budget,
-            NativeJoinChargeKind::Storage,
-            (std::mem::size_of::<Vec<NormalizedModel>>() + 2 * std::mem::size_of::<usize>())
-                as u128,
-            NativeJoinLocusSource::Package,
+            std::mem::size_of::<Vec<NormalizedModel>>() + 2 * std::mem::size_of::<usize>(),
         )?;
         Ok(Arc::new(models))
     }
@@ -1447,7 +1423,7 @@ impl StateModel {
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: &mut NativeJoinBudget,
+        budget: &NativeJoinBudget,
     ) -> Result<Self, RetainedModelFailure> {
         Self::reserve_retained_wrapper(budget)?;
         Self::from_retained_parts(
@@ -1469,15 +1445,10 @@ impl StateModel {
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: &mut NativeJoinBudget,
+        budget: &NativeJoinBudget,
     ) -> Result<Self, RetainedModelFailure> {
         Self::reserve_retained_wrapper(budget)?;
-        retain_charge(
-            budget,
-            NativeJoinChargeKind::Work,
-            1,
-            NativeJoinLocusSource::Package,
-        )?;
+        retain_work(budget)?;
         Self::from_retained_parts(
             selections,
             StateTypes::Shared(types.clone()),
@@ -1486,19 +1457,9 @@ impl StateModel {
         )
     }
 
-    fn reserve_retained_wrapper(budget: &mut NativeJoinBudget) -> Result<(), RetainedModelFailure> {
-        retain_charge(
-            budget,
-            NativeJoinChargeKind::Work,
-            1,
-            NativeJoinLocusSource::Package,
-        )?;
-        retain_charge(
-            budget,
-            NativeJoinChargeKind::Storage,
-            std::mem::size_of::<Self>() as u128,
-            NativeJoinLocusSource::Package,
-        )
+    fn reserve_retained_wrapper(budget: &NativeJoinBudget) -> Result<(), RetainedModelFailure> {
+        retain_work(budget)?;
+        retain_storage(budget, std::mem::size_of::<Self>())
     }
 
     #[implements("FR-940-AC-61")]
@@ -1506,14 +1467,14 @@ impl StateModel {
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
-        mut budget: Option<&mut NativeJoinBudget>,
+        budget: Option<&NativeJoinBudget>,
     ) -> Result<Self, RetainedModelFailure> {
-        if let Some(budget) = budget.as_deref_mut() {
-            retain_charge(
+        if let Some(budget) = budget {
+            retain_storage(
                 budget,
-                NativeJoinChargeKind::Storage,
-                (selections.len() as u128) * (std::mem::size_of::<ModelView>() as u128),
-                NativeJoinLocusSource::Package,
+                selections
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ModelView>()),
             )?;
         }
         let mut views: Vec<ModelView> = Vec::new();
@@ -1522,13 +1483,8 @@ impl StateModel {
             .map_err(|_| RetainedModelFailure::Allocation)?;
         let mut limits = None::<(usize, ModelNormalizationLimits)>;
         for (selection, requested) in selections.iter().enumerate() {
-            if let Some(budget) = budget.as_deref_mut() {
-                retain_charge(
-                    budget,
-                    NativeJoinChargeKind::Work,
-                    1,
-                    NativeJoinLocusSource::PreparationSelection(selection),
-                )?;
+            if let Some(budget) = budget {
+                retain_work(budget)?;
             }
             let mut selected = None;
             for (index, owner) in owners.iter().enumerate() {
@@ -1565,13 +1521,8 @@ impl StateModel {
             }
             let index = selected.ok_or(RetainedModelFailure::Selection { selection })?;
             for previous in &views {
-                if let Some(budget) = budget.as_deref_mut() {
-                    retain_charge(
-                        budget,
-                        NativeJoinChargeKind::Work,
-                        1,
-                        NativeJoinLocusSource::PreparationSelection(selection),
-                    )?;
+                if let Some(budget) = budget {
+                    retain_work(budget)?;
                 }
                 if std::ptr::eq::<EffectiveView>(&previous.view, owners[index].view()) {
                     return Err(RetainedModelFailure::Selection { selection });
@@ -1745,7 +1696,7 @@ impl StateModel {
                     "wrong-model-selection",
                 )))
             }
-            RetainedModelFailure::Native { .. } => {
+            RetainedModelFailure::Stopped(_) => {
                 AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                     "model-preparation",
                     "native-denial-without-native-ledger",

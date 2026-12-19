@@ -4650,7 +4650,7 @@ fn admit_population_values_with_clock_shapes<'t>(
     // FSpec FR-154 "Unit bounds": a supplied value that violates a bound
     // refuses; a post-state one is the successor's, which records it.
     let unit_bounds = match range {
-        PostStateRange::Refuse => crate::model::state::member_bounds(views),
+        PostStateRange::Refuse => crate::model::state::member_bounds(views, bounds, storage)?,
         PostStateRange::Witness => Vec::new(),
     };
 
@@ -5170,7 +5170,7 @@ fn admit_contexts<'t>(
     // A unit bound on a context field is checked as on an object field; a post
     // value under `PostStateRange::Witness` is the successor's.
     let unit_bounds = match range {
-        PostStateRange::Refuse => crate::model::state::member_bounds(views),
+        PostStateRange::Refuse => crate::model::state::member_bounds(views, bounds, storage)?,
         PostStateRange::Witness => Vec::new(),
     };
     let mut machines: Vec<&str> = Vec::new();

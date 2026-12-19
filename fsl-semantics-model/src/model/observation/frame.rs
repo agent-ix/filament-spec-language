@@ -488,8 +488,15 @@ pub(super) fn enforce_contexts<'a>(
     const RECEIVER: &str = "context";
     let side = |snapshot: &'a SnapshotDocument| -> Result<_, AdmissionFailure> {
         let (raw, effective) =
-            read_context(context.views, context.types, snapshot, machine.clone())
-                .ok_or_else(|| fault("frame-read-context-missing"))?;
+            read_context(
+                context.views,
+                context.types,
+                snapshot,
+                machine.clone(),
+                context.bounds,
+                context.storage,
+            )?
+            .ok_or_else(|| fault("frame-read-context-missing"))?;
         let type_identity = view_of(context.views, effective.clone())
             .and_then(|view| view.declaration_key(effective.clone()))
             .cloned()

@@ -1970,7 +1970,7 @@ fn structure_identity<'t>(
                     // A field's declared type is its bare type: `Option` only
                     // wraps an operation parameter or result.
                     let inner_type = match declared {
-                        Some(ValueType::Option(payload)) => Some(&**payload),
+                        Some(ValueType::Option(payload)) => Some(payload.payload()),
                         other => other,
                     };
                     work.push(Task::Combine {

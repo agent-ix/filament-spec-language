@@ -301,58 +301,6 @@ pub fn has_valid_selectors(identity: &identity::PlaceIdentity) -> bool {
     indices.next().is_none()
 }
 
-/// Native-clock reference leaves in data values, including nested wrappers.
-pub(crate) fn references_in<'a>(
-    values: impl IntoIterator<Item = &'a Value>,
-) -> Vec<&'a ObjectReference> {
-    let mut pending: Vec<_> = values.into_iter().collect();
-    let mut references = Vec::new();
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Reference(reference) => {
-                if is_clock_type(reference.object_type()) {
-                    references.push(reference);
-                }
-            }
-            Value::Option(option) => pending.extend(option.payload()),
-            Value::Collection(collection) => pending.extend(collection.elements()),
-            Value::Composite(composite) => {
-                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
-                    filament_exact::FieldValue::Present(value) => Some(value),
-                    _ => None,
-                }))
-            }
-            Value::Union(union) => pending.extend(union.payload()),
-            Value::Map(map) => {
-                for (key, value) in map.entries() {
-                    pending.extend([key, value]);
-                }
-            }
-            Value::Boolean(_)
-            | Value::Integer(_)
-            | Value::Rational(_)
-            | Value::Decimal(_)
-            | Value::Float(_)
-            | Value::Quantity(_)
-            | Value::Text(_)
-            | Value::String(_)
-            | Value::Bytes(_)
-            | Value::JsonObject(_)
-            | Value::Uuid(_)
-            | Value::Timestamp(_)
-            | Value::Enum(_)
-            // The kernel's clock-place reference is not an `ObjectReference`;
-            // this collector gathers only the object-reference identities that
-            // the pre-FR-230-AC-71 admission builds (QSL-3002).
-            | Value::ClockReference(_)
-            | Value::Population(_)
-            // This marker carries no reference payload to traverse.
-            | Value::UnavailableSequenceOccurrence => {}
-        }
-    }
-    references
-}
-
 /// Collect native Clock leaves with cancellation polled at every step and
 /// the work stack and result reserved against `storage` before they grow.
 ///
@@ -360,11 +308,11 @@ pub(crate) fn references_in<'a>(
 /// The kernel stop of the caller's bounds or storage, before the stack or
 /// result allocation it refuses.
 #[implements("FR-226-AC-13")]
-pub(crate) fn references_in_with_budget<'a>(
+pub(crate) fn references_in<'a>(
     values: impl IntoIterator<Item = &'a Value>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Vec<&'a ObjectReference>, crate::model::observation::ObservationPreparationError> {
+) -> Result<Vec<&'a ObjectReference>, Stop> {
     use filament_exact::{Needed, PhysicalStop, StorageLease};
 
     fn push<T>(output: &mut Vec<T>, value: T, lease: &mut StorageLease) -> Result<(), Stop> {

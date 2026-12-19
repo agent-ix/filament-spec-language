@@ -273,13 +273,21 @@ pub(crate) fn admit_initial_state_scoped_with_clock_shapes(
                     .ok_or_else(|| fault("state-declared-field-missing"))?;
                 match slot {
                     FieldValue::Present(value) => {
-                        fields.insert(field_key(views, attribute)?, value);
+                        fields.insert(
+                            field_key(views, attribute)?,
+                            filament_exact::StorageBox::admitted(value, bounds, storage)?,
+                        );
                     }
                     FieldValue::Absent => {}
                     FieldValue::Null => return Err(fault("state-field-holds-null")),
                 }
             }
-            fields.extend(object.clock_sizes);
+            for (key, size) in object.clock_sizes {
+                fields.insert(
+                    key,
+                    filament_exact::StorageBox::admitted(size, bounds, storage)?,
+                );
+            }
             objects.insert(
                 std::sync::Arc::<str>::from(object.reference.object().as_str()),
                 std::sync::Arc::new(StateObject {
@@ -396,13 +404,16 @@ pub(crate) fn observe_state_with_budget(
         }
         listed.insert(population.node.clone(), references);
     }
-    let references =
-        crate::model::clock_reference::references_in(objects.iter().flat_map(|(_, slots)| {
+    let references = crate::model::clock_reference::references_in(
+        objects.iter().flat_map(|(_, slots)| {
             slots.iter().filter_map(|(_, slot)| match slot {
                 FieldValue::Present(value) => Some(value),
                 _ => None,
             })
-        }));
+        }),
+        bounds,
+        storage,
+    )?;
     let mut tolerated = Vec::new();
     for reference in references {
         bounds.poll()?;
@@ -505,10 +516,11 @@ pub(crate) fn state_fields(
         fields.push(StateField {
             key: field_key(views, attribute)?,
             name: attribute.field().name().to_owned(),
-            value_type: attribute
-                .field()
-                .value_type()
-                .checked_copy(bounds, storage)?,
+            value_type: filament_exact::StorageBox::admitted(
+                attribute.field().value_type().checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?,
             optional: attribute.field().presence() == Presence::Optional,
         });
     }

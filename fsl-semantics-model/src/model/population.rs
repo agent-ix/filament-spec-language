@@ -2070,6 +2070,12 @@ pub fn all_instances(
     if let Err(stop) = admit_occurrences(bounds, u128::from(n)) {
         return AllInstancesOutcome::Stopped(stop);
     }
+    // The selection's key nodes are held against the caller's storage while
+    // the cardinality is judged; the lease is released when this call returns.
+    let _selection_lease = match selected_lease(storage, selected.len()) {
+        Ok(lease) => lease,
+        Err(stop) => return AllInstancesOutcome::Stopped(stop),
+    };
     if let Some(declared_maximum) = declared_maximum.filter(|maximum| n > *maximum) {
         return AllInstancesOutcome::Refused(ModelRefusal {
             code: Code::CardinalityOutOfBound,
@@ -2095,6 +2101,16 @@ pub fn all_instances(
         bound,
         members: selected,
     })
+}
+
+/// Reserve the storage of `count` selected reference keys on the caller's
+/// storage owner.
+fn selected_lease(
+    storage: &StorageBudget,
+    count: usize,
+) -> Result<filament_exact::StorageLease, Stop> {
+    let bytes = count.saturating_mul(std::mem::size_of::<ReferenceKey>());
+    storage.reserve(length_amount(bytes))
 }
 
 // ---------------------------------------------------------------------------

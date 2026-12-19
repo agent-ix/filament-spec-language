@@ -51,17 +51,6 @@ impl ObjectEnvironment {
         Ok(candidate)
     }
 
-    /// Install shadows over the exact original admitted index product. This
-    /// ordinary native route preserves its infallible metadata copy policy.
-    #[implements("FR-226-AC-13")]
-    pub(crate) fn with_reference_origin_indices_delta(
-        self,
-        base: &ReferenceOriginIndices,
-        rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
-    ) -> Self {
-        self.with_reference_origin_indices(base.with_delta(rows))
-    }
-
     /// Share original admitted base/context/catalog roots and move actual
     /// assigned-field rows through the same flat delta engine, admitting each
     /// copied entry under the caller's bounds and storage owner.

@@ -188,7 +188,7 @@ pub fn is_native_budget_denial(
     refusal: &filament_contract_model::ExactTypeProjectionError,
 ) -> bool {
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
-    matches!(refusal.code, Code::ExhaustedWork | Code::ExhaustedStorage)
+    matches!(refusal.code, Code::ExhaustedWork | Code::Stopped)
 }
 
 /// The FR-255 setting a native budget denial names: `i2.work_units` for a
@@ -200,7 +200,6 @@ pub fn native_budget_setting(
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
     match refusal.code {
         Code::ExhaustedWork => Some(fsl_foundation::Setting::I2WorkUnits),
-        Code::ExhaustedStorage => Some(fsl_foundation::Setting::I2NativeJoinStorage),
         _ => None,
     }
 }
@@ -916,7 +915,7 @@ fn malformed_frame_entry(
 /// caller's bounds or storage stopped the reader. A stop is never a refusal
 /// of the package.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum ReadFailure<R = ModelRefusal> {
+pub enum ReadFailure<R = ModelRefusal> {
     /// The document refused.
     Refused(R),
     /// The caller's bounds or storage stopped the reader.
