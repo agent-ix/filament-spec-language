@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::observation::Observation;
 use filament_checked::node::{Connective, NodeKind};
-use filament_exact::{Meter, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::source::Source;
@@ -55,8 +55,10 @@ pub struct PackageStateClauseRequest<'a, 'p> {
     pub invocations: &'a BTreeMap<DocumentRef, Vec<u8>>,
     /// FR-106's observation limits.
     pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the evaluation fits.
+    pub accounting: ValueLimits,
+    /// The handle the evaluation polls; the caller arms its deadline.
+    pub cancel: &'a Cancel,
     /// The selection: the clause's name and the document it reads.
     pub selection: &'a ClauseSelection,
     /// The caller's path for the current snapshot, when retained.
@@ -70,7 +72,8 @@ fn not_read(reason: impl Into<String>) -> PackageSelectionNotRead {
 }
 
 /// FR-109 over a state clause the package carries: admit the selection by
-/// FR-106, evaluate the clause once under a fresh meter and report as the
+/// FR-106, evaluate the clause once under a route context built from the
+/// request's limits and handle, and report as the
 /// source route reports.
 ///
 /// # Errors
@@ -162,7 +165,8 @@ pub fn run_package_state_clause(
         request.observation_limits,
     ) {
         Ok(observations) => {
-            let mut meter = Meter::new(request.accounting);
+            let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
+            let exec = fsl_replay_spine::route::route_exec(&bounds);
             let qualified = QualifiedName::unqualified(&selection.name)
                 .map_err(|_| not_read("the clause name is not one identifier"))?;
             let mut derived = None;
@@ -170,7 +174,7 @@ pub fn run_package_state_clause(
             let disposition = match request.package.evaluate_clause_with_observation(
                 &qualified,
                 &observations,
-                &mut meter,
+                &exec,
                 None,
             ) {
                 Ok(evaluation) => {
@@ -213,7 +217,6 @@ pub fn run_package_state_clause(
                     derived,
                     consequent_source_events,
                     selection,
-                    meter: &meter,
                     admission: observations.usage,
                 },
             )
@@ -397,7 +400,7 @@ pub fn package_function_claim_refusal(
 
 /// FR-109, FR-1039: the report of a function claim a package call ran:
 /// the call's outcome as the clause report's disposition, the snapshot's
-/// admission usage and the call meter's charges as its usage.
+/// admission usage as its usage.
 #[implements("FR-1039-AC-15")]
 pub fn package_function_claim_report(
     called: fsl_replay_spine::spine::package_call::PackageCallResult,
@@ -424,7 +427,10 @@ pub fn package_function_claim_report(
         },
     };
     let mut report = undecided_report(disposition);
-    report.usage = ClauseRunUsage::from_evaluation(called.evaluation.as_ref(), admission);
+    report.usage = ClauseRunUsage {
+        admission_consumed: admission,
+        ..ClauseRunUsage::default()
+    };
     report.binding = Some(Box::new(RunBinding::of_admitted_package(package)));
     Box::new(report)
 }

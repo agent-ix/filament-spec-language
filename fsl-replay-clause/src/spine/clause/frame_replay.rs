@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 
 use super::{check_frame, CompiledRun, FrameCheck};
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_engine::execute::{charges, check_envelope_target, wrong_target};
+use fsl_replay_engine::execute::{check_envelope_target, wrong_target};
 use fsl_replay_engine::compile_entry::recompile;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
@@ -36,7 +36,7 @@ use fsl_replay_base::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
+use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName, RunRefusal};
 use super::ClauseDisposition;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
 use fsl_replay_base::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
@@ -145,7 +145,10 @@ pub(crate) fn replay_frame(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting_limits(), cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     // FR-116's three envelope checks, in order, after decode and before the
     // recompile.
     let Some(replay_target) = request.replay_target() else {
@@ -216,7 +219,7 @@ pub(crate) fn replay_frame(
             invocations: &documents,
         },
         observation_limits: limits.observation,
-        accounting: request.accounting_limits(),
+        exec: &exec,
         package: compiled.checked.package(),
         package_name: compiled.package.as_str(),
         sources: &sources,
@@ -263,9 +266,20 @@ pub(crate) fn replay_frame(
             )))
         }
         ClauseDisposition::Evaluate(CallOutcome::Refused(_)) => (Category::Refusal, None, None),
+        // A bound, deadline or cancel stop establishes nothing: the replay
+        // stops with the observed record instead of settling a verdict.
+        ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => {
+            let Some(CallOutcome::Incomplete(incomplete)) = report.disposition.take_evaluation()
+            else {
+                return Err(ReplayRefusal::Fault(InternalFault::new(
+                    "replay",
+                    "incomplete-evaluation-is-taken-once",
+                )));
+            };
+            return Err(ReplayRefusal::Stopped(incomplete.record));
+        }
         ClauseDisposition::Evaluate(
-            CallOutcome::Incomplete(_)
-            | CallOutcome::FamilyIncomplete(_)
+            CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => (Category::Incomplete, None, None),
@@ -303,12 +317,22 @@ pub(crate) fn replay_frame(
         | ClauseDisposition::TemporalRefusal(_)
         | ClauseDisposition::TraceRefused(_)
         | ClauseDisposition::ProgressContradiction(_)
-        | ClauseDisposition::ArgumentRefusal(_)
         | ClauseDisposition::TemporalValuation(_) => {
             return Err(ReplayRefusal::Fault(InternalFault::new(
                 "replay",
                 "frame-check-reports-admission-or-evaluation",
             )))
+        }
+        // A cancel or deadline is the replay's `Stopped` refusal; any other
+        // argument refusal is not one a frame check reports.
+        ClauseDisposition::ArgumentRefusal(refusal) => {
+            return Err(match **refusal {
+                RunRefusal::Cancelled(cause) => super::interruption_refusal(&exec, cause),
+                _ => ReplayRefusal::Fault(InternalFault::new(
+                    "replay",
+                    "frame-check-reports-admission-or-evaluation",
+                )),
+            })
         }
     };
     let [invocation, pre, post] = <[DocumentRef; 3]>::try_from(documents).map_err(|_| {
@@ -318,7 +342,7 @@ pub(crate) fn replay_frame(
         ))
     })?;
     let proved = ReplayResultVerdict::from_category(Category::Violation);
-    let charges = charges(report.usage.evaluation_consumed.iter().copied());
+
     // The frame check reports no evaluation location, so the result cites
     // no region; its identities are the payload's and the documents'.
     let result = match envelope.source() {
@@ -331,7 +355,6 @@ pub(crate) fn replay_frame(
             // has no decisive occurrence, so it carries no record.
             WitnessCheck::Agrees(None),
             Vec::new(),
-            charges,
         )),
         EnvelopeSource::Input(_) => ReplayResult::Input(InputArmResult::settle(
             proved,
@@ -340,7 +363,6 @@ pub(crate) fn replay_frame(
             value,
             WitnessCheck::Agrees(None),
             Vec::new(),
-            charges,
         )),
         EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };

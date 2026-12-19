@@ -18,7 +18,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::{Cancel, Meter, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, Value, ValueLimits, ValueType};
+use fsl_foundation::exec::Exec;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
@@ -1220,7 +1222,7 @@ fn admitted_documents(
 
 /// FR-106 admission of `selection` for `clause`, one checked state clause of
 /// `graph`: [`run_clause`]'s own admission step, shared with the tests that
-/// evaluate an admitted clause under a caller-supplied `Meter`.
+/// evaluate an admitted clause under a caller-supplied context.
 ///
 /// The model -> check edge must stay empty (FR-074-AC-3):
 /// `admit_observations` (FR-106) is a `model`-layer function, so this
@@ -1438,7 +1440,7 @@ fn run_compiling(
     if unit.bytes.is_empty() {
         return Err(ClauseRunRefusal::EmptySource);
     }
-    // The usage is empty until an evaluation meter has run.
+    // The usage is empty until an evaluation has run.
     let report = |disposition: ClauseDisposition| ClauseRunReport {
         binding: None,
         basis: undecided_basis(&disposition),
@@ -1464,15 +1466,7 @@ fn run_compiling(
         }
     }
 
-    let cancel = match &request.selection {
-        ClauseRunSelection::CanonicalFunction { cancel, .. } => cancel.clone(),
-        ClauseRunSelection::Clause(_)
-        | ClauseRunSelection::ClauseWithPath { .. }
-        | ClauseRunSelection::Function { .. }
-        | ClauseRunSelection::Frame { .. }
-        | ClauseRunSelection::Temporal { .. }
-        | ClauseRunSelection::SampledTemporal { .. } => Cancel::new(),
-    };
+    let cancel = request.cancel.clone();
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
@@ -1561,6 +1555,8 @@ fn run_compiling(
     ));
     let sources = compiled_sources(&checked);
 
+    let bounds = route_bounds(request.accounting, &cancel);
+    let exec = route_exec(&bounds);
     let run = CompiledRun {
         consequent_limits,
         packages: &request.packages,
@@ -1570,7 +1566,7 @@ fn run_compiling(
             invocations: &request.invocations,
         },
         observation_limits: request.observation_limits,
-        accounting: request.accounting,
+        exec: &exec,
         package,
         package_name: &request.package_name,
         sources: &sources,
@@ -1667,9 +1663,8 @@ fn run_compiling(
             ref arguments,
             ref snapshot,
             supplied,
-            ref cancel,
         } => Ok(run_canonical_function(
-            &run, &models, name, arguments, snapshot, supplied, cancel,
+            &run, &models, name, arguments, snapshot, supplied,
         )),
         ClauseRunSelection::Frame {
             ref operation,
@@ -1769,6 +1764,9 @@ pub struct ProgramCompilationRequest {
     pub limits: SpineLimits,
     /// The request's named clock configurations.
     pub clocks: RequestClocks,
+    /// The handle compilation and every call item of the batch poll, carrying
+    /// the caller's deadline.
+    pub cancel: Cancel,
 }
 
 /// Inputs to one selection in a mixed FR-651 batch.
@@ -1801,7 +1799,7 @@ pub struct ValueInvariantsBatchRequest {
     /// FR-106 observation limits for this item.
     pub observation_limits: ObservationLimits,
     /// This item's independent evaluation accounting.
-    pub accounting: ScalarLimits,
+    pub accounting: ValueLimits,
     /// The request's cancellation handle, which reaches the invariant walk.
     pub cancel: Cancel,
 }
@@ -1975,6 +1973,7 @@ pub enum ProgramBatchRefusal {
 
 struct CompiledProgramContext {
     program: CompiledClauseProgram,
+    cancel: Cancel,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     /// The strict reader's ceilings, which the value-invariant read-back runs under.
@@ -2045,6 +2044,7 @@ fn compile_clause_program(
         request.limits,
         &request.clocks,
         needs_temporal,
+        &request.cancel,
     )
 }
 
@@ -2066,9 +2066,11 @@ fn compile_program_context(
         request.limits,
         &request.clocks,
         needs_temporal,
+        &request.cancel,
     )?;
     Ok(CompiledProgramContext {
         program,
+        cancel: request.cancel.clone(),
         packages: request.packages.clone(),
         model_limits: request.limits.model,
         read: request.limits.imports,
@@ -2131,7 +2133,7 @@ fn run_program_batch_with_compile(
                 call,
                 include_requirements,
             } => {
-                let cancel = Cancel::new();
+                let cancel = compiled.cancel.clone();
                 let result = run_call_compiled(
                     &compiled.program.checked,
                     &compiled.program.models,
@@ -2200,7 +2202,7 @@ fn run_compiled_value_invariants(
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting.work_units,
+            work_units: OUTPUT_PREPARATION_WORK_UNITS,
             output_bytes: fsl_package_base::internal::emit_limit_values(&compiled.emit).0,
         },
     );
@@ -2239,6 +2241,25 @@ fn run_compiled_value_invariants(
     )
 }
 
+/// The replay refusal of a cancel or deadline the run observed: the context's
+/// record of that cause, which establishes nothing.
+pub(crate) fn interruption_refusal(
+    exec: &Exec<'_>,
+    cause: filament_exact::CancelCause,
+) -> fsl_replay_certificate_check::execute::refusal::ReplayRefusal {
+    use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+    exec.stop_record(filament_exact::Stop::Cancelled { cause })
+        .map_or_else(
+            |_| ReplayRefusal::Fault(InternalFault::new("replay", "cancellation-is-a-stop")),
+            ReplayRefusal::Stopped,
+        )
+}
+
+/// The work count the output owner of a value-invariant item admits: output
+/// preparation counts its own projected nodes and bytes per request (R4), not
+/// kernel charges.
+const OUTPUT_PREPARATION_WORK_UNITS: u64 = 1_000_000;
+
 /// FR-652, FR-940: run a value-invariant selection over a package's admitted
 /// facts. The admission and accounting are [`run_value_invariants`]'s; only
 /// the invariant bodies' evaluator is the package's, and the funded read of
@@ -2275,12 +2296,12 @@ pub fn run_bare_value_invariants(
         packages,
         model_limits,
         request,
-        |observations, meter| {
+        |observations, exec| {
             fsl_eval::value::evaluate_bare_value_invariant_selection(
                 bare,
                 model.refinement_world(),
                 observations,
-                meter,
+                exec,
                 budget,
                 cancel,
                 output_owner,
@@ -2304,7 +2325,8 @@ pub fn run_bare_value_invariants(
 }
 
 /// FR-652, FR-940: admit one no-clause value-invariant selection against a
-/// model's types and operations, then evaluate it under the item's own meter.
+/// model's types and operations, then evaluate it under the item's own route
+/// context, built from its value limits and cancellation handle.
 /// The checked-source and admitted-package routes share this selection,
 /// admission and accounting; only `evaluate` differs, the one place a route
 /// chooses the invariant bodies' evaluator.
@@ -2323,7 +2345,7 @@ pub fn run_value_invariants<'m>(
     request: ValueInvariantsBatchRequest,
     evaluate: impl FnOnce(
         &fsl_semantics::model::observation::ValueInvariantObservations,
-        &mut Meter,
+        &Exec<'_>,
     ) -> Result<
         fsl_replay_spine::spine_eval_api::SpineEvalValueInvariantEvaluation,
         ValueInvariantsBatchFailure,
@@ -2345,8 +2367,9 @@ pub fn run_value_invariants<'m>(
             request.observation_limits,
         )
         .map_err(ValueInvariantsBatchFailure::Admission)?;
-    let mut meter = Meter::new(request.accounting);
-    let evaluation = evaluate(&observations, &mut meter)?;
+    let bounds = route_bounds(request.accounting, &request.cancel);
+    let exec = route_exec(&bounds);
+    let evaluation = evaluate(&observations, &exec)?;
     Ok(ValueInvariantsBatchOutcome {
         evaluation,
         admission_usage,
@@ -2366,6 +2389,7 @@ fn compile_program_parts(
     limits: SpineLimits,
     clocks: &RequestClocks,
     needs_temporal: bool,
+    cancel: &Cancel,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
     let report = |disposition: ClauseDisposition| ClauseRunReport {
         binding: None,
@@ -2390,7 +2414,6 @@ fn compile_program_parts(
             })));
         }
     }
-    let cancel = Cancel::new();
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
@@ -2528,6 +2551,8 @@ fn evaluate_compiled_selection(
         refused_at: None,
     };
     let package = compiled.checked.package();
+    let bounds = route_bounds(request.accounting, &request.cancel);
+    let exec = route_exec(&bounds);
     let run = CompiledRun {
         consequent_limits: None,
         packages: &request.packages,
@@ -2537,7 +2562,7 @@ fn evaluate_compiled_selection(
             invocations: &request.invocations,
         },
         observation_limits: request.observation_limits,
-        accounting: request.accounting,
+        exec: &exec,
         package,
         package_name: &request.package_name,
         sources: &compiled.sources,
@@ -2590,7 +2615,6 @@ fn evaluate_compiled_selection(
             arguments,
             snapshot,
             supplied,
-            cancel,
         } => run_canonical_function(
             &run,
             &compiled.models,
@@ -2598,7 +2622,6 @@ fn evaluate_compiled_selection(
             arguments,
             snapshot,
             *supplied,
-            cancel,
         ),
         ClauseRunSelection::Frame {
             operation,
@@ -2685,8 +2708,9 @@ pub(crate) struct CompiledRun<'a> {
     pub(crate) provisions: Provisions<'a>,
     /// FR-106's observation limits.
     pub(crate) observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub(crate) accounting: ScalarLimits,
+    /// The route's execution context: the request's value limits, its
+    /// cancellation handle and its storage owner.
+    pub(crate) exec: &'a Exec<'a>,
     /// The compiled package.
     pub(crate) package: &'a fsl_package::CheckedPackage,
     /// The package name the program was compiled as: the owner of its
@@ -2729,7 +2753,7 @@ impl CompiledRun<'_> {
 
 /// FR-109's clause run over a resolved state clause: admit `selection` for
 /// `clause` by FR-106, then evaluate the clause once through S6a (FR-107)
-/// under a fresh meter built from `run.accounting`. `clause` is
+/// under `run.exec`. `clause` is
 /// `run.package`'s own state clause of `selection.name`. FR-122's replay
 /// (`crate::execute`) runs this same evaluation.
 pub(crate) fn check_clause(
@@ -3092,8 +3116,7 @@ fn observed_span(
 }
 
 /// [`check_clause`]'s report, with the observations admission produced
-/// (when it admitted) and the evaluation meter, which FR-268's separation
-/// check goes on charging.
+/// (when it admitted).
 pub(crate) struct ClauseCheck {
     /// The report.
     pub(crate) report: ClauseRunReport,
@@ -3101,8 +3124,6 @@ pub(crate) struct ClauseCheck {
     pub(crate) documents: Vec<DocumentRef>,
     /// The admitted observations; `None` when admission failed.
     pub(crate) observations: Option<AdmittedObservations>,
-    /// The evaluation meter, after the clause's evaluation.
-    pub(crate) meter: Meter,
     /// FR-269 (TC-3121): the clause-side location of the call inside whose
     /// body the evaluation stopped; `None` when it completed or stopped on
     /// the clause's own frame.
@@ -3118,12 +3139,9 @@ pub(crate) struct FrameCheck<'a> {
     pub(crate) documents: Vec<DocumentRef>,
     /// The admitted invocation, when observation admission succeeded.
     pub(crate) admitted: Option<AdmittedInvocation<'a>>,
-    /// The meter used by the frame check, retained for ordered contract
-    /// evaluation by `run_frame`.
-    pub(crate) meter: Option<Meter>,
 }
 
-/// [`check_clause`], keeping the admitted observations and the meter.
+/// [`check_clause`], keeping the admitted observations.
 #[implements(
     "FR-107-AC-4",
     "FR-107-AC-5",
@@ -3157,13 +3175,11 @@ pub(crate) fn check_clause_admitted(
                 report: run.report(ClauseDisposition::Admit(failure)),
                 documents: vec![clause_input_document(&selection.input).clone()],
                 observations: None,
-                meter: Meter::new(run.accounting),
                 stopped_call: None,
             };
         }
     };
     let documents = admitted_documents(&selection.input, &observations);
-    let mut meter = Meter::new(run.accounting);
     let Ok(qualified) = QualifiedName::unqualified(&selection.name) else {
         return ClauseCheck {
             report: run.report(ClauseDisposition::MissingName {
@@ -3171,7 +3187,6 @@ pub(crate) fn check_clause_admitted(
             }),
             documents,
             observations: Some(observations),
-            meter,
             stopped_call: None,
         };
     };
@@ -3181,7 +3196,7 @@ pub(crate) fn check_clause_admitted(
     let disposition = match run.package.evaluate_clause_with_observation(
         &qualified,
         &observations,
-        &mut meter,
+        run.exec,
         run.consequent_limits,
     ) {
         Ok(mut evaluation) => {
@@ -3223,7 +3238,6 @@ pub(crate) fn check_clause_admitted(
             derived,
             consequent_source_events,
             selection,
-            meter: &meter,
             admission: observations.usage,
         },
     );
@@ -3231,7 +3245,6 @@ pub(crate) fn check_clause_admitted(
         report,
         documents,
         observations: Some(observations),
-        meter,
         stopped_call,
     }
 }
@@ -3275,11 +3288,10 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
         | CallFailure::UnsupportedHelper(_)) => {
             ClauseDisposition::ArgumentRefusal(convert_call_failure(storage))
         }
-        // This meter holds no `Cancel` handle, so no charge is cancelled.
-        CallFailure::Cancelled(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
-            "call",
-            "cancelled-without-a-handle",
-        )),
+        // A cancel or deadline stops the run; it is never a verdict.
+        CallFailure::Cancelled(cause) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        }
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
         CallFailure::Unsupported(_) | CallFailure::Limit(_) => ClauseDisposition::EvaluateFault(
@@ -3293,7 +3305,6 @@ struct StateClauseSettlement<'a> {
     derived: Option<fsl_replay_engine::model_check::derivation::Derived>,
     consequent_source_events: ConsequentSourceEvents,
     selection: &'a ClauseSelection,
-    meter: &'a Meter,
     admission: fsl_semantics::model::observation::AdmissionUsage,
 }
 
@@ -3308,13 +3319,15 @@ fn settle_state_clause_report(
         derived,
         consequent_source_events,
         selection,
-        meter,
         admission,
     } = settlement;
     if report.disposition.truth().is_some() {
         report.consequent_source_events = consequent_source_events;
     }
-    report.usage = ClauseRunUsage::from_meter(meter, admission);
+    report.usage = ClauseRunUsage {
+        admission_consumed: admission,
+        ..ClauseRunUsage::default()
+    };
     // FR-266: a `Clause` run that completed a Boolean takes FR-265's basis
     // and record; every other disposition keeps `unavailable`.
     if let (Some(derived), ClauseRunStage::Evaluate) = (derived, report.disposition.stage()) {
@@ -3353,13 +3366,11 @@ fn run_frame(
         checked.report.disposition,
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)))
     ) {
-        if let (Some(admitted), Some(meter)) = (checked.admitted.as_ref(), checked.meter.as_mut()) {
-            if let Some(disposition) =
-                evaluate_operation_contracts(run, operation_frame, admitted, meter)
+        if let Some(admitted) = checked.admitted.as_ref() {
+            if let Some(disposition) = evaluate_operation_contracts(run, operation_frame, admitted)
             {
                 checked.report.disposition = disposition;
             }
-            checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
         }
     }
     settle_frame_report(&mut checked.report, checked.admitted.as_ref());
@@ -3464,7 +3475,6 @@ pub(crate) fn check_frame<'a>(
                 report: run.report(ClauseDisposition::Admit(failure)),
                 documents: vec![invocation.clone()],
                 admitted: None,
-                meter: None,
             };
         }
     };
@@ -3474,18 +3484,19 @@ pub(crate) fn check_frame<'a>(
         admitted.post.clone(),
     ];
 
-    let mut meter = Meter::new(run.accounting);
     let disposition = frame_disposition(
-        run.package.evaluate_frame(frame, &admitted, &mut meter),
+        run.package.evaluate_frame(frame, &admitted, run.exec),
         |evaluation| convert_outcome(evaluation, graph, run.sources),
     );
     let mut report = run.report(disposition);
-    report.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
+    report.usage = ClauseRunUsage {
+        admission_consumed: admitted.usage,
+        ..ClauseRunUsage::default()
+    };
     FrameCheck {
         report,
         documents,
         admitted: Some(admitted),
-        meter: Some(meter),
     }
 }
 
@@ -3617,7 +3628,6 @@ fn evaluate_operation_contracts(
     run: &CompiledRun<'_>,
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     admitted: &AdmittedInvocation<'_>,
-    meter: &mut Meter,
 ) -> Option<ClauseDisposition> {
     use filament_eval::FamilyOutcome;
 
@@ -3644,7 +3654,7 @@ fn evaluate_operation_contracts(
             run.package,
             clause,
             admitted.operation_contract_observations(),
-            meter,
+            run.exec,
         ) {
             Ok(evaluation) => evaluation,
             Err(fault) => return Some(ClauseDisposition::EvaluateFault(fault)),
@@ -3739,7 +3749,6 @@ fn run_canonical_function(
     arguments: &[fsl_replay_spine::spine::WireArgument],
     snapshot: &fsl_replay_spine::spine::SuppliedObservation,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
-    cancel: &Cancel,
 ) -> ClauseRunReport {
     if let Err(disposition) = select_function_claim(run, name) {
         return run.report(*disposition);
@@ -3762,8 +3771,12 @@ fn run_canonical_function(
             });
         }
     };
-    let mut call =
-        fsl_replay_spine::spine::Call::new(name.to_owned(), Vec::new(), run.accounting, supplied);
+    let mut call = fsl_replay_spine::spine::Call::new(
+        name.to_owned(),
+        Vec::new(),
+        *run.exec.bounds().limits(),
+        supplied,
+    );
     call.canonical_values = true;
     call.wire_arguments = arguments.to_vec();
     call.snapshot = Some(fsl_replay_spine::spine::CallSnapshot {
@@ -3774,15 +3787,13 @@ fn run_canonical_function(
         relationship_extents: None,
         relationship_navigation: None,
     });
-    let mut meter = Meter::new(run.accounting).with_cancel(cancel.clone());
     let outcome = fsl_replay_spine::spine::call::evaluate_snapshot_call(
         run.package,
         models,
         &call,
         &environment,
         run.sources,
-        &mut meter,
-        cancel,
+        run.exec,
     );
     let disposition = match outcome {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
@@ -3792,7 +3803,10 @@ fn run_canonical_function(
         },
     };
     let mut report = run.report(disposition);
-    report.usage = ClauseRunUsage::from_meter(&meter, admission_usage);
+    report.usage = ClauseRunUsage {
+        admission_consumed: admission_usage,
+        ..ClauseRunUsage::default()
+    };
     report
 }
 
@@ -3810,7 +3824,6 @@ fn run_function(
     let model_limits = run.model_limits;
     let snapshots = run.provisions.snapshots;
     let observation_limits = run.observation_limits;
-    let accounting = run.accounting;
     let package = run.package;
     let package_name = run.package_name;
     let sources = run.sources;
@@ -4007,8 +4020,7 @@ fn run_function(
         return Ok(report(ClauseDisposition::ArgumentRefusal(refusal)));
     }
 
-    let mut meter = Meter::new(accounting);
-    let disposition = match package.call(&selected.name, bound, &environment, &mut meter) {
+    let disposition = match package.call(&selected.name, bound, &environment, run.exec) {
         Ok(evaluation) => match convert_outcome(evaluation, package.checker_record(), sources) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
@@ -4022,7 +4034,10 @@ fn run_function(
         },
     };
     let mut result = report(disposition);
-    result.usage = ClauseRunUsage::from_meter(&meter, admission_usage);
+    result.usage = ClauseRunUsage {
+        admission_consumed: admission_usage,
+        ..ClauseRunUsage::default()
+    };
     Ok(result)
 }
 

@@ -42,8 +42,8 @@ pub enum DerivationRefusal {
     /// The state-clause evaluation returned a catalog refusal.
     #[error("{} / {} at /family_payload/observation", .0.code, .0.cause)]
     Refused(SeparationRefusal),
-    /// The evaluation meter ran out before the clause completed.
-    #[error("resource_exhausted/insufficient-next-charge at /family_payload/observation")]
+    /// A semantic family left the clause's evaluation incomplete.
+    #[error("resource_exhausted/evaluation-incomplete at /family_payload/observation")]
     Exhausted,
     /// The clause's evaluation ended undefined.
     #[error("undefined_expression/{cause} at /family_payload/observation: {expression:?}")]
@@ -78,7 +78,7 @@ impl DerivationRefusal {
             Self::RangeViolation(_) | Self::NotRefuted => Some("invalid-value"),
             Self::Fault(_) => None,
             Self::Refused(refusal) => Some(&refusal.cause),
-            Self::Exhausted => Some("insufficient-next-charge"),
+            Self::Exhausted => Some("evaluation-incomplete"),
             Self::Undefined { cause, .. } => Some(cause),
         }
     }
@@ -106,12 +106,16 @@ pub(crate) fn derive_state_clause_witness(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting_limits(), cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let prepared = super::state_clause_replay::prepare_state_clause(
         request,
         packages,
         envelope,
         replay_limits,
+        &exec,
     )?;
     let range_violations = prepared
         .check
@@ -158,8 +162,10 @@ fn classify_clause_outcome(
             CallOutcome::Refused(refusal) => {
                 Err(DerivationRefusal::Refused(separation_refusal(refusal)))
             }
-            CallOutcome::Incomplete(_)
-            | CallOutcome::FamilyIncomplete(_)
+            CallOutcome::Incomplete(incomplete) => Err(DerivationRefusal::Replay(
+                ReplayRefusal::Stopped(incomplete.record),
+            )),
+            CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_) => Err(DerivationRefusal::Exhausted),
             CallOutcome::Undefined { reason, location } => location.map_or_else(

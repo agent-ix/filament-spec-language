@@ -3,7 +3,8 @@
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_exact::{Cancel, Value, ValueLimits};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_foundation::{Source, SourceIdentity};
@@ -41,7 +42,7 @@ pub struct PackageFrameRun<'a, 'p> {
     /// The caller's observation limits.
     pub observation_limits: ObservationLimits,
     /// The caller's evaluation limits.
-    pub accounting: ScalarLimits,
+    pub accounting: ValueLimits,
     /// Explicit source provision for diagnostic rendering.
     pub sources: &'a [Source],
     /// The original cancellation token.
@@ -136,7 +137,8 @@ pub fn run_package_frame(
         Ok(admitted) => admitted,
         Err(failure) => return Ok(report(ClauseDisposition::Admit(failure))),
     };
-    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let mut result = report(frame_disposition(frame.evaluate(&admitted), |evaluation| {
         convert_outcome_resolving(evaluation, |_| None, request.sources)
     }));
@@ -159,13 +161,16 @@ pub fn run_package_frame(
                 declaration,
                 &admitted,
                 &mut preparation,
-                &mut meter,
+                &exec,
             )? {
                 result.disposition = disposition;
             }
         }
     }
-    result.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
+    result.usage = ClauseRunUsage {
+        admission_consumed: admitted.usage,
+        ..ClauseRunUsage::default()
+    };
     settle_frame_report(&mut result, Some(&admitted));
     Ok(result)
 }
@@ -208,7 +213,7 @@ fn run_contracts(
     declaration: &OperationMemberRecord,
     admitted: &AdmittedInvocation<'_>,
     preparation: &mut InputPreparation<'_>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Option<ClauseDisposition>, PackageFrameFailure> {
     for (kind, clauses) in [
         (OperationClauseKind::Requires, &declaration.requires),
@@ -235,7 +240,7 @@ fn run_contracts(
             let evaluation = match model.evaluate_imported_clause(
                 selected,
                 admitted.operation_contract_observations(),
-                meter,
+                exec,
             ) {
                 Ok(evaluation) => evaluation,
                 Err(fault) => return Ok(Some(ClauseDisposition::EvaluateFault(fault))),
