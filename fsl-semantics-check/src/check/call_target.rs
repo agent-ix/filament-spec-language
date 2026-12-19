@@ -44,20 +44,30 @@ fn unions<'a>(typer: &Typer<'a>, qualifier: &str, member: &str) -> Vec<(NodeKey,
         .collect()
 }
 
-/// Whether a declared union is named `qualifier`.
-fn names_a_union(typer: &Typer<'_>, qualifier: &str) -> bool {
+/// Whether a declared union is named `qualifier`, each declaration looked up
+/// under the typer's bounds and a stop refused at `location`.
+fn names_a_union(
+    typer: &Typer<'_>,
+    qualifier: &str,
+    location: &Location,
+) -> Result<bool, SemanticCheckRefusal> {
     let scope = typer.scope();
-    typer
-        .source_scope()
-        .named_types(qualifier)
-        .iter()
-        .any(|named| {
-            matches!(named, ValueType::Composite(declaration)
-            if matches!(
-                scope.types().composite(declaration.clone()).map(|declared| declared.shape()),
-                Some(CompositeShape::Union(_))
-            ))
-        })
+    for named in typer.source_scope().named_types(qualifier).iter() {
+        let ValueType::Composite(declaration) = named else {
+            continue;
+        };
+        let declared = scope
+            .types()
+            .composite(declaration, typer.bounds(), typer.storage())
+            .map_err(|stop| typer.stopped(location, &stop))?;
+        if matches!(
+            declared.map(|declared| declared.shape()),
+            Some(CompositeShape::Union(_))
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Resolve `name` at `location` to exactly one target or refuse it.
@@ -132,7 +142,7 @@ pub(crate) fn resolve_with_import<'a, V>(
     }
     // `U::m` where `U` is a union that declares no `m` is an undeclared
     // member, not an unresolved name (FSpec FR-143).
-    if candidates == 0 && names_a_union(typer, qualifier) {
+    if candidates == 0 && names_a_union(typer, qualifier, location)? {
         return Err(SemanticCheckRefusal::ill_typed(
             location,
             IllTypedCause::TypeMismatch,

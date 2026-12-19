@@ -349,12 +349,12 @@ impl<'a> Typer<'a> {
                 }
                 let mut parameters = Vec::with_capacity(operation.parameters.len());
                 for parameter in &operation.parameters {
-                    let Some(parameter) = state.copy_type(parameter) else {
+                    let Some(parameter) = state.retained_copy(parameter) else {
                         return;
                     };
                     parameters.push(parameter);
                 }
-                let Some(result) = state.copy_type(&operation.result) else {
+                let Some(result) = state.retained_copy(&operation.result) else {
                     return;
                 };
                 if !add_projected_candidate(
@@ -409,6 +409,7 @@ impl<'a> Typer<'a> {
         if !query.contains(span) {
             return;
         }
+        let exact = super::super::exact_ops::Exact::new(self.bounds(), self.storage());
         query.with_state(|state| {
             if !state.ambiguous.is_empty() || !state.charge(1, size_of::<ScopeObservation>()) {
                 return;
@@ -431,11 +432,12 @@ impl<'a> Typer<'a> {
                 if !seen.insert(name) {
                     continue;
                 }
-                let Some((declared, ends)) = super::super::state_model::attribute_candidates(
+                let Ok(Some((declared, ends))) = super::super::state_model::attribute_candidates(
                     self.scope,
                     receiver,
                     name,
                     derefed,
+                    exact,
                     |bytes| state.charge(1, bytes),
                 ) else {
                     return;
@@ -478,13 +480,16 @@ impl<'a> Typer<'a> {
                                 relationship, near, ..
                             },
                             value_type,
-                        )) = super::super::state_model::navigation(end, reference)
+                        )) = super::super::state_model::navigation(end, reference, exact)
                         else {
                             continue;
                         };
                         (Target::RelationshipEnd(relationship, near), value_type)
                     }
                     _ => continue,
+                };
+                let Some(value_type) = state.retained_type(value_type) else {
+                    return;
                 };
                 if !add_projected_candidate(
                     state,

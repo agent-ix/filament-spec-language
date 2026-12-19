@@ -6253,7 +6253,7 @@ impl<'a> Typer<'a> {
             // A field of the same name that is no guarded place: `present`
             // of the field read, as the typer reads it elsewhere.
             let field_location = location.child(0);
-            let read = if self.is_model_receiver(&owner.value_type, field) {
+            let read = if self.is_model_receiver(&owner.value_type, field, &field_location)? {
                 self.attribute(
                     owner,
                     field,
@@ -6658,17 +6658,29 @@ impl<'a> Typer<'a> {
         )))
     }
 
-    pub(crate) fn is_model_receiver(&self, value_type: &ValueType, name: &str) -> bool {
-        match value_type {
+    /// Whether a `value_type` receiver can be a model receiver of `name`, its
+    /// relationship lookup's stop refused at `location`.
+    pub(crate) fn is_model_receiver(
+        &self,
+        value_type: &ValueType,
+        name: &str,
+        location: &Location,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        Ok(match value_type {
             ValueType::Reference(object) => {
                 self.in_state_clause()
                     || self.model_family
-                    || self
+                    || !self
                         .scope
                         .relationships()
-                        .navigable(&self.scope.types, object.clone(), name)
-                        .next()
-                        .is_some()
+                        .navigable(
+                            &self.scope.types,
+                            object.clone(),
+                            name,
+                            super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                        )
+                        .map_err(|stop| self.stopped(location, &stop))?
+                        .is_empty()
             }
             ValueType::Option(element) => Self::holds_references(element),
             ValueType::Collection(collection) => Self::holds_references(collection.element()),
@@ -6693,7 +6705,7 @@ impl<'a> Typer<'a> {
             // never a model receiver (FR-230-AC-71).
             ValueType::ClockReference => false,
             ValueType::Bytes | ValueType::JsonObject => false,
-        }
+        })
     }
 
     /// Whether `value_type` is, or holds through an option, a collection or a

@@ -4,7 +4,7 @@
 use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Presence, ValueType,
+    CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Presence, Stop, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::CatalogCode;
@@ -14,6 +14,7 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 use ix_trace_rs::implements;
 
 use super::check::Scope;
+use super::exact_ops::Exact;
 use super::check::UntypedKind;
 use super::navigation::Navigable;
 use super::refusal::internal::semantic_stage;
@@ -181,7 +182,9 @@ fn untyped_cause(untyped: &super::check::UntypedMember) -> CheckCause {
 pub(super) fn navigation(
     end: &Navigable<'_>,
     reference: NodeId,
+    exact: Exact<'_>,
 ) -> Result<(NodeKind<NodeId>, ValueType), CheckCause> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
     if !end.direction_admitted() {
         return Err(CheckCause::IllTyped(IllTypedCause::OperatorIneligible));
     }
@@ -191,7 +194,7 @@ pub(super) fn navigation(
         .ok_or(CheckCause::IllTyped(IllTypedCause::OperatorIneligible))?;
     let element = ValueType::Reference(destination.object.clone());
     let value_type = match (multiplicity.lower, multiplicity.upper) {
-        (0, Some(1)) => ValueType::option(element),
+        (0, Some(1)) => ValueType::option(element, bounds, storage).map_err(CheckCause::Stopped)?,
         (1, Some(1)) => element,
         (lower, upper) => {
             let bound = upper
@@ -204,7 +207,8 @@ pub(super) fn navigation(
                 (true, false) => CollectionKind::Sequence,
                 (true, true) => CollectionKind::OrderedSet,
             };
-            ValueType::collection(CollectionType::new(kind, element, bound))
+            ValueType::collection(CollectionType::new(kind, element, bound), bounds, storage)
+                .map_err(CheckCause::Stopped)?
         }
     };
     let kind = NodeKind::Navigate {
@@ -227,13 +231,14 @@ pub(super) fn attribute_candidates<'a>(
     object: &filament_exact::EffectiveId,
     member: &str,
     derefed: bool,
+    exact: Exact<'_>,
     mut fund: impl FnMut(usize) -> bool,
-) -> Option<AttributeCandidates<'a>> {
+) -> Result<Option<AttributeCandidates<'a>>, Stop> {
     let attributes = scope.types().attributes(object.clone());
     let mut field = None;
     for attribute in attributes.iter().flat_map(|attributes| attributes.iter()) {
         if !fund(0) {
-            return None;
+            return Ok(None);
         }
         if attribute.field().name() == member {
             field = Some(attribute);
@@ -246,12 +251,11 @@ pub(super) fn attribute_candidates<'a>(
     } else {
         scope
             .relationships()
-            .navigable_while(scope.types(), object.clone(), member, || {
+            .navigable_while(scope.types(), object.clone(), member, exact, || {
                 fund(std::mem::size_of::<Navigable<'_>>())
-            })
-            .collect()
+            })?
     };
-    fund(0).then_some((field, ends))
+    Ok(fund(0).then_some((field, ends)))
 }
 
 pub(super) enum DispatchLookup<'a> {
@@ -330,18 +334,22 @@ fn member_candidates(
 fn reaches_end(
     end: &Navigable<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    other: filament_exact::EffectiveId,
+    other: &filament_exact::EffectiveId,
+    exact: Exact<'_>,
 ) -> Result<(), CheckCause> {
     let ineligible = || CheckCause::IllTyped(IllTypedCause::OperatorIneligible);
-    let near = end.relationship.end(end.near).object.clone();
-    if !types.conforms(other, near.clone()) {
+    let near = &end.relationship.end(end.near).object;
+    if !types
+        .conforms(other, near, exact.bounds(), exact.storage())
+        .map_err(CheckCause::Stopped)?
+    {
         return Err(ineligible());
     }
     if !end.direction_admitted() {
         return Err(ineligible());
     }
     let destination = end.destination();
-    if destination.object != near {
+    if &destination.object != near {
         return Err(ineligible());
     }
     Ok(())
@@ -387,6 +395,10 @@ impl FamilyContract for StateModelFamily {
         let ineligible =
             |at: &Location| refuse(at, CheckCause::IllTyped(IllTypedCause::OperatorIneligible));
         let missing = |name: &str| refuse(location, CheckCause::MissingName(name.to_owned()));
+        let exact = Exact::new(cx.exec.bounds(), cx.exec.storage());
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let stopped = |stop: Stop| super::stage_exec::stop_refusal(location, &stop);
+        let copy = |value_type: &ValueType| value_type.checked_copy(bounds, storage).map_err(stopped);
         let make = |kind, value_type| {
             Checked::Node(Box::new(NodeDraft {
                 kind,
@@ -403,7 +415,7 @@ impl FamilyContract for StateModelFamily {
             Ok(match &request.form {
                 Form::Target(form) => {
                     let value_type = super::type_form::resolve_type_form(
-                        &scope.in_source(source_owner.as_ref()),
+                        &scope.in_source(source_owner.as_ref(), exact),
                         form,
                         location,
                     )
@@ -426,7 +438,8 @@ impl FamilyContract for StateModelFamily {
                         return Err(mismatch(operand_location));
                     };
                     let Some((declared, ends)) =
-                        attribute_candidates(scope, object, field, *derefed, |_| true)
+                        attribute_candidates(scope, object, field, *derefed, exact, |_| true)
+                            .map_err(stopped)?
                     else {
                         return Err(fault(location));
                     };
@@ -459,7 +472,9 @@ impl FamilyContract for StateModelFamily {
                                     scope.types(),
                                     object.clone(),
                                     field,
+                                    exact,
                                 )
+                                .map_err(stopped)?
                             {
                                 return Err(refuse_absent_dereferenced_model_field(
                                     location,
@@ -472,10 +487,11 @@ impl FamilyContract for StateModelFamily {
                         (Some(attribute), []) => {
                             let declared = attribute.field();
                             let optional = declared.presence() == Presence::Optional;
+                            let value_type = copy(declared.value_type())?;
                             let value_type = if optional {
-                                ValueType::option(declared.value_type().clone())
+                                ValueType::option(value_type, bounds, storage).map_err(stopped)?
                             } else {
-                                declared.value_type().clone()
+                                value_type
                             };
                             make(
                                 NodeKind::Attribute {
@@ -488,7 +504,7 @@ impl FamilyContract for StateModelFamily {
                             )
                         }
                         (None, [end]) => {
-                            let (kind, value_type) = navigation(end, *reference)
+                            let (kind, value_type) = navigation(end, *reference, exact)
                                 .map_err(|cause| refuse(location, cause))?;
                             make(kind, value_type)
                         }
@@ -528,16 +544,21 @@ impl FamilyContract for StateModelFamily {
                     let declared = scope.types().attribute(edge_owner.clone(), member);
                     let ends: Vec<Navigable<'_>> = scope
                         .relationships()
-                        .navigable(scope.types(), edge_owner.clone(), member)
-                        .collect();
+                        .navigable(scope.types(), edge_owner.clone(), member, exact)
+                        .map_err(stopped)?;
+                    let conforms = !matches!((&declared, ends.as_slice()), (None, []))
+                        && scope
+                            .types()
+                            .conforms(object, &edge_owner, bounds, storage)
+                            .map_err(stopped)?;
                     let attribute = match (declared, ends.as_slice()) {
                         (None, []) => return Err(missing(edge)),
-                        _ if !scope.types().conforms(object.clone(), edge_owner) => {
+                        _ if !conforms => {
                             return Err(ineligible(location));
                         }
                         (Some(attribute), []) => attribute,
                         (None, [end]) => {
-                            reaches_end(end, scope.types(), other.clone())
+                            reaches_end(end, scope.types(), other, exact)
                                 .map_err(|cause| refuse(location, cause))?;
                             return Ok(make(
                                 NodeKind::ReachesEnd {
@@ -563,8 +584,14 @@ impl FamilyContract for StateModelFamily {
                     };
                     let owner = attribute.owner();
                     let endpoints_admitted = if scope.complete_model {
-                        scope.types().conforms(object.clone(), owner.clone())
-                            && scope.types().conforms(other.clone(), owner.clone())
+                        scope
+                            .types()
+                            .conforms(object, &owner, bounds, storage)
+                            .map_err(stopped)?
+                            && scope
+                                .types()
+                                .conforms(other, &owner, bounds, storage)
+                                .map_err(stopped)?
                     } else {
                         *object == owner && *other == owner
                     };
@@ -618,11 +645,12 @@ impl FamilyContract for StateModelFamily {
                         NodeKind::AllInstances {
                             population: *population,
                         },
-                        ValueType::collection(CollectionType::new(
-                            CollectionKind::Set,
-                            target.clone(),
-                            bound,
-                        )),
+                        ValueType::collection(
+                            CollectionType::new(CollectionKind::Set, copy(target)?, bound),
+                            bounds,
+                            storage,
+                        )
+                        .map_err(stopped)?,
                     )
                 }
                 Form::Population { value_type } => {
@@ -644,12 +672,18 @@ impl FamilyContract for StateModelFamily {
                     else {
                         return Err(mismatch(reference_location));
                     };
-                    if !scope.types().conforms(s.clone(), t.clone()) {
+                    if !scope
+                        .types()
+                        .conforms(s, t, bounds, storage)
+                        .map_err(stopped)?
+                    {
                         return Err(mismatch(reference_location));
                     }
                     let value_type = match absence {
-                        AbsenceMode::Undefined | AbsenceMode::Refused => target.clone(),
-                        AbsenceMode::Empty => ValueType::option(target.clone()),
+                        AbsenceMode::Undefined | AbsenceMode::Refused => copy(target)?,
+                        AbsenceMode::Empty => {
+                            ValueType::option(copy(target)?, bounds, storage).map_err(stopped)?
+                        }
                     };
                     make(
                         NodeKind::Lookup {
@@ -712,25 +746,27 @@ impl FamilyContract for StateModelFamily {
                             operation: *operation,
                             arguments: arguments.clone(),
                         },
-                        operation_decl.result.clone(),
+                        copy(&operation_decl.result)?,
                     )
                 }
                 Form::Argument { actual, required } => {
                     // A reference upcast, or (FR-359 item 6) a record whose most-specific type conforms to the parameter's record type.
                     let admitted = actual == required
                         || match (actual, required) {
-                            (ValueType::Reference(s), ValueType::Reference(t)) => {
-                                scope.types().conforms(s.clone(), t.clone())
-                            }
-                            (ValueType::Composite(s), ValueType::Composite(t)) => {
-                                scope.types().composite_conforms(s.clone(), t.clone())
-                            }
+                            (ValueType::Reference(s), ValueType::Reference(t)) => scope
+                                .types()
+                                .conforms(s, t, bounds, storage)
+                                .map_err(stopped)?,
+                            (ValueType::Composite(s), ValueType::Composite(t)) => scope
+                                .types()
+                                .composite_conforms(s, t, bounds, storage)
+                                .map_err(stopped)?,
                             _ => false,
                         };
                     if !admitted {
                         return Err(mismatch(location));
                     }
-                    Checked::Type(required.clone())
+                    Checked::Type(copy(required)?)
                 }
             })
         })()

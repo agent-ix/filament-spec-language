@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{EndSide, RecordField};
-use filament_exact::{Cancel, EffectiveId, NodeKey, ValueType};
+use filament_exact::{Cancel, EffectiveId, NodeKey, StorageBox, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -94,13 +94,13 @@ pub enum ResolvedDeclarationType {
     /// The checked type node of a value, or the checked domain of a trace role.
     SemanticType(NodeKey),
     /// The checker’s resolved value type where the graph has no corresponding type node.
-    AdmittedValue(ValueType),
+    AdmittedValue(StorageBox<ValueType>),
     /// A callable signature that retains the checker’s types directly.
     AdmittedCallable {
         /// Resolved parameter types in declaration order.
-        parameters: Vec<ValueType>,
+        parameters: Vec<StorageBox<ValueType>>,
         /// The operation’s resolved result type.
-        result: ValueType,
+        result: StorageBox<ValueType>,
     },
     /// An admitted callable signature.
     Callable {
@@ -753,7 +753,7 @@ impl AuthoringObservation {
                     }
                     let admitted_type = match &candidate.value_type {
                         Some(value_type) => {
-                            let Some(value_type) = state.copy_type(value_type) else {
+                            let Some(value_type) = state.retained_copy(value_type) else {
                                 break;
                             };
                             Some(ResolvedDeclarationType::AdmittedValue(value_type))
@@ -1027,7 +1027,15 @@ impl AuthoringObservation {
             }
             let key = match value {
                 ValueType::Composite(key) => Some(key.clone()),
-                _ => scalar.and_then(|scalar| super::builtin_scalar_type_key(package, scalar).ok()),
+                _ => scalar.and_then(|scalar| {
+                    super::builtin_scalar_type_key(
+                        package,
+                        scalar,
+                        state.values.bounds(),
+                        state.values.storage(),
+                    )
+                    .ok()
+                }),
             };
             if let Some(key) = key {
                 state.alias_types.insert(index, key);
@@ -1425,8 +1433,9 @@ fn resolve_target(
         Target::ModelObject(object) => {
             let owner = model_object_owner(state, graph, object)?;
             let resolved_type = if materialize_type {
+                let object = state.copy_object(object)?;
                 Some(ResolvedDeclarationType::AdmittedValue(
-                    ValueType::Reference(state.copy_object(object)?),
+                    state.retained_type(ValueType::Reference(object))?,
                 ))
             } else {
                 None
@@ -1735,6 +1744,20 @@ impl State {
         value_type
             .checked_copy(self.values.bounds(), self.values.storage())
             .ok()
+    }
+
+    /// `value_type` retained shared under the query's bounds.
+    pub(crate) fn retained_type(&mut self, value_type: ValueType) -> Option<StorageBox<ValueType>> {
+        if self.stopped() {
+            return None;
+        }
+        StorageBox::admitted(value_type, self.values.bounds(), self.values.storage()).ok()
+    }
+
+    /// A copy of `value_type` retained shared under the query's bounds.
+    pub(crate) fn retained_copy(&mut self, value_type: &ValueType) -> Option<StorageBox<ValueType>> {
+        let copy = self.copy_type(value_type)?;
+        self.retained_type(copy)
     }
 
     pub(crate) fn option_type(&mut self, payload: ValueType) -> Option<ValueType> {

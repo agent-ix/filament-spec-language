@@ -223,11 +223,16 @@ pub(in crate::check) fn check(
             Ok(staged) => {
                 let checked = staged.into_value();
                 budget.nodes_used = checked.body.nodes_used;
+                let exact = crate::check::exact_ops::Exact::new(
+                    contract_cx.exec.bounds(),
+                    contract_cx.exec.storage(),
+                );
                 if let Some(refusal) = layer::typed_equalities(
                     &checked.body.body,
                     function_selections.get(&index),
                     scope.types(),
                     function.spans().map(|spans| &spans.body),
+                    exact,
                 )
                 .or_else(|| {
                     layer::typed_equalities(
@@ -235,6 +240,7 @@ pub(in crate::check) fn check(
                         function_selections.get(&index),
                         scope.types(),
                         function.spans().and_then(|spans| spans.measure.as_ref()),
+                        exact,
                     )
                 }) {
                     refusals.push(refusal);

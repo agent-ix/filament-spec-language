@@ -242,6 +242,10 @@ fn type_state_clauses(
                         Some(&clause.selection),
                         environment.scope.types(),
                         Some(&clause.spans.body),
+                        crate::check::exact_ops::Exact::new(
+                            contract_cx.exec.bounds(),
+                            contract_cx.exec.storage(),
+                        ),
                     ) {
                         refusals.push(refusal);
                         break 'clause;

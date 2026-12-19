@@ -4507,23 +4507,23 @@ impl<'a> Typer<'a> {
             // `Navigate` node. Only a receiver that can be a model receiver
             // reaches the `StateModel` hook; every other `x.f` is the record
             // field read it was.
-            Frame::Field(field, member_span, location)
-                if self.is_model_receiver(&typed.value_type, field) =>
-            {
-                let operand_location = location.child(0);
-                self.attribute(
-                    typed,
-                    field,
-                    member_span,
-                    &operand_location,
-                    &location,
-                    false,
-                )
-                .map(Step::Typed)
+            Frame::Field(field, member_span, location) => {
+                if self.is_model_receiver(&typed.value_type, field, &location)? {
+                    let operand_location = location.child(0);
+                    self.attribute(
+                        typed,
+                        field,
+                        member_span,
+                        &operand_location,
+                        &location,
+                        false,
+                    )
+                    .map(Step::Typed)
+                } else {
+                    self.field(typed, field, member_span, &location)
+                        .map(Step::Typed)
+                }
             }
-            Frame::Field(field, member_span, location) => self
-                .field(typed, field, member_span, &location)
-                .map(Step::Typed),
             Frame::Index(frame) => self.accept_index(*frame, typed, frames),
             Frame::IndexKey(frame) => {
                 let (collection, location) = *frame;
