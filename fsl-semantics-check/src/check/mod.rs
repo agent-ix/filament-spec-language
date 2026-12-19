@@ -2746,9 +2746,11 @@ impl SourceCheckedGraph {
                 .map(|(_, refusal)| AbstractionRefusal::Guarantee(Box::new(refusal)))
                 .collect::<Vec<_>>()
         })?;
-        let relations = graph.retract_step_relations();
-        let lowered_relations = graph.step_relation_lowerings.clone();
         let exact = exact_ops::Exact::new(bounds, storage);
+        let relations = graph
+            .retract_step_relations(exact)
+            .map_err(|stop| vec![AbstractionRefusal::Stopped(stop)])?;
+        let lowered_relations = graph.step_relation_lowerings.clone();
         finish_step_relations(&mut graph, relations, lowered_relations, None, exact).map_err(|found| {
             found
                 .into_iter()
@@ -2772,7 +2774,10 @@ impl SourceCheckedGraph {
 
     /// Take out what [`finish_step_relations`] added for each step relation,
     /// and give the relations back to be finished again.
-    fn retract_step_relations(&mut self) -> Vec<hyper_clause::RelationDraft> {
+    fn retract_step_relations(
+        &mut self,
+        exact: exact_ops::Exact<'_>,
+    ) -> Result<Vec<hyper_clause::RelationDraft>, filament_exact::Stop> {
         let checked = std::sync::Arc::clone(&self.checked);
         let relations = checked.step_relations();
         let facts = std::mem::take(&mut self.step_relation_facts);
@@ -2787,12 +2792,12 @@ impl SourceCheckedGraph {
             }
             claims.extend(relation.occurrence().cloned());
         }
-        self.requirements = std::mem::take(&mut self.requirements).without(&claims);
-        relations
+        self.requirements = std::mem::take(&mut self.requirements).without(&claims, exact)?;
+        Ok(relations
             .iter()
             .zip(facts.iter())
             .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts))
-            .collect()
+            .collect())
     }
 }
 
@@ -2962,7 +2967,8 @@ fn finish_step_relations(
     let (relations, relation_facts): (Vec<_>, Vec<_>) = relations.into_iter().unzip();
     graph.step_relation_facts = std::sync::Arc::new(relation_facts);
     graph.requirements = std::mem::take(&mut graph.requirements)
-        .extended(added)
+        .extended(added, exact)
+        .map_err(|stop| vec![stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?
         .map_err(|_| {
             vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
