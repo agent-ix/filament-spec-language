@@ -2,11 +2,35 @@
 //! The command's one deadline timer. Every run that bounds work by a request
 //! deadline arms it here.
 
-use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::time::Duration;
+use std::cell::Cell;
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
+
+/// Peek only the finite deadline while the route still owns its original
+/// request bytes. The route's ordinary reader validates the other members.
+/// Invalid deadline values are refused before any dependent files are read.
+pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Result<Option<u64>> {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        request: Option<Body>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default, deserialize_with = "super::super::wire::deadline")]
+        deadline_ms: Option<u64>,
+    }
+    // The command reader owns errors unrelated to the deadline (including
+    // argv envelopes). Only inspect a deadline in an admitted request body.
+    let value: serde_json::Value = serde_json::from_slice(bytes)?;
+    if value.pointer("/request/deadline_ms").is_none() {
+        return Ok(None);
+    }
+    let envelope: Envelope = serde_json::from_slice(bytes)?;
+    Ok(envelope.request.and_then(|body| body.deadline_ms))
+}
 
 /// Run `work`, cancelling `cancel` with [`CancelCause::Deadline`] once
 /// `remaining` elapses; `None` arms no timer. A zero `remaining` has passed
@@ -19,25 +43,109 @@ pub(in crate::command) fn with_deadline<T>(
 ) -> T {
     match remaining {
         None => work(),
-        Some(wait) if wait.is_zero() => {
-            cancel.cancel(CancelCause::Deadline);
-            work()
-        }
-        Some(wait) => std::thread::scope(|scope| {
-            let (done, finished) = channel::<()>();
-            let timer = cancel.clone();
-            scope.spawn(move || {
-                if let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(wait) {
-                    timer.cancel(CancelCause::Deadline);
-                }
-            });
-            let value = work();
-            // The timer thread ends on this message or on its timeout; a
-            // closed channel also ends it.
-            let _ = done.send(());
-            value
-        }),
+        Some(wait) => with_route_deadline(cancel, wait, |_| work()),
     }
+}
+
+/// Provisional finite command deadline until the measured default is published.
+/// It uses the existing ten-minute provider default as a finite ceiling.
+pub(in crate::command) const DEFAULT_DEADLINE_MS: u64 =
+    match fsl_foundation::Setting::EvaluationDeadlineMs.default_bound() {
+        Some(milliseconds) => milliseconds,
+        None => panic!("the lifecycle deadline has a finite default"),
+    };
+
+enum TimerMessage {
+    Shorten(Duration),
+    Finished,
+}
+
+/// The time allowance of one operation, measured from its intake. Learning
+/// a shorter request deadline changes the expiry of the existing timer.
+pub(in crate::command) struct RouteDeadline<'a> {
+    started: Instant,
+    limit: Cell<Duration>,
+    cancel: &'a Cancel,
+    timer: Sender<TimerMessage>,
+}
+
+impl RouteDeadline<'_> {
+    /// A request can only shorten its inherited deadline. A deadline already
+    /// reached at this boundary is observed synchronously.
+    pub(in crate::command) fn shorten(&self, milliseconds: Option<u64>) {
+        if let Some(milliseconds) = milliseconds {
+            let earlier = self.limit.get().min(Duration::from_millis(milliseconds));
+            if earlier < self.limit.get() {
+                self.limit.set(earlier);
+                let _ = self.timer.send(TimerMessage::Shorten(earlier));
+            }
+        }
+        self.poll();
+    }
+
+    pub(in crate::command) fn poll(&self) {
+        if self.remaining().is_zero() {
+            self.cancel.cancel(CancelCause::Deadline);
+        }
+    }
+
+    pub(in crate::command) fn remaining(&self) -> Duration {
+        self.limit.get().saturating_sub(self.started.elapsed())
+    }
+
+    /// Close a streaming monitor's open window before reading records.
+    /// Subsequent records use the same configured duration, each measured
+    /// from the arrival of the record rather than the opening of the stream.
+    pub(in crate::command) fn finish_window(&self) -> Duration {
+        self.poll();
+        let _ = self.timer.send(TimerMessage::Finished);
+        self.limit.get()
+    }
+}
+
+/// Arm the command's sole timer before intake. The clock measures the same
+/// start throughout decoding, including the time spent before a request can
+/// supply a shorter deadline.
+pub(in crate::command) fn with_route_deadline<T>(
+    cancel: &Cancel,
+    limit: Duration,
+    work: impl FnOnce(&RouteDeadline<'_>) -> T,
+) -> T {
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        let (timer, messages) = channel();
+        let deadline = RouteDeadline {
+            started,
+            limit: Cell::new(limit),
+            cancel,
+            timer,
+        };
+        let handle = cancel.clone();
+        scope.spawn(move || {
+            let mut limit = limit;
+            loop {
+                let wait = limit.saturating_sub(started.elapsed());
+                if wait.is_zero() {
+                    handle.cancel(CancelCause::Deadline);
+                    break;
+                }
+                match messages.recv_timeout(wait) {
+                    Ok(TimerMessage::Shorten(earlier)) => limit = limit.min(earlier),
+                    Err(RecvTimeoutError::Timeout) => {
+                        handle.cancel(CancelCause::Deadline);
+                        break;
+                    }
+                    Ok(TimerMessage::Finished) | Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+        deadline.poll();
+        let value = work(&deadline);
+        // Once work has published its outcome, a late cancellation cannot
+        // replace it. A dropped deadline also disconnects the timer on panic.
+        let _ = deadline.timer.send(TimerMessage::Finished);
+        value
+    })
 }
 
 #[cfg(test)]
@@ -73,6 +181,25 @@ mod tests {
             cancel.cause()
         });
         assert_eq!(seen, Some(CancelCause::Deadline));
+    }
+
+    #[test]
+    #[trace("FR-620-AC-6")]
+    fn shortening_measures_from_the_intake_even_when_discovered_late() {
+        let cancel = Cancel::new();
+        let (timer, _messages) = std::sync::mpsc::channel();
+        // Model an intake that already consumed five seconds of its allowance.
+        let deadline = super::RouteDeadline {
+            started: Instant::now() - Duration::from_secs(5),
+            limit: std::cell::Cell::new(Duration::from_secs(10)),
+            cancel: &cancel,
+            timer,
+        };
+        deadline.shorten(Some(20_000));
+        assert_eq!(deadline.limit.get(), Duration::from_secs(10));
+        assert_eq!(cancel.cause(), None);
+        deadline.shorten(Some(1_000));
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     }
 
     /// What one function body does that makes it a deadline timer.
@@ -212,7 +339,7 @@ mod tests {
         let mut found = Vec::new();
         crate_timers(&source, &mut found);
         let timer = source.join("command/analyze/deadline.rs");
-        assert_eq!(found, [(timer, "with_deadline".to_owned())]);
+        assert_eq!(found, [(timer, "with_route_deadline".to_owned())]);
     }
 
     #[test]

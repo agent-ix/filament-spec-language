@@ -291,10 +291,16 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 }
 
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
-pub(super) fn request_member_details(cause: &RunCause, path: &str) -> serde_json::Map<String, Value> {
+pub(super) fn request_member_details(
+    cause: &RunCause,
+    path: &str,
+) -> serde_json::Map<String, Value> {
     let mut details =
         serde_json::Map::from_iter([("path".to_owned(), Value::String(path.to_owned()))]);
-    if let RunCause::ModelBasedTestRequest { root: Some(root), .. } = cause {
+    if let RunCause::ModelBasedTestRequest {
+        root: Some(root), ..
+    } = cause
+    {
         details.insert("root".to_owned(), serde_json::json!(root));
     }
     details
@@ -319,6 +325,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::PlanOutputAdmission(_)
         | RunCause::AnalyzeAccounting(_)
         | RunCause::AnalyzeRefused(_)
+        | RunCause::MonitorPreparation(_)
         | RunCause::ReplayOutput { .. }
         | RunCause::ClauseOutput(_)
             if error.cause.code() == fsl_foundation::Code::StageLimitExceeded =>
@@ -694,6 +701,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::AnalyzeRefused(_)
         | RunCause::AnalyzeEmission(_)
         | RunCause::MonitorRefused(_)
+        | RunCause::MonitorPreparation(_)
         | RunCause::IntegerDivisionLaw { .. }
         | RunCause::TlSubject(_) => (types::Stage::Request, types::Details::Empty {}),
         RunCause::TlCorrespondence { value } => (
@@ -949,7 +957,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
 /// item can carry (an evaluator fault fails the whole request, FR-283)
 /// settles internal-failure with no stage (FR-286 `last_stage`).
 pub(super) fn monitor_outcome<'a>(
-    runs: impl IntoIterator<Item = (&'a str, &'a fsl_replay_clause::spine::clause::ClauseRunReport)>,
+    runs: impl IntoIterator<
+        Item = (
+            &'a str,
+            &'a fsl_replay_clause::spine::clause::ClauseRunReport,
+        ),
+    >,
 ) -> fsl_replay::OutcomeDocument {
     use filament_semantic_value::catalog::Category;
     fsl_replay::OutcomeDocument::from_clause_runs(Some(fsl_replay::OutcomeStage::S6a), runs)

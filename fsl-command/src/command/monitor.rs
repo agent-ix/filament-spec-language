@@ -31,6 +31,7 @@ use serde_json::{json, Value};
 
 mod protocol;
 
+use super::analyze::deadline::{self, RouteDeadline};
 use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
@@ -866,6 +867,8 @@ struct DriveRequest<'a> {
     caller: &'a CommandLimits,
     /// FR-640: the batch run's caller overrides, for the clock selections.
     overrides: &'a RequestOverrides<'a>,
+    /// Only a streaming route closes its open window before the first record.
+    opening: Option<&'a RouteDeadline<'a>>,
 }
 
 /// Drive one stream. `lines` yields the records; `sink` gets each event.
@@ -883,6 +886,7 @@ fn drive(
         dependent_bytes,
         caller,
         overrides,
+        opening,
     } = request_input;
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -977,6 +981,7 @@ fn drive(
                     records,
                     sink,
                     cancel,
+                    opening,
                 );
             }
             // A missing integer-division selection refuses during compilation;
@@ -1060,11 +1065,8 @@ fn drive(
             // FR-853: a tripped handle still opens the session, so an `open`
             // or `resume` refusal wins over the cancellation; the stream then
             // reads no record and returns the cancelled summary.
-            let session = match start(cancel) {
-                Err(StageFailure::Cancelled(_)) => start(&Cancel::new()),
-                started => started,
-            }
-            .map_err(cause_of)?;
+            let session = start(cancel).map_err(cause_of)?;
+            let record_window = opening.map(RouteDeadline::finish_window);
             stream(
                 directory,
                 session,
@@ -1077,6 +1079,7 @@ fn drive(
                     .collect(),
                 sink,
                 cancel,
+                record_window,
             )
             .map(|summary| match &items {
                 Some(settled) => summary.with_items(settled),
@@ -1098,6 +1101,7 @@ fn stream(
     names: Vec<String>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
+    record_window: Option<std::time::Duration>,
 ) -> Result<MonitorSummary> {
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
@@ -1118,73 +1122,83 @@ fn stream(
             break;
         };
         let line = line?;
-        read += 1;
-        let position = observed.checked_sub(1);
-        let record = match read_record(&line, &inputs.snapshots, inputs.kind) {
-            Ok(record) => record,
-            Err(LocatedReason { at: member, reason }) => {
-                refused += 1;
-                emit(refusal_event(index, position, &member, &reason));
-                continue;
-            }
-        };
-        let stepped = match record {
-            Record::End => break,
-            Record::Checkpoint(path) => {
-                let target = directory.join(&path);
-                std::fs::write(&target, session.checkpoint().map_err(cause_of)?.as_bytes())
-                    .map_err(|error| RunCause::Io {
-                        path: target,
-                        error,
-                    })?;
-                continue;
-            }
-            Record::Progress(progress) => session.assert_progress(progress, cancel),
-            Record::Through(through) => session.assert_through(through, cancel),
-            Record::Observation(item) => {
-                let position = match &item.position {
-                    Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
-                    Position::Sample(text) => MonitorPosition::Sample(text),
-                };
-                let step = session.step(
-                    MonitorObservation {
-                        position,
-                        stamp: item.stamp.clone(),
-                        order_key: item.order_key.clone(),
-                        missing: &item.missing,
-                    },
-                    cancel,
-                );
-                if step.is_ok() {
-                    observed = session.observations_seen();
-                }
-                step
-            }
-        };
-        match stepped {
-            Ok(step) => {
-                let position = observed.checked_sub(1);
-                for value in step_events(index, position, &step)? {
-                    emit(value);
-                }
-            }
-            Err(StageFailure::Refused(refusal)) => {
-                refused += 1;
-                // FR-350-AC-35: an admission refusal sits at the position it names.
-                let at = match &refusal {
-                    MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
-                    _ => position,
-                };
-                emit(session_refusal_event(index, at, &refusal)?);
-            }
-            // FR-853: a step the cancellation interrupts is atomic: the
-            // session is unchanged, and the record is not counted as read.
-            Err(StageFailure::Cancelled(cause)) => {
-                read -= 1;
+        let keep_reading = deadline::with_deadline(cancel, record_window, || -> Result<bool> {
+            if let Some(cause) = cancel.cause() {
                 stopped = Some(cause);
-                break;
+                return Ok(false);
             }
-            Err(other) => return Err(cause_of(other)),
+            read += 1;
+            let position = observed.checked_sub(1);
+            let record = match read_record(&line, &inputs.snapshots, inputs.kind) {
+                Ok(record) => record,
+                Err(LocatedReason { at: member, reason }) => {
+                    refused += 1;
+                    emit(refusal_event(index, position, &member, &reason));
+                    return Ok(true);
+                }
+            };
+            let stepped = match record {
+                Record::End => return Ok(false),
+                Record::Checkpoint(path) => {
+                    let target = directory.join(&path);
+                    std::fs::write(&target, session.checkpoint().map_err(cause_of)?.as_bytes())
+                        .map_err(|error| RunCause::Io {
+                            path: target,
+                            error,
+                        })?;
+                    return Ok(true);
+                }
+                Record::Progress(progress) => session.assert_progress(progress, cancel),
+                Record::Through(through) => session.assert_through(through, cancel),
+                Record::Observation(item) => {
+                    let position = match &item.position {
+                        Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
+                        Position::Sample(text) => MonitorPosition::Sample(text),
+                    };
+                    let step = session.step(
+                        MonitorObservation {
+                            position,
+                            stamp: item.stamp.clone(),
+                            order_key: item.order_key.clone(),
+                            missing: &item.missing,
+                        },
+                        cancel,
+                    );
+                    if step.is_ok() {
+                        observed = session.observations_seen();
+                    }
+                    step
+                }
+            };
+            match stepped {
+                Ok(step) => {
+                    let position = observed.checked_sub(1);
+                    for value in step_events(index, position, &step)? {
+                        emit(value);
+                    }
+                }
+                Err(StageFailure::Refused(refusal)) => {
+                    refused += 1;
+                    // FR-350-AC-35: an admission refusal sits at the position it names.
+                    let at = match &refusal {
+                        MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
+                        _ => position,
+                    };
+                    emit(session_refusal_event(index, at, &refusal)?);
+                }
+                // FR-853: a step the cancellation interrupts is atomic: the
+                // session is unchanged, and the record is not counted as read.
+                Err(StageFailure::Cancelled(cause)) => {
+                    read -= 1;
+                    stopped = Some(cause);
+                    return Ok(false);
+                }
+                Err(other) => return Err(cause_of(other)),
+            }
+            Ok(true)
+        })?;
+        if !keep_reading {
+            break;
         }
     }
     // This is the terminal cancellation decision. finish consumes the
@@ -1387,6 +1401,7 @@ pub fn monitor(
 /// The callback receives the checked package, request target and caller
 /// limits before any trace records are read; the driver owns deriving and
 /// preparing its timed plan under those limits.
+#[implements("FR-255-AC-24")]
 pub fn monitor_with_target_preparer(
     path: &Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
@@ -1430,6 +1445,20 @@ fn monitor_inner<InputRecords>(
 where
     InputRecords: Iterator<Item = std::io::Result<Vec<u8>>>,
 {
+    deadline::with_route_deadline(
+        execution.cancel,
+        std::time::Duration::from_millis(execution.caller.deadline_ms()),
+        |opening| monitor_open(execution, opening),
+    )
+}
+
+fn monitor_open<InputRecords>(
+    execution: MonitorExecution<'_, '_, InputRecords>,
+    opening: &RouteDeadline<'_>,
+) -> std::result::Result<MonitorSummary, Box<RunError>>
+where
+    InputRecords: Iterator<Item = std::io::Result<Vec<u8>>>,
+{
     let MonitorExecution {
         path,
         records,
@@ -1469,6 +1498,7 @@ where
     let operation = fsl_replay::Operation::Monitor;
     super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
+        opening.shorten(deadline::request_milliseconds(bytes)?);
         drive(
             DriveRequest {
                 directory,
@@ -1476,6 +1506,7 @@ where
                 dependent_bytes: limits.dependent_bytes,
                 caller,
                 overrides: &RequestOverrides::default(),
+                opening: Some(opening),
             },
             Records::Stream(Box::new(records.map(|line| {
                 line.map_err(|error| RunCause::Io {
@@ -1518,6 +1549,7 @@ pub(super) fn run_bytes(
             dependent_bytes,
             caller: &caller,
             overrides,
+            opening: None,
         },
         Records::Batch,
         &mut |event| events.push(event.as_value().clone()),

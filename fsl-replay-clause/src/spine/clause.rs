@@ -86,6 +86,7 @@ pub use trace_subject::{
     TraceSubjectClauseRequest,
 };
 
+use fsl_eval::temporal::ProgressLedger;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
     ConsequentState,
@@ -100,13 +101,12 @@ use fsl_replay_spine::spine::call::{
 use fsl_replay_spine::spine::clause_request::Unit;
 use fsl_replay_spine::spine::lifecycle as front_end;
 use fsl_replay_spine::spine::run_vocabulary::OperationContractViolation;
-use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::temporal_verdict::FiniteWindowAssessment;
 pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
-    NativeConstructionFailure, ProgressRefusal, TemporalIndeterminateReason,
-    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
+    NativeConstructionFailure, ProgressRefusal, TemporalIndeterminateReason, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalVerdict,
 };
 use fsl_replay_spine::spine::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
@@ -986,7 +986,6 @@ pub enum ConsequentSourceEvents {
     Refused(ConsequentEventRefusal),
 }
 
-
 /// FR-109's `ClauseRunReport`: the disposition, the usage and, where compile
 /// reached it.
 #[derive(Debug)]
@@ -1058,8 +1057,8 @@ pub struct AuthenticatedTemporalSelection {
     pub clock: filament_contract_model::ClockConfiguration,
 }
 
-pub use fsl_replay_engine::run_binding::RunBinding;
 pub(crate) use fsl_replay_engine::run_binding::temporal_claim;
+pub use fsl_replay_engine::run_binding::RunBinding;
 
 impl ClauseRunReport {
     /// The run's catalog category (FR-109, FR-285), read from the
@@ -1297,12 +1296,29 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_under(run.into(), None)
+}
+
+/// Execute a clause with the cancellation handle supplied at route intake.
+/// The same handle reaches compilation and clause evaluation.
+#[implements("FR-276-AC-7")]
+pub fn run_clause_with_cancel<'a>(
+    run: impl Into<ClauseRun<'a>>,
+    cancel: &Cancel,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_under(run.into(), Some(cancel))
+}
+
+fn run_clause_under(
+    run: ClauseRun<'_>,
+    cancel: Option<&Cancel>,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let ClauseRun {
         request,
         temporal_selections,
         consequent_limits,
         source_map,
-    } = run.into();
+    } = run;
     let mut emitted_map = None;
     let report = {
         let mut retain_map = |emission: &fsl_package_base::Emission| {
@@ -1315,6 +1331,7 @@ pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, 
             false,
             None,
             None,
+            cancel,
             ClauseObservers {
                 retain_source_map: source_map
                     .is_some()
@@ -1389,6 +1406,7 @@ fn run_clause_reading(
         valuation,
         function_modes,
         behaviours,
+        None,
         ClauseObservers {
             retain_source_map: None,
             consequent_limits: None,
@@ -1427,6 +1445,7 @@ fn run_compiling(
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
+    cancel_override: Option<&Cancel>,
     observers: ClauseObservers<'_>,
     binding: &mut Option<Box<RunBinding>>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
@@ -1464,15 +1483,17 @@ fn run_compiling(
         }
     }
 
-    let cancel = match &request.selection {
-        ClauseRunSelection::CanonicalFunction { cancel, .. } => cancel.clone(),
-        ClauseRunSelection::Clause(_)
-        | ClauseRunSelection::ClauseWithPath { .. }
-        | ClauseRunSelection::Function { .. }
-        | ClauseRunSelection::Frame { .. }
-        | ClauseRunSelection::Temporal { .. }
-        | ClauseRunSelection::SampledTemporal { .. } => Cancel::new(),
-    };
+    let cancel = cancel_override
+        .cloned()
+        .unwrap_or_else(|| match &request.selection {
+            ClauseRunSelection::CanonicalFunction { cancel, .. } => cancel.clone(),
+            ClauseRunSelection::Clause(_)
+            | ClauseRunSelection::ClauseWithPath { .. }
+            | ClauseRunSelection::Function { .. }
+            | ClauseRunSelection::Frame { .. }
+            | ClauseRunSelection::Temporal { .. }
+            | ClauseRunSelection::SampledTemporal { .. } => Cancel::new(),
+        });
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
@@ -1562,6 +1583,7 @@ fn run_compiling(
     let sources = compiled_sources(&checked);
 
     let run = CompiledRun {
+        cancel: Some(&cancel),
         consequent_limits,
         packages: &request.packages,
         model_limits: request.limits.model,
@@ -1667,9 +1689,9 @@ fn run_compiling(
             ref arguments,
             ref snapshot,
             supplied,
-            ref cancel,
+            cancel: _,
         } => Ok(run_canonical_function(
-            &run, &models, name, arguments, snapshot, supplied, cancel,
+            &run, &models, name, arguments, snapshot, supplied, &cancel,
         )),
         ClauseRunSelection::Frame {
             ref operation,
@@ -1700,7 +1722,7 @@ fn run_compiling(
                         clock_rows: emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
+                    cancel: Some(&cancel),
                     valuation,
                     tape: None,
                 },
@@ -1732,7 +1754,7 @@ fn run_compiling(
                         clock_rows: emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
+                    cancel: Some(&cancel),
                     valuation,
                     tape: None,
                 },
@@ -1941,9 +1963,7 @@ impl ValueInvariantsBatchFailure {
             Pending::MultipleTimedPostconditions { .. } => {
                 ReplayPendingPackageFormKind::MultipleTimedPostconditions
             }
-            Pending::World(_) | Pending::PlanProjection(_) => {
-                ReplayPendingPackageFormKind::World
-            }
+            Pending::World(_) | Pending::PlanProjection(_) => ReplayPendingPackageFormKind::World,
             Pending::Model(_) => ReplayPendingPackageFormKind::Model,
             Pending::Operations(_) => ReplayPendingPackageFormKind::Operations,
             Pending::SourceModel(_) => ReplayPendingPackageFormKind::SourceModel,
@@ -1989,6 +2009,7 @@ struct CompiledProgramContext {
 pub fn run_clause_batch(
     requests: Vec<ClauseRunRequest>,
 ) -> Result<ClauseRunBatchOutcome, ClauseRunBatchRefusal> {
+    let cancel = Cancel::new();
     let Some(first) = requests.first() else {
         return Ok(ClauseRunBatchOutcome::Reports(Vec::new()));
     };
@@ -2008,13 +2029,13 @@ pub fn run_clause_batch(
             ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
         )
     });
-    let compiled = match compile_clause_program(first, needs_temporal) {
+    let compiled = match compile_clause_program(first, needs_temporal, &cancel) {
         Ok(compiled) => compiled,
         Err(report) => return Ok(ClauseRunBatchOutcome::CompileRefusal(report)),
     };
     let reports = requests
         .iter()
-        .map(|request| run_compiled_clause_selection(&compiled, request))
+        .map(|request| run_compiled_clause_selection(&compiled, request, &cancel))
         .collect();
     Ok(ClauseRunBatchOutcome::Reports(reports))
 }
@@ -2036,6 +2057,7 @@ fn same_clause_compilation(left: &ClauseRunRequest, right: &ClauseRunRequest) ->
 fn compile_clause_program(
     request: &ClauseRunRequest,
     needs_temporal: bool,
+    cancel: &Cancel,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
     compile_program_parts(
         request.source.unit(),
@@ -2045,12 +2067,14 @@ fn compile_clause_program(
         request.limits,
         &request.clocks,
         needs_temporal,
+        cancel,
     )
 }
 
 fn compile_program_context(
     request: &ProgramCompilationRequest,
     needs_temporal: bool,
+    cancel: &Cancel,
 ) -> Result<CompiledProgramContext, Box<ClauseRunReport>> {
     let unit = Unit {
         identity: &request.source,
@@ -2066,6 +2090,7 @@ fn compile_program_context(
         request.limits,
         &request.clocks,
         needs_temporal,
+        cancel,
     )?;
     Ok(CompiledProgramContext {
         program,
@@ -2082,13 +2107,26 @@ pub fn run_program_batch(
     compilation: ProgramCompilationRequest,
     selections: Vec<ProgramBatchSelection>,
 ) -> Result<ProgramBatchOutcome, ProgramBatchRefusal> {
-    run_program_batch_with_compile(compilation, selections, compile_program_context)
+    run_program_batch_with_cancel(compilation, selections, &Cancel::new())
+}
+
+/// Execute one batch under the cancellation handle inherited from its owner.
+#[implements("FR-276-AC-7")]
+pub fn run_program_batch_with_cancel(
+    compilation: ProgramCompilationRequest,
+    selections: Vec<ProgramBatchSelection>,
+    cancel: &Cancel,
+) -> Result<ProgramBatchOutcome, ProgramBatchRefusal> {
+    run_program_batch_with_compile(compilation, selections, cancel, |request, temporal| {
+        compile_program_context(request, temporal, cancel)
+    })
 }
 
 #[implements("FR-621-AC-31", "FR-100-AC-27")]
 fn run_program_batch_with_compile(
     compilation: ProgramCompilationRequest,
     selections: Vec<ProgramBatchSelection>,
+    cancel: &Cancel,
     compile: impl FnOnce(
         &ProgramCompilationRequest,
         bool,
@@ -2125,13 +2163,12 @@ fn run_program_batch_with_compile(
         .into_iter()
         .map(|selection| match selection {
             ProgramBatchSelection::Clause(request) => ProgramBatchItemResult::Clause(Box::new(
-                run_compiled_clause_selection(&compiled.program, &request),
+                run_compiled_clause_selection(&compiled.program, &request, cancel),
             )),
             ProgramBatchSelection::Call {
                 call,
                 include_requirements,
             } => {
-                let cancel = Cancel::new();
                 let result = run_call_compiled(
                     &compiled.program.checked,
                     &compiled.program.models,
@@ -2140,7 +2177,7 @@ fn run_program_batch_with_compile(
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                     &fsl_eval::execution::SuppliedBackends::default(),
                     &fsl_eval::execution::PrepareLimits::default(),
-                    &cancel,
+                    cancel,
                 )
                 .and_then(|outcome| {
                     let requirements = if include_requirements {
@@ -2161,7 +2198,8 @@ fn run_program_batch_with_compile(
                 });
                 ProgramBatchItemResult::Call(result.map(Box::new))
             }
-            ProgramBatchSelection::ValueInvariants(request) => {
+            ProgramBatchSelection::ValueInvariants(mut request) => {
+                request.cancel = cancel.clone();
                 ProgramBatchItemResult::ValueInvariants(
                     run_compiled_value_invariants(&compiled, *request).map_err(Box::new),
                 )
@@ -2366,6 +2404,7 @@ fn compile_program_parts(
     limits: SpineLimits,
     clocks: &RequestClocks,
     needs_temporal: bool,
+    cancel: &Cancel,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
     let report = |disposition: ClauseDisposition| ClauseRunReport {
         binding: None,
@@ -2390,7 +2429,6 @@ fn compile_program_parts(
             })));
         }
     }
-    let cancel = Cancel::new();
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
@@ -2442,6 +2480,11 @@ fn compile_program_parts(
             return Err(Box::new(report(ClauseDisposition::ExtractionClauseCount {
                 actual,
             })));
+        }
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
+            return Err(Box::new(report(ClauseDisposition::ArgumentRefusal(
+                Box::new(RunRefusal::Cancelled(cause)),
+            ))));
         }
         Err(failure) => {
             let disposition = match front_end::refusal_or_fault(failure) {
@@ -2496,8 +2539,9 @@ fn compile_program_parts(
 fn run_compiled_clause_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,
+    cancel: &Cancel,
 ) -> ClauseRunReport {
-    let mut report = evaluate_compiled_selection(compiled, request);
+    let mut report = evaluate_compiled_selection(compiled, request, cancel);
     report.binding = Some(RunBinding::of(
         compiled.checked.package(),
         compiled.emitted.package(),
@@ -2510,6 +2554,7 @@ fn run_compiled_clause_selection(
 fn evaluate_compiled_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,
+    cancel: &Cancel,
 ) -> ClauseRunReport {
     let report = |disposition: ClauseDisposition| ClauseRunReport {
         binding: None,
@@ -2529,6 +2574,7 @@ fn evaluate_compiled_selection(
     };
     let package = compiled.checked.package();
     let run = CompiledRun {
+        cancel: Some(cancel),
         consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
@@ -2590,7 +2636,7 @@ fn evaluate_compiled_selection(
             arguments,
             snapshot,
             supplied,
-            cancel,
+            cancel: _,
         } => run_canonical_function(
             &run,
             &compiled.models,
@@ -2629,7 +2675,7 @@ fn evaluate_compiled_selection(
                         clock_rows: compiled.emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
+                    cancel: Some(cancel),
                     valuation: false,
                     tape: None,
                 },
@@ -2661,7 +2707,7 @@ fn evaluate_compiled_selection(
                         clock_rows: compiled.emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
+                    cancel: Some(cancel),
                     valuation: false,
                     tape: None,
                 },
@@ -2675,6 +2721,8 @@ fn evaluate_compiled_selection(
 /// FR-122's state-clause replay (`crate::execute`) from the recompiled
 /// package and byte provision.
 pub(crate) struct CompiledRun<'a> {
+    /// The route's existing cancellation handle when one is supplied.
+    pub(crate) cancel: Option<&'a Cancel>,
     pub(crate) consequent_limits: Option<ConsequentObservationLimits>,
     /// FR-056's package input.
     pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
@@ -2722,6 +2770,9 @@ fn undecided_report(disposition: ClauseDisposition) -> ClauseRunReport {
 }
 
 impl CompiledRun<'_> {
+    fn cancellation(&self) -> Cancel {
+        self.cancel.cloned().unwrap_or_default()
+    }
     fn report(&self, disposition: ClauseDisposition) -> ClauseRunReport {
         undecided_report(disposition)
     }
@@ -3157,13 +3208,13 @@ pub(crate) fn check_clause_admitted(
                 report: run.report(ClauseDisposition::Admit(failure)),
                 documents: vec![clause_input_document(&selection.input).clone()],
                 observations: None,
-                meter: Meter::new(run.accounting),
+                meter: Meter::new(run.accounting).with_cancel(run.cancellation()),
                 stopped_call: None,
             };
         }
     };
     let documents = admitted_documents(&selection.input, &observations);
-    let mut meter = Meter::new(run.accounting);
+    let mut meter = Meter::new(run.accounting).with_cancel(run.cancellation());
     let Ok(qualified) = QualifiedName::unqualified(&selection.name) else {
         return ClauseCheck {
             report: run.report(ClauseDisposition::MissingName {
@@ -3275,11 +3326,9 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
         | CallFailure::UnsupportedHelper(_)) => {
             ClauseDisposition::ArgumentRefusal(convert_call_failure(storage))
         }
-        // This meter holds no `Cancel` handle, so no charge is cancelled.
-        CallFailure::Cancelled(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
-            "call",
-            "cancelled-without-a-handle",
-        )),
+        CallFailure::Cancelled(cause) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        }
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
         CallFailure::Unsupported(_) | CallFailure::Limit(_) => ClauseDisposition::EvaluateFault(
@@ -3387,8 +3436,7 @@ fn settle_frame_report(report: &mut ClauseRunReport, admitted: Option<&AdmittedI
                     .and_then(|attributes| attributes.get(field))
                     .map(frame_field_value_text)
             };
-            report.frame_field_values =
-                slot(&observations.pre).zip(slot(&observations.post));
+            report.frame_field_values = slot(&observations.pre).zip(slot(&observations.post));
         }
     }
 }
@@ -3474,7 +3522,7 @@ pub(crate) fn check_frame<'a>(
         admitted.post.clone(),
     ];
 
-    let mut meter = Meter::new(run.accounting);
+    let mut meter = Meter::new(run.accounting).with_cancel(run.cancellation());
     let disposition = frame_disposition(
         run.package.evaluate_frame(frame, &admitted, &mut meter),
         |evaluation| convert_outcome(evaluation, graph, run.sources),
@@ -3559,7 +3607,7 @@ fn frame_disposition(
         ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
         Err(CallFailure::Cancelled(cause)) => {
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
-        },
+        }
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
         Err(CallFailure::Unsupported(_) | CallFailure::Limit(_)) => {
@@ -4007,7 +4055,7 @@ fn run_function(
         return Ok(report(ClauseDisposition::ArgumentRefusal(refusal)));
     }
 
-    let mut meter = Meter::new(accounting);
+    let mut meter = Meter::new(accounting).with_cancel(run.cancellation());
     let disposition = match package.call(&selected.name, bound, &environment, &mut meter) {
         Ok(evaluation) => match convert_outcome(evaluation, package.checker_record(), sources) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),

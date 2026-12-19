@@ -264,6 +264,7 @@ impl RunCause {
                 .first()
                 .and_then(|diagnostic| Code::from_code(diagnostic.code()))
                 .unwrap_or(Code::RuntimeInvariant),
+            Self::MonitorPreparation(_) => Code::StageLimitExceeded,
             Self::AnalyzeEmission(cause) => cause.code(),
             Self::AnalyzeAccounting(original) => match original {
                 fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
@@ -342,13 +343,12 @@ impl RunError {
         let operation = self.operation;
         match &self.cause {
             RunCause::PlanTimedPredicate(_) => {
-                let code = self
-                    .cause
-                    .plan_timed_predicate_catalog()
-                    .unwrap_or(filament_semantic_value::catalog::CatalogCode::new(
+                let code = self.cause.plan_timed_predicate_catalog().unwrap_or(
+                    filament_semantic_value::catalog::CatalogCode::new(
                         "runtime_invariant",
                         "established-invariant-broken",
-                    ));
+                    ),
+                );
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),

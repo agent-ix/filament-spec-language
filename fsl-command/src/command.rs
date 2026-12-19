@@ -71,7 +71,7 @@ pub use prove::{
     prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
     prove_with_providers_and_limits_and_certification, ProveResult, ProveRunControls,
 };
-pub use replay::replay_with_limits;
+pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
 pub use request_shape::{request_example, RequestExampleError};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
@@ -1565,6 +1565,9 @@ pub enum RunCause {
     /// FR-644: the monitor session refused the request, with FR-643's record.
     #[error("{0}")]
     MonitorRefused(Box<fsl_analyze::monitor::MonitorRefusal>),
+    /// The driver's monitor preparation exceeded its bound before the stream opened.
+    #[error(transparent)]
+    MonitorPreparation(#[from] PreparationRefusal),
     /// An analyze run faulted while writing its document.
     #[error("the analyze run faulted")]
     AnalyzeFault,
@@ -1724,7 +1727,6 @@ impl From<ir::Diagnostic> for RunCause {
         }
     }
 }
-
 
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
@@ -2173,6 +2175,18 @@ impl RunError {
                 ])
             }
             RunCause::MonitorRefused(refusal) => refusal.document(),
+            RunCause::MonitorPreparation(refusal) => {
+                let limit = refusal.exceeded();
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        limit.locus().map(OutcomeLocus::from),
+                        refusal.to_string(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, None))),
+                ])
+            }
             RunCause::Replay(failure) => failure.refusal_document(),
             RunCause::ReplayOutput {
                 error,
@@ -2995,6 +3009,23 @@ impl<'a> RunRequest<'a> {
 #[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
 #[implements("FR-287-AC-15")]
 pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
+    let cancel = request
+        .cancel
+        .or(request.execution_cancel)
+        .cloned()
+        .unwrap_or_default();
+    analyze::deadline::with_route_deadline(
+        &cancel,
+        std::time::Duration::from_millis(request.overrides.deadline_ms()),
+        |deadline| run_with_deadline(request, &cancel, deadline),
+    )
+}
+
+fn run_with_deadline(
+    request: &RunRequest<'_>,
+    cancel: &filament_exact::Cancel,
+    deadline: &analyze::deadline::RouteDeadline<'_>,
+) -> std::result::Result<RunResult, Box<RunError>> {
     let RunRequest {
         path,
         limits,
@@ -3002,9 +3033,9 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
         negotiate,
         ref providers,
         ref options,
-        cancel,
+        cancel: _,
         execution,
-        execution_cancel,
+        execution_cancel: _,
         export,
         #[cfg(feature = "test-support")]
         plan_fault,
@@ -3026,6 +3057,7 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
             limits.request_bytes,
             |bytes| export::check_selected(bytes, selection),
             |directory, bytes| {
+                deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
                 export::run_selected_bytes(directory, bytes, selection, limits, overrides)
             },
         );
@@ -3038,9 +3070,10 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
             negotiate,
             providers: providers.clone(),
             options,
-            cancel: &cancel.cloned().unwrap_or_default(),
+            cancel,
             execution,
-            execution_cancel: &execution_cancel.cloned().unwrap_or_default(),
+            execution_cancel: cancel,
+            deadline,
             #[cfg(feature = "test-support")]
             plan_fault,
         },
@@ -3055,6 +3088,7 @@ struct Settlement<'a> {
     cancel: &'a filament_exact::Cancel,
     execution: Option<RunExecution<'a>>,
     execution_cancel: &'a filament_exact::Cancel,
+    deadline: &'a analyze::deadline::RouteDeadline<'a>,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3076,6 +3110,7 @@ fn run_configured(
         cancel,
         execution,
         execution_cancel,
+        deadline,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -3090,6 +3125,7 @@ fn run_configured(
     let maximum = limits.request_bytes;
     let special_request_outcome =
         execution::with_input(execution, path, maximum, |directory, bytes, operation| {
+            deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
                 negotiate,
@@ -3126,6 +3162,7 @@ fn run_configured(
                     bytes,
                     limits.dependent_bytes,
                     &caller,
+                    cancel,
                 )
                 .map(|result| (Some(result), engines))
             } else {
@@ -5772,6 +5809,12 @@ pub struct RequestOverrides<'a> {
 }
 
 impl RequestOverrides<'_> {
+    fn deadline_ms(&self) -> u64 {
+        self.limits
+            .and_then(|limits| limits.get(&fsl_foundation::Setting::EvaluationDeadlineMs))
+            .copied()
+            .unwrap_or(analyze::deadline::DEFAULT_DEADLINE_MS)
+    }
     /// The published stage limits with each stage setting the caller names.
     fn spine_limits(&self) -> fsl_replay::spine::SpineLimits {
         let mut limits = fsl_replay::spine::SpineLimits::default();

@@ -20,7 +20,9 @@ use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
+use super::analyze::deadline::{with_route_deadline, RouteDeadline, DEFAULT_DEADLINE_MS};
 use super::RunLimits;
+use std::time::Duration;
 
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
@@ -78,6 +80,7 @@ pub struct GenerateRequest {
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
+    deadline_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2320,6 +2323,20 @@ impl GenerateRequest {
             ));
         }
         let request_limits = parse_request_limits(request.get("limits"))?;
+        let deadline_ms = request
+            .get("deadline_ms")
+            .map(|value| {
+                value
+                    .as_u64()
+                    .filter(|milliseconds| *milliseconds <= 9_007_199_254_740_991)
+                    .ok_or_else(|| {
+                        invalid(
+                            "/request/deadline_ms",
+                            "expected an unsigned JSON integer no greater than 2^53 - 1",
+                        )
+                    })
+            })
+            .transpose()?;
         let Some(items) = request.get("items").and_then(Value::as_array) else {
             return Err(invalid("/request/items", "items must be a nonempty array"));
         };
@@ -2420,6 +2437,7 @@ impl GenerateRequest {
             document,
             items: admitted,
             request_limits,
+            deadline_ms,
         })
     }
 
@@ -3092,13 +3110,14 @@ pub fn generate<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    generate_admitted(
-        GenerateRequest::admit(document)?,
-        inputs,
-        executor,
-        limits,
-        output,
+    with_route_deadline(
         cancel,
+        Duration::from_millis(DEFAULT_DEADLINE_MS),
+        |deadline| {
+            let request = GenerateRequest::admit(document)?;
+            deadline.shorten(request.deadline_ms);
+            generate_admitted(request, inputs, executor, limits, output, cancel)
+        },
     )
 }
 
@@ -3118,6 +3137,9 @@ fn generate_admitted<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    if cancel.poll() {
+        return cancelled_before_generation(&request, cancel);
+    }
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -3362,8 +3384,44 @@ pub fn generate_bytes<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    with_route_deadline(
+        cancel,
+        Duration::from_millis(caller_limits.deadline_ms()),
+        |deadline| {
+            generate_bytes_under_deadline(
+                directory,
+                bytes,
+                executor,
+                caller_limits,
+                read_limits,
+                output,
+                cancel,
+                deadline,
+            )
+        },
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The path and bytes entry points share their intake deadline."
+)]
+fn generate_bytes_under_deadline<E: GenerateExecutor>(
+    directory: &Path,
+    bytes: &[u8],
+    executor: &mut E,
+    caller_limits: &super::limits::CommandLimits,
+    read_limits: RunLimits,
+    output: Option<&Path>,
+    cancel: &Cancel,
+    deadline: &RouteDeadline<'_>,
+) -> Result<GenerateResult, GenerateRunFailure> {
     let request = GenerateRequest::read(bytes)?;
+    deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
+    if cancel.poll() {
+        return cancelled_before_generation(&request, cancel);
+    }
     let inputs = match super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
@@ -3425,18 +3483,39 @@ pub fn generate_from_path<E: GenerateExecutor>(
     read_limits: RunLimits,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    let bytes = super::read_file(request_path, read_limits.request_bytes)
-        .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
-    let directory = request_path.parent().unwrap_or_else(|| Path::new("."));
-    generate_bytes(
-        directory,
-        &bytes,
-        executor,
-        caller_limits,
-        read_limits,
-        output,
+    with_route_deadline(
         cancel,
+        Duration::from_millis(caller_limits.deadline_ms()),
+        |deadline| {
+            let bytes = super::read_file(request_path, read_limits.request_bytes)
+                .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
+            let directory = request_path.parent().unwrap_or_else(|| Path::new("."));
+            generate_bytes_under_deadline(
+                directory,
+                &bytes,
+                executor,
+                caller_limits,
+                read_limits,
+                output,
+                cancel,
+                deadline,
+            )
+        },
     )
+}
+
+fn cancelled_before_generation(
+    request: &GenerateRequest,
+    cancel: &Cancel,
+) -> Result<GenerateResult, GenerateRunFailure> {
+    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
+    let items = request
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
+        .collect();
+    strict_result_at(items, Vec::new(), Vec::new(), settlement.last_stage)
 }
 
 #[implements("FR-280-AC-12")]
