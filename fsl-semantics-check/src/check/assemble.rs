@@ -32,9 +32,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
     Bounds, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
-    EnumShape, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, InvalidNodeKey, NodeKey,
-    LimitKind, Needed, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBox,
-    StorageBudget, ValueType,
+    EnumShape, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, InvalidNodeKey,
+    LimitKind, Needed, NodeKey, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop,
+    StorageBox, StorageBudget, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -54,11 +54,11 @@ use super::check::{
     EnumBinding, ModelRecords, PackageDeclarations, ResolvedSignature, VariantTypeDeclaration,
 };
 use super::check::{UntypedKind, UntypedMember};
+use super::declaration_copy;
 use super::layer::LayerAdmission;
 use super::lowering::{strongly_connected, AdmittedModel};
 use super::model_gate::{self, ModelGateRefusal};
 use super::model_spelling::{package_names, ModelName, ModelSpellings, PackageNames, Spelled};
-use super::declaration_copy;
 use super::node_key::{NodeKeyRefusal, SourceOwner};
 use super::operation_body::OperationBodyDeclaration;
 use super::operation_clause::OperationClauseDeclaration;
@@ -88,6 +88,7 @@ pub use equivalence::{
     DimensionEquivalence, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
 };
 
+use super::exact_ops::Exact;
 use super::navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
 use super::SourceCheckedGraph;
 use super::{HybridClaimDeclaration, HybridDeclaration, RefinementDeclaration};
@@ -114,15 +115,14 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_exact::UnitId;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentError, EnvironmentFailure, FieldDeclaration,
-    FieldRef, InvalidDeclaration, ObjectTypeDeclaration, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentError, EnvironmentFailure,
+    FieldDeclaration, FieldRef, InvalidDeclaration, ObjectTypeDeclaration, TypeEnvironment,
     TypeEnvironmentLimits, UnionMemberDeclaration,
 };
 use filament_semantic_value::semantic_node::{
     IdentityRefusal, InvalidSemanticGraph, SemanticGraphCause,
 };
 use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
-use super::exact_ops::Exact;
 use units::Assembled;
 
 /// What one assembly run carries besides its inputs: the caller's [`Cancel`]
@@ -863,12 +863,9 @@ impl AssemblyCause {
     /// overflow.
     pub fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
-            Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
-                Some(BTreeMap::from([(
-                    "requested",
-                    format!("bytes:{requested_bytes}"),
-                )]))
-            }
+            Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => Some(
+                BTreeMap::from([("requested", format!("bytes:{requested_bytes}"))]),
+            ),
             Self::Stopped(Stop::Physical(PhysicalStop::Capacity { requested })) => {
                 Some(BTreeMap::from([("upstream", format!("{requested:?}"))]))
             }
@@ -1382,13 +1379,19 @@ impl<'a> UnitNames<'a> {
                 ValueType::Composite(node) => Some(Target::Declaration(node.clone())),
                 _ => None,
             },
-            [(Declared::Enum(index), _)] => self.names.authoring_enum_rows
-                .get(*index).cloned().map(Target::Declaration),
+            [(Declared::Enum(index), _)] => self
+                .names
+                .authoring_enum_rows
+                .get(*index)
+                .cloned()
+                .map(Target::Declaration),
             _ => None,
         }
     }
     fn settle_type_site(&self) {
-        let Some((query, unit)) = self.authoring else { return };
+        let Some((query, unit)) = self.authoring else {
+            return;
+        };
         if query.kind() != super::AuthoringQueryKind::Completion {
             return;
         }
@@ -1461,12 +1464,16 @@ impl TypeNames for UnitNames<'_> {
     }
 
     fn observe_type_site(&self, span: Span) {
-        let Some((query, _)) = self.authoring else { return };
+        let Some((query, _)) = self.authoring else {
+            return;
+        };
         if query.kind() != super::AuthoringQueryKind::Completion || !query.contains(span) {
             return;
         }
         query.with_state(|state| {
-            if state.type_site.is_none_or(|known| span.end - span.start < known.end - known.start)
+            if state
+                .type_site
+                .is_none_or(|known| span.end - span.start < known.end - known.start)
                 && state.charge(1, 0)
             {
                 state.type_site = Some(span);
@@ -1475,7 +1482,9 @@ impl TypeNames for UnitNames<'_> {
     }
 
     fn observe_object_type(&self, name: &fsl_forms::NameForm, object: Option<&EffectiveId>) {
-        let Some((query, _)) = self.authoring else { return };
+        let Some((query, _)) = self.authoring else {
+            return;
+        };
         query.reference_type(name, object, self.spellings, self.unit);
     }
 
@@ -2576,10 +2585,12 @@ fn model_object_types(
                 &variant_shapes,
                 units,
                 exact,
-            )
-;
+            );
             match value_type {
-                Ok(value_type) => Some(Ok((super::source_model::qualified(alias, artifact), value_type))),
+                Ok(value_type) => Some(Ok((
+                    super::source_model::qualified(alias, artifact),
+                    value_type,
+                ))),
                 Err(Unmapped::Stopped(stop)) => Some(Err(stop)),
                 Err(_) => None,
             }
@@ -3112,7 +3123,11 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                 None => return Err(Unmapped::Broken),
             },
         };
-        Ok(Entered::Done(with_multiplicity(element, multiplicity, exact)?))
+        Ok(Entered::Done(with_multiplicity(
+            element,
+            multiplicity,
+            exact,
+        )?))
     }
 
     fn after_child(
@@ -3931,10 +3946,12 @@ fn resolve_source_object_members(
         };
         let declaration = &object_types[index];
         let key = declaration.key();
-        let authoring = authoring.filter(|query|
-            object_sources.get(object_index).and_then(Option::as_ref)
+        let authoring = authoring.filter(|query| {
+            object_sources
+                .get(object_index)
+                .and_then(Option::as_ref)
                 .is_none_or(|source| source == query.source().reference())
-        );
+        });
         if let Some(query) = authoring {
             query.definition_with(object.name.span, || {
                 super::authoring::Target::ModelObject(key.clone())
@@ -3960,7 +3977,8 @@ fn resolve_source_object_members(
                     .then(|| object_type.key.clone())
                 })
         });
-        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name), exact)
+        let object_names = names
+            .in_unit(spellings, source_owners.get(&object.name.name), exact)
             .with_authoring(authoring, unit);
         let mut fields = Vec::new();
         for member in &object.members {
@@ -3981,16 +3999,26 @@ fn resolve_source_object_members(
             match resolved {
                 Ok(value_type) => {
                     if let Some(query) = authoring {
-                        query.definition_with(field.name.span, || super::authoring::Target::ModelField(
-                            filament_semantic_value::declaration::FieldRef {
-                                owner: key.clone(), name: field.name.name.clone(),
-                            },
-                        ));
+                        query.definition_with(field.name.span, || {
+                            super::authoring::Target::ModelField(
+                                filament_semantic_value::declaration::FieldRef {
+                                    owner: key.clone(),
+                                    name: field.name.name.clone(),
+                                },
+                            )
+                        });
                     }
-                    let normalized = match owner_key.as_ref().map(|_| source_member_type(&value_type, exact)).transpose() {
+                    let normalized = match owner_key
+                        .as_ref()
+                        .map(|_| source_member_type(&value_type, exact))
+                        .transpose()
+                    {
                         Ok(normalized) => normalized,
                         Err(stop) => {
-                            errors.push(AssemblyError { cause: AssemblyCause::Stopped(stop), span: field.name.span });
+                            errors.push(AssemblyError {
+                                cause: AssemblyCause::Stopped(stop),
+                                span: field.name.span,
+                            });
                             return operation_spans;
                         }
                     };
@@ -4043,12 +4071,20 @@ fn resolve_source_object_members(
                 match resolved {
                     Ok(value_type) => {
                         if let Some(query) = authoring {
-                            query.operation_parameter(&key, &operation.name.name, parameters.len(), parameter.name.span);
+                            query.operation_parameter(
+                                &key,
+                                &operation.name.name,
+                                parameters.len(),
+                                parameter.name.span,
+                            );
                         }
                         match source_member_type(&value_type, exact) {
                             Ok(normalized) => normalized_parameters.push(normalized),
                             Err(stop) => {
-                                errors.push(AssemblyError { cause: AssemblyCause::Stopped(stop), span: parameter.name.span });
+                                errors.push(AssemblyError {
+                                    cause: AssemblyCause::Stopped(stop),
+                                    span: parameter.name.span,
+                                });
                                 return operation_spans;
                             }
                         }
@@ -4077,10 +4113,17 @@ fn resolve_source_object_members(
                     {
                         Some((ValueTypeRef::Clock, Multiplicity::one()))
                     }
-                    Some(_) => match result.as_ref().map(|value_type| source_member_type(value_type, exact)).transpose() {
+                    Some(_) => match result
+                        .as_ref()
+                        .map(|value_type| source_member_type(value_type, exact))
+                        .transpose()
+                    {
                         Ok(normalized) => normalized,
                         Err(stop) => {
-                            errors.push(AssemblyError { cause: AssemblyCause::Stopped(stop), span: operation.name.span });
+                            errors.push(AssemblyError {
+                                cause: AssemblyCause::Stopped(stop),
+                                span: operation.name.span,
+                            });
                             return operation_spans;
                         }
                     },
@@ -4102,9 +4145,12 @@ fn resolve_source_object_members(
                 .map(|existing| existing.effect().clone())
                 .unwrap_or_default();
             if let Some(query) = authoring {
-                query.definition_with(operation.name.span, || super::authoring::Target::ModelOperation(
-                    key.clone(), operation.name.name.clone(),
-                ));
+                query.definition_with(operation.name.span, || {
+                    super::authoring::Target::ModelOperation(
+                        key.clone(),
+                        operation.name.name.clone(),
+                    )
+                });
             }
             resolved_operations.push(construct::operation_declaration_with_clocks(
                 construct::operation_declaration(
@@ -4456,7 +4502,13 @@ fn admit_types(
                         };
                         rounds -= 1;
                         if rounds == 0
-                            || !relax_widening(&mut typed, &invalid.declaration, widened, bounds, storage)?
+                            || !relax_widening(
+                                &mut typed,
+                                &invalid.declaration,
+                                widened,
+                                bounds,
+                                storage,
+                            )?
                         {
                             return Err(EnvironmentFailure::Refused(invalid).into());
                         }
@@ -4572,7 +4624,7 @@ pub fn model_operation_table<'v>(
             &[],
             Exact::new(bounds, storage),
         )
-            .map_err(AssemblyRefusal::from_errors)?;
+        .map_err(AssemblyRefusal::from_errors)?;
     }
     Ok(table)
 }
@@ -4646,14 +4698,16 @@ pub(crate) fn dense_model_data_environment(
     for declaration in existing.composites() {
         composites.insert(
             declaration.key(),
-            declaration_copy::composite(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+            declaration_copy::composite(declaration, bounds, storage)
+                .map_err(|stop| stopped(span, stop))?,
         );
     }
     let mut objects = BTreeMap::new();
     for declaration in existing.object_types() {
         objects.insert(
             declaration.key(),
-            declaration_copy::object(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+            declaration_copy::object(declaration, bounds, storage)
+                .map_err(|stop| stopped(span, stop))?,
         );
     }
     for declaration in declared.composites {
@@ -4749,7 +4803,8 @@ pub(crate) fn state_object_environment(
     for declaration in existing.object_types() {
         objects.insert(
             declaration.key(),
-            declaration_copy::object(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+            declaration_copy::object(declaration, bounds, storage)
+                .map_err(|stop| stopped(span, stop))?,
         );
     }
     for declaration in declared
@@ -4769,7 +4824,8 @@ pub(crate) fn state_object_environment(
     for declaration in existing.composites() {
         composites.insert(
             declaration.key(),
-            declaration_copy::composite(declaration, bounds, storage).map_err(|stop| stopped(span, stop))?,
+            declaration_copy::composite(declaration, bounds, storage)
+                .map_err(|stop| stopped(span, stop))?,
         );
     }
     for declaration in declared.composites {
@@ -5330,7 +5386,7 @@ impl PackageDeclarations {
             limits,
             AssemblyRun {
                 bounds,
-            storage,
+                storage,
                 execution_points: BTreeMap::new(),
             },
             SourceUnits {
@@ -5420,7 +5476,7 @@ impl PackageDeclarations {
             limits,
             AssemblyRun {
                 bounds,
-            storage,
+                storage,
                 execution_points: BTreeMap::new(),
             },
         )
@@ -6136,10 +6192,16 @@ impl PackageDeclarations {
                     span: using.span,
                 });
             }
-            if let (Some(query), Some(selected), super::hyper_clause::HyperDeclaration::Relation(form)) =
-                (&stage_0.authoring, selected, clause)
+            if let (
+                Some(query),
+                Some(selected),
+                super::hyper_clause::HyperDeclaration::Relation(form),
+            ) = (&stage_0.authoring, selected, clause)
             {
-                let owner = stage_0.source_owners.get(&form.name.name).unwrap_or(&stage_0.source);
+                let owner = stage_0
+                    .source_owners
+                    .get(&form.name.name)
+                    .unwrap_or(&stage_0.source);
                 if query.source().reference() == owner {
                     query.context(form.span, selected, true, &stage_0.selections.profiles);
                 }
@@ -6221,7 +6283,9 @@ impl PackageDeclarations {
                                     .unwrap_or(&stage_0.source);
                                 if query.source().reference() == own_source {
                                     let effective_body = widens_body
-                                        && spans.body.span(spans.body.root())
+                                        && spans
+                                            .body
+                                            .span(spans.body.root())
                                             .is_some_and(|span| query.contains(span));
                                     query.context(
                                         spans.declaration,
@@ -6444,7 +6508,7 @@ impl PackageDeclarations {
         // object and record/event types.
         for alias in &stage_0.unit.aliases {
             check_names(
- exact,
+                exact,
                 &stage_0.unit,
                 &names,
                 &stage_1.model_spellings,
@@ -6459,7 +6523,7 @@ impl PackageDeclarations {
                 Members::Record(fields) => {
                     for field in fields {
                         check_names(
- exact,
+                            exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6473,7 +6537,7 @@ impl PackageDeclarations {
                 Members::Tuple(elements) => {
                     for element in elements {
                         check_names(
- exact,
+                            exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6487,7 +6551,7 @@ impl PackageDeclarations {
                 Members::Union(members) => {
                     for payload in members.iter().flat_map(|member| &member.payload) {
                         check_names(
- exact,
+                            exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6503,7 +6567,7 @@ impl PackageDeclarations {
         for function in &stage_0.unit.functions {
             for form in signature_type_forms(function) {
                 check_names(
- exact,
+                    exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6515,7 +6579,7 @@ impl PackageDeclarations {
             }
             for form in body_type_forms(function) {
                 check_names(
- exact,
+                    exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6529,7 +6593,7 @@ impl PackageDeclarations {
         for (body_index, body) in stage_0.unit.operation_bodies.iter().enumerate() {
             for form in expression_type_forms([&body.body]) {
                 check_names(
- exact,
+                    exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6551,7 +6615,7 @@ impl PackageDeclarations {
                 .map(|operand| &operand.expression);
             for form in expression_type_forms(operands) {
                 check_names(
- exact,
+                    exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6565,7 +6629,7 @@ impl PackageDeclarations {
         for clause in &stage_0.unit.state_clauses {
             for form in expression_type_forms([&clause.body]) {
                 check_names(
- exact,
+                    exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6658,7 +6722,9 @@ impl PackageDeclarations {
                         .push(ValueType::Enum(binding.shape()));
                     enums.push(binding);
                 }
-                Err(NominalRefusal::Stopped(stop)) => return Err(stopped(enumeration.name.span, stop)),
+                Err(NominalRefusal::Stopped(stop)) => {
+                    return Err(stopped(enumeration.name.span, stop))
+                }
                 Err(refusal) => stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::nominal(refusal),
                     span: enumeration.name.span,
@@ -6672,29 +6738,29 @@ impl PackageDeclarations {
                 .node_owner(&stage_0.package_name)
                 .declared_type_handle(&composite.name.name, exact.bounds(), exact.storage())
                 .map_err(|stop| stopped(composite.name.span, stop))?;
-                    if let Some(query) = &stage_0.authoring {
-                        query.definition(
-                            super::authoring::Target::Declaration(handle.clone()),
-                            composite.name.span,
-                        );
-                        if let Members::Union(members) = &composite.members {
-                            for (position, member) in members.iter().enumerate() {
-                                if !query.admit_source_work() {
-                                    break;
-                                }
-                                query.definition(
-                                    super::authoring::Target::UnionMember(handle.clone(), position),
-                                    member.name.span,
-                                );
-                            }
+            if let Some(query) = &stage_0.authoring {
+                query.definition(
+                    super::authoring::Target::Declaration(handle.clone()),
+                    composite.name.span,
+                );
+                if let Members::Union(members) = &composite.members {
+                    for (position, member) in members.iter().enumerate() {
+                        if !query.admit_source_work() {
+                            break;
                         }
+                        query.definition(
+                            super::authoring::Target::UnionMember(handle.clone(), position),
+                            member.name.span,
+                        );
                     }
-                    names
-                        .types
-                        .entry(composite.name.name.clone())
-                        .or_default()
-                        .push(ValueType::Composite(handle.clone()));
-                    handles.push(handle);
+                }
+            }
+            names
+                .types
+                .entry(composite.name.name.clone())
+                .or_default()
+                .push(ValueType::Composite(handle.clone()));
+            handles.push(handle);
         }
         if !stage_0.errors.is_empty() {
             return refuse(std::mem::take(&mut stage_0.errors));
@@ -6723,8 +6789,9 @@ impl PackageDeclarations {
             .iter()
             .map(|alias| named_aliases(&stage_0.unit, &alias.target))
             .collect();
-        let mut resolved: Vec<Option<ValueType>> =
-            std::iter::repeat_with(|| None).take(stage_0.unit.aliases.len()).collect();
+        let mut resolved: Vec<Option<ValueType>> = std::iter::repeat_with(|| None)
+            .take(stage_0.unit.aliases.len())
+            .collect();
         let mut failed = vec![false; stage_0.unit.aliases.len()];
         for component in strongly_connected(&edges) {
             let cyclic = component.len() > 1
@@ -6783,9 +6850,11 @@ impl PackageDeclarations {
                             .types
                             .entry(alias.name.name.clone())
                             .or_default()
-                            .push(value_type
-                                .checked_copy(exact.bounds(), exact.storage())
-                                .map_err(|stop| stopped(alias.name.span, stop))?);
+                            .push(
+                                value_type
+                                    .checked_copy(exact.bounds(), exact.storage())
+                                    .map_err(|stop| stopped(alias.name.span, stop))?,
+                            );
                         resolved[member] = Some(value_type);
                     }
                     Err(error) => {
@@ -6975,7 +7044,12 @@ impl PackageDeclarations {
                         match resolve_form(&names, &field.type_form) {
                             Ok(value_type) => {
                                 if let Some(query) = &stage_0.authoring {
-                                    query.record_field_definition(composite.name.span, position, handle, &field.name);
+                                    query.record_field_definition(
+                                        composite.name.span,
+                                        position,
+                                        handle,
+                                        &field.name,
+                                    );
                                 }
                                 declared.push(FieldDeclaration::new(
                                     field.name.clone(),
@@ -7092,8 +7166,13 @@ impl PackageDeclarations {
             return refuse(std::mem::take(&mut stage_0.errors));
         }
         if let Some(query) = &stage_0.authoring {
-            stage_2.names
-                .in_unit(&stage_1.model_spellings, Some(query.source().reference()), exact)
+            stage_2
+                .names
+                .in_unit(
+                    &stage_1.model_spellings,
+                    Some(query.source().reference()),
+                    exact,
+                )
                 .with_authoring(Some(query), &stage_0.unit)
                 .settle_type_site();
         }
@@ -7811,10 +7890,7 @@ impl PackageDeclarations {
                         return None;
                     };
                     Some((
-                        super::abstraction::frame_binding_origin(
-                            &abstraction.name.name,
-                            ordinal,
-                        ),
+                        super::abstraction::frame_binding_origin(&abstraction.name.name, ordinal),
                         frame.span,
                     ))
                 })
@@ -8739,46 +8815,45 @@ fn operation_bodies(
             ));
             continue;
         };
-        let (declaring, declaration) =
-            match operations
-                .resolve(
-                    types,
-                    context.clone(),
-                    &member.name,
-                    exact.bounds(),
-                    exact.storage(),
-                )
-                .map_err(|stop| stopped(member.span, stop))?
-            {
-                OperationLookup::Declared {
-                    declaring,
-                    operation,
-                } => (
-                    declaring,
-                    declaration_copy::operation(operation, exact.bounds(), exact.storage())
-                        .map_err(|stop| stopped(member.span, stop))?,
-                ),
-                OperationLookup::Missing => {
-                    errors.push(error(
-                        AssemblyCause::UnresolvedOperation {
-                            context: context_name,
-                            operation: member.name.clone(),
-                        },
-                        member.span,
-                    ));
-                    continue;
-                }
-                OperationLookup::Ambiguous(_) => {
-                    errors.push(error(
-                        AssemblyCause::AmbiguousOperation {
-                            context: context_name,
-                            operation: member.name.clone(),
-                        },
-                        member.span,
-                    ));
-                    continue;
-                }
-            };
+        let (declaring, declaration) = match operations
+            .resolve(
+                types,
+                context.clone(),
+                &member.name,
+                exact.bounds(),
+                exact.storage(),
+            )
+            .map_err(|stop| stopped(member.span, stop))?
+        {
+            OperationLookup::Declared {
+                declaring,
+                operation,
+            } => (
+                declaring,
+                declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                    .map_err(|stop| stopped(member.span, stop))?,
+            ),
+            OperationLookup::Missing => {
+                errors.push(error(
+                    AssemblyCause::UnresolvedOperation {
+                        context: context_name,
+                        operation: member.name.clone(),
+                    },
+                    member.span,
+                ));
+                continue;
+            }
+            OperationLookup::Ambiguous(_) => {
+                errors.push(error(
+                    AssemblyCause::AmbiguousOperation {
+                        context: context_name,
+                        operation: member.name.clone(),
+                    },
+                    member.span,
+                ));
+                continue;
+            }
+        };
         let Some(key) = operation_key_of(selected, alias, declaring.clone(), declaration.name())
         else {
             errors.push(error(
@@ -8869,46 +8944,45 @@ fn protocol_attempts(
                 ));
                 continue;
             };
-            let operation =
-                match operations
-                    .resolve(
-                        types,
-                        context.clone(),
-                        &attempt.operation.name,
-                        exact.bounds(),
-                        exact.storage(),
-                    )
-                    .map_err(|stop| stopped(attempt.operation.span, stop))?
-                {
-                    OperationLookup::Declared {
-                        declaring,
-                        operation,
-                    } => construct::clause_operation(
-                        declaring,
-                        declaration_copy::operation(operation, exact.bounds(), exact.storage())
-                            .map_err(|stop| stopped(attempt.operation.span, stop))?,
-                    ),
-                    OperationLookup::Missing => {
-                        errors.push(error(
-                            AssemblyCause::UnresolvedOperation {
-                                context: attempt.context.name.clone(),
-                                operation: attempt.operation.name.clone(),
-                            },
-                            attempt.operation.span,
-                        ));
-                        continue;
-                    }
-                    OperationLookup::Ambiguous(_) => {
-                        errors.push(error(
-                            AssemblyCause::AmbiguousOperation {
-                                context: attempt.context.name.clone(),
-                                operation: attempt.operation.name.clone(),
-                            },
-                            attempt.operation.span,
-                        ));
-                        continue;
-                    }
-                };
+            let operation = match operations
+                .resolve(
+                    types,
+                    context.clone(),
+                    &attempt.operation.name,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(attempt.operation.span, stop))?
+            {
+                OperationLookup::Declared {
+                    declaring,
+                    operation,
+                } => construct::clause_operation(
+                    declaring,
+                    declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                        .map_err(|stop| stopped(attempt.operation.span, stop))?,
+                ),
+                OperationLookup::Missing => {
+                    errors.push(error(
+                        AssemblyCause::UnresolvedOperation {
+                            context: attempt.context.name.clone(),
+                            operation: attempt.operation.name.clone(),
+                        },
+                        attempt.operation.span,
+                    ));
+                    continue;
+                }
+                OperationLookup::Ambiguous(_) => {
+                    errors.push(error(
+                        AssemblyCause::AmbiguousOperation {
+                            context: attempt.context.name.clone(),
+                            operation: attempt.operation.name.clone(),
+                        },
+                        attempt.operation.span,
+                    ));
+                    continue;
+                }
+            };
             let frame_population = match population_of(models, operation.declaring().clone(), types)
             {
                 Ok(domain) => domain,

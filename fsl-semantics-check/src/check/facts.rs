@@ -25,13 +25,14 @@ use std::rc::Rc;
 
 mod conversions;
 mod persistent;
-mod sums;
 #[cfg(kani)]
 mod proofs;
+mod sums;
 
 use self::persistent::PersistentMap;
 use self::sums::{decimal_sum_prefixes, rational_sum_prefixes};
 use super::check::holds_float;
+use super::exact_ops::Exact;
 use super::refusal::{
     CheckCause, InvalidDispatchDeclaration, Obligation, OperandText, ProvedInterval,
     SemanticCheckRefusal,
@@ -49,6 +50,7 @@ use filament_exact::{
 };
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CollectionKind, CollectionType, MapType, QuantityCarrier, Value, ValueType};
+use filament_exact::{Stop, StorageBox};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::{EqualityOperator, FieldRef};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -99,13 +101,13 @@ struct Facts {
     /// `c` with the stable paths `v` it is proved to hold.
     members: PersistentMap<StablePath, Rc<BTreeSet<StablePath>>>,
     /// Literal map keys remain distinct from stable-path membership facts.
-    map_literals: PersistentMap<StablePath, Rc<Vec<Value>>>,
+    map_literals: PersistentMap<StablePath, StorageBox<Vec<Value>>>,
     /// FR-577 difference bounds `(u, v) -> c` record `u - v <= c` for two
     /// integer value paths.
-    differences: PersistentMap<(StablePath, StablePath), Integer>,
+    differences: PersistentMap<(StablePath, StablePath), StorageBox<Integer>>,
     /// Bounds `(v, c) -> k` record `v - size(c) <= k` for an integer value
     /// path `v` and a stable collection path `c`: `v < size(c)` is `k = -1`.
-    below_size: PersistentMap<(StablePath, StablePath), Integer>,
+    below_size: PersistentMap<(StablePath, StablePath), StorageBox<Integer>>,
 }
 
 /// How a call argument relates to the caller's parameters.
@@ -144,89 +146,109 @@ pub(crate) struct CallSite {
     pub(crate) kind: CallEdgeKind,
 }
 
-/// Arithmetic used by the interval kernel, implemented with exact integers in
-/// production and bounded machine integers only in Kani proofs.
-trait IntervalInteger: Clone + Ord {
-    fn zero() -> Self;
-    fn one() -> Self;
-    fn add(&self, other: &Self) -> Self;
-    fn sub_one(&self) -> Self;
-    fn mul(&self, other: &Self) -> Self;
-    fn neg(&self) -> Self;
+/// Arithmetic used by the interval kernel: the stage's bounded exact
+/// operations in production and machine integers only in Kani proofs. A
+/// stop is the arithmetic's own and propagates unchanged.
+trait Arith<W> {
+    fn zero(&self) -> W;
+    fn one(&self) -> W;
+    fn copy(&self, value: &W) -> Result<W, Stop>;
+    fn add(&self, left: &W, right: &W) -> Result<W, Stop>;
+    fn sub_one(&self, value: &W) -> Result<W, Stop>;
+    fn mul(&self, left: &W, right: &W) -> Result<W, Stop>;
+    fn neg(&self, value: &W) -> Result<W, Stop>;
 }
 
-impl IntervalInteger for Integer {
-    fn zero() -> Self {
+impl Arith<Integer> for Exact<'_> {
+    fn zero(&self) -> Integer {
         Integer::zero()
     }
-    fn one() -> Self {
+    fn one(&self) -> Integer {
         Integer::one()
     }
-    fn add(&self, other: &Self) -> Self {
-        Integer::add(self, other)
+    fn copy(&self, value: &Integer) -> Result<Integer, Stop> {
+        Exact::copy(self, value)
     }
-    fn sub_one(&self) -> Self {
-        Integer::sub(self, &Integer::one())
+    fn add(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+        Exact::add(self, left, right)
     }
-    fn mul(&self, other: &Self) -> Self {
-        Integer::mul(self, other)
+    fn sub_one(&self, value: &Integer) -> Result<Integer, Stop> {
+        Exact::sub(self, value, &Integer::one())
     }
-    fn neg(&self) -> Self {
-        Integer::neg(self)
+    fn mul(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+        Exact::mul(self, left, right)
+    }
+    fn neg(&self, value: &Integer) -> Result<Integer, Stop> {
+        Exact::neg(self, value)
     }
 }
 
+/// Machine-integer arithmetic for the Kani proofs of the interval kernel.
 #[cfg(kani)]
-impl IntervalInteger for i64 {
-    fn zero() -> Self {
+struct Machine;
+
+#[cfg(kani)]
+impl Arith<i64> for Machine {
+    fn zero(&self) -> i64 {
         0
     }
-    fn one() -> Self {
+    fn one(&self) -> i64 {
         1
     }
-    fn add(&self, other: &Self) -> Self {
-        self + other
+    fn copy(&self, value: &i64) -> Result<i64, Stop> {
+        Ok(*value)
     }
-    fn sub_one(&self) -> Self {
-        self - 1
+    fn add(&self, left: &i64, right: &i64) -> Result<i64, Stop> {
+        Ok(left + right)
     }
-    fn mul(&self, other: &Self) -> Self {
-        self * other
+    fn sub_one(&self, value: &i64) -> Result<i64, Stop> {
+        Ok(value - 1)
     }
-    fn neg(&self) -> Self {
-        -*self
+    fn mul(&self, left: &i64, right: &i64) -> Result<i64, Stop> {
+        Ok(left * right)
+    }
+    fn neg(&self, value: &i64) -> Result<i64, Stop> {
+        Ok(-*value)
     }
 }
 
 /// One end of an extended integer interval.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum End<W = Integer> {
     NegativeInfinity,
     Finite(W),
     PositiveInfinity,
 }
 
-impl<W: IntervalInteger> End<W> {
-    fn negate(&self) -> Self {
-        match self {
-            Self::NegativeInfinity => Self::PositiveInfinity,
-            Self::Finite(value) => Self::Finite(value.neg()),
-            Self::PositiveInfinity => Self::NegativeInfinity,
-        }
+impl<W: Ord> End<W> {
+    fn copy(&self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::NegativeInfinity => Self::NegativeInfinity,
+            Self::Finite(value) => Self::Finite(arith.copy(value)?),
+            Self::PositiveInfinity => Self::PositiveInfinity,
+        })
     }
 
-    fn sign(&self) -> std::cmp::Ordering {
+    fn negate(&self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::NegativeInfinity => Self::PositiveInfinity,
+            Self::Finite(value) => Self::Finite(arith.neg(value)?),
+            Self::PositiveInfinity => Self::NegativeInfinity,
+        })
+    }
+
+    fn sign(&self, arith: &impl Arith<W>) -> std::cmp::Ordering {
         match self {
             Self::NegativeInfinity => std::cmp::Ordering::Less,
-            Self::Finite(value) => value.cmp(&W::zero()),
+            Self::Finite(value) => value.cmp(&arith.zero()),
             Self::PositiveInfinity => std::cmp::Ordering::Greater,
         }
     }
 
     /// The sum of two ends of the same side; the side decides `inf - inf`.
-    fn add(&self, other: &Self, lower: bool) -> Self {
-        match (self, other) {
-            (Self::Finite(left), Self::Finite(right)) => Self::Finite(left.add(right)),
+    fn add(&self, other: &Self, lower: bool, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(match (self, other) {
+            (Self::Finite(left), Self::Finite(right)) => Self::Finite(arith.add(left, right)?),
             (Self::NegativeInfinity, _) | (_, Self::NegativeInfinity) if lower => {
                 Self::NegativeInfinity
             }
@@ -235,31 +257,31 @@ impl<W: IntervalInteger> End<W> {
             }
             (Self::NegativeInfinity, _) | (_, Self::NegativeInfinity) => Self::NegativeInfinity,
             (Self::PositiveInfinity, _) | (_, Self::PositiveInfinity) => Self::PositiveInfinity,
-        }
+        })
     }
 
     /// The product, with `0 * inf = 0`.
-    fn mul(&self, other: &Self) -> Self {
+    fn mul(&self, other: &Self, arith: &impl Arith<W>) -> Result<Self, Stop> {
         use std::cmp::Ordering::{Equal, Greater, Less};
-        match (self, other) {
-            (Self::Finite(left), Self::Finite(right)) => Self::Finite(left.mul(right)),
-            _ => match (self.sign(), other.sign()) {
-                (Equal, _) | (_, Equal) => Self::Finite(W::zero()),
+        Ok(match (self, other) {
+            (Self::Finite(left), Self::Finite(right)) => Self::Finite(arith.mul(left, right)?),
+            _ => match (self.sign(arith), other.sign(arith)) {
+                (Equal, _) | (_, Equal) => Self::Finite(arith.zero()),
                 (Less, Less) | (Greater, Greater) => Self::PositiveInfinity,
                 (Less, Greater) | (Greater, Less) => Self::NegativeInfinity,
             },
-        }
+        })
     }
 }
 
 /// An extended integer interval, `lower <= upper` unless empty.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct Interval<W = Integer> {
     lower: End<W>,
     upper: End<W>,
 }
 
-impl<W: IntervalInteger> Interval<W> {
+impl<W: Ord> Interval<W> {
     fn unbounded() -> Self {
         Self {
             lower: End::NegativeInfinity,
@@ -267,140 +289,165 @@ impl<W: IntervalInteger> Interval<W> {
         }
     }
 
-    fn point(value: &W) -> Self {
-        Self {
-            lower: End::Finite(value.clone()),
-            upper: End::Finite(value.clone()),
-        }
+    fn copy(&self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: self.lower.copy(arith)?,
+            upper: self.upper.copy(arith)?,
+        })
+    }
+
+    fn point(value: &W, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: End::Finite(arith.copy(value)?),
+            upper: End::Finite(arith.copy(value)?),
+        })
     }
 
     fn is_empty(&self) -> bool {
         self.lower > self.upper
     }
 
-    fn add(&self, other: &Self) -> Self {
-        Self {
-            lower: self.lower.add(&other.lower, true),
-            upper: self.upper.add(&other.upper, false),
-        }
+    fn add(&self, other: &Self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: self.lower.add(&other.lower, true, arith)?,
+            upper: self.upper.add(&other.upper, false, arith)?,
+        })
     }
 
-    fn negate(&self) -> Self {
-        Self {
-            lower: self.upper.negate(),
-            upper: self.lower.negate(),
-        }
+    fn negate(&self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: self.upper.negate(arith)?,
+            upper: self.lower.negate(arith)?,
+        })
     }
 
-    fn mul(&self, other: &Self) -> Self {
+    fn mul(&self, other: &Self, arith: &impl Arith<W>) -> Result<Self, Stop> {
         let products = [
-            self.lower.mul(&other.lower),
-            self.lower.mul(&other.upper),
-            self.upper.mul(&other.lower),
-            self.upper.mul(&other.upper),
+            self.lower.mul(&other.lower, arith)?,
+            self.lower.mul(&other.upper, arith)?,
+            self.upper.mul(&other.lower, arith)?,
+            self.upper.mul(&other.upper, arith)?,
         ];
-        let lower = products.iter().min().cloned();
-        let upper = products.iter().max().cloned();
-        Self {
-            lower: lower.unwrap_or(End::NegativeInfinity),
-            upper: upper.unwrap_or(End::PositiveInfinity),
-        }
+        let lower = products.iter().min();
+        let upper = products.iter().max();
+        Ok(Self {
+            lower: lower.map_or(Ok(End::NegativeInfinity), |end| end.copy(arith))?,
+            upper: upper.map_or(Ok(End::PositiveInfinity), |end| end.copy(arith))?,
+        })
     }
 
-    fn intersect(&self, other: &Self) -> Self {
-        Self {
-            lower: self.lower.clone().max(other.lower.clone()),
-            upper: self.upper.clone().min(other.upper.clone()),
-        }
+    fn intersect(&self, other: &Self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: (&self.lower).max(&other.lower).copy(arith)?,
+            upper: (&self.upper).min(&other.upper).copy(arith)?,
+        })
     }
 
-    fn hull(&self, other: &Self) -> Self {
-        Self {
-            lower: self.lower.clone().min(other.lower.clone()),
-            upper: self.upper.clone().max(other.upper.clone()),
-        }
+    fn hull(&self, other: &Self, arith: &impl Arith<W>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: (&self.lower).min(&other.lower).copy(arith)?,
+            upper: (&self.upper).max(&other.upper).copy(arith)?,
+        })
     }
 
     fn within(&self, outer: &Self) -> bool {
         outer.lower <= self.lower && self.upper <= outer.upper
     }
 
-    fn excludes_zero(&self) -> bool {
-        let zero = End::Finite(W::zero());
+    fn excludes_zero(&self, arith: &impl Arith<W>) -> bool {
+        let zero = End::Finite(arith.zero());
         self.lower > zero || self.upper < zero
     }
 
-    fn magnitude(&self) -> End<W> {
-        let lower = self.lower.negate();
-        lower.max(self.upper.clone())
+    fn magnitude(&self, arith: &impl Arith<W>) -> Result<End<W>, Stop> {
+        let lower = self.lower.negate(arith)?;
+        if lower < self.upper {
+            self.upper.copy(arith)
+        } else {
+            Ok(lower)
+        }
     }
 }
 
 impl Interval<Integer> {
-    fn of_domain(domain: &IntegerInterval) -> Self {
-        Self {
-            lower: End::Finite(domain.lower().clone()),
-            upper: End::Finite(domain.upper().clone()),
-        }
+    fn of_domain(domain: &IntegerInterval, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: End::Finite(exact.copy(domain.lower())?),
+            upper: End::Finite(exact.copy(domain.upper())?),
+        })
     }
 
-    fn of_proved(proved: &ProvedInterval) -> Self {
-        Self {
-            lower: proved
-                .lower
-                .clone()
-                .map_or(End::NegativeInfinity, End::Finite),
-            upper: proved
-                .upper
-                .clone()
-                .map_or(End::PositiveInfinity, End::Finite),
-        }
+    fn of_proved(proved: &ProvedInterval, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: match &proved.lower {
+                Some(lower) => End::Finite(exact.copy(lower)?),
+                None => End::NegativeInfinity,
+            },
+            upper: match &proved.upper {
+                Some(upper) => End::Finite(exact.copy(upper)?),
+                None => End::PositiveInfinity,
+            },
+        })
     }
 
-    fn proved(&self) -> ProvedInterval {
+    fn proved(&self, exact: Exact<'_>) -> Result<ProvedInterval, Stop> {
         let finite = |end: &End<Integer>| match end {
-            End::Finite(value) => Some(value.clone()),
-            End::NegativeInfinity | End::PositiveInfinity => None,
+            End::Finite(value) => exact
+                .copy(value)
+                .and_then(|copy| exact.retain(copy))
+                .map(Some),
+            End::NegativeInfinity | End::PositiveInfinity => Ok(None),
         };
-        ProvedInterval {
-            lower: finite(&self.lower),
-            upper: finite(&self.upper),
-        }
+        Ok(ProvedInterval {
+            lower: finite(&self.lower)?,
+            upper: finite(&self.upper)?,
+        })
     }
 }
 
 /// FR-146 gives a rational literal the point intervals of its reduced value,
 /// independently of the expected type used to admit the literal.
-pub(super) fn rational_literal_domain(kind: &NodeKind<NodeId>) -> Option<RationalDomain> {
+pub(super) fn rational_literal_domain(
+    kind: &NodeKind<NodeId>,
+    exact: Exact<'_>,
+) -> Result<Option<RationalDomain>, Stop> {
     let NodeKind::Literal(CheckedLiteral(Value::Rational(value))) = kind else {
-        return None;
+        return Ok(None);
     };
-    Some(
-        RationalDomain::new(
-            IntegerInterval::spanning(value.numerator().clone(), value.numerator().clone()),
-            IntegerInterval::spanning(value.denominator().clone(), value.denominator().clone()),
+    let point = |end: &Integer| {
+        IntegerInterval::construct(
+            exact.copy(end)?,
+            exact.copy(end)?,
+            exact.bounds(),
+            exact.storage(),
         )
-        .expect("a reduced rational's denominator is positive"),
-    )
-}
-
-fn interval_text(interval: &Interval) -> String {
-    let end_text = |end: &End| match end {
-        End::Finite(value) => value.to_string(),
-        End::NegativeInfinity => "-∞".to_owned(),
-        End::PositiveInfinity => "∞".to_owned(),
     };
-    format!(
-        "[{}, {}]",
-        end_text(&interval.lower),
-        end_text(&interval.upper)
+    RationalDomain::construct(
+        point(value.numerator())?,
+        point(value.denominator())?,
+        exact.bounds(),
+        exact.storage(),
     )
+    .map(Some)
 }
 
-fn declared(value_type: &ValueType) -> Interval {
+fn interval_text(interval: &Interval, exact: Exact<'_>) -> Result<String, Stop> {
+    let end_text = |end: &End| match end {
+        End::Finite(value) => exact.text(value),
+        End::NegativeInfinity => Ok("-∞".to_owned()),
+        End::PositiveInfinity => Ok("∞".to_owned()),
+    };
+    Ok(format!(
+        "[{}, {}]",
+        end_text(&interval.lower)?,
+        end_text(&interval.upper)?
+    ))
+}
+
+fn declared(value_type: &ValueType, exact: Exact<'_>) -> Result<Interval, Stop> {
     match value_type {
-        ValueType::Int(domain) => Interval::of_domain(domain),
-        _ => Interval::unbounded(),
+        ValueType::Int(domain) => Interval::of_domain(domain, exact),
+        _ => Ok(Interval::unbounded()),
     }
 }
 
@@ -445,47 +492,75 @@ fn map_cardinality(map: &MapType) -> Interval {
 /// summands each in `summand`, in every visit order: the empty prefix when
 /// the source may be empty, and every prefix of `k` summands for
 /// `1 <= k <= max`, whose sum lies in `[k * lower, k * upper]`.
-fn prefix_sums(summand: &Interval, size: &Interval) -> Interval {
+fn prefix_sums(summand: &Interval, size: &Interval, exact: Exact<'_>) -> Result<Interval, Stop> {
     let zero = End::Finite(Integer::zero());
     let one = End::Finite(Integer::one());
-    let longest = size.upper.clone();
-    let shortest = if size.lower <= zero {
-        zero.clone()
-    } else {
-        one.clone()
-    };
-    if longest < one {
-        return Interval::point(&Integer::zero());
+    let longest = &size.upper;
+    let shortest = if size.lower <= zero { &zero } else { &one };
+    if *longest < one {
+        return Interval::point(&Integer::zero(), &exact);
     }
-    let reach = |end: &End| {
-        let candidates = [shortest.mul(end), one.mul(end), longest.mul(end)];
+    let reach = |end: &End| -> Result<(End, End), Stop> {
+        let candidates = [
+            shortest.mul(end, &exact)?,
+            one.mul(end, &exact)?,
+            longest.mul(end, &exact)?,
+        ];
         let lower = candidates
             .iter()
             .min()
-            .cloned()
-            .unwrap_or(End::NegativeInfinity);
+            .map_or(Ok(End::NegativeInfinity), |end| end.copy(&exact))?;
         let upper = candidates
             .iter()
             .max()
-            .cloned()
-            .unwrap_or(End::PositiveInfinity);
-        (lower, upper)
+            .map_or(Ok(End::PositiveInfinity), |end| end.copy(&exact))?;
+        Ok((lower, upper))
     };
-    let (low_lower, low_upper) = reach(&summand.lower);
-    let (high_lower, high_upper) = reach(&summand.upper);
-    let mut proved = Interval {
+    let (low_lower, low_upper) = reach(&summand.lower)?;
+    let (high_lower, high_upper) = reach(&summand.upper)?;
+    let proved = Interval {
         lower: low_lower.min(high_lower),
         upper: low_upper.max(high_upper),
     };
-    if shortest == zero {
-        proved = proved.hull(&Interval::point(&Integer::zero()));
+    if *shortest == zero {
+        proved.hull(&Interval::point(&Integer::zero(), &exact)?, &exact)
+    } else {
+        Ok(proved)
     }
-    proved
+}
+
+/// The first stop a walk's infallible steps met. A step that stops yields a
+/// conservative stand-in, and the walk reports the recorded stop in place
+/// of any verdict it reached.
+#[derive(Default)]
+struct StopLatch(std::cell::Cell<Option<Stop>>);
+
+impl StopLatch {
+    /// `result`'s value, or `None` after recording its stop.
+    fn ok<T>(&self, result: Result<T, Stop>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(stop) => {
+                let first = self.0.take();
+                self.0.set(Some(first.unwrap_or(stop)));
+                None
+            }
+        }
+    }
+
+    fn take(&self) -> Option<Stop> {
+        self.0.take()
+    }
 }
 
 /// Join two outcomes of a branch point: keep common interval subjects as
 /// their hull, and the common presence and nonzero facts.
-fn join(left: Option<Rc<Facts>>, right: Option<Rc<Facts>>) -> Option<Rc<Facts>> {
+fn join(
+    left: Option<Rc<Facts>>,
+    right: Option<Rc<Facts>>,
+    exact: Exact<'_>,
+    latch: &StopLatch,
+) -> Option<Rc<Facts>> {
     match (left, right) {
         (None, other) | (other, None) => other,
         (Some(left), Some(right)) if Rc::ptr_eq(&left, &right) => Some(left),
@@ -493,9 +568,11 @@ fn join(left: Option<Rc<Facts>>, right: Option<Rc<Facts>>) -> Option<Rc<Facts>> 
             intervals: left
                 .intervals
                 .intersect_with(&right.intervals, &|left, right| {
-                    Interval::of_proved(left)
-                        .hull(&Interval::of_proved(right))
-                        .proved()
+                    let hull = Interval::of_proved(left, exact).and_then(|left| {
+                        left.hull(&Interval::of_proved(right, exact)?, &exact)?
+                            .proved(exact)
+                    });
+                    latch.ok(hull).unwrap_or_default()
                 }),
             present: left.present.intersect_with(&right.present, &|_, _| ()),
             nonzero: left.nonzero.intersect_with(&right.nonzero, &|_, _| ()),
@@ -505,29 +582,44 @@ fn join(left: Option<Rc<Facts>>, right: Option<Rc<Facts>>) -> Option<Rc<Facts>> 
             map_literals: left
                 .map_literals
                 .intersect_with(&right.map_literals, &|left, right| {
-                    Rc::new(
-                        left.iter()
-                            .filter(|key| {
-                                right.iter().any(|other| {
-                                    filament_exact::compare_keys(key, other)
-                                        == Some(std::cmp::Ordering::Equal)
-                                })
-                            })
-                            .cloned()
-                            .collect(),
-                    )
+                    let mut common = Vec::new();
+                    for key in left.iter() {
+                        let held = right.iter().try_fold(false, |held, other| {
+                            Ok::<_, Stop>(
+                                held || filament_exact::compare_keys(
+                                    key,
+                                    other,
+                                    exact.bounds(),
+                                    exact.storage(),
+                                )? == Some(std::cmp::Ordering::Equal),
+                            )
+                        });
+                        match latch.ok(held) {
+                            Some(true) => {
+                                match latch.ok(key.checked_copy(exact.bounds(), exact.storage())) {
+                                    Some(copy) => common.push(copy),
+                                    None => return StorageBox::clone(left),
+                                }
+                            }
+                            Some(false) => {}
+                            None => return StorageBox::clone(left),
+                        }
+                    }
+                    latch
+                        .ok(exact.retain(common))
+                        .unwrap_or_else(|| StorageBox::clone(left))
                 }),
             // A difference bound holds at a join only on both sides, with
             // the larger (weaker) bound retained.
             differences: left
                 .differences
                 .intersect_with(&right.differences, &|left, right| {
-                    left.clone().max(right.clone())
+                    StorageBox::clone(left.max(right))
                 }),
             below_size: left
                 .below_size
                 .intersect_with(&right.below_size, &|left, right| {
-                    left.clone().max(right.clone())
+                    StorageBox::clone(left.max(right))
                 }),
         })),
     }
@@ -547,40 +639,52 @@ enum Relation {
 /// Refine one integer interval by a literal relation. Kept as the shared
 /// kernel so Kani exercises the exact relation branch used by guard facts.
 #[implements("FR-065-AC-11")]
-fn relate_interval<W: IntervalInteger>(
+fn relate_interval<W: Ord>(
     current: Interval<W>,
     relation: Relation,
     literal: &W,
-) -> Interval<W> {
-    let one = W::one();
+    arith: &impl Arith<W>,
+) -> Result<Interval<W>, Stop> {
+    let one = arith.one();
     match relation {
-        Relation::Less => current.intersect(&Interval {
-            lower: End::NegativeInfinity,
-            upper: End::Finite(literal.sub_one()),
-        }),
-        Relation::LessOrEqual => current.intersect(&Interval {
-            lower: End::NegativeInfinity,
-            upper: End::Finite(literal.clone()),
-        }),
-        Relation::Greater => current.intersect(&Interval {
-            lower: End::Finite(literal.add(&one)),
-            upper: End::PositiveInfinity,
-        }),
-        Relation::GreaterOrEqual => current.intersect(&Interval {
-            lower: End::Finite(literal.clone()),
-            upper: End::PositiveInfinity,
-        }),
-        Relation::Equal => current.intersect(&Interval::point(literal)),
+        Relation::Less => current.intersect(
+            &Interval {
+                lower: End::NegativeInfinity,
+                upper: End::Finite(arith.sub_one(literal)?),
+            },
+            arith,
+        ),
+        Relation::LessOrEqual => current.intersect(
+            &Interval {
+                lower: End::NegativeInfinity,
+                upper: End::Finite(arith.copy(literal)?),
+            },
+            arith,
+        ),
+        Relation::Greater => current.intersect(
+            &Interval {
+                lower: End::Finite(arith.add(literal, &one)?),
+                upper: End::PositiveInfinity,
+            },
+            arith,
+        ),
+        Relation::GreaterOrEqual => current.intersect(
+            &Interval {
+                lower: End::Finite(arith.copy(literal)?),
+                upper: End::PositiveInfinity,
+            },
+            arith,
+        ),
+        Relation::Equal => current.intersect(&Interval::point(literal, arith)?, arith),
         Relation::NotEqual => {
             let mut refined = current;
-            let point = End::Finite(literal.clone());
-            if refined.lower == point {
-                refined.lower = End::Finite(literal.add(&one));
+            if matches!(&refined.lower, End::Finite(lower) if lower == literal) {
+                refined.lower = End::Finite(arith.add(literal, &one)?);
             }
-            if refined.upper == point {
-                refined.upper = End::Finite(literal.sub_one());
+            if matches!(&refined.upper, End::Finite(upper) if upper == literal) {
+                refined.upper = End::Finite(arith.sub_one(literal)?);
             }
-            refined
+            Ok(refined)
         }
     }
 }
@@ -642,6 +746,10 @@ pub(crate) struct Definedness<'a> {
     /// The unit's node facts, read for the equality operand context of an
     /// unproved contextual range refusal.
     source_facts: Option<&'a super::source_facts::SourceFactsCell>,
+    /// The bounds and storage of the stage this walk runs in.
+    exact: Exact<'a>,
+    /// The first stop the walk met; it replaces the walk's verdict.
+    latch: StopLatch,
 }
 
 impl<'a> Definedness<'a> {
@@ -649,8 +757,11 @@ impl<'a> Definedness<'a> {
         parameters: usize,
         dispatch_tables: &'a [DispatchTable],
         dispatch_operations: &'a [DispatchOperation],
+        exact: Exact<'a>,
     ) -> Self {
         Self {
+            exact,
+            latch: StopLatch::default(),
             calls: Vec::new(),
             parameters,
             dispatch_tables,
@@ -711,7 +822,20 @@ impl<'a> Definedness<'a> {
     /// Check every obligation on a path that can execute.
     pub(crate) fn check(&mut self, root: CheckedNode<'_>) -> Result<(), SemanticCheckRefusal> {
         self.aliases.clear();
-        self.walk(root, self.initial.clone())
+        let verdict = self.walk(root, self.initial.clone());
+        self.stopped(root)?;
+        verdict
+    }
+
+    /// The stop the walk met, in place of the verdict it reached.
+    fn stopped(&self, root: CheckedNode<'_>) -> Result<(), SemanticCheckRefusal> {
+        match self.latch.take() {
+            Some(stop) => Err(SemanticCheckRefusal {
+                location: root.location().clone(),
+                cause: Box::new(CheckCause::Stopped(stop)),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Admit the body and retain its true-outcome closure on this same
@@ -722,6 +846,7 @@ impl<'a> Definedness<'a> {
     ) -> Result<CheckedFacts, SemanticCheckRefusal> {
         self.check(root)?;
         let (when_true, _) = self.outcomes(root, &Rc::new(Facts::default()));
+        self.stopped(root)?;
         Ok(CheckedFacts {
             when_true,
             parameters: self.parameters,
