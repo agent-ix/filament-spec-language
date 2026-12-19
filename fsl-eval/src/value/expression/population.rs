@@ -4,6 +4,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::AuthoredBound;
 use filament_eval::{Evaluation, FamilyOutcome};
+use crate::context::EvalContext;
+use crate::value::stop::refused;
 use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Outcome, Refusal};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
@@ -32,16 +34,17 @@ pub(super) fn diagnostic_refusal(
 
 /// Keep the admitted receiver and trail on a refusal before the clause body.
 pub(super) fn clause_refusal(
+    ctx: &EvalContext<'_>,
     refusal: Refusal,
     trail: super::s6a::separation::Trail,
     receiver_path: Option<super::s6a::separation::RuntimeValuePath>,
 ) -> super::ClauseEvaluation {
     super::ClauseEvaluation::new(
         Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Refused(refusal)),
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(refused(refusal))),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: Some(Box::new(ctx.stop_record(None))),
             peak_live_occurrences: 0,
         },
         trail,

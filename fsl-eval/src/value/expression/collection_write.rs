@@ -24,7 +24,8 @@ use fsl_semantics::model::object_environment::ReferenceOrigins;
 use std::marker::PhantomData;
 
 use super::evaluate::{Machine, PreObservation};
-use super::{CallFailure, ClauseSetup, Meter};
+use super::{CallFailure, ClauseSetup};
+use crate::context::EvalContext;
 
 #[cfg(feature = "test-support")]
 pub mod oracle;
@@ -85,7 +86,7 @@ pub(super) fn evaluate(
     setup: &ClauseSetup<'_>,
     field: &str,
     written: &CheckedClockWritten,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<WrittenCollection>, CallFailure> {
     let Some(right) = written_side(setup.declaration.body().root(), field) else {
         return Ok(None);
@@ -96,7 +97,7 @@ pub(super) fn evaluate(
         graph: package.checked(),
         clocks: package.clock_declaration_table(),
         setup,
-        meter,
+        ctx,
         frame,
         carried: Vec::new(),
     };
@@ -148,11 +149,11 @@ fn written_side<'a>(body: CheckedNode<'a>, field: &str) -> Option<CheckedNode<'a
     None
 }
 
-struct Walk<'w, 'a, 'm> {
+struct Walk<'w, 'a, 'm, 'b> {
     graph: &'w CheckedGraph,
     clocks: &'w fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     setup: &'w ClauseSetup<'a>,
-    meter: &'m mut Meter,
+    ctx: &'m mut EvalContext<'b>,
     /// The clause's frame, each traversal's binder set while its body is
     /// walked.
     frame: Vec<Option<Value>>,
@@ -160,7 +161,7 @@ struct Walk<'w, 'a, 'm> {
     carried: Vec<(usize, Provenance)>,
 }
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_, '_, '_> {
     /// `node`'s value on the current frame.
     fn value(&mut self, node: CheckedNode<'_>) -> Result<Value, Short> {
         self.value_preserving::<false>(node).map(|(value, _)| value)
@@ -185,7 +186,7 @@ impl Walk<'_, '_, '_> {
             Some(self.clocks),
             self.setup.current,
             PreObservation { pre_objects: self.setup.pre, reads: Some(&reads) },
-            self.meter,
+            self.ctx,
             graph.dispatch_tables(),
         )
         .with_reference_origins(self.setup.reference_origins.clone())
@@ -292,12 +293,12 @@ enum Then<'x, 'n> {
 
 /// [`Walk::occurrences`] as a [`Fold`] over the written record beside its
 /// expression.
-struct Occurrences<'s, 'w, 'a, 'm, 'x, 'n> {
-    walk: &'s mut Walk<'w, 'a, 'm>,
+struct Occurrences<'s, 'w, 'a, 'm, 'b, 'x, 'n> {
+    walk: &'s mut Walk<'w, 'a, 'm, 'b>,
     nodes: PhantomData<(&'x CheckedClockWritten, CheckedNode<'n>)>,
 }
 
-impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
+impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, '_, 'x, 'n> {
     type Node = (&'x CheckedClockWritten, CheckedNode<'n>);
     type Frame = Then<'x, 'n>;
     type Out = Vec<Occurrence>;

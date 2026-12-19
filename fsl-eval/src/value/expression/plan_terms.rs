@@ -6,7 +6,8 @@ use super::plan_nodes::{PlanNode, ReaderNode};
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::{CheckedBody, CheckedNode};
 use filament_eval::Evaluation;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
+use crate::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::BareSynthesis;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -40,7 +41,7 @@ pub trait PlanTerms<'a>: 'a {
         context: &Self::Context,
         node: Self::Node,
         frame: Vec<Option<Value>>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 }
 
@@ -69,7 +70,7 @@ impl<'a> PlanTerms<'a> for (&'a CheckedBody, Option<&'a CheckedBody>) {
         context: &Self::Context,
         node: Self::Node,
         frame: Vec<Option<Value>>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let (package, scope) = context;
         if !package.owns_source_plan_terms(self.0, self.1)
@@ -78,7 +79,7 @@ impl<'a> PlanTerms<'a> for (&'a CheckedBody, Option<&'a CheckedBody>) {
         {
             return Err(invalid("source-node-belongs-to-selected-synthesis"));
         }
-        super::evaluate_plan_node(package, scope, node, frame, meter)
+        super::evaluate_plan_node(package, scope, node, frame, ctx)
     }
 }
 
@@ -106,7 +107,7 @@ impl<'a> PlanTerms<'a> for &'a BareSynthesis {
         context: &Self::Context,
         node: Self::Node,
         mut frame: Vec<Option<Value>>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let owner = *context;
         if !self.belongs_to(owner.package())
@@ -127,7 +128,7 @@ impl<'a> PlanTerms<'a> for &'a BareSynthesis {
             &objects,
             None,
             Some(&reads),
-            meter,
+            ctx,
             &[],
         )
         .for_plan_objective()

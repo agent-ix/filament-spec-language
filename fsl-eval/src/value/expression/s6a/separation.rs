@@ -228,7 +228,7 @@ pub enum Separation {
     /// The step's requirement does not hold.
     Unmet(SeparationStep),
     /// The step's evaluation completed no value: the evaluation, which is
-    /// `undefined`, refused, incomplete (an exhausted meter) or a family
+    /// `undefined`, refused, stopped by a limit or cancellation, or a family
     /// result.
     Stopped(SeparationStep, Box<Evaluation>),
 }

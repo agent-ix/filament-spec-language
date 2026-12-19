@@ -14,10 +14,9 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub mod stop;
 pub(crate) use expression::temporal_population_refusal;
 pub(crate) use expression::evaluate_bare_history_update;
-#[cfg(feature = "test-support")]
-pub use expression::with_history_update_allocation_probe;
 #[cfg(feature = "test-support")]
 pub use expression::evaluate_funded_state_clause;
 pub(crate) use expression::call_prepared_package_function;
@@ -25,7 +24,7 @@ pub(crate) use expression::OperationClause;
 pub(crate) use expression::evaluate_bound_frame;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::{evaluate_clause_set, evaluate_plan_clause_set, ClauseHost};
-pub(crate) use expression::evaluate_source_clause_with_observation_using_allocation;
+pub(crate) use expression::evaluate_source_clause_with_observation;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 #[cfg(test)]
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
@@ -144,14 +143,13 @@ pub use expression::{
     evaluate_terminal_predicate, expression_locus, input_refusal_code, refusal_record,
     supplied_stop_cause, supplied_stop_code, undefined_contract_code,
     AdmittedEvaluationViewEvaluation, ApplicationObservation, ApplicationObservationOptions,
-    BareSourceOperationEvaluationFailure, BareValueInvariantFailure, BinderCharges, ChargeAmounts,
-    CheckedPackageEvaluation, ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation,
-    ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, OperationCharge,
-    OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
-    ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, Separation, SeparationStep,
-    StopReport, SuppliedValue, TemporalUseFailure, TruncatedOperationLedger,
+    BareSourceOperationEvaluationFailure, BareValueInvariantFailure, CheckedPackageEvaluation,
+    ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome,
+    ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, PackageClosure, PackageTask,
+    ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
+    ProtocolSupply, Separation, SeparationStep, StopReport, SuppliedValue, TemporalUseFailure,
     ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,
-    ValueInvariantResult, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    ValueInvariantResult, WitnessClaim,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

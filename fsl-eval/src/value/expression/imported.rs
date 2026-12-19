@@ -6,8 +6,9 @@ use std::borrow::Borrow;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_eval::Evaluation;
-use filament_exact::{EffectiveId, Meter, Value};
+use filament_exact::{EffectiveId, Value};
 use filament_semantic_value::catalog::InternalFault;
+use crate::context::EvalContext;
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::{BareImportedOperationClause, BareWorld};
@@ -64,11 +65,11 @@ impl OperationClause<'_> {
     pub(crate) fn evaluate<O: Borrow<Observation>>(
         self,
         observations: &OperationContractObservations<O>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let (clause, world, clocks) = match self {
             Self::Source(package, clause) => {
-                return super::evaluate_operation_contract(package, clause, observations, meter);
+                return super::evaluate_operation_contract(package, clause, observations, ctx);
             }
             Self::Package {
                 clause,
@@ -97,7 +98,7 @@ impl OperationClause<'_> {
             current,
             pre,
             reads.as_ref(),
-            meter,
+            ctx,
             &[],
         );
         let machine = match clocks {
