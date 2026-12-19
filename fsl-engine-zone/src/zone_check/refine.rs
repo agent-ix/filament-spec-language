@@ -51,7 +51,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Rational};
+use filament_exact::Rational;
 use fsl_engine_kernel::model_check::refinement_kernel::{
     step::{check_initial, check_step},
     subject::{open_systems, RefinementSystems},
@@ -61,6 +61,7 @@ use fsl_eval::simulation::model::{
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
 };
 use fsl_eval::simulation::BOUND_POSITIONS;
+use fsl_foundation::exec::Exec;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::simulation::vocabulary::CertifiedPosition;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
@@ -143,9 +144,9 @@ impl From<ZoneCheckRefusal> for TimedRefinementRefusal {
 /// invariant.
 pub fn check_timed_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, false).map(|run| run.outcome)
+    check_refinement_with_time_source(request, exec, false).map(|run| run.outcome)
 }
 
 /// EN-6's refinement product for an untimed concrete model with arbitrary
@@ -154,9 +155,9 @@ pub fn check_timed_refinement<S>(
 /// occupy the auxiliary zone dimensions.
 pub fn check_free_delay_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, true).map(|run| run.outcome)
+    check_refinement_with_time_source(request, exec, true).map(|run| run.outcome)
 }
 
 fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal {
@@ -182,16 +183,16 @@ pub struct TimedRefinementRun<'a, S> {
 #[implements("FR-940-AC-61")]
 pub fn check_timed_refinement_retaining_systems<'a, S>(
     request: TimedRefinementRequest<'a, S>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, false)
+    check_refinement_with_time_source(request, exec, false)
 }
 
 #[implements("FR-940-AC-61")]
 #[implements("FR-230-AC-78")]
 fn check_refinement_with_time_source<'a, S>(
     request: TimedRefinementRequest<'a, S>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     free_delay: bool,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
     let refinement = request.refinement;
@@ -237,19 +238,7 @@ fn check_refinement_with_time_source<'a, S>(
         {
             return Err(ZoneCheckRefusal::CarriedClocks.into());
         }
-        let mut run = Run::new(
-            &timed,
-            Judged::Refinement,
-            None,
-            &[],
-            request.limits,
-            cancel,
-            fsl_foundation::budget::Budget::from_settings(
-                &request.limits,
-                timed.system().meter_limits(),
-                cancel,
-            ),
-        );
+        let mut run = Run::new(&timed, Judged::Refinement, None, &[], request.limits, exec);
         if let Some(auxiliary_timed) = &auxiliary_timed {
             run.include_auxiliary_timed(auxiliary_timed);
         }

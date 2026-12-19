@@ -29,6 +29,8 @@ mod state_graph_zones;
 mod task_certificate;
 mod task_product;
 mod task_symbolic;
+#[cfg(test)]
+mod test_exec;
 mod time_lock;
 
 pub use refine::{
@@ -53,9 +55,9 @@ pub use task_certificate::{
     no_release_task_product_certificate, task_product_certificate, TaskCertificateRefusal,
 };
 pub use task_product::{
-    check_task_product, check_task_product_with_cancel, TaskProductSearchFrontier,
-    TaskProductSearchLimits, TaskProductSearchOutcome, TaskProductSearchRefusal,
-    TaskProductSearchRefutation, TaskProductSearchStop,
+    check_task_product, TaskProductSearchFrontier, TaskProductSearchLimits,
+    TaskProductSearchOutcome, TaskProductSearchRefusal, TaskProductSearchRefutation,
+    TaskProductSearchStop,
 };
 pub use task_symbolic::{
     explore as explore_task_symbolic, SymbolicEdge, SymbolicGraph, SymbolicIdentity, SymbolicStop,

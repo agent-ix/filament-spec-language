@@ -9,9 +9,12 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep,
 };
-use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopClass;
+use fsl_foundation::Setting;
 use ix_trace_rs::implements;
+
+use super::search::counted;
 
 /// The effective work budget for one task-product search.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,22 +22,6 @@ pub struct TaskProductSearchLimits {
     /// Product nodes expanded, including source and scheduler successor
     /// enumeration.
     pub max_work: u64,
-}
-
-impl SettingLimits for TaskProductSearchLimits {
-    #[implements("FR-255-AC-3")]
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![(Setting::TaskProductMaxWork, self.max_work)]
-    }
-
-    #[implements("FR-255-AC-3")]
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        if setting != Setting::TaskProductMaxWork {
-            return false;
-        }
-        self.max_work = bound;
-        true
-    }
 }
 
 /// Why the dedicated task-product search returned no settled result.
@@ -129,7 +116,9 @@ struct LassoVisit {
     trace_position: usize,
 }
 
-/// Search one task-product subject under a bounded event expansion.
+/// Search one task-product subject under a bounded event expansion, polling
+/// the route's cancellation between canonical and general product
+/// expansions.
 ///
 /// This provider returns a refutation only when a concrete task path misses a
 /// deadline and its trace closes a positive-delay repeated state. Exhaustion
@@ -138,24 +127,15 @@ struct LassoVisit {
 pub fn check_task_product(
     product: &TaskProductSystem<'_, '_>,
     limits: TaskProductSearchLimits,
+    exec: &Exec<'_>,
 ) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
-    check_task_product_with_cancel(product, limits, &Cancel::new())
-}
-
-/// Search one task-product subject, polling the caller's cancellation handle
-/// between canonical and general product expansions.
-pub fn check_task_product_with_cancel(
-    product: &TaskProductSystem<'_, '_>,
-    limits: TaskProductSearchLimits,
-    cancel: &Cancel,
-) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
+    let cancel = exec.bounds().cancel();
     if cancel.poll() {
         return Ok(cancelled(cancel));
     }
     let configured_work = limits.max_work;
-    let budget = Budget::from_settings(&limits, product.source().system().meter_limits(), cancel);
     let (preferred_refutation, preferred_work) =
-        preferred_refutation(product, configured_work, &budget, cancel)?;
+        preferred_refutation(product, configured_work, exec)?;
     if let Some(refutation) = preferred_refutation {
         return Ok(TaskProductSearchOutcome::Refuted(refutation));
     }
@@ -253,7 +233,7 @@ pub fn check_task_product_with_cancel(
                 stop: TaskProductSearchStop::QueueOverflow,
             });
         }
-        if let Err(stop) = budget.charge(Setting::TaskProductMaxWork, 1) {
+        if let Err(stop) = counted(exec, Setting::TaskProductMaxWork, configured_work) {
             let frontier = std::iter::once(TaskProductSearchFrontier {
                 state_key: key,
                 depth: pending.depth,
@@ -263,7 +243,7 @@ pub fn check_task_product_with_cancel(
             })
             .chain(unresolved)
             .collect();
-            if matches!(stop, BudgetStop::Cancelled(_)) {
+            if stop.cause.class() == StopClass::Interrupted {
                 return Ok(cancelled(cancel));
             }
             return Ok(TaskProductSearchOutcome::Stopped {
@@ -476,8 +456,7 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
 fn preferred_refutation(
     product: &TaskProductSystem<'_, '_>,
     configured_work: u64,
-    budget: &Budget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
     if product.plan().has_fixed_work_demand()
         && product
@@ -487,7 +466,7 @@ fn preferred_refutation(
             .iter()
             .all(|task| task.jitter().is_zero())
     {
-        canonical_refutation(product, configured_work.min(512), budget, cancel)
+        canonical_refutation(product, configured_work, configured_work.min(512), exec)
     } else {
         Ok((None, 0))
     }
@@ -495,9 +474,9 @@ fn preferred_refutation(
 
 fn canonical_refutation(
     product: &TaskProductSystem<'_, '_>,
+    configured_work: u64,
     budget: u64,
-    shared_budget: &Budget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
     let mut work = 0_u64;
     for (initial_state, mut state) in product
@@ -515,13 +494,7 @@ fn canonical_refutation(
         let mut pre_miss = BTreeSet::new();
         let mut lasso_history = Vec::<LassoVisit>::new();
         while work < budget {
-            if cancel.poll() {
-                return Ok((None, work));
-            }
-            if shared_budget
-                .charge(Setting::TaskProductMaxWork, 1)
-                .is_err()
-            {
+            if counted(exec, Setting::TaskProductMaxWork, configured_work).is_err() {
                 return Ok((None, work));
             }
             work = work.saturating_add(1);
