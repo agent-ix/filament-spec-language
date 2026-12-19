@@ -46,8 +46,6 @@ pub mod clock_reference {
     pub mod path {
         pub use fsl_semantics_model::model::clock_reference::path::normalize;
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub use fsl_semantics_model::model::clock_reference::is_declared_owner_scope_with_budget;
 }
 /// Field and operation redefinition, subsetting and conformance-axis checks.
 pub mod conformance {
