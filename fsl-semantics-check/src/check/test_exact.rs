@@ -44,11 +44,11 @@ pub(crate) fn identifier(name: &str) -> Identifier {
 
 /// The node key `(package, path, ordinal)`, admitted under the roomy context.
 pub(crate) fn node_key_of(
-    package: &str,
+    package: impl Into<String>,
     path: Vec<PathSegment>,
     ordinal: u64,
 ) -> Result<NodeKey, Stop> {
-    NodeKey::construct(package.to_owned(), path, ordinal, bounds(), storage())
+    NodeKey::construct(package.into(), path, ordinal, bounds(), storage())
 }
 /// The collection type `collection`, formed under the roomy context.
 pub(crate) fn collection_of(collection: CollectionType) -> ValueType {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use filament_exact::{Origin, Role};
+    use crate::check::test_exact::origin;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -20,7 +20,7 @@ mod tests {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap();
-        let leaf = NodeKey::new(
+        let leaf = crate::check::test_exact::node_key_of(
             "population_scope",
             vec![PathSegment::Text("population_leaf".into())],
             0,
@@ -28,7 +28,7 @@ mod tests {
         .unwrap();
         let mut root = leaf.clone();
         for ordinal in 0..1_000 {
-            root = NodeKey::new(
+            root = crate::check::test_exact::node_key_of(
                 "population_scope",
                 vec![
                     PathSegment::Text("population_operand".into()),
@@ -266,7 +266,7 @@ mod tests {
         };
 
         let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
-        let key = NodeKey::new(
+        let key = crate::check::test_exact::node_key_of(
             "test-package".to_owned(),
             vec![filament_exact::PathSegment::Text(
                 "Flagged-handle".to_owned(),
@@ -276,7 +276,7 @@ mod tests {
         .unwrap();
         let composite =
             CompositeDeclaration::new(key.clone(), "Flagged", CompositeShape::Record(vec![field]));
-        let types = TypeEnvironment::new([composite], []).expect("one record admits cleanly");
+        let types = crate::check::test_exact::type_environment([composite], []);
         let graph = PackageDeclarations {
             types,
             ..PackageDeclarations::new(
@@ -307,7 +307,8 @@ mod tests {
         assert_eq!(graph.checked().checked_type_node(&node), Some(nodes[0]));
         assert!(graph.checked().checked_type_node(&key.clone()).is_none());
         assert_eq!(
-            to_kernel_value_type(nodes[0]),
+            to_kernel_value_type(nodes[0], crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                .expect("within the fixture limits"),
             filament_exact::ValueType::Composite(key)
         );
     }
@@ -331,7 +332,7 @@ mod tests {
         };
 
         let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
-        let key = NodeKey::new(
+        let key = crate::check::test_exact::node_key_of(
             "test-package".to_owned(),
             vec![filament_exact::PathSegment::Text("P::R-handle".to_owned())],
             0,
@@ -339,7 +340,7 @@ mod tests {
         .unwrap();
         let composite =
             CompositeDeclaration::new(key.clone(), "P::R", CompositeShape::Record(vec![field]));
-        let types = TypeEnvironment::new([composite], []).expect("one record admits cleanly");
+        let types = crate::check::test_exact::type_environment([composite], []);
         let graph = PackageDeclarations {
             types,
             ..PackageDeclarations::new(
@@ -504,13 +505,20 @@ mod tests {
             Some(nodes[0])
         );
 
-        let filament_exact::ValueType::Enum(ref shape) = to_kernel_value_type(nodes[0]) else {
+        let filament_exact::ValueType::Enum(ref shape) = to_kernel_value_type(nodes[0], crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+            .expect("within the fixture limits")
+        else {
             panic!("the sum form must convert to ValueType::Enum");
         };
         for case in ["Active", "Closed"] {
-            assert!(shape.contains(
-                &crate::value::enumeration::mint_variant_id(declaration_key.clone(), case).unwrap()
-            ));
+            let variant = crate::value::enumeration::mint_variant_id(
+                declaration_key.clone(),
+                case,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .unwrap();
+            assert!(shape.variants().any(|held| held == &variant));
         }
     }
 
@@ -576,8 +584,8 @@ mod tests {
             1,
             "both call sites lower to one node"
         );
-        let first = Origin::new(Role::new("expression"), 0);
-        let second = Origin::new(Role::new("expression"), 1);
+        let first = origin("expression", 0);
+        let second = origin("expression", 1);
         let first_location = graph
             .checked()
             .occurrences()
@@ -598,7 +606,7 @@ mod tests {
             first_location, second_location,
             "two distinct source occurrences must not collapse to one location"
         );
-        let third = Origin::new(Role::new("expression"), 2);
+        let third = origin("expression", 2);
         assert_eq!(
             graph
                 .checked()
@@ -696,7 +704,7 @@ mod tests {
             assert!(
                 graph.occurrences.has(node.key()),
                 "node {} ({}) has no source occurrence",
-                node.key(),
+                crate::check::test_exact::key_text(&node.key()),
                 node.semantic_form()
             );
         }
