@@ -22,6 +22,9 @@ Scope: FR-093-AC-26 and FR-276-AC-1 to FR-276-AC-7.
 4. Run `analyze` over two items with a test engine that settles the first and blocks on the second until the handle is cancelled; cancel it.
 5. Map `StageFailure::Cancelled(Requested)`, `StageFailure::Cancelled(Deadline)` and `CallFailure::Cancelled(Requested)` through FR-285.
 6. Cancel a handle with `Requested`, then `call` FR-262-AC-1's `count` with `3` over it; then `execute` the same function with the same handle.
+7. Run FR-093-AC-26's Union text-leaf walk through `check_with_cancel` with
+   cancellation delivered at a defined poll checkpoint; repeat without
+   cancellation using a stage work budget one unit below the required work.
 
 Tag the tests `#[trace("TC-757", "<AC id>")]`; tag step 7 with `FR-093-AC-26` and `FR-276-AC-7`.
 
@@ -33,3 +36,6 @@ Tag the tests `#[trace("TC-757", "<AC id>")]`; tag step 7 with `FR-093-AC-26` an
 - Step 4: the first record is unchanged; the second is `incomplete` with cause cancelled.
 - Step 5: each has category incomplete and exit code 22.
 - Step 6: `call` returns an evaluation stopped for cancellation with the original cause and no value; `execute` returns `CallFailure::Cancelled(Requested)` and no value.
+- Step 7: cancellation preserves `Requested`, while the limited walk returns
+  `stage_limit_exceeded`/`work-budget-exceeded` with its configured bound and
+  actual count; neither returns a checked package or partial artifact.
