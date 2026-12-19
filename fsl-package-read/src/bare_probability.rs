@@ -96,10 +96,64 @@ struct ProjectedProbabilityForm {
 }
 
 #[implements("FR-940-AC-39")]
+/// The reduced `numerator/denominator` the two canonical decimal spellings
+/// name, or `None` when either is not one or the denominator is zero.
+fn spelled_ratio(
+    numerator: &str,
+    denominator: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Rational>, filament_exact::Stop> {
+    let numerator = crate::exact::integer(numerator, bounds, storage)?;
+    let denominator = crate::exact::integer(denominator, bounds, storage)?;
+    match (numerator, denominator) {
+        (Some(numerator), Some(denominator)) => {
+            crate::exact::ratio(&numerator, &denominator, bounds, storage)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A stop on the timed route, carried as the native preparation's stop.
+fn preparation_stop(stop: filament_exact::Stop) -> ProbabilityReadFailure {
+    ProbabilityReadFailure::Preparation(crate::input_preparation::InputPreparationFailure::from(
+        stop,
+    ))
+}
+
 fn legacy_probability_selection(refusal: ProbabilityReadFailure) -> BareSelectionFailure {
     match refusal {
         ProbabilityReadFailure::Form(BareClauseRefusal::Selection(original)) => original,
         _ => unreachable!("the ordinary projection has no native preparation context"),
+    }
+}
+
+/// How a probability read reaches the package's nodes: through the timed
+/// read context, or plainly under the caller's bounds.
+#[derive(Clone, Copy)]
+pub(crate) enum ProbabilityRoute<'r, 'a, 'b> {
+    Timed(&'r TimedReadContext<'a, 'b>),
+    Plain(&'r filament_exact::Bounds, &'r filament_exact::StorageBudget),
+}
+
+impl<'r, 'a, 'b> ProbabilityRoute<'r, 'a, 'b> {
+    /// The timed read context, on the timed route.
+    pub(crate) fn timed(self) -> Option<&'r TimedReadContext<'a, 'b>> {
+        match self {
+            Self::Timed(context) => Some(context),
+            Self::Plain(..) => None,
+        }
+    }
+
+    /// The caller's bounds and storage owner on either route.
+    pub(crate) fn limits(self) -> (&'r filament_exact::Bounds, &'r filament_exact::StorageBudget) {
+        match self {
+            Self::Timed(context) => {
+                let preparation = context.preparation.borrow();
+                (preparation.bounds(), preparation.storage_owner())
+            }
+            Self::Plain(bounds, storage) => (bounds, storage),
+        }
     }
 }
 
@@ -108,23 +162,42 @@ impl BarePackage<'_> {
     fn probability_key(
         &self,
         node: &CheckedNodeId,
-        context: Option<&TimedReadContext<'_, '_>>,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<Option<NodeKey>, ProbabilityReadFailure> {
+        const FORM: &str = "bare-package-has-structural-keys";
         match context {
-            Some(context) => context.key(node).map(Some),
-            None => Ok(self.node_key(node)),
+            ProbabilityRoute::Timed(context) => context.key(node).map(Some),
+            ProbabilityRoute::Plain(bounds, storage) => {
+                use crate::wire_id::WireIdError;
+                let graph = match crate::read::wire_graph(self.package(), bounds, storage) {
+                    Ok(graph) => graph,
+                    Err(WireIdError::Stopped(stop)) => {
+                        return Err(BareSelectionFailure::stopped(FORM)(stop).into())
+                    }
+                    Err(_) => return Ok(None),
+                };
+                match graph.key(node, bounds, storage) {
+                    Ok(key) => Ok(Some(key)),
+                    Err(WireIdError::Stopped(stop)) => {
+                        Err(BareSelectionFailure::stopped(FORM)(stop).into())
+                    }
+                    Err(_) => Ok(None),
+                }
+            }
         }
     }
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn probability_node(
         &self,
         node: &NodeKey,
-        context: Option<&TimedReadContext<'_, '_>>,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<Option<&filament_contract_model::CheckedSemanticNodeV2>, ProbabilityReadFailure>
     {
         match context {
-            Some(context) => context.node(self, node),
-            None => self.node_by_key(node).map_err(Into::into),
+            ProbabilityRoute::Timed(context) => context.node(self, node),
+            ProbabilityRoute::Plain(bounds, storage) => {
+                self.node_by_key(node, bounds, storage).map_err(Into::into)
+            }
         }
     }
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
@@ -132,21 +205,21 @@ impl BarePackage<'_> {
         &self,
         left: &CheckedNodeId,
         right: &CheckedNodeId,
-        context: Option<&TimedReadContext<'_, '_>>,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<bool, ProbabilityReadFailure> {
         match context {
-            Some(context) => context.equal(left, right),
-            None => Ok(left == right),
+            ProbabilityRoute::Timed(context) => context.equal(left, right),
+            ProbabilityRoute::Plain(..) => Ok(left == right),
         }
     }
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn probability_work(
         &self,
-        context: Option<&TimedReadContext<'_, '_>>,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<(), ProbabilityReadFailure> {
         match context {
-            Some(context) => context.work(1),
-            None => Ok(()),
+            ProbabilityRoute::Timed(context) => context.work(1),
+            ProbabilityRoute::Plain(..) => Ok(()),
         }
     }
     /// Project closed step F/G syntax and package predicate handles, without
@@ -182,9 +255,12 @@ impl BarePackage<'_> {
             return Err(self.clock_policy_refusal(&row.declaration, context)?.into());
         }
         let predicate = context.key(leaf)?;
-        let declaration_index = self.probability_declaration_index_in(claim, Some(context))?;
-        let projected =
-            self.probability_predicate(claim, &predicate, declaration_index, context)?;
+        let declaration_index =
+            self.probability_declaration_index_in(claim, ProbabilityRoute::Timed(context))?;
+        let mut projected =
+            Some(self.probability_predicate(claim, &predicate, declaration_index, context)?);
+        let (bounds, storage) = ProbabilityRoute::Timed(context).limits();
+        let stopped = preparation_stop;
         let mut nodes = Vec::with_capacity(uses.len());
         let mut conditions = BTreeMap::new();
         for (index, entry) in uses.iter().enumerate() {
@@ -193,7 +269,10 @@ impl BarePackage<'_> {
                 Some(FormulaOperation::Holds)
                     if entry.operands.is_empty() && index + 1 == uses.len() =>
                 {
-                    conditions.insert(index, projected.clone());
+                    let projected = projected
+                        .take()
+                        .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+                    conditions.insert(index, projected);
                     PackageFormulaNode::Holds {
                         span: fsl_foundation::Span {
                             start: usize::try_from(row.declaration_region.start)
@@ -206,11 +285,14 @@ impl BarePackage<'_> {
                 Some(kind @ (FormulaOperation::Eventually | FormulaOperation::Always))
                     if entry.operands.as_slice() == [index + 1] =>
                 {
-                    let interval = entry
-                        .interval
-                        .as_ref()
-                        .and_then(crate::bare_term::checked_interval)
-                        .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+                    let interval = match entry.interval.as_ref() {
+                        Some(interval) => {
+                            crate::bare_term::checked_interval(interval, bounds, storage)
+                                .map_err(stopped)?
+                        }
+                        None => None,
+                    }
+                    .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
                     if !matches!(&interval, CheckedInterval::Steps(steps) if matches!(steps.upper(), TemporalUpper::Finite(_)))
                     {
                         return Err(pending("probabilistic-bounded-formula"));
@@ -229,8 +311,12 @@ impl BarePackage<'_> {
             };
             nodes.push(node);
         }
-        package_temporal_formula(claim, &nodes, conditions)
-            .map_err(|_| pending("probabilistic-bounded-formula"))
+        package_temporal_formula(claim, &nodes, conditions, bounds, storage).map_err(|refusal| {
+            match refusal {
+                fsl_semantics::check::PackageClauseRefusal::Stopped(stop) => stopped(stop),
+                _ => pending("probabilistic-bounded-formula"),
+            }
+        })
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
@@ -260,6 +346,8 @@ impl BarePackage<'_> {
     fn probability_claim_read(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         (
             &filament_contract_model::CheckedSemanticNodeV2,
@@ -268,7 +356,7 @@ impl BarePackage<'_> {
         ),
         BareSelectionFailure,
     > {
-        self.probability_claim_read_in(claim, None)
+        self.probability_claim_read_in(claim, ProbabilityRoute::Plain(bounds, storage))
             .map_err(legacy_probability_selection)
     }
 
@@ -276,7 +364,7 @@ impl BarePackage<'_> {
     fn probability_claim_read_in(
         &self,
         claim: &OccurrenceKey,
-        context: Option<&TimedReadContext<'_, '_>>,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<
         (
             &filament_contract_model::CheckedSemanticNodeV2,
@@ -288,7 +376,7 @@ impl BarePackage<'_> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        if context.is_some_and(|context| !context.keys.belongs_to(self.package()))
+        if context.timed().is_some_and(|context| !context.keys.belongs_to(self.package()))
             || claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire()
         {
             return Err(malformed().into());
@@ -371,7 +459,8 @@ impl BarePackage<'_> {
             preparation: std::cell::RefCell::new(preparation),
         };
         context.work(1)?;
-        let (_, read, _) = self.probability_claim_read_in(claim, Some(&context))?;
+        let (_, read, _) =
+            self.probability_claim_read_in(claim, ProbabilityRoute::Timed(&context))?;
         self.probability_policy(claim, read, &context)
     }
 
@@ -388,7 +477,8 @@ impl BarePackage<'_> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        let (node, read, row) = self.probability_claim_read_in(claim, Some(context))?;
+        let (node, read, row) =
+            self.probability_claim_read_in(claim, ProbabilityRoute::Timed(context))?;
         self.probability_policy(claim, read, context)?;
         if let Some(projected) = self.additional_probability_form(claim, read, row, context)? {
             return self.complete_probability_form(claim, read, row, projected, context);
@@ -469,13 +559,16 @@ impl BarePackage<'_> {
         } else {
             let rational = match &bound.value {
                 ProbabilisticExact::Integer(value) => {
-                    Rational::from_integer(value.to_string().parse().map_err(|_| malformed())?)
+                    let value = crate::exact::integer(&value.to_string(), bounds, storage)
+                        .map_err(preparation_stop)?
+                        .ok_or_else(malformed)?;
+                    crate::exact::of_integer(&value, bounds, storage).map_err(preparation_stop)?
                 }
-                ProbabilisticExact::Rational(value) => Rational::new(
-                    value.numerator.parse().map_err(|_| malformed())?,
-                    value.denominator.parse().map_err(|_| malformed())?,
-                )
-                .map_err(|_| malformed())?,
+                ProbabilisticExact::Rational(value) => {
+                    spelled_ratio(&value.numerator, &value.denominator, bounds, storage)
+                        .map_err(preparation_stop)?
+                        .ok_or_else(malformed)?
+                }
                 ProbabilisticExact::Quantity { .. } => {
                     return Err(pending("probabilistic-exact-eventual-form"));
                 }
@@ -486,7 +579,8 @@ impl BarePackage<'_> {
             BoundDirection::AtLeast => Bound::AtLeast(rational),
             BoundDirection::AtMost => Bound::AtMost(rational),
         };
-        let declaration_index = self.probability_declaration_index_in(claim, Some(context))?;
+        let declaration_index =
+            self.probability_declaration_index_in(claim, ProbabilityRoute::Timed(context))?;
         let form = if let Some((formula, horizon)) = bounded_formula {
             PackageProbabilityClaimBody::Formula {
                 formula,
@@ -498,16 +592,12 @@ impl BarePackage<'_> {
                 claim,
                 &predicate,
                 declaration_index,
-                Some(context),
-                bounds,
-                storage,
+                ProbabilityRoute::Timed(context),
             )?;
             if let Some((level, from, within)) = elapsed_quantile {
-                let q = Rational::new(
-                    level.numerator.parse().map_err(|_| malformed())?,
-                    level.denominator.parse().map_err(|_| malformed())?,
-                )
-                .map_err(|_| malformed())?;
+                let q = spelled_ratio(&level.numerator, &level.denominator, bounds, storage)
+                    .map_err(preparation_stop)?
+                    .ok_or_else(malformed)?;
                 let within = self
                     .elapsed_bound(
                         &read.subject,
@@ -525,9 +615,7 @@ impl BarePackage<'_> {
                     claim,
                     &from,
                     declaration_index,
-                    Some(context),
-                    bounds,
-                    storage,
+                    ProbabilityRoute::Timed(context),
                 )?;
                 PackageProbabilityClaimBody::ElapsedQuantile {
                     q,
@@ -675,18 +763,20 @@ impl BarePackage<'_> {
                 Ok::<_, ProbabilityReadFailure>((name, object))
             })
             .transpose()?;
+        let (bounds, storage) = ProbabilityRoute::Timed(context).limits();
         let confidence = read
             .confidence
             .as_ref()
             .map(|stated| {
-                let rational = |value: &filament_contract_model::CheckedRational| {
-                    Rational::new(
-                        value.numerator.parse().map_err(|_| malformed())?,
-                        value.denominator.parse().map_err(|_| malformed())?,
-                    )
-                    .map_err(|_| malformed())
+                let rational = |value: &filament_contract_model::CheckedRational| -> Result<
+                    Rational,
+                    ProbabilityReadFailure,
+                > {
+                    spelled_ratio(&value.numerator, &value.denominator, bounds, storage)
+                        .map_err(preparation_stop)?
+                        .ok_or_else(|| malformed().into())
                 };
-                Ok::<_, BareSelectionFailure>(fsl_semantics::check::admit_confidence(
+                Ok::<_, ProbabilityReadFailure>(fsl_semantics::check::admit_confidence(
                     rational(&stated.alpha)?,
                     rational(&stated.beta)?,
                     rational(&stated.indifference)?,
@@ -866,27 +956,40 @@ impl BarePackage<'_> {
         };
         context
             .work(magnitude.numerator.len() as u128 + magnitude.denominator.len() as u128 + 1)?;
-        let Some(magnitude) = magnitude
-            .numerator
-            .parse::<Integer>()
-            .ok()
-            .zip(magnitude.denominator.parse::<Integer>().ok())
-            .and_then(|(n, d)| Rational::new(n, d).ok())
+        let (bounds, storage) = ProbabilityRoute::Timed(context).limits();
+        let Some(magnitude) =
+            spelled_ratio(&magnitude.numerator, &magnitude.denominator, bounds, storage)
+                .map_err(preparation_stop)?
         else {
             return Ok(None);
         };
-        let Some(scale) = quantity_scale.div(&model_scale) else {
+        if model_scale.numerator().is_zero() {
             return Ok(None);
+        }
+        let arithmetic = |operation| {
+            crate::exact::completed(filament_exact::evaluate_rational_arithmetic(
+                operation, None, bounds, storage,
+            ))
+            .map_err(preparation_stop)
         };
-        Ok(Some((magnitude.mul(&scale), time_unit)))
+        let scale = arithmetic(filament_exact::RationalArithmetic::Divide(
+            &quantity_scale,
+            &model_scale,
+        ))?;
+        let elapsed = arithmetic(filament_exact::RationalArithmetic::Multiply(
+            &magnitude, &scale,
+        ))?;
+        Ok(Some((elapsed, time_unit)))
     }
 
     #[implements("FR-940-AC-39")]
     fn probability_declaration_index(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<usize, BareSelectionFailure> {
-        self.probability_declaration_index_in(claim, None)
+        self.probability_declaration_index_in(claim, ProbabilityRoute::Plain(bounds, storage))
             .map_err(legacy_probability_selection)
     }
 
@@ -894,7 +997,7 @@ impl BarePackage<'_> {
     fn probability_declaration_index_in(
         &self,
         claim: &OccurrenceKey,
-        context: Option<&TimedReadContext<'_, '_>>,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<usize, ProbabilityReadFailure> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
@@ -937,7 +1040,7 @@ impl BarePackage<'_> {
                 }
             }
             if let Some(region) = entry.regions.first() {
-                if let Some(context) = context {
+                if let Some(context) = context.timed() {
                     context.work(1)?;
                 }
                 if matched && region.source == own.source && region.start < own.start {
@@ -964,7 +1067,7 @@ impl BarePackage<'_> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        let (_, read, _) = self.probability_claim_read(claim)?;
+        let (_, read, _) = self.probability_claim_read(claim, bounds, storage)?;
         let predicate = match &read.form {
             ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Eventually(predicate),
@@ -973,7 +1076,10 @@ impl BarePackage<'_> {
             ProbabilisticClaimForm::ExpectedElapsed { until, .. } => until,
             _ => return Err(malformed()),
         };
-        let predicate = self.node_key(predicate).ok_or_else(malformed)?;
+        let predicate = self
+            .probability_key(predicate, ProbabilityRoute::Plain(bounds, storage))
+            .map_err(legacy_probability_selection)?
+            .ok_or_else(malformed)?;
         self.project_probability_predicate_node(claim, &predicate, bounds, storage)
     }
 
@@ -989,7 +1095,7 @@ impl BarePackage<'_> {
         self.project_probability_predicate_at(
             claim,
             predicate,
-            self.probability_declaration_index(claim)?,
+            self.probability_declaration_index(claim, bounds, storage)?,
             bounds,
             storage,
         )
@@ -1023,17 +1129,17 @@ impl BarePackage<'_> {
             .exact_type_projections()
             .get(&parameter.node_id)
             .and_then(|projection| projection.as_ref().ok())
-            .map(|projection| projection.value_type().clone())
-            .ok_or_else(malformed)?;
+            .ok_or_else(malformed)?
+            .value_type()
+            .checked_copy(bounds, storage)
+            .map_err(preparation_stop)?;
         let guard = context.key(guard)?;
         let slots = self
             .project_probability_predicate_at_in(
                 claim,
                 &guard,
                 declaration_index,
-                Some(context),
-                bounds,
-                storage,
+                ProbabilityRoute::Timed(context),
             )?
             .projection()
             .frame_slots();
@@ -1058,9 +1164,7 @@ impl BarePackage<'_> {
             claim,
             predicate,
             declaration_index,
-            None,
-            bounds,
-            storage,
+            ProbabilityRoute::Plain(bounds, storage),
         )
         .map_err(legacy_probability_selection)
     }
@@ -1071,10 +1175,9 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         predicate: &NodeKey,
         declaration_index: usize,
-        context: Option<&TimedReadContext<'_, '_>>,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        context: ProbabilityRoute<'_, '_, '_>,
     ) -> Result<BareStatePredicate, ProbabilityReadFailure> {
+        let (bounds, storage) = context.limits();
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
@@ -1100,11 +1203,11 @@ impl BarePackage<'_> {
             keys.push(key);
         }
         let (_, identities) = self.witness()?;
-        let lookup = context.map(|context| {
+        let lookup = context.timed().map(|context| {
             crate::reader_protocol_projection::LookupPreparation::new(&context.preparation)
         });
         let walker = match context {
-            Some(context) => BareWalker::new_with_retained_graph(
+            ProbabilityRoute::Timed(context) => BareWalker::new_with_retained_graph(
                 self.package(),
                 identities,
                 self.equality_decisions(),
@@ -1116,14 +1219,16 @@ impl BarePackage<'_> {
                     .expect("the native context retains its lookup loan"),
             )
             .map_err(ProbabilityReadFailure::Preparation)?,
-            None => BareWalker::new(
+            ProbabilityRoute::Plain(..) => BareWalker::new(
                 self.package(),
                 identities,
                 self.equality_decisions(),
                 self.exact_type_projections(),
                 self.dependency_views(),
+                bounds,
+                storage,
             )
-            .map_err(|error| BareSelectionFailure::from(SlotSelectionFailure::Fault(error)))?,
+            .map_err(BareSelectionFailure::walker("bare-probability-walker"))?,
         }
         .with_populations_prepared(self)
         .map_err(ProbabilityReadFailure::Preparation)?;

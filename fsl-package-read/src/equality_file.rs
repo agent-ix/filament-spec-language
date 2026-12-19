@@ -13,24 +13,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use filament_contract_model::{
     AdmittedEqualityReadError, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
     CheckedPackageV2, CheckedRational, CheckedSourceMapEntry, EqualityDimensionRole,
-    EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole, SelectedEqualityApplicationRow,
-    SelectedEqualityFactRow, SelectedSourceUnitRow,
+    EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole, LeasedEqualityDecision,
+    SelectedEqualityApplicationRow, SelectedEqualityFactRow, SelectedSourceUnitRow,
 };
 use filament_exact::{
-    BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
-    DecimalType, EffectiveId, EnumShape, FloatType, IeeeWidth, Integer, IntegerInterval, Location,
-    MapType, NodeKey, Origin, OriginalDeclarationKey, Quantity, QuantityCarrier, Rational,
-    RationalDomain, RoundingMode, TextProfile, TextType, UnitId, ValueType, VariantId,
+    BoundedQuantityType, Bounds, CardinalityBound, CarriedQuantityType, CollectionKind,
+    CollectionType, DecimalType, EffectiveId, EnumShape, FloatType, IeeeWidth, Integer,
+    IntegerInterval, Location, MapType, NodeKey, OriginalDeclarationKey, Quantity,
+    QuantityCarrier, RationalDomain, RoundingMode, Stop, StorageBudget, TextProfile, TextType,
+    UnitId, ValueType, VariantId,
 };
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use crate::exact;
 use crate::read::wire_graph;
+use crate::wire_id::WireIdError;
 
 /// The format of `equality.json` (FR-531 "The equality file").
 pub const EQUALITY_FORMAT: &str = fsl_foundation::wire_format::WireFormat::HandoffEquality.as_str();
@@ -67,6 +71,9 @@ pub enum EqualityFileRefusal {
         /// The first row that does not join.
         index: usize,
     },
+    /// The caller's bounds stopped the read or write.
+    #[error("the equality file read or write stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// Why equality rows are no witness for a slot call (FR-531 "Refusals").
@@ -336,6 +343,19 @@ enum Bad {
     Malformed(String),
     /// A node id or key the package does not hold.
     Unjoined,
+    /// The caller's bounds stopped the codec.
+    Stopped(Stop),
+}
+
+/// A kernel refusal of the parts as no such value is a malformed file; every
+/// other stop is the caller's and propagates.
+impl From<Stop> for Bad {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Semantic(refusal) => Self::Malformed(format!("{refusal:?}")),
+            stop => Self::Stopped(stop),
+        }
+    }
 }
 
 fn malformed<T>(detail: impl Into<String>) -> Result<T, Bad> {
@@ -445,20 +465,33 @@ impl Json {
 // ---- node joins -----------------------------------------------------------
 
 /// The package's nodes in both directions, for spelling a key as the wire
-/// node id and back, and the package's equality applications.
-struct Joins {
+/// node id and back, and the package's equality applications, under the
+/// caller's bounds.
+struct Joins<'b> {
     ids: BTreeMap<NodeKey, CheckedNodeId>,
     keys: BTreeMap<CheckedNodeId, NodeKey>,
     equality: BTreeSet<CheckedNodeId>,
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
 }
 
-impl Joins {
-    fn of_package(package: &CheckedPackageV2) -> Option<Self> {
-        let graph = wire_graph(package).ok()?;
+impl<'b> Joins<'b> {
+    fn of_package(
+        package: &CheckedPackageV2,
+        bounds: &'b Bounds,
+        storage: &'b StorageBudget,
+    ) -> Result<Self, EqualityFileRefusal> {
+        let refuse = |error: WireIdError| match error {
+            WireIdError::Stopped(stop) => EqualityFileRefusal::Stopped(stop),
+            _ => EqualityFileRefusal::Malformed {
+                detail: "the package's node keys".to_owned(),
+            },
+        };
+        let graph = wire_graph(package, bounds, storage).map_err(refuse)?;
         let mut ids = BTreeMap::new();
         let mut keys = BTreeMap::new();
         for node in &package.resolved_graph().nodes {
-            let key = graph.key(&node.node_id).ok()?;
+            let key = graph.key(&node.node_id, bounds, storage).map_err(refuse)?;
             ids.insert(key.clone(), node.node_id.clone());
             keys.insert(node.node_id.clone(), key);
         }
@@ -471,10 +504,12 @@ impl Joins {
                     .collect()
             })
             .unwrap_or_default();
-        Some(Self {
+        Ok(Self {
             ids,
             keys,
             equality,
+            bounds,
+            storage,
         })
     }
 
@@ -498,18 +533,29 @@ impl Joins {
 /// The identity grammar used inside an Exact value type. Equality rows use
 /// package references; source declaration rows retain the producer's original
 /// opaque values, which need not name nodes of the emitted graph.
+/// Both grammars build kernel values under the caller's bounds.
 trait TypeKeys {
     fn write_key(&self, key: &NodeKey) -> Result<Json, Bad>;
     fn read_key(&self, json: &Json) -> Result<NodeKey, Bad>;
+    fn bounds(&self) -> &Bounds;
+    fn storage(&self) -> &StorageBudget;
 }
 
-impl TypeKeys for Joins {
+impl TypeKeys for Joins<'_> {
     fn write_key(&self, key: &NodeKey) -> Result<Json, Bad> {
         self.node_id(key)
     }
 
     fn read_key(&self, json: &Json) -> Result<NodeKey, Bad> {
         self.held(json).map(|(_, key)| key)
+    }
+
+    fn bounds(&self) -> &Bounds {
+        self.bounds
+    }
+
+    fn storage(&self) -> &StorageBudget {
+        self.storage
     }
 }
 
@@ -518,7 +564,10 @@ impl TypeKeys for Joins {
 // traverses opaque identities iteratively, without constructing a JSON Value.
 const ORIGINAL_KEY_NESTING_LIMIT: usize = 32;
 
-struct OriginalKeys;
+struct OriginalKeys<'b> {
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+}
 
 fn original_key_depth(key: &NodeKey) -> Result<(), Bad> {
     let mut stack = Vec::new();
@@ -571,20 +620,31 @@ fn original_json_depth(json: &Json) -> Result<(), Bad> {
     Ok(())
 }
 
-impl TypeKeys for OriginalKeys {
+impl TypeKeys for OriginalKeys<'_> {
     fn write_key(&self, key: &NodeKey) -> Result<Json, Bad> {
         original_key_depth(key)?;
-        let text = fsl_foundation::node_wire::node_key_to_text(key)
-            .map_err(|_| Bad::Malformed("an original node identity".into()))?;
-        serde_json::from_str(&text).map_err(|_| Bad::Malformed("an original node identity".into()))
+        let text = fsl_foundation::node_wire::node_key_to_text(key, self.bounds, self.storage)?;
+        serde_json::from_str(text.as_str())
+            .map_err(|_| Bad::Malformed("an original node identity".into()))
     }
 
     fn read_key(&self, json: &Json) -> Result<NodeKey, Bad> {
         original_json_depth(json)?;
         let text = serde_json::to_string(json)
             .map_err(|_| Bad::Malformed("an original node identity".into()))?;
-        fsl_foundation::node_wire::node_key_from_text(&text)
-            .map_err(|_| Bad::Malformed("an original node identity".into()))
+        Ok(fsl_foundation::node_wire::node_key_from_text(
+            &text,
+            self.bounds,
+            self.storage,
+        )?)
+    }
+
+    fn bounds(&self) -> &Bounds {
+        self.bounds
+    }
+
+    fn storage(&self) -> &StorageBudget {
+        self.storage
     }
 }
 
@@ -598,45 +658,80 @@ pub(crate) struct OriginalValueType(Json);
 #[serde(transparent)]
 pub(crate) struct OriginalNodeKey(Json);
 
-#[derive(Clone, Copy, Debug, thiserror::Error)]
-#[error("a malformed original Exact value type")]
-pub(crate) struct OriginalValueTypeError;
+/// Why an original value type or key was not spelled or read.
+#[derive(Clone, Debug, thiserror::Error)]
+pub(crate) enum OriginalValueTypeError {
+    /// Not an original Exact value type or key.
+    #[error("a malformed original Exact value type")]
+    Malformed,
+    /// The caller's bounds stopped the codec.
+    #[error("the original Exact value type codec stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Bad> for OriginalValueTypeError {
+    fn from(bad: Bad) -> Self {
+        match bad {
+            Bad::Stopped(stop) => Self::Stopped(stop),
+            Bad::Malformed(_) | Bad::Unjoined => Self::Malformed,
+        }
+    }
+}
 
 impl OriginalNodeKey {
-    pub(crate) fn of(key: &NodeKey) -> Result<Self, OriginalValueTypeError> {
-        OriginalKeys
-            .write_key(key)
-            .map(Self)
-            .map_err(|_| OriginalValueTypeError)
+    pub(crate) fn of(
+        key: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, OriginalValueTypeError> {
+        Ok(Self(OriginalKeys { bounds, storage }.write_key(key)?))
     }
 
-    pub(crate) fn key(&self) -> Result<NodeKey, OriginalValueTypeError> {
-        OriginalKeys
-            .read_key(&self.0)
-            .map_err(|_| OriginalValueTypeError)
+    pub(crate) fn key(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKey, OriginalValueTypeError> {
+        Ok(OriginalKeys { bounds, storage }.read_key(&self.0)?)
     }
 }
 
 impl OriginalValueType {
     pub(crate) fn of_enum_shape(
         shape: &filament_exact::EnumShape,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, OriginalValueTypeError> {
-        enum_shape(&OriginalKeys, shape)
-            .map(Self)
-            .map_err(|_| OriginalValueTypeError)
-    }
-    pub(crate) fn of(value: &ValueType) -> Result<Self, OriginalValueTypeError> {
-        value_type(&OriginalKeys, value)
-            .map(Self)
-            .map_err(|_| OriginalValueTypeError)
+        Ok(Self(enum_shape(&OriginalKeys { bounds, storage }, shape)?))
     }
 
-    pub(crate) fn value(&self) -> Result<ValueType, OriginalValueTypeError> {
-        value_type_from(&OriginalKeys, &self.0).map_err(|_| OriginalValueTypeError)
+    pub(crate) fn of(
+        value: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, OriginalValueTypeError> {
+        Ok(Self(value_type(&OriginalKeys { bounds, storage }, value)?))
+    }
+
+    pub(crate) fn value(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ValueType, OriginalValueTypeError> {
+        Ok(value_type_from(&OriginalKeys { bounds, storage }, &self.0)?)
     }
 }
 
 // ---- leaf encodings -------------------------------------------------------
+
+/// The canonical decimal spelling of `value`.
+fn decimal(joins: &impl TypeKeys, value: &Integer) -> Result<Json, Bad> {
+    Ok(text(
+        value
+            .to_decimal_text(joins.bounds(), joins.storage())?
+            .as_str(),
+    ))
+}
 
 fn unit_id(joins: &impl TypeKeys, unit: &UnitId, compound: bool) -> Result<Json, Bad> {
     match unit {
@@ -650,7 +745,7 @@ fn unit_id(joins: &impl TypeKeys, unit: &UnitId, compound: bool) -> Result<Json,
                 .map(|(key, exponent)| {
                     Ok(object(vec![
                         ("node", joins.write_key(key)?),
-                        ("exponent", text(exponent.to_string())),
+                        ("exponent", decimal(joins, exponent)?),
                     ]))
                 })
                 .collect::<Result<Vec<_>, Bad>>()?;
@@ -678,10 +773,14 @@ fn unit_from(joins: &impl TypeKeys, json: &Json, compound: bool) -> Result<UnitI
         .iter()
         .map(|term| {
             let parts = term.members(&["node", "exponent"])?;
-            Ok((joins.read_key(parts[0])?, integer(parts[1])?))
+            Ok((joins.read_key(parts[0])?, integer(joins, parts[1])?))
         })
         .collect::<Result<Vec<_>, Bad>>()?;
-    Ok(UnitId::compound(terms))
+    Ok(UnitId::from_compound_terms(
+        terms,
+        joins.bounds(),
+        joins.storage(),
+    )?)
 }
 
 #[ix_trace_rs::string_edge]
@@ -694,14 +793,13 @@ fn canonical_integer(spelling: &str) -> bool {
         && spelling != "-0"
 }
 
-fn integer(json: &Json) -> Result<Integer, Bad> {
+fn integer(joins: &impl TypeKeys, json: &Json) -> Result<Integer, Bad> {
     let spelling = json.text()?;
     if !canonical_integer(spelling) {
         return malformed(format!("integer `{spelling}`"));
     }
-    spelling
-        .parse()
-        .or_else(|_| malformed(format!("integer `{spelling}`")))
+    exact::integer(spelling, joins.bounds(), joins.storage())?
+        .map_or_else(|| malformed(format!("integer `{spelling}`")), Ok)
 }
 
 /// The encoding of a canonical rational; the writer refuses what the reader
@@ -733,7 +831,7 @@ fn rational_from(json: &Json) -> Result<CheckedRational, Bad> {
     })
 }
 
-fn location(joins: &Joins, value: &Location) -> Result<Json, Bad> {
+fn location(joins: &Joins<'_>, value: &Location) -> Result<Json, Bad> {
     Ok(object(vec![
         ("node", joins.node_id(value.node())?),
         (
@@ -746,13 +844,21 @@ fn location(joins: &Joins, value: &Location) -> Result<Json, Bad> {
     ]))
 }
 
-fn location_from(joins: &Joins, json: &Json) -> Result<Location, Bad> {
+fn location_from(joins: &Joins<'_>, json: &Json) -> Result<Location, Bad> {
     let parts = json.members(&["node", "occurrence"])?;
     let occurrence = parts[1].members(&["role", "ordinal"])?;
-    Ok(Location::new(
+    let origin = exact::origin(
+        occurrence[0].text()?,
+        occurrence[1].int()?,
+        joins.bounds,
+        joins.storage,
+    )?;
+    Ok(Location::construct(
         joins.held(parts[0])?.1,
-        Origin::new(occurrence[0].text()?.into(), occurrence[1].int()?),
-    ))
+        origin,
+        joins.bounds,
+        joins.storage,
+    )?)
 }
 
 fn effective(value: &EffectiveId) -> Json {
@@ -769,21 +875,24 @@ fn effective(value: &EffectiveId) -> Json {
     object(vec![("chain", Json::Array(chain))])
 }
 
-fn effective_from(json: &Json) -> Result<EffectiveId, Bad> {
+fn effective_from(joins: &impl TypeKeys, json: &Json) -> Result<EffectiveId, Bad> {
+    let (bounds, storage) = (joins.bounds(), joins.storage());
     let mut chain = json.members(&["chain"])?[0].array()?.iter();
     let link = |json: &Json| -> Result<OriginalDeclarationKey, Bad> {
         let parts = json.members(&["package", "node"])?;
-        Ok(OriginalDeclarationKey::new(
+        Ok(exact::original_key(
             parts[0].text()?,
             parts[1].text()?,
-        ))
+            bounds,
+            storage,
+        )?)
     };
     let Some(first) = chain.next() else {
         return malformed("an empty effective id");
     };
-    let mut id = EffectiveId::new(None, link(first)?);
+    let mut id = exact::effective_id(None, link(first)?, bounds, storage)?;
     for next in chain {
-        id = EffectiveId::new(Some(id), link(next)?);
+        id = exact::effective_id(Some(&id), link(next)?, bounds, storage)?;
     }
     Ok(id)
 }
@@ -835,17 +944,65 @@ fn unspelled<T: Copy>(table: &[(&'static str, T)], json: &Json) -> Result<T, Bad
         .map_or_else(|| malformed(format!("`{name}`")), Ok)
 }
 
-fn interval(value: &IntegerInterval) -> Json {
-    object(vec![
-        ("lower", text(value.lower().to_string())),
-        ("upper", text(value.upper().to_string())),
-    ])
+fn interval(joins: &impl TypeKeys, value: &IntegerInterval) -> Result<Json, Bad> {
+    Ok(object(vec![
+        ("lower", decimal(joins, value.lower())?),
+        ("upper", decimal(joins, value.upper())?),
+    ]))
 }
 
-fn interval_from(json: &Json) -> Result<IntegerInterval, Bad> {
+/// `[lower, upper]` spelled by `lower` and `upper`.
+fn interval_of(joins: &impl TypeKeys, lower: &Json, upper: &Json) -> Result<IntegerInterval, Bad> {
+    exact::interval(
+        integer(joins, lower)?,
+        integer(joins, upper)?,
+        joins.bounds(),
+        joins.storage(),
+    )?
+    .map_or_else(|| malformed("an empty interval"), Ok)
+}
+
+fn interval_from(joins: &impl TypeKeys, json: &Json) -> Result<IntegerInterval, Bad> {
     let parts = json.members(&["lower", "upper"])?;
-    IntegerInterval::new(integer(parts[0])?, integer(parts[1])?)
-        .or_else(|_| malformed("an empty interval"))
+    interval_of(joins, parts[0], parts[1])
+}
+
+/// The rational domain over the spelled intervals.
+fn rational_domain_from(
+    joins: &impl TypeKeys,
+    numerator: &Json,
+    denominator: &Json,
+    what: &str,
+) -> Result<RationalDomain, Bad> {
+    exact::rational_domain(
+        interval_from(joins, numerator)?,
+        interval_from(joins, denominator)?,
+        joins.bounds(),
+        joins.storage(),
+    )?
+    .map_or_else(|| malformed(what), Ok)
+}
+
+/// The decimal type the members spell.
+fn decimal_type_from(
+    joins: &impl TypeKeys,
+    lower: &Json,
+    upper: &Json,
+    min_scale: u64,
+    max_scale: u64,
+    rounding: &Json,
+    what: &str,
+) -> Result<DecimalType, Bad> {
+    DecimalType::from_bounds(
+        integer(joins, lower)?,
+        integer(joins, upper)?,
+        min_scale,
+        max_scale,
+        unspelled(&ROUNDINGS, rounding)?,
+        joins.bounds(),
+        joins.storage(),
+    )?
+    .or_else(|_| malformed(what))
 }
 
 struct WriteValueTypes<'k, 'v, K: TypeKeys> {
@@ -945,7 +1102,7 @@ fn flat_value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad
         ValueType::JsonObject => simple("json_object"),
         ValueType::ClockReference => simple("clock_reference"),
         ValueType::Int(range) => {
-            let mut json = interval(range);
+            let mut json = interval(joins, range)?;
             let Json::Object(members) = &mut json else {
                 return malformed("an interval");
             };
@@ -954,16 +1111,16 @@ fn flat_value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad
         }
         ValueType::Rational(domain) => Ok(object(vec![
             ("kind", text("rational")),
-            ("numerator", interval(domain.numerator())),
-            ("denominator", interval(domain.denominator())),
+            ("numerator", interval(joins, domain.numerator())?),
+            ("denominator", interval(joins, domain.denominator())?),
         ])),
-        ValueType::Decimal(decimal) => Ok(object(vec![
+        ValueType::Decimal(shape) => Ok(object(vec![
             ("kind", text("decimal")),
-            ("lower", text(decimal.lower().to_string())),
-            ("upper", text(decimal.upper().to_string())),
-            ("min_scale", Json::Int(decimal.min_scale().into())),
-            ("max_scale", Json::Int(decimal.max_scale().into())),
-            ("rounding", spelled(&ROUNDINGS, decimal.rounding())?),
+            ("lower", decimal(joins, shape.lower())?),
+            ("upper", decimal(joins, shape.upper())?),
+            ("min_scale", Json::Int(shape.min_scale().into())),
+            ("max_scale", Json::Int(shape.max_scale().into())),
+            ("rounding", spelled(&ROUNDINGS, shape.rounding())?),
         ])),
         ValueType::Float(float) => Ok(object(vec![
             ("kind", text("float")),
@@ -996,7 +1153,7 @@ fn flat_value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad
         ValueType::CarriedQuantity(carried) => Ok(object(vec![
             ("kind", text("carried_quantity")),
             ("unit", unit_id(joins, carried.unit(), true)?),
-            ("carrier", carrier(carried.carrier())?),
+            ("carrier", carrier(joins, carried.carrier())?),
         ])),
         ValueType::BoundedQuantity(bounded) => Ok(object(vec![
             ("kind", text("bounded_quantity")),
@@ -1048,26 +1205,26 @@ fn cardinality_from(json: &Json) -> Result<Option<CardinalityBound>, Bad> {
     }
 }
 
-fn carrier(value: &QuantityCarrier) -> Result<Json, Bad> {
+fn carrier(joins: &impl TypeKeys, value: &QuantityCarrier) -> Result<Json, Bad> {
     Ok(match value {
-        QuantityCarrier::Decimal(decimal) => object(vec![
+        QuantityCarrier::Decimal(shape) => object(vec![
             ("kind", text("decimal")),
-            ("lower", text(decimal.lower().to_string())),
-            ("upper", text(decimal.upper().to_string())),
-            ("min_scale", Json::Int(decimal.min_scale().into())),
-            ("max_scale", Json::Int(decimal.max_scale().into())),
-            ("rounding", spelled(&ROUNDINGS, decimal.rounding())?),
+            ("lower", decimal(joins, shape.lower())?),
+            ("upper", decimal(joins, shape.upper())?),
+            ("min_scale", Json::Int(shape.min_scale().into())),
+            ("max_scale", Json::Int(shape.max_scale().into())),
+            ("rounding", spelled(&ROUNDINGS, shape.rounding())?),
         ]),
         QuantityCarrier::Integer { domain, rounding } => object(vec![
             ("kind", text("integer")),
-            ("lower", text(domain.lower().to_string())),
-            ("upper", text(domain.upper().to_string())),
+            ("lower", decimal(joins, domain.lower())?),
+            ("upper", decimal(joins, domain.upper())?),
             ("rounding", spelled(&ROUNDINGS, *rounding)?),
         ]),
         QuantityCarrier::Rational(domain) => object(vec![
             ("kind", text("rational")),
-            ("numerator", interval(domain.numerator())),
-            ("denominator", interval(domain.denominator())),
+            ("numerator", interval(joins, domain.numerator())?),
+            ("denominator", interval(joins, domain.denominator())?),
         ]),
     })
 }
@@ -1083,7 +1240,7 @@ const CARRIERS: &[(&str, &[&str])] = &[
 
 #[ix_trace_rs::string_edge]
 
-fn carrier_from(json: &Json) -> Result<QuantityCarrier, Bad> {
+fn carrier_from(joins: &impl TypeKeys, json: &Json) -> Result<QuantityCarrier, Bad> {
     let (tag, m) = json.tagged(CARRIERS)?;
     let scale = |json: &Json| -> Result<u64, Bad> {
         u32::try_from(json.int()?)
@@ -1091,25 +1248,25 @@ fn carrier_from(json: &Json) -> Result<QuantityCarrier, Bad> {
             .or_else(|_| malformed("a decimal scale"))
     };
     Ok(match tag {
-        "decimal" => QuantityCarrier::Decimal(
-            DecimalType::new(
-                integer(m[0])?,
-                integer(m[1])?,
-                scale(m[2])?,
-                scale(m[3])?,
-                unspelled(&ROUNDINGS, m[4])?,
-            )
-            .or_else(|_| malformed("a decimal carrier"))?,
-        ),
+        "decimal" => QuantityCarrier::Decimal(decimal_type_from(
+            joins,
+            m[0],
+            m[1],
+            scale(m[2])?,
+            scale(m[3])?,
+            m[4],
+            "a decimal carrier",
+        )?),
         "integer" => QuantityCarrier::Integer {
-            domain: IntegerInterval::new(integer(m[0])?, integer(m[1])?)
-                .or_else(|_| malformed("an empty interval"))?,
+            domain: interval_of(joins, m[0], m[1])?,
             rounding: unspelled(&ROUNDINGS, m[2])?,
         },
-        _ => QuantityCarrier::Rational(
-            RationalDomain::new(interval_from(m[0])?, interval_from(m[1])?)
-                .or_else(|_| malformed("a rational carrier"))?,
-        ),
+        _ => QuantityCarrier::Rational(rational_domain_from(
+            joins,
+            m[0],
+            m[1],
+            "a rational carrier",
+        )?),
     })
 }
 
@@ -1117,12 +1274,16 @@ fn bound_quantity(joins: &impl TypeKeys, value: Option<&Quantity>) -> Result<Jso
     let Some(quantity) = value else {
         return Ok(Json::Null);
     };
+    let (bounds, storage) = (joins.bounds(), joins.storage());
+    let magnitude = quantity.magnitude();
+    let numerator = magnitude.numerator().to_decimal_text(bounds, storage)?;
+    let denominator = magnitude.denominator().to_decimal_text(bounds, storage)?;
     Ok(object(vec![
         (
             "magnitude",
             rational(&CheckedRational {
-                numerator: quantity.magnitude().numerator().to_string().into(),
-                denominator: quantity.magnitude().denominator().to_string().into(),
+                numerator: numerator.as_str().into(),
+                denominator: denominator.as_str().into(),
             })?,
         ),
         ("unit", unit_id(joins, quantity.unit(), true)?),
@@ -1135,11 +1296,13 @@ fn bound_quantity_from(joins: &impl TypeKeys, json: &Json) -> Result<Option<Quan
     }
     let parts = json.members(&["magnitude", "unit"])?;
     let magnitude = rational_from(parts[0])?;
-    let magnitude = Rational::new(
-        integer(&text(&*magnitude.numerator))?,
-        integer(&text(&*magnitude.denominator))?,
-    )
-    .or_else(|_| malformed("a zero denominator"))?;
+    let magnitude = exact::ratio(
+        &integer(joins, &text(&*magnitude.numerator))?,
+        &integer(joins, &text(&*magnitude.denominator))?,
+        joins.bounds(),
+        joins.storage(),
+    )?
+    .map_or_else(|| malformed("a zero denominator"), Ok)?;
     Ok(Some(Quantity::new(
         magnitude,
         unit_from(joins, parts[1], true)?,
@@ -1226,16 +1389,18 @@ impl<'j, K: TypeKeys> Fold for ReadValueTypes<'_, 'j, K> {
         let (Some(first), second) = (taken.next(), taken.next()) else {
             return malformed("a nested type");
         };
+        let (bounds, storage) = (self.joins.bounds(), self.joins.storage());
         Ok(match (open, second) {
-            (OpenType::Option, _) => ValueType::Option(first.into()),
+            (OpenType::Option, _) => ValueType::option(first, bounds, storage)?,
             (OpenType::Collection(kind, bound), _) => {
-                ValueType::collection(CollectionType::new(kind, first, bound))
+                ValueType::collection(CollectionType::new(kind, first, bound), bounds, storage)?
             }
-            (OpenType::Map(bound), Some(values)) => ValueType::Map(
+            (OpenType::Map(bound), Some(values)) => ValueType::map(
                 MapType::new(first, values, cardinality_from(bound)?)
-                    .or_else(|_| malformed("a map key that nests another type"))?
-                    .into(),
-            ),
+                    .or_else(|_| malformed("a map key that nests another type"))?,
+                bounds,
+                storage,
+            )?,
             (OpenType::Map(_), None) => return malformed("a map value type"),
         })
     }
@@ -1255,6 +1420,7 @@ fn value_type_from(joins: &impl TypeKeys, json: &Json) -> Result<ValueType, Bad>
 /// The value type of a tag that nests no other type. `m` holds the members
 /// the tag's row of [`VALUE_TYPES`] names.
 fn flat_value_type_from(joins: &impl TypeKeys, tag: &str, m: &[&Json]) -> Result<ValueType, Bad> {
+    let (bounds, storage) = (joins.bounds(), joins.storage());
     let width = |json: &Json| -> Result<u32, Bad> {
         u32::try_from(json.int()?).or_else(|_| malformed("a scale"))
     };
@@ -1265,24 +1431,22 @@ fn flat_value_type_from(joins: &impl TypeKeys, tag: &str, m: &[&Json]) -> Result
         "uuid" => ValueType::Uuid,
         "timestamp" => ValueType::Timestamp,
         "clock_reference" => ValueType::ClockReference,
-        "int" => ValueType::Int(
-            IntegerInterval::new(integer(m[0])?, integer(m[1])?)
-                .or_else(|_| malformed("an empty interval"))?,
-        ),
-        "rational" => ValueType::Rational(
-            RationalDomain::new(interval_from(m[0])?, interval_from(m[1])?)
-                .or_else(|_| malformed("a rational denominator below one"))?,
-        ),
-        "decimal" => ValueType::Decimal(
-            DecimalType::new(
-                integer(m[0])?,
-                integer(m[1])?,
-                width(m[2])?.into(),
-                width(m[3])?.into(),
-                unspelled(&ROUNDINGS, m[4])?,
-            )
-            .or_else(|_| malformed("a decimal type"))?,
-        ),
+        "int" => ValueType::Int(interval_of(joins, m[0], m[1])?),
+        "rational" => ValueType::Rational(rational_domain_from(
+            joins,
+            m[0],
+            m[1],
+            "a rational denominator below one",
+        )?),
+        "decimal" => ValueType::Decimal(decimal_type_from(
+            joins,
+            m[0],
+            m[1],
+            width(m[2])?.into(),
+            width(m[3])?.into(),
+            m[4],
+            "a decimal type",
+        )?),
         "float" => ValueType::Float(FloatType::new(
             unspelled(&WIDTHS, m[0])?,
             unspelled(&ROUNDINGS, m[1])?,
@@ -1298,28 +1462,38 @@ fn flat_value_type_from(joins: &impl TypeKeys, tag: &str, m: &[&Json]) -> Result
                 .iter()
                 .map(|variant| {
                     let parts = variant.members(&["owner", "case"])?;
-                    VariantId::new(joins.read_key(parts[0])?, parts[1].text()?)
-                        .or_else(|_| malformed("an empty case"))
+                    Ok(VariantId::construct(
+                        joins.read_key(parts[0])?,
+                        parts[1].text()?.to_owned(),
+                        bounds,
+                        storage,
+                    )?)
                 })
                 .collect::<Result<Vec<_>, Bad>>()?;
-            ValueType::Enum(EnumShape::new(m[0].boolean()?, variants))
+            ValueType::Enum(EnumShape::construct(
+                m[0].boolean()?,
+                variants,
+                bounds,
+                storage,
+            )?)
         }
         "composite" => ValueType::Composite(joins.read_key(m[0])?),
-        "reference" => ValueType::Reference(effective_from(m[0])?),
-        "carried_quantity" => ValueType::CarriedQuantity(
-            CarriedQuantityType::new(unit_from(joins, m[0], true)?, carrier_from(m[1])?).into(),
-        ),
+        "reference" => ValueType::Reference(effective_from(joins, m[0])?),
+        "carried_quantity" => ValueType::carried_quantity(
+            CarriedQuantityType::new(unit_from(joins, m[0], true)?, carrier_from(joins, m[1])?),
+            bounds,
+            storage,
+        )?,
         "bounded_quantity" => {
             let unit = unit_from(joins, m[0], true)?;
-            ValueType::BoundedQuantity(
-                BoundedQuantityType::new(
-                    unit,
-                    bound_quantity_from(joins, m[1])?,
-                    bound_quantity_from(joins, m[2])?,
-                )
-                .or_else(|_| malformed("a bound in another unit"))?
-                .into(),
-            )
+            let bounded = BoundedQuantityType::construct(
+                unit,
+                bound_quantity_from(joins, m[1])?,
+                bound_quantity_from(joins, m[2])?,
+                bounds,
+                storage,
+            )?;
+            ValueType::bounded_quantity(bounded, bounds, storage)?
         }
         _ => ValueType::Population(match m[0] {
             Json::Null => None,
@@ -1351,7 +1525,7 @@ const DIMENSION_ROLES: [(&str, EqualityDimensionRole); 4] = [
     ("base_dimension", EqualityDimensionRole::BaseDimension),
 ];
 
-fn fact(joins: &Joins, value: &EqualityFactWitness) -> Result<Json, Bad> {
+fn fact(joins: &Joins<'_>, value: &EqualityFactWitness) -> Result<Json, Bad> {
     use EqualityFactWitness as F;
     Ok(match value {
         F::OperandType { position, role } => object(vec![
@@ -1499,7 +1673,7 @@ const FACTS: &[(&str, &[&str])] = &[
 
 #[ix_trace_rs::string_edge]
 
-fn fact_from(joins: &Joins, json: &Json) -> Result<EqualityFactWitness, Bad> {
+fn fact_from(joins: &Joins<'_>, json: &Json) -> Result<EqualityFactWitness, Bad> {
     use EqualityFactWitness as F;
     let (tag, m) = json.tagged(FACTS)?;
     Ok(match tag {
@@ -1661,7 +1835,7 @@ impl ReadEqualityRows {
         application: &CheckedNodeId,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
-        filament_semantic_value::declaration::AdmittedEqualityDecision,
+        LeasedEqualityDecision,
         EqualityDecisionFailure,
     > {
         if self.package != package.name() {
@@ -1689,8 +1863,9 @@ impl ReadEqualityRows {
                 if matches!(
                     error.code,
                     filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit
-                        | filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit
-                ) {
+                        | filament_contract_model::AdmittedEqualityReadErrorCode::Stopped
+                ) || error.stop.is_some()
+                {
                     EqualityDecisionFailure::Exhausted(Box::new(error))
                 } else {
                     EqualityDecisionFailure::Witness(EqualityWitnessRefusal::Unknown)
@@ -1705,7 +1880,7 @@ impl ReadEqualityRows {
         application: &CheckedNodeId,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
-        filament_semantic_value::declaration::AdmittedEqualityDecision,
+        LeasedEqualityDecision,
         EqualityDecisionFailure,
     > {
         self.decision_impl(package, application, budget)
@@ -1719,7 +1894,7 @@ impl ReadEqualityRows {
         application: &CheckedNodeId,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
-        filament_semantic_value::declaration::AdmittedEqualityDecision,
+        LeasedEqualityDecision,
         EqualityDecisionFailure,
     > {
         self.decision_impl(package, application, budget)
@@ -1738,20 +1913,25 @@ impl ReadEqualityRows {
     ///
     /// [`EqualityFileRefusal::Malformed`] for a key the package does not name,
     /// a compound unit in a source unit row, or a value type outside the
-    /// file's vocabulary.
-    pub fn to_bytes(&self, package: &CheckedPackageV2) -> Result<Vec<u8>, EqualityFileRefusal> {
-        let joins = Joins::of_package(package).ok_or_else(|| EqualityFileRefusal::Malformed {
-            detail: "the package's node keys".to_owned(),
-        })?;
+    /// file's vocabulary; [`EqualityFileRefusal::Stopped`] when the caller's
+    /// bounds stop the write.
+    pub fn to_bytes(
+        &self,
+        package: &CheckedPackageV2,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<u8>, EqualityFileRefusal> {
+        let joins = Joins::of_package(package, bounds, storage)?;
         self.encode(&joins)
     }
 
-    fn encode(&self, joins: &Joins) -> Result<Vec<u8>, EqualityFileRefusal> {
+    fn encode(&self, joins: &Joins<'_>) -> Result<Vec<u8>, EqualityFileRefusal> {
         let refuse = |bad: Bad| match bad {
             Bad::Malformed(detail) => EqualityFileRefusal::Malformed { detail },
             Bad::Unjoined => EqualityFileRefusal::Malformed {
                 detail: "a node the package does not name".to_owned(),
             },
+            Bad::Stopped(stop) => EqualityFileRefusal::Stopped(stop),
         };
         let applications = self
             .applications
@@ -1833,14 +2013,15 @@ impl ReadEqualityRows {
     ///
     /// # Errors
     ///
-    /// [`EqualityFileRefusal`].
+    /// [`EqualityFileRefusal`]; [`EqualityFileRefusal::Stopped`] when the
+    /// caller's bounds stop the read.
     pub fn read(
         equality_json: &[u8],
         package: &CheckedPackageV2,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, EqualityFileRefusal> {
-        let joins = Joins::of_package(package).ok_or_else(|| EqualityFileRefusal::Malformed {
-            detail: "the package's node keys".to_owned(),
-        })?;
+        let joins = Joins::of_package(package, bounds, storage)?;
         Self::decode(equality_json, package.name(), &joins)
     }
 
@@ -1849,7 +2030,7 @@ impl ReadEqualityRows {
     fn decode(
         equality_json: &[u8],
         package: &str,
-        joins: &Joins,
+        joins: &Joins<'_>,
     ) -> Result<Self, EqualityFileRefusal> {
         let file: Json =
             serde_json::from_slice(equality_json).map_err(|e| EqualityFileRefusal::Malformed {
@@ -1860,6 +2041,7 @@ impl ReadEqualityRows {
                 detail: format!("`{member}` row {index}: {detail}"),
             },
             Bad::Unjoined => EqualityFileRefusal::Unjoined { member, index },
+            Bad::Stopped(stop) => EqualityFileRefusal::Stopped(stop),
         };
         let top = file
             .members(&["format", "applications", "facts", "source_units"])
@@ -1909,7 +2091,7 @@ impl ReadEqualityRows {
                     owner: owner_from(m[6])?,
                     value_type: match m[7] {
                         Json::Null => None,
-                        other => Some(value_type_from(joins, other)?),
+                        other => Some(Arc::new(value_type_from(joins, other)?)),
                     },
                     fact: fact_from(joins, m[8])?,
                 })
