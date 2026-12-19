@@ -69,7 +69,7 @@ it actually asserts.
 
 - Step 1: each positive vector is `passed` by the corresponding public operation. The run operation receives the typed `Call` and the object context admitted for that vector; replay reaches FR-098 with its supplied bytes and settles under FR-072. No vector is routed through an internal operation that its caller cannot reach.
 - Step 2: `passed`; `failed` holding expected `ill_typed`/`type-mismatch` and actual `ill_typed`/`unit-mismatch`; `failed` holding the expected refusal and the actual success.
-- Step 4: no invalid subset is admitted by dropping field values; inherited and redefining storage supply both original field identities, and no argument resets the shared meter.
+- Step 4: no invalid subset is admitted by dropping field values; inherited and redefining storage supply both original field identities. The cumulative S3 admission budget remains shared across parameters, and each evaluation uses the caller's supplied bounds without an argument resetting or replenishing them.
 - Step 5: the mismatching oracle is retained in the failed report, byte equal across repeated runs, without recursive stack failure.
 - Step 6: the model-trace case retains its real four-inc minimal refutation
   and coverage; `Release` retains its executed plan dispositions/methods;
