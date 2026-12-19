@@ -10,7 +10,7 @@ use super::{
     RecordingRefusal,
 };
 use filament_contract_model::NativeJoinLocus;
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
@@ -48,7 +48,7 @@ pub struct NativeRecordingRequest<'r, 'model, 'input> {
     pub(super) root: &'r AssessedRootDraft,
     pub(super) incremental: bool,
     pub(super) backend: &'r str,
-    pub(super) accounting: ScalarLimits,
+    pub(super) accounting: ValueLimits,
 }
 
 impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
@@ -78,7 +78,7 @@ impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
         root: &'r AssessedRootDraft,
         incremental: bool,
         backend: &'r str,
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
     ) -> Result<Self, RecordingRefusal> {
         if root.observation.is_none() {
             return Err(RecordingRefusal::new(

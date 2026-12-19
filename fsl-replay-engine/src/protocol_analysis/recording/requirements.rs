@@ -13,6 +13,21 @@ pub(super) fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal 
     RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::Cancelled(cause))
 }
 
+/// The refusal of a stop record: a deadline or cancel is the cancellation
+/// refusal of the route, any other stop its own limit refusal. A stop is never
+/// a verdict of the requirement.
+pub(super) fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> RecordingRefusal {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Deadline => cancelled(filament_exact::CancelCause::Deadline),
+        StopCause::Cancelled => cancelled(filament_exact::CancelCause::Requested),
+        _ => RecordingRefusal::limit(
+            "requirement-stopped",
+            format!("the requirement evaluation stopped at {:?}", record.setting),
+        ),
+    }
+}
+
 fn source_failure(name: &str) -> RecordingRefusal {
     RecordingRefusal::fault(
         "requirement-evaluation",
@@ -47,13 +62,15 @@ fn source_requirement(
     samples: &[filament_exact::Value],
     closed: bool,
     cancel: &filament_exact::Cancel,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     use crate::source_finite_subject::{
         run_source_subject, SourceSubjectRefusal, SubjectInput, SubjectSamples,
     };
     use fsl_replay_spine::spine::call::{convert_outcome, RunRefusal};
 
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     if let Some(cause) = cancel.cause() {
         return Err(cancelled(cause));
     }
@@ -73,11 +90,10 @@ fn source_requirement(
         &subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-        accounting,
-        Some(cancel),
+        &exec,
     );
     let candidate = match native {
-        Err(SourceSubjectRefusal::Cancelled(cause)) => Err(cancelled(cause)),
+        Err(SourceSubjectRefusal::Stopped(record)) => Err(stopped(&record)),
         Err(SourceSubjectRefusal::MissingName) => Err(source_failure(name)),
         Err(SourceSubjectRefusal::InvalidValue) => Err(source_input_refusal(name)),
         Ok(native) => {
@@ -87,7 +103,6 @@ fn source_requirement(
                 undefined_atom,
                 refused,
                 usage: _usage,
-                meter: _meter,
                 ..
             } = native;
             match (refused, result) {

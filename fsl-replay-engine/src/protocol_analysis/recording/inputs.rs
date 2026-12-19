@@ -48,7 +48,7 @@ pub struct RequirementRun<'r, 'p> {
     /// The caller's cancellation handle.
     pub cancel: &'r filament_exact::Cancel,
     /// The caller's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
+    pub accounting: filament_exact::ValueLimits,
 }
 
 /// The verdict a requirement clause gives over a recording, or `None` when the
@@ -80,10 +80,10 @@ pub struct RecordingSelection<'s> {
         Option<&'s fsl_foundation::WorkflowInstanceKey>,
     /// Workflow bindings associated with this selection.
     pub workflow_bindings: Option<&'s RecordingWorkflowBindings>,
-    /// The caller's cancellation handle, which a requirement clause's meter observes.
+    /// The caller's cancellation handle, which a requirement clause's execution context carries.
     pub cancel: &'s filament_exact::Cancel,
-    /// The accounting limits a requirement clause's meter observes.
-    pub accounting: filament_exact::ScalarLimits,
+    /// The accounting limits a requirement clause's execution context carries.
+    pub accounting: filament_exact::ValueLimits,
 }
 
 /// The original native protocol subject, with the allowance, cancellation and
@@ -125,13 +125,13 @@ pub(super) struct RecordingCharges<'s, 'c> {
 pub(super) struct RequirementEnv<'s> {
     pub(super) monitor: RequirementMonitor,
     pub(super) cancel: &'s filament_exact::Cancel,
-    pub(super) accounting: filament_exact::ScalarLimits,
+    pub(super) accounting: filament_exact::ValueLimits,
     /// Whether the admitted closure record is `closed`, read once at admission.
     pub(super) closed: bool,
 }
 
 /// The published accounting limits (FR-100), for an entry that has no caller
 /// limits.
-pub fn published_accounting() -> filament_exact::ScalarLimits {
+pub fn published_accounting() -> filament_exact::ValueLimits {
     fsl_replay_base::limits::AccountingLimits::default().0
 }

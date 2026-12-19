@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use ix_trace_rs::implements;
@@ -32,8 +32,8 @@ pub struct SessionOpen<'s> {
     pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// The FSpec FR-059 compensation scope limits.
     pub compensation_limits: RecordingCompensationLimits,
-    /// The accounting limits a requirement clause's meter observes.
-    pub accounting: ScalarLimits,
+    /// The accounting limits a requirement clause's execution context carries.
+    pub accounting: ValueLimits,
     /// `monitor.retained_positions`: the most observations the session keeps.
     pub retained_positions: u64,
     /// `observation.input_bytes`: the most bytes one observation record has.
@@ -123,7 +123,7 @@ pub(super) struct NativeSessionBinding<'s, 'a> {
     name: String,
     compensation_limits: RecordingCompensationLimits,
     workflow_bindings: Option<RecordingWorkflowBindings>,
-    accounting: ScalarLimits,
+    accounting: ValueLimits,
     execution_instance: Option<WorkflowInstanceKey>,
 }
 

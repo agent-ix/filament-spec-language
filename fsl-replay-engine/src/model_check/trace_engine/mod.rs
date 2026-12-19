@@ -5,7 +5,8 @@
 
 use crate::execute::ReplayRefusal;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Meter, ScalarLimits, ValueType};
+use filament_exact::ValueType;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
@@ -29,7 +30,7 @@ use letters::{replayed_letters, ReplayedLetters};
 use prefix::{expand, replay_prefix_stopped, Position, MODEL_STEPS, PROTOCOL_STEPS};
 
 /// Reconstruct a supplied model behaviour, validate its binding and fair loop,
-/// and evaluate its clause with the supplied accounting limits.
+/// and evaluate its clause under the route's execution context.
 ///
 /// # Errors
 /// Returns a replay refusal for an invalid behaviour or an internal evaluation fault.
@@ -48,7 +49,7 @@ pub fn evaluate_model_trace(
     payload: &TemporalCounterexample,
     clause: &CheckedTemporalClause,
     letters: &ClauseLetters<'_, '_>,
-    limits: ScalarLimits,
+    exec: &Exec,
 ) -> Result<ModelTraceEnd, ReplayRefusal> {
     // FR-330's admit reads the closed native alphabet: no item selects
     // `stutter_closure` here, so a listed closure step is refused at its
@@ -89,12 +90,11 @@ pub fn evaluate_model_trace(
         },
     };
     let mut replayed = replayed_letters(system, payload, &positions, letters)?;
-    let mut meter = Meter::new(limits);
     let (outcome, decisive) = fsl_eval::temporal::evaluate_with_enabledness_decisive(
         clause,
         trace,
         &mut replayed,
-        &mut meter,
+        exec,
     );
     let observation = match (&decisive, payload.over_binding.as_ref()) {
         (Some(Ok(Some(atom))), Some(instance)) => {
@@ -143,12 +143,11 @@ pub fn evaluate_model_trace(
         observation,
         positions: positions.len(),
         undefined,
-        meter,
     })))
 }
 
 /// Read all bounded behaviours in instance order, retaining completed valuations
-/// when the shared enumeration/evaluation meter or an expansion stops.
+/// when a bound, the caller or an expansion stops the shared enumeration and evaluation.
 ///
 /// # Errors
 /// Returns a replay refusal when a behaviour cannot be simulated or evaluated.
@@ -159,16 +158,15 @@ pub fn behaviour_valuations(
     letters: &dyn ModelLetters,
     instances: &[ModelInstance],
     max_steps: usize,
-    limits: ScalarLimits,
+    exec: &Exec,
 ) -> Result<BehaviourValuations, ReplayRefusal> {
-    let mut meter = Meter::new(limits);
     let mut traces = Vec::new();
     for instance in instances {
         let end = fsl_eval::simulation::model::model_behaviours(
             system,
             max_steps,
-            &mut meter,
-            |states, transitions, meter| {
+            exec,
+            |states, transitions, exec| {
                 let positions: Vec<Position> = states
                     .iter()
                     .map(|state| Position {
@@ -203,16 +201,16 @@ pub fn behaviour_valuations(
                 let trace = TemporalTrace::Finite {
                     len: position_of(positions.len()),
                 };
-                match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, meter) {
+                match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, exec) {
                     Ok(mut valuation) => {
-                        // A meter stop inside the evaluator is an
-                        // `Incomplete` activation, not a verdict: the
-                        // work budget ended the enumeration there.
+                        // A stop inside the evaluator is an `Incomplete`
+                        // activation, not a verdict: the bound or the
+                        // caller ended the enumeration there.
                         let stopped = valuation.activations.iter_mut().find_map(|(_, outcome)| {
                             let current = std::mem::replace(outcome, TemporalOutcome::Holds);
                             match current {
-                                TemporalOutcome::Incomplete(incomplete) => {
-                                    Some(LetterStop::Incomplete(incomplete))
+                                TemporalOutcome::Incomplete(record) => {
+                                    Some(LetterStop::Incomplete(record))
                                 }
                                 TemporalOutcome::FamilyIncomplete(cause) => {
                                     Some(LetterStop::FamilyIncomplete(cause))
@@ -240,13 +238,13 @@ pub fn behaviour_valuations(
         .map_err(|_| fault("behaviour-enumeration-is-simulated"))?;
         match end {
             fsl_eval::simulation::model::BehavioursEnd::Exhausted => {}
-            fsl_eval::simulation::model::BehavioursEnd::Meter(incomplete)
+            fsl_eval::simulation::model::BehavioursEnd::Halted(record)
             | fsl_eval::simulation::model::BehavioursEnd::Broken(
-                fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(incomplete)),
+                fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(record)),
             ) => {
                 return Ok(BehaviourValuations {
                     traces,
-                    end: BehaviourValuationEnd::Meter(incomplete),
+                    end: BehaviourValuationEnd::Halted(record),
                 })
             }
             fsl_eval::simulation::model::BehavioursEnd::Stopped(stop) => {

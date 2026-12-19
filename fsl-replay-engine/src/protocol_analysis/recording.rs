@@ -25,7 +25,8 @@ use filament_checked::model::protocol::{
     CheckedControl, CheckedJoinPolicy, CheckedOutstanding, EdgeKind, ProtocolNodeId,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, FieldValue, Integer, Outcome, Value, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
@@ -1583,8 +1584,10 @@ pub fn assess_recording_incrementally(
     monitor_requirement: RequirementMonitor,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
-    let tables = join_tables_of(&source, None, bytes)?;
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(published_accounting(), &cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let tables = join_tables_of(&source, None, bytes, &exec)?;
     let compensation_limits = RecordingCompensationLimits::default();
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
         assess_with_input(
@@ -1616,7 +1619,9 @@ pub fn assess_selected_prefixes(
     bytes: &[u8],
     selection: RecordingSelection<'_>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
-    let tables = join_tables_of(input, Some(selected_protocol), bytes)?;
+    let bounds = fsl_replay_spine::route::route_bounds(selection.accounting, selection.cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let tables = join_tables_of(input, Some(selected_protocol), bytes, &exec)?;
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
         let begun: BTreeSet<WorkflowInstanceKey> = prefix["observations"]
             .as_array()
@@ -2454,6 +2459,7 @@ fn join_tables_of(
     package: &CheckedPackage<'_, '_>,
     selected_protocol: Option<&str>,
     bytes: &[u8],
+    exec: &Exec,
 ) -> Result<Option<JoinTables>, PrefixRefusal> {
     let named = serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
@@ -2466,7 +2472,7 @@ fn join_tables_of(
     else {
         return Ok(None);
     };
-    predicate_join_tables(package, &protocol)
+    predicate_join_tables(package, &protocol, exec)
         .map(Some)
         .map_err(|refusal| PrefixRefusal { prefix: 0, refusal })
 }
@@ -2752,9 +2758,11 @@ fn assess_admitted_input<'tables>(
         accounting,
         ..
     } = selection;
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
-        None => Cow::Owned(predicate_join_tables(package, protocol)?),
+        None => Cow::Owned(predicate_join_tables(package, protocol, &exec)?),
     };
     let mut document = document;
     let Some(closed) = admitted_closure_closed(&document.closure.state) else {
@@ -2869,6 +2877,7 @@ fn assess_admitted_input<'tables>(
         &document,
         capacities,
         closure_scope_complete,
+        &exec,
         match clock_charge {
             Some(original) => original,
             None => charge,
@@ -4176,6 +4185,7 @@ fn assess_obligations(
     document: &RecordingDocument,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     closure_scope_complete: bool,
+    exec: &Exec,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -4185,16 +4195,17 @@ fn assess_obligations(
     let observed_nodes = observation_enabledness_obligations(protocol, document, &mut obligations)?;
     correlation_obligations(protocol, document, &mut obligations)?;
     compiled_edge_obligations(protocol, document, &mut obligations)?;
-    control_obligations(package, protocol, document, &mut obligations)?;
+    control_obligations(package, protocol, document, exec, &mut obligations)?;
     compensation_window_obligations(protocol, document, &mut obligations, charge)?;
     await_window_obligations(protocol, document, &mut obligations, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(requirement, package, protocol, document, &mut obligations)?;
-    channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
+    channel_premise_obligations(package, protocol, document, exec, capacities, &mut obligations)?;
     let finish_absence = constraint_obligations(
         package,
         protocol,
         document,
+        exec,
         &observed_nodes,
         &mut obligations,
     )?;
@@ -4463,6 +4474,7 @@ fn control_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    exec: &Exec,
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for control in protocol.controls.controls() {
@@ -4536,6 +4548,7 @@ fn control_obligations(
                             &observation.role,
                             observation.role_instance.as_ref(),
                             *position,
+                            exec,
                         ) {
                             Some(true) => {}
                             Some(false) => guard_failed = true,
@@ -4610,6 +4623,7 @@ fn control_obligations(
                                     &observation.role,
                                     observation.role_instance.as_ref(),
                                     position,
+                                    exec,
                                 ),
                             )
                         }
@@ -4722,7 +4736,7 @@ fn control_obligations(
                                     .evaluate_join_predicate(
                                         function,
                                         arguments,
-                                        &mut recording_meter(),
+                                        exec,
                                     )
                                     .ok()
                                     .and_then(|evaluation| match evaluation.outcome {
@@ -5464,6 +5478,7 @@ fn channel_premise_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    exec: &Exec,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
@@ -5567,7 +5582,7 @@ fn channel_premise_obligations(
         if violated.is_none() && !matches!(channel.ordering, Ordering::Unordered) {
             let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
             for (send, delivered_receives) in &delivered {
-                let value = evaluate_fifo_channel_key(package, document, &channel.ordering, *send)
+                let value = evaluate_fifo_channel_key(package, document, &channel.ordering, *send, exec)
                     .map(|value| format!("key:{value:?}"));
                 let Some(value) = value else {
                     undecided = true;
@@ -5699,6 +5714,7 @@ fn constraint_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    exec: &Exec,
     observed_nodes: &BTreeMap<String, Vec<usize>>,
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<Option<usize>, RecordingRefusal> {
@@ -5767,6 +5783,7 @@ fn constraint_obligations(
                     &observation.role,
                     observation.role_instance.as_ref(),
                     position,
+                    exec,
                 ) {
                     Some(true) => (RecordingVerdict::Satisfied, None),
                     Some(false) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
@@ -6509,22 +6526,6 @@ fn take_value(value: &mut Value) -> Value {
     core::mem::replace(value, Value::Boolean(false))
 }
 
-fn recording_meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    })
-}
-
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
@@ -6538,9 +6539,9 @@ fn evaluate_body_value<'a>(
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
+    exec: &Exec,
 ) -> Option<Value> {
-    let mut meter = recording_meter();
-    evaluate_body_value_with_meter(
+    evaluate_body_value_with_exec(
         package,
         protocol,
         document,
@@ -6549,7 +6550,7 @@ fn evaluate_body_value<'a>(
         role,
         role_instance,
         before,
-        &mut meter,
+        exec,
     )
 }
 
@@ -6560,9 +6561,9 @@ fn evaluate_fifo_channel_key(
     document: &RecordingDocument,
     ordering: &Ordering<'_>,
     send: usize,
+    exec: &Exec,
 ) -> Option<Value> {
     let record = document.observations.get(send)?.record.as_ref()?;
-    let mut meter = recording_meter();
     let evaluation = match (package, ordering) {
         (
             CheckedPackage::Source(package),
@@ -6581,7 +6582,7 @@ fn evaluate_fifo_channel_key(
                 key,
                 vec![Some(payload)],
                 &ObjectEnvironment::default(),
-                &mut meter,
+                exec,
             )
             .ok()?
         }
@@ -6614,7 +6615,7 @@ fn evaluate_fifo_channel_key(
             };
             match input
                 .evaluator
-                .evaluate_package_protocol_slot(key, &supply, &mut meter)
+                .evaluate_package_protocol_slot(key, &supply, exec)
                 .ok()?
             {
                 ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
@@ -6631,9 +6632,9 @@ fn evaluate_fifo_channel_key(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "one recording predicate binds its causal position, protocol frame and evaluator meter"
+    reason = "one recording predicate binds its causal position, protocol frame and evaluator context"
 )]
-fn evaluate_body_value_with_meter<'a>(
+fn evaluate_body_value_with_exec<'a>(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -6642,7 +6643,7 @@ fn evaluate_body_value_with_meter<'a>(
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
-    meter: &mut Meter,
+    exec: &Exec,
 ) -> Option<Value> {
     let types = package.types();
     let order = causal_topological_order(protocol, document);
@@ -6702,7 +6703,7 @@ fn evaluate_body_value_with_meter<'a>(
                 body,
                 frame,
                 &ObjectEnvironment::default(),
-                meter,
+                exec,
             )
             .ok()?
         }
@@ -6741,7 +6742,7 @@ fn evaluate_body_value_with_meter<'a>(
                         binders,
                         observation: None,
                     },
-                    meter,
+                    exec,
                 )
                 .ok()?
             {
@@ -6810,21 +6811,21 @@ pub fn recording_assessment_package(
 }
 
 /// Read one recording predicate through the source assessment's real frame
-/// construction and evaluator, exposing its caller-owned meter for parity tests.
+/// construction and evaluator, exposing its caller-owned context for parity tests.
 #[cfg(feature = "test-support")]
 pub fn recording_predicate_source(
     package: &fsl_package::CheckedPackage,
     bytes: &[u8],
     node: &str,
     position: usize,
-    meter: &mut Meter,
+    exec: &Exec,
 ) -> Result<Option<Value>, RecordingRefusal> {
     recording_predicate(
         &CheckedPackage::Source(package),
         bytes,
         node,
         position,
-        meter,
+        exec,
     )
 }
 
@@ -6835,7 +6836,7 @@ pub fn recording_predicate_package(
     bytes: &[u8],
     node: &str,
     position: usize,
-    meter: &mut Meter,
+    exec: &Exec,
 ) -> Result<Option<Value>, RecordingRefusal> {
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -6847,7 +6848,7 @@ pub fn recording_predicate_package(
         bytes,
         node,
         position,
-        meter,
+        exec,
     )
 }
 
@@ -6857,7 +6858,7 @@ fn recording_predicate(
     bytes: &[u8],
     node: &str,
     position: usize,
-    meter: &mut Meter,
+    exec: &Exec,
 ) -> Result<Option<Value>, RecordingRefusal> {
     let Ok(document) = serde_json::from_slice::<RecordingDocument>(bytes) else {
         return Ok(None);
@@ -6883,7 +6884,7 @@ fn recording_predicate(
                         .map(|case| &case.guard)
                 })
             })?;
-        evaluate_body_value_with_meter(
+        evaluate_body_value_with_exec(
             input,
             &protocol,
             &document,
@@ -6892,7 +6893,7 @@ fn recording_predicate(
             &observation.role,
             observation.role_instance.as_ref(),
             position,
-            meter,
+            exec,
         )
     })())
 }
@@ -6910,6 +6911,7 @@ fn evaluate_body<'a>(
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
+    exec: &Exec,
 ) -> Option<bool> {
     match evaluate_body_value(
         package,
@@ -6920,6 +6922,7 @@ fn evaluate_body<'a>(
         role,
         role_instance,
         before,
+        exec,
     )? {
         Value::Boolean(value) => Some(value),
         _ => None,
@@ -8142,6 +8145,7 @@ pub(super) type JoinTables = BTreeMap<String, Vec<bool>>;
 fn predicate_join_tables(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol,
+    exec: &Exec,
 ) -> Result<JoinTables, RecordingRefusal> {
     let mut tables = BTreeMap::new();
     for parallel in &protocol.parallels {
@@ -8170,7 +8174,7 @@ fn predicate_join_tables(
                     .collect();
                 let evaluation = package
                     .evaluator()
-                    .evaluate_join_predicate(function, arguments, &mut recording_meter())
+                    .evaluate_join_predicate(function, arguments, exec)
                     .map_err(|error| fault(format!("join `{name}`: {error:?}")))?;
                 match evaluation.outcome {
                     FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => {
