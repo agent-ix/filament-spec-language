@@ -187,7 +187,9 @@ impl<'a> TraceReplayData<'a> {
             model,
             retained_clause,
         } = subject;
-        replay::poll_cancel(cancel)?;
+        replay::poll_cancel(&fsl_replay_spine::route::route_exec(
+            &fsl_replay_spine::route::route_bounds(selected.limits.meter, cancel),
+        ))?;
         let (package, dependencies, byte_provision, supply, emission_selections) = match (
             self.route,
             selected.package,
@@ -419,6 +421,8 @@ impl<'a> TraceReplayData<'a> {
             reading,
         } = selection;
         let (envelope, target) = self.envelope(payload)?;
+        let bounds = fsl_replay_spine::route::route_bounds(selected.subject.limits.meter, cancel);
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         bind_item(selected.item, &envelope)?;
         if time_lock {
             if !matches!(payload.kind, fsl_replay_base::model_check::counterexample::CounterexampleKind::TimeLock
@@ -466,7 +470,7 @@ impl<'a> TraceReplayData<'a> {
                 &envelope,
                 stutter,
                 identity,
-                cancel,
+                &exec,
             )?,
             PreparedTraceReplay::Wire {
                 wire,
@@ -480,7 +484,7 @@ impl<'a> TraceReplayData<'a> {
                         &envelope,
                         stutter,
                         identity,
-                        cancel,
+                        &exec,
                     )?
                 } else {
                     let wire = *wire;
@@ -575,6 +579,8 @@ impl<'a> TraceReplayData<'a> {
             selected.temporal_clock_selections,
             clocks,
         )?;
+        let bounds = fsl_replay_spine::route::route_bounds(selected.subject.model.limits.meter, cancel);
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let native = &selected.subject;
         let subject = ProtocolTraceSubject {
             model: ModelTraceSubject {
@@ -643,14 +649,18 @@ impl<'a> TraceReplayData<'a> {
                         }),
                 }
                 .ok_or_else(|| fault("settlement-protocol-repeat-owner"))?;
-                Ok::<_, ReplayRefusal>(OccurrenceKey::new(
-                    node,
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new("repeat"),
-                        u64::try_from(repeat.index())
-                            .map_err(|_| fault("settlement-protocol-repeat-index"))?,
-                    ),
-                ))
+                let ordinal = u64::try_from(repeat.index())
+                    .map_err(|_| fault("settlement-protocol-repeat-index"))?;
+                let (limits, storage) = (exec.bounds(), exec.storage().budget());
+                let stopped = |stop| match exec.stop_record(stop) {
+                    Ok(record) => ReplayRefusal::Stopped(record),
+                    Err(_) => fault("settlement-protocol-repeat-origin"),
+                };
+                let role = filament_exact::Role::construct("repeat".to_owned(), limits, storage)
+                    .map_err(stopped)?;
+                let origin = filament_exact::Origin::construct(role, ordinal, limits, storage)
+                    .map_err(stopped)?;
+                Ok::<_, ReplayRefusal>(OccurrenceKey::new(node, origin))
             })
             .transpose()?;
         let result = if let (Some(target), Some(occurrence)) = (&target, &protocol_occurrence) {

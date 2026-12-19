@@ -15,7 +15,7 @@
 //! refinement's rows as written.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{NodeKey, ScalarLimits};
+use filament_exact::{NodeKey, ValueLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
@@ -82,8 +82,8 @@ pub struct RefinementQuerySubject<'a> {
     pub normalization: ModelNormalizationLimits,
     /// FR-106's document limits.
     pub observation: ObservationLimits,
-    /// The evaluation meter budget; each clause evaluation gets a fresh meter.
-    pub meter: ScalarLimits,
+    /// The value limits of each clause evaluation's execution context.
+    pub meter: ValueLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// item's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
     pub emit: fsl_package_base::EmitLimits,
@@ -113,7 +113,7 @@ impl RefinementUniverse {
 impl<'a> RefinementQuerySubject<'a> {
     /// A subject over the provisions `packages` and `snapshots`, starting at
     /// `initial`, simulating `universes`, with at most `max_candidates` per
-    /// expansion, the evaluation budget `meter` and the emission ceiling
+    /// expansion, the value limits `meter` and the emission ceiling
     /// `emit`. The normalization and
     /// observation limits are their defaults and there are no proof bounds;
     /// set the public fields to change them.
@@ -123,7 +123,7 @@ impl<'a> RefinementQuerySubject<'a> {
         initial: Vec<DocumentRef>,
         universes: Vec<RefinementUniverse>,
         max_candidates: u64,
-        meter: ScalarLimits,
+        meter: ValueLimits,
         emit: fsl_package_base::EmitLimits,
     ) -> Self {
         Self {

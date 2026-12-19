@@ -117,6 +117,8 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     run_source(
         (
             wire,
@@ -126,7 +128,7 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
-            cancel,
+            &exec,
         ),
         replay::replay_model_trace,
     )
@@ -144,6 +146,8 @@ pub fn replay_model_trace_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     run_source(
         (
             wire,
@@ -153,7 +157,7 @@ pub fn replay_model_trace_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
-            cancel,
+            &exec,
         ),
         replay::replay_model_trace_with_temporal_selections,
     )
@@ -168,6 +172,8 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     run_source(
         (
             wire,
@@ -180,7 +186,7 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
-            cancel,
+            &exec,
         ),
         replay::replay_model_subject,
     )
@@ -227,6 +233,8 @@ pub fn replay_protocol_trace_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let ProtocolReplayEvidence {
         packages,
         subject,
@@ -242,7 +250,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
-            cancel,
+            &exec,
         ),
         replay::replay_protocol_trace_with_temporal_selections,
     )
@@ -259,6 +267,8 @@ pub fn replay_protocol_trace_from_model_subject<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let ProtocolReplayEvidence {
         packages,
         subject,
@@ -274,7 +284,7 @@ pub fn replay_protocol_trace_from_model_subject<
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
-            cancel,
+            &exec,
         ),
         replay::replay_protocol_trace_from_model_subject,
     )
@@ -292,6 +302,8 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let ProtocolReplayEvidence {
         packages,
         subject,
@@ -311,7 +323,7 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
-            cancel,
+            &exec,
         ),
         replay::replay_protocol_model_subject_with_temporal_selections,
     )
@@ -325,6 +337,9 @@ pub fn replay_model_graph(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, &cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let GraphSourceReplayEvidence {
         packages,
         subject,
@@ -343,7 +358,7 @@ pub fn replay_model_graph(
             reference_budget,
             identity,
             replay_limits,
-            &Cancel::new(),
+            &exec,
         ),
         graph_replay::replay_model_graph,
     )
@@ -358,6 +373,9 @@ pub fn replay_model_graph_with_temporal_selections(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, &cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let GraphSourceReplayEvidence {
         packages,
         subject,
@@ -376,7 +394,7 @@ pub fn replay_model_graph_with_temporal_selections(
             reference_budget,
             identity,
             replay_limits,
-            &Cancel::new(),
+            &exec,
         ),
         graph_replay::replay_model_graph_with_temporal_selections,
     )
@@ -393,6 +411,8 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.accounting_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let GraphSourceReplayEvidence {
         packages,
         subject,
@@ -411,7 +431,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             reference_budget,
             identity,
             replay_limits,
-            cancel,
+            &exec,
         ),
         graph_replay::replay_model_graph_with_cancel_and_temporal_selections,
     )
@@ -426,8 +446,10 @@ pub fn check_closed_form(
     result: &ClosedFormResult,
     cancel: &Cancel,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting_limits(), cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     run_source(
-        (request, packages, item, claim, result, cancel),
+        (request, packages, item, claim, result, &exec),
         check::check_closed_form,
     )
 }
@@ -504,7 +526,7 @@ impl<T: AsRef<Compilation>> SourceRequest<'_, T> {
             limits,
             self.selections,
             &mut NoopParseCallCounter,
-            self.cancel,
+            self.exec,
         );
         SourceResult {
             compiled,

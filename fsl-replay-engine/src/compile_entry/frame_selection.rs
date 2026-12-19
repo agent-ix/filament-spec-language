@@ -2,7 +2,10 @@
 //! Request-only frame selection over native source and proved-package owners.
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use fsl_package::UseEmissionBudget;
 use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::{limits::CallerLimits, target::FrameOperation};
@@ -53,13 +56,13 @@ pub enum FrameReplayPreparationRefusal {
         selected_operation: Option<Box<FrameOperation>>,
     },
     /// The original supplied token's cause.
-    #[error("frame preparation cancelled: {0:?}")]
-    Cancelled(CancelCause),
+    #[error("frame preparation stopped")]
+    Stopped(Box<StopRecord>),
 }
 impl From<ReplayRefusal> for FrameReplayPreparationRefusal {
     fn from(refusal: ReplayRefusal) -> Self {
         match refusal {
-            ReplayRefusal::Cancelled(cause) => Self::Cancelled(cause),
+            ReplayRefusal::Stopped(record) => Self::Stopped(record),
             other => Self::Native(Box::new(other)),
         }
     }
@@ -137,7 +140,9 @@ pub fn prepare_frame_replay_selection<'request>(
     caller: &CallerLimits,
     cancel: &Cancel,
 ) -> Result<PreparedFrameReplaySelection<'request>, FrameReplayPreparationRefusal> {
-    let (prepared, proved) = prepare_frame_source::<UseEmissionBudget>(request, caller, cancel)?;
+    let bounds = route_bounds(request.accounting_limits, cancel);
+    let exec = route_exec(&bounds);
+    let (prepared, proved) = prepare_frame_source::<UseEmissionBudget>(request, caller, &exec)?;
     let operation = request
         .replay_target
         .members
@@ -159,7 +164,7 @@ pub fn prepare_frame_replay_selection<'request>(
     let [model, object] = operation.object.segments() else {
         return Err(refusal(FrameReplayAssociationReason::Operation, None));
     };
-    poll(cancel)?;
+    poll(&exec)?;
     let site = locate_in_checked(
         &prepared.checked,
         prepared.package.as_str(),
@@ -189,7 +194,7 @@ pub fn prepare_frame_replay_selection<'request>(
     for (index, node) in proved.graph().nodes().enumerate() {
         #[cfg(test)]
         association_observer::visit(index);
-        poll(cancel)?;
+        poll(&exec)?;
         let key = proved.structural_key_at(index);
         let target =
             if key == Some(&anchor_key) && node.semantic_form().as_ref() == "operation_anchor" {
@@ -210,7 +215,7 @@ pub fn prepare_frame_replay_selection<'request>(
         anchor.ok_or_else(|| refusal(FrameReplayAssociationReason::MissingAnchor, Some(&site)))?;
     let frame =
         frame.ok_or_else(|| refusal(FrameReplayAssociationReason::MissingFrame, Some(&site)))?;
-    poll(cancel)?;
+    poll(&exec)?;
     Ok(PreparedFrameReplaySelection {
         request,
         prepared,
@@ -257,9 +262,6 @@ mod association_observer {
 #[path = "frame_selection_tests.rs"]
 mod tests;
 #[implements("FR-121-AC-43")]
-fn poll(cancel: &Cancel) -> Result<(), FrameReplayPreparationRefusal> {
-    cancel.poll();
-    cancel.cause().map_or(Ok(()), |cause| {
-        Err(FrameReplayPreparationRefusal::Cancelled(cause))
-    })
+fn poll(exec: &Exec<'_>) -> Result<(), FrameReplayPreparationRefusal> {
+    exec.poll().map_err(FrameReplayPreparationRefusal::Stopped)
 }

@@ -69,7 +69,9 @@ impl GraphReplayData<'_> {
             claim,
             reading,
         } = selection;
-        fsl_replay_certificate_check::model_check::replay::poll_cancel(cancel)?;
+        let bounds = fsl_replay_spine::route::route_bounds(selected.limits.meter, cancel);
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        fsl_replay_certificate_check::model_check::replay::poll_cancel(&exec)?;
         use crate::settlement_replay::TraceReplayRoute;
         if self.envelope.occurrence_key() != claim {
             return Err(ReplayRefusal::ModelGraphMismatch {
@@ -196,7 +198,7 @@ impl GraphReplayData<'_> {
                     reference_budget: selected.reference_budget.clone(),
                     identity: model_limits.identity,
                     replay_limits: self.limits,
-                    cancel,
+                    exec: &exec,
                 },
             )?,
         };
@@ -323,7 +325,7 @@ mod tests {
             normalization: Default::default(),
             observation: Default::default(),
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
-            meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
+            meter: fsl_replay_spine::route::test_limits(),
             emit: fsl_package_base::EmitLimits::fixture(),
         }
     }

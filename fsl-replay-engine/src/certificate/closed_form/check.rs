@@ -2,7 +2,7 @@
 //! Admit the closed-form source request before independent recomputation.
 
 use crate::certificate::source::{Compilation, SourcePhase, SourceRequest, SourceResult};
-use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 use fsl_replay_certificate_check::certificate::closed_form::{
     check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
     recompute::ClosedFormCheck,
@@ -18,7 +18,7 @@ pub struct ClosedFormInput<'a> {
     compilation: Compilation,
     claim: &'a ClaimTriple,
     result: &'a ClosedFormResult,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
 }
 
 impl AsRef<Compilation> for ClosedFormInput<'_> {
@@ -35,7 +35,7 @@ fn prepare_closed_form<'a>(
     item: &fsl_package_base::ObligationIdentity,
     claim: &'a ClaimTriple,
     result: &'a ClosedFormResult,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
 ) -> Result<SourceRequest<'a, ClosedFormInput<'a>>, CertificateRefusal> {
     let claim_identity = fsl_package_base::ObligationIdentity::from_claim_occurrence(claim)
         .map_err(CertificateRefusal::ObligationIdentity)?;
@@ -51,12 +51,12 @@ fn prepare_closed_form<'a>(
     Ok(SourceRequest {
         packages,
         selections: &[],
-        cancel,
+        exec,
         subject: ClosedFormInput {
             compilation: (request, limits),
             claim,
             result,
-            cancel,
+            exec,
         },
     })
 }
@@ -68,7 +68,7 @@ type ClosedFormStep<'a> = SourcePhase<
         &'a fsl_package_base::ObligationIdentity,
         &'a ClaimTriple,
         &'a ClosedFormResult,
-        &'a Cancel,
+        &'a Exec<'a>,
     ),
     SourceResult<ClosedFormInput<'a>>,
 >;
@@ -80,8 +80,8 @@ pub fn check_closed_form<'a>(
 ) -> Result<ControlFlow<ClosedFormCheck, SourceRequest<'a, ClosedFormInput<'a>>>, CertificateRefusal>
 {
     match step {
-        SourcePhase::Input((request, packages, item, claim, result, cancel)) => {
-            prepare_closed_form(request, packages, item, claim, result, cancel)
+        SourcePhase::Input((request, packages, item, claim, result, exec)) => {
+            prepare_closed_form(request, packages, item, claim, result, exec)
                 .map(ControlFlow::Continue)
         }
         SourcePhase::Compiled(source) => check_task_set(source).map(ControlFlow::Break),
@@ -95,11 +95,11 @@ fn check_task_set(
     let ClosedFormInput {
         claim,
         result,
-        cancel,
+        exec,
         ..
     } = source.subject;
     let recompiled = source.compiled.map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
     let schedule = check::CheckedSchedule::from_checked(checked, claim)?;
-    Ok(schedule.recompute(&result.outcome, cancel))
+    Ok(schedule.recompute(&result.outcome, exec))
 }

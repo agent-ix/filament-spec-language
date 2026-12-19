@@ -2,7 +2,7 @@
 //! Source-bound graph replay. Only a private compilation can resume this entry.
 
 use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
-use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::{
     bounds::ReplayLimits, certificate::subject::vocabulary::ModelTraceSubject, result::ReplayResult,
@@ -34,7 +34,7 @@ fn prepare_model_graph<'a>(
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
 ) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
     let GraphReplayEvidence {
         packages,
@@ -54,13 +54,13 @@ fn prepare_model_graph<'a>(
             reference_budget,
             identity,
             replay_limits,
-            cancel,
+            exec,
         },
     )?;
     Ok(SourceRequest {
         packages,
         selections: temporal_clock_selections,
-        cancel,
+        exec,
         subject,
     })
 }
@@ -74,7 +74,7 @@ pub fn replay_model_graph<'a>(step: GraphReplay<'a>) -> GraphVerdict<'a> {
 }
 
 /// The original source inputs or the compilation the checker requested.
-/// The default entry supplies an empty selection and a fresh cancellation handle.
+/// The default entry supplies an empty selection and a context of its own.
 pub type GraphReplay<'a> = SourcePhase<
     (
         ReplayRequestWire,
@@ -87,7 +87,7 @@ pub type GraphReplay<'a> = SourcePhase<
         Option<fsl_eval::simulation::model::ReferenceBudget>,
         filament_semantic_value::identity_limits::IdentityLimits,
         ReplayLimits,
-        &'a Cancel,
+        &'a Exec<'a>,
     ),
     SourceResult<GraphInput<'a>>,
 >;
@@ -120,7 +120,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
             reference_budget,
             identity,
             limits,
-            cancel,
+            exec,
         )) => prepare_model_graph(
             wire,
             GraphReplayEvidence {
@@ -134,7 +134,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
             reference_budget,
             identity,
             limits,
-            cancel,
+            exec,
         )
         .map(ControlFlow::Continue),
         SourcePhase::Compiled(source) => check_graph(source).map(ControlFlow::Break),

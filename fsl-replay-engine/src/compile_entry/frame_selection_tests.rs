@@ -15,6 +15,13 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+fn identifier(text: &str) -> Identifier {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    Identifier::construct(text.to_owned(), exec.bounds(), exec.storage().budget())
+        .expect("a valid identifier")
+}
+
 fn request() -> ReplayRequestWire {
     let model = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
     let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = \"example/config-version\";\npre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n";
@@ -27,9 +34,9 @@ fn request() -> ReplayRequestWire {
         &DependencyInput::default(),
         &RequestClocks::default(),
         &OperationName {
-            model: Identifier::new("Config").unwrap(),
-            object: Identifier::new("ConfigVersion").unwrap(),
-            operation: Identifier::new("attemptUpdate").unwrap(),
+            model: identifier("Config"),
+            object: identifier("ConfigVersion"),
+            operation: identifier("attemptUpdate"),
         },
     )
     .unwrap();
@@ -78,7 +85,11 @@ fn association_walk_cancels_before_remaining_genuine_proved_rows() {
         });
         let result = prepare_frame_replay_selection(&wire, &caller, &cancel);
         assert!(
-            matches!(result, Err(FrameReplayPreparationRefusal::Cancelled(actual)) if actual == cause)
+            matches!(
+                &result,
+                Err(FrameReplayPreparationRefusal::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::from(cause)
+            )
         );
         assert_eq!(
             visited.get(),
