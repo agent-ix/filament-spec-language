@@ -2719,7 +2719,11 @@ impl Scope {
 
     /// Build the bounded, source-free scope view consumed by evaluators.
     #[implements("FR-359-AC-2")]
-    pub fn scope_view(&self) -> filament_checked::model::scope::CheckedScopeView {
+    pub fn scope_view(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_checked::model::scope::CheckedScopeView, filament_exact::Stop> {
         use filament_checked::construct;
 
         let enums = self
@@ -2775,13 +2779,15 @@ impl Scope {
                 if !visited.insert(read_declaration.clone()) {
                     continue;
                 }
-                let Some(read_type) = self.types.composite(read_declaration.clone()) else {
+                let Some(read_type) = self.types.composite(&read_declaration, bounds, storage)?
+                else {
                     continue;
                 };
                 if let CompositeShape::Record(fields) = read_type.shape() {
                     for field in fields {
                         let field = RecordField::new(read_declaration.clone(), field.name());
-                        if let Some(slot) = self.record_slot(declaration.clone(), &field) {
+                        if let Some(slot) = self.record_slot(&declaration, &field, bounds, storage)?
+                        {
                             record_slots.insert((declaration.clone(), field), slot);
                         }
                     }
@@ -2789,7 +2795,11 @@ impl Scope {
                 pending.extend(read_type.supertypes().iter().cloned());
             }
         }
-        let dispatch_operations = self.dispatch_operations.clone();
+        let dispatch_operations = self
+            .dispatch_operations
+            .iter()
+            .map(|operation| operation.checked_copy(bounds, storage))
+            .collect::<Result<Vec<_>, _>>()?;
         // FR-400 "Imported graphs": once per library, in qualifier order,
         // each sharing the imported record's own checked graph.
         let imports = self
@@ -2805,17 +2815,17 @@ impl Scope {
                 )
             })
             .collect();
-        construct::checked_scope_view(
-            self.types.clone(),
+        Ok(construct::checked_scope_view(
+            self.types.checked_copy(bounds, storage)?,
             variant_types,
             enums,
-            self.operations.clone(),
+            self.operations.checked_copy(bounds, storage)?,
             record_slots,
             self.ieee_profile.is_some(),
             self.enum_member_index().clone(),
             dispatch_operations,
             imports,
-        )
+        ))
     }
 }
 
@@ -2880,7 +2890,22 @@ mod scope_view_tests {
             Vec::new(),
         );
 
-        let evaluator_scope = scope.scope_view();
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        let bounds = filament_exact::Bounds::new(values, filament_exact::Cancel::new());
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34);
+        let evaluator_scope = scope
+            .scope_view(&bounds, &storage)
+            .expect("the projection fits the bounds");
         let inherited = RecordField::new(base_key, "value");
         assert_eq!(evaluator_scope.record_slot(&child_key, &inherited), Some(1));
         assert_eq!(

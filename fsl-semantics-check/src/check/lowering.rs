@@ -7564,7 +7564,6 @@ impl<'a> Lowering<'a> {
                         .scope
                         .dispatch_operations()
                         .get(operation_index)
-                        .cloned()
                         .ok_or_else(|| {
                             fault(
                                 location,
@@ -7572,7 +7571,9 @@ impl<'a> Lowering<'a> {
                                     index: operation_index,
                                 },
                             )
-                        })?;
+                        })?
+                        .checked_copy(self.exact().bounds(), self.exact().storage())
+                        .map_err(stopped(location))?;
                     let table = self
                         .dispatch_tables
                         .get(selected.table)

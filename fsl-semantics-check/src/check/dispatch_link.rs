@@ -390,9 +390,9 @@ impl PackageDeclarations {
             return true;
         };
         let mut rows = linked.dispatch_operations;
-        let Some(original) = rows.first().cloned() else {
+        if rows.is_empty() {
             return true;
-        };
+        }
         let originals = rows.len();
         for receiver_type in self.receiver_types(view, call.owner) {
             if !state.charge(1, std::mem::size_of::<DispatchOperation>()) {
@@ -407,10 +407,14 @@ impl PackageDeclarations {
             {
                 continue;
             }
-            rows.push(DispatchOperation {
-                receiver_type,
-                ..original.clone()
+            let copied = state.observe_native(|_, exact| {
+                rows[0].checked_copy(exact.bounds(), exact.storage())
             });
+            let Ok(mut row) = copied else {
+                return false;
+            };
+            row.receiver_type = receiver_type;
+            rows.push(row);
         }
         state.supplemental_dispatch.extend(rows);
         true
