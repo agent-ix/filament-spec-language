@@ -41,6 +41,10 @@ pub(super) fn readmit_package_environment(
     existing: &TypeEnvironment,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let objects = objects.into_values().collect::<Vec<_>>();
+    let units = existing
+        .units()
+        .checked_copy(bounds, storage)
+        .map_err(|stop| super::stopped(Span { start: 0, end: 0 }, stop))?;
     admit_with_original_union_keys(
         composites.into_values().collect(),
         bounds,
@@ -51,7 +55,7 @@ pub(super) fn readmit_package_environment(
                 .map_err(Readmission::Assembly)
         },
     )
-    .map(|types| types.with_units(existing.units().clone()))
+    .map(|types| types.with_units(units))
     .map_err(|failure| match failure {
         Readmission::Assembly(refusal) => refusal,
         Readmission::Environment(error) => {

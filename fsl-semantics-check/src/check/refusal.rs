@@ -2756,9 +2756,9 @@ impl StateGraphCause {
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct ProvedInterval {
     /// The lower end, if bounded.
-    pub lower: Option<Integer>,
+    pub lower: Option<filament_exact::StorageBox<Integer>>,
     /// The upper end, if bounded.
-    pub upper: Option<Integer>,
+    pub upper: Option<filament_exact::StorageBox<Integer>>,
 }
 
 /// Diagnostic text associated with an operand whose obligation failed,
