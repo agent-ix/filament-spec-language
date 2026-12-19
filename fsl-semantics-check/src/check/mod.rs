@@ -389,8 +389,8 @@ pub mod test_support {
             _arguments: Vec<Value>,
             _bounds: &Bounds,
             _storage: &StorageBudget,
-        ) -> Result<Value, RewardEvaluationFailure> {
-            Ok(Value::Integer(Integer::from(0_i64)))
+        ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+            Ok(Ok(Value::Integer(Integer::from(0_i64))))
         }
     }
 }
@@ -1165,7 +1165,7 @@ pub struct SourceCheckedGraph {
     scope: Scope,
     /// Every compound unit retained from this check stage for later checked
     /// subexpression evaluation and standalone clause checking.
-    evaluation_units: FormedUnits,
+    evaluation_units: filament_exact::StorageBox<FormedUnits>,
     /// Each checked function's signature and identity index; the bodies are
     /// the checked graph's.
     functions: std::sync::Arc<FunctionIndex>,
@@ -1386,10 +1386,10 @@ pub struct SourceCheckedGraph {
     /// FR-1036: source names and declaration spans for emitted synthesis claims.
     synthesis_claims: Vec<CheckedSynthesisClaim>,
     /// FR-754: checked synthesis expressions retained for the bounded runner.
-    syntheses: Vec<CheckedSynthesis>,
+    syntheses: filament_exact::StorageBox<Vec<CheckedSynthesis>>,
     /// FSpec FR-819: checked hybrid plan declarations, kept outside the
     /// finite-value synthesis request contract.
-    hybrid_syntheses: Vec<CheckedHybridSynthesis>,
+    hybrid_syntheses: filament_exact::StorageBox<Vec<CheckedHybridSynthesis>>,
     /// FR-447: every checked hybrid model, in declaration order.
     hybrid_models: Vec<CheckedHybridModel>,
     /// FR-447: every checked hybrid claim, in declaration order.
@@ -2544,6 +2544,108 @@ impl PackageDeclarations {
 }
 
 impl SourceCheckedGraph {
+    /// A copy of this graph under `bounds` and `storage`: retained shared
+    /// records are shared, everything else is copied.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            use_captures: self.use_captures.clone(),
+            checked: self.checked.clone(),
+            source: self.source.clone(),
+            profile_selections: self.profile_selections.clone(),
+            sources: self.sources.clone(),
+            source_owners: self.source_owners.clone(),
+            function_sources: self.function_sources.clone(),
+            scope: self.scope.checked_copy(bounds, storage)?,
+            evaluation_units: self.evaluation_units.clone(),
+            functions: self.functions.clone(),
+            occurrences: self.occurrences.clone(),
+            parameter_spans: self.parameter_spans.clone(),
+            requirements: self.requirements.clone(),
+            semantic_graph: self.semantic_graph.checked_copy(bounds, storage)?,
+            function_check_modes: self.function_check_modes.clone(),
+            dependency_references: self.dependency_references.clone(),
+            equality_producer_data: self.equality_producer_data.clone(),
+            equality_producer_identities: self.equality_producer_identities.clone(),
+            dispatch_producer_decisions: self.dispatch_producer_decisions.clone(),
+            clause_populations: self.clause_populations.clone(),
+            form_spans: self.form_spans.clone(),
+            type_spans: self.type_spans.clone(),
+            site_spans: self.site_spans.clone(),
+            synthesized_spans: self.synthesized_spans.clone(),
+            clause_declaration_spans: self.clause_declaration_spans.clone(),
+            embedding: self.embedding.clone(),
+            selected_views: self.selected_views.clone(),
+            selected_rows: self.selected_rows.clone(),
+            operation_effects: self.operation_effects.clone(),
+            operation_bodies: self.operation_bodies.clone(),
+            model_roots: self.model_roots.clone(),
+            model_correspondence_keys: self.model_correspondence_keys.clone(),
+            model_root_locations: self.model_root_locations.clone(),
+            header_layers: self.header_layers.clone(),
+            assurance_profile_selected: self.assurance_profile_selected.clone(),
+            source_packages: self.source_packages.clone(),
+            source_object_identity_fields: self.source_object_identity_fields.clone(),
+            extension_selections: self.extension_selections.clone(),
+            extension_definitions: self.extension_definitions.clone(),
+            time_sources: self.time_sources.clone(),
+            time_source_root_keys: self.time_source_root_keys.clone(),
+            time_units: self.time_units.clone(),
+            state_clause_facts: self.state_clause_facts.clone(),
+            operation_clause_facts: self.operation_clause_facts.clone(),
+            type_invariant_facts: self.type_invariant_facts.clone(),
+            timed_model_facts: self.timed_model_facts.clone(),
+            source_clock_members: self.source_clock_members.clone(),
+            source_parameter_nodes: self.source_parameter_nodes.clone(),
+            source_value_member_nodes: self.source_value_member_nodes.clone(),
+            source_result_nodes: self.source_result_nodes.clone(),
+            clock_declaration_table: self.clock_declaration_table.clone(),
+            refinement_facts: self.refinement_facts.clone(),
+            abstractions: self.abstractions.clone(),
+            model_names: self.model_names.clone(),
+            abstraction: self.abstraction.clone(),
+            guarantee_forms: self.guarantee_forms.clone(),
+            guarantees: self.guarantees.clone(),
+            induction_forms: self.induction_forms.clone(),
+            inductions: self.inductions.clone(),
+            composition_forms: self.composition_forms.clone(),
+            compositions: self.compositions.clone(),
+            verification_plans: self.verification_plans.clone(),
+            verification_plan_domain_keys: self.verification_plan_domain_keys.clone(),
+            temporal_subject_aliases: self.temporal_subject_aliases.clone(),
+            predicate_names: self.predicate_names.clone(),
+            protocol_facts: self.protocol_facts.clone(),
+            protocol_order: self.protocol_order.clone(),
+            protocol_refusals: self.protocol_refusals.clone(),
+            unit_refusals: self.unit_refusals.clone(),
+            unit_refusal_region: self.unit_refusal_region.clone(),
+            protocol_classes: self.protocol_classes.clone(),
+            temporal_clause_facts: self.temporal_clause_facts.clone(),
+            hyper_clause_facts: self.hyper_clause_facts.clone(),
+            finite_hyper_nodes: self.finite_hyper_nodes.clone(),
+            step_relation_facts: self.step_relation_facts.clone(),
+            step_relation_lowerings: self.step_relation_lowerings.clone(),
+            state_graph_claim_facts: self.state_graph_claim_facts.clone(),
+            synthesis_claims: self.synthesis_claims.clone(),
+            syntheses: self.syntheses.clone(),
+            hybrid_syntheses: self.hybrid_syntheses.clone(),
+            hybrid_models: self.hybrid_models.clone(),
+            hybrid_claims: self.hybrid_claims.clone(),
+            hybrid_claim_sites: self.hybrid_claim_sites.clone(),
+            probabilistic_facts: self.probabilistic_facts.clone(),
+            task_set_facts: self.task_set_facts.clone(),
+            model_non_owners: self.model_non_owners.clone(),
+            attempt_spans: self.attempt_spans.clone(),
+        })
+    }
+
     /// Populations checked for the exact claim of a source temporal clause.
     pub fn temporal_clause_populations(
         &self,
@@ -2613,7 +2715,9 @@ impl SourceCheckedGraph {
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
         let relation = shared.check_abstraction(bindings)?.with_sites(sites);
-        let mut graph = Self::clone(shared);
+        let mut graph = shared
+            .checked_copy(bounds, storage)
+            .map_err(|stop| vec![AbstractionRefusal::Stopped(stop)])?;
         graph.abstraction = Some(relation);
         graph.derive_guarantees().map_err(|found| {
             found
@@ -2629,6 +2733,8 @@ impl SourceCheckedGraph {
                 .into_iter()
                 .map(|refusal| match *refusal.cause {
                     CheckCause::Abstraction(cause) => *cause,
+                    // A stop is the observed cause, never a finding.
+                    CheckCause::Stopped(stop) => AbstractionRefusal::Stopped(stop),
                     // Every other refusal of the derivation is an invariant.
                     _ => AbstractionRefusal::Internal(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -4210,22 +4316,37 @@ impl SourceCheckedGraph {
     }
 
     /// FR-898: the checked finite-hyper body as a standalone expression
-    /// owned by this graph, ready for one tuple's field values.
-    pub fn finite_hyper_expression(&self, name: &str) -> Option<ExpressionRecord> {
-        let clause = self
+    /// owned by this graph, ready for one tuple's field values, copied under
+    /// `bounds` and `storage`. `Ok(None)` when no finite hyper clause is
+    /// named `name`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the copy.
+    pub fn finite_hyper_expression(
+        &self,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<ExpressionRecord>, filament_exact::Stop> {
+        let Some(clause) = self
             .finite_hyper_nodes
             .iter()
-            .find(|clause| clause.name() == name)?;
-        Some(filament_checked::construct::expression_record(
+            .find(|clause| clause.name() == name)
+        else {
+            return Ok(None);
+        };
+        let exact = exact_ops::Exact::new(bounds, storage);
+        Ok(Some(filament_checked::construct::expression_record(
             self.checked.identity().clone(),
             filament_checked::construct::checked_expression(
-                clause.body_parameters().to_vec(),
-                clause.typed_body().clone(),
+                declaration_copy::parameters(clause.body_parameters(), bounds, storage)?,
+                source_facts::copy_body(clause.typed_body(), exact)?,
                 clause.body_slots(),
-                self.evaluation_units.clone(),
+                self.evaluation_units.checked_copy(bounds, storage)?,
             ),
             self.checked.effective_limits(),
-        ))
+        )))
     }
 
     /// What the checker keeps beside each step relation, in the order of
@@ -4408,31 +4529,43 @@ impl SourceCheckedGraph {
     /// The checked anchor of the operation named by `object` and
     /// `operation_name` in this unit's source model, when a clause or attempt
     /// admitted one. The caller supplies the checked declaration key and the
-    /// operation name retained by its source package record.
+    /// operation name retained by its source package record. The
+    /// operation is resolved under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the resolution.
     pub fn source_operation_anchor(
         &self,
         object: &filament_checked::key::DeclarationKey,
         operation_name: &str,
-    ) -> Option<filament_exact::NodeKey> {
-        let context = self.checked.owner_types().get(object)?.clone();
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        let Some(context) = self.checked.owner_types().get(object) else {
+            return Ok(None);
+        };
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
-        } = self
-            .scope
-            .operations()
-            .resolve(self.scope.types(), context, operation_name)
+        } = self.scope.operations().resolve(
+            self.scope.types(),
+            context.clone(),
+            operation_name,
+            bounds,
+            storage,
+        )?
         else {
-            return None;
+            return Ok(None);
         };
-        self.checked
+        Ok(self.checked
             .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
                     && frame.operation().declaration().name() == operation.name()
             })
-            .map(CheckedOperationFrame::anchor)
+            .map(CheckedOperationFrame::anchor))
     }
 
     /// FR-116, FR-121: whether `object` names a declaration of the `model`
@@ -4572,11 +4705,22 @@ impl SourceCheckedGraph {
     /// graph.operation_frame(&format!("Config::ConfigVersion::attemptUpdate"));
     /// # }
     /// ```
+    ///
+    /// The operation is resolved under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the resolution.
     pub fn operation_frame(
         &self,
         selection: &OperationSelection,
-    ) -> Option<(filament_exact::EffectiveId, &CheckedOperationFrame)> {
-        let context = self.checked.owner_types().get(selection.object())?.clone();
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<(filament_exact::EffectiveId, &CheckedOperationFrame)>, filament_exact::Stop>
+    {
+        let Some(context) = self.checked.owner_types().get(selection.object()) else {
+            return Ok(None);
+        };
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
@@ -4584,36 +4728,51 @@ impl SourceCheckedGraph {
             self.scope.types(),
             context.clone(),
             selection.operation().as_str(),
-        )
+            bounds,
+            storage,
+        )?
         else {
-            return None;
+            return Ok(None);
         };
-        self.checked
+        Ok(self
+            .checked
             .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
                     && frame.operation().declaration().name() == operation.name()
             })
-            .map(|frame| (context, frame))
+            .map(|frame| (context.clone(), frame)))
     }
 
     /// FR-116: whether the operation `selection` names resolves to no single
     /// operation because two supertypes of its owner expose that name
     /// and neither is more derived than the other (FSpec FR-342
-    /// `ambiguous_declaration`).
-    pub fn operation_is_ambiguous(&self, selection: &OperationSelection) -> bool {
+    /// `ambiguous_declaration`). The operation is resolved under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the resolution.
+    pub fn operation_is_ambiguous(
+        &self,
+        selection: &OperationSelection,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         let Some(context) = self.checked.owner_types().get(selection.object()) else {
-            return false;
+            return Ok(false);
         };
-        matches!(
+        Ok(matches!(
             self.scope.operations().resolve(
                 self.scope.types(),
                 context.clone(),
                 selection.operation().as_str(),
-            ),
+                bounds,
+                storage,
+            )?,
             filament_checked::model::operation::OperationLookup::Ambiguous(_)
-        )
+        ))
     }
 
     /// FSpec FR-485 "Forms": the operation frame whose
@@ -4702,11 +4861,21 @@ impl SourceCheckedGraph {
 
     /// ADR-013 O-07: every occurrence `check` recorded, as (node, origin,
     /// location), ascending by node and role, each role in ordinal order.
-    /// FR-093: every lowered node has at least one.
+    /// FR-093: every lowered node has at least one. The nodes are ordered
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the ordering.
     pub fn occurrences(
         &self,
-    ) -> impl Iterator<Item = (filament_exact::NodeKey, filament_exact::Origin, &Location)> {
-        self.occurrences.iter()
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<
+        impl Iterator<Item = (filament_exact::NodeKey, filament_exact::Origin, &Location)>,
+        filament_exact::Stop,
+    > {
+        self.occurrences.iter(exact_ops::Exact::new(bounds, storage))
     }
 
     /// This package's requirement records (ADR-012 §13.5, ADR-011 E7): one

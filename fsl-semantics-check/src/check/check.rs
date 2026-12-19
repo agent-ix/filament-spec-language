@@ -1626,6 +1626,19 @@ impl Scope {
         Ok(Some(scope))
     }
 
+    /// This scope copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        self.copied_over(self.types.checked_copy(bounds, storage)?, bounds, storage)
+    }
+
     /// This scope over `types`, every other part copied under `bounds` and
     /// `storage`.
     fn copied_over(

@@ -274,6 +274,23 @@ pub(in crate::check) fn assemble(
             claim_populations: BTreeMap::new(),
         },
     );
+    // The retained records the graph shares with its copies.
+    let retained = |stop: filament_exact::Stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    };
+    let (bounds, storage) = (budget.contract_exec.bounds(), budget.contract_exec.storage());
+    let evaluation_units =
+        filament_exact::StorageBox::admitted(lowered.evaluation_units, bounds, storage)
+            .map_err(retained)?;
+    let checked_syntheses =
+        filament_exact::StorageBox::admitted(checked_syntheses, bounds, storage)
+            .map_err(retained)?;
+    let checked_hybrid_syntheses =
+        filament_exact::StorageBox::admitted(claims.checked_hybrid_syntheses, bounds, storage)
+            .map_err(retained)?;
     let mut graph = SourceCheckedGraph {
         checked: std::sync::Arc::new(checked),
         source: environment.source,
@@ -282,7 +299,7 @@ pub(in crate::check) fn assemble(
         source_owners: unit.source_owners,
         function_sources: unit.function_sources,
         scope,
-        evaluation_units: lowered.evaluation_units,
+        evaluation_units,
         functions: std::sync::Arc::new(function_index),
         occurrences: lowered.occurrences,
         parameter_spans: lowered.parameter_spans,
@@ -363,7 +380,7 @@ pub(in crate::check) fn assemble(
             })
             .collect(),
         syntheses: checked_syntheses,
-        hybrid_syntheses: claims.checked_hybrid_syntheses,
+        hybrid_syntheses: checked_hybrid_syntheses,
         hybrid_models: claims.checked_hybrid_models,
         hybrid_claims: claims.checked_hybrid_claim_list,
         hybrid_claim_sites: records.hybrid_claim_sites,

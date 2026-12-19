@@ -3386,26 +3386,37 @@ impl<'c, 'a> Checker<'c, 'a> {
                 .find(|(key, _)| **key == object.concrete_type)
                 .map(|(_, id)| id);
             if let Some(id) = mapped {
-                match super::state_clause::population_of(concrete, id, scope.types()) {
-                    Ok(domain) => roots.initial.extend(domain),
+                let exact = Exact::new(&self.bounds, &self.storage);
+                match super::state_clause::population_of(concrete, id, scope.types(), exact) {
+                    Ok(Ok(domain)) => roots.initial.extend(domain),
                     // A type with an operation row has refused at that row.
-                    Err(keys) if !ambiguous => {
+                    Ok(Err(keys)) if !ambiguous => {
                         self.ambiguous_populations(name_span, &object.concrete_type.node, &keys);
                         ambiguous = true;
                     }
-                    Err(_) => {}
+                    Ok(Err(_)) => {}
+                    Err(stop) => {
+                        self.findings.stopped(&stop);
+                        return None;
+                    }
                 }
             }
             for field in &object.fields {
+                let exact = Exact::new(&self.bounds, &self.storage);
                 match super::state_clause::walked_populations(
                     field.expression.body.root(),
                     concrete,
                     scope,
+                    exact,
                 ) {
-                    Ok(walked) => roots.mapping.extend(walked),
-                    Err(keys) => {
+                    Ok(Ok(walked)) => roots.mapping.extend(walked),
+                    Ok(Err(keys)) => {
                         self.ambiguous_populations(name_span, &object.concrete_type.node, &keys);
                         ambiguous = true;
+                    }
+                    Err(stop) => {
+                        self.findings.stopped(&stop);
+                        return None;
                     }
                 }
             }
@@ -3560,7 +3571,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                     std::slice::from_ref(self.concrete_side.model),
                     object.id.clone(),
                     types,
-                );
+                    Exact::new(&self.bounds, &self.storage),
+                )?;
                 steps.push((
                     index,
                     StepRowDraft {

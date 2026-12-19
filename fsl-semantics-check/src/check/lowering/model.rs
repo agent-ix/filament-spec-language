@@ -557,6 +557,47 @@ pub struct SelectedModelUnion {
     pub cases: Vec<SelectedModelUnionCase>,
 }
 
+impl SelectedModelUnion {
+    /// This union's facts copied under `bounds` and `storage`.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut cases = Vec::new();
+        cases.try_reserve_exact(self.cases.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .cases
+                    .len()
+                    .saturating_mul(std::mem::size_of::<SelectedModelUnionCase>()),
+            })
+        })?;
+        for case in &self.cases {
+            cases.push(SelectedModelUnionCase {
+                name: case.name.clone(),
+                position: case.position,
+                original_identity: case.original_identity.clone(),
+                payload: match &case.payload {
+                    SelectedModelUnionPayload::None => SelectedModelUnionPayload::None,
+                    SelectedModelUnionPayload::Clock => SelectedModelUnionPayload::Clock,
+                    SelectedModelUnionPayload::Data {
+                        node,
+                        original_type,
+                    } => SelectedModelUnionPayload::Data {
+                        node: node.clone(),
+                        original_type: original_type.checked_copy(bounds, storage)?,
+                    },
+                },
+            });
+        }
+        Ok(Self {
+            selected_document: self.selected_document.clone(),
+            cases,
+        })
+    }
+}
+
 /// Selected model member facts retained for one lowered enum case node.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedModelEnumMember {

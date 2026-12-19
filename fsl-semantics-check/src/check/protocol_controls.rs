@@ -22,7 +22,7 @@
 use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::ValueType;
+use filament_exact::{Stop, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -34,6 +34,7 @@ use fsl_forms::{
 };
 use fsl_foundation::Span;
 
+use super::exact_ops::Exact;
 use super::lowering::{protocol_location, ProtocolSite};
 use super::protocol_obligation::{model_state_reads, span_of, type_body, wraps, Goal};
 use super::refusal::{
@@ -48,6 +49,29 @@ use filament_checked::model::protocol::{
     CheckedChannel, CheckedOrdering, CheckedRelationship, CheckedRole, ConnectionDirection,
 };
 use filament_checked::CheckedBody;
+
+/// `value_type` copied under `exact`; a stop is recorded at `span` as the
+/// observed cause and `None` returned.
+fn copied(
+    value_type: &ValueType,
+    exact: Exact<'_>,
+    span: Span,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
+) -> Option<ValueType> {
+    match value_type.checked_copy(exact.bounds(), exact.storage()) {
+        Ok(copy) => Some(copy),
+        Err(stop) => {
+            stopped(&stop, span, refusals);
+            None
+        }
+    }
+}
+
+/// Record the kernel `stop` at `span` as the observed cause.
+fn stopped(stop: &Stop, span: Span, refusals: &mut Vec<(Span, SemanticCheckRefusal)>) {
+    let location = Location::root(Origin::Expression);
+    refusals.push((span, super::stage_exec::stop_refusal(&location, stop)));
+}
 
 fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
@@ -114,7 +138,7 @@ pub(super) fn check(
         }
         // A name that is no type at all is the missing-type refusal of
         // `protocol_clause::content`.
-        let types = scope.for_declaration(&protocol.name.name);
+        let types = scope.for_declaration(&protocol.name.name, keys.exact());
         if types.object_type_named(name).is_none() && !types.named_types(name).is_empty() {
             refusals.push((
                 role.context.span,
@@ -148,7 +172,7 @@ pub(super) fn check(
     }
     refuse_duplicate_channels(&protocol.channels, &mut refusals);
     refuse_fifo_binder_clashes(protocol, &mut refusals);
-    check_messages(protocol, scope, &mut refusals);
+    check_messages(protocol, scope, keys.exact(), &mut refusals);
 
     for parallel in &protocol.parallels {
         check_join(protocol, parallel, &mut refusals);
@@ -219,7 +243,7 @@ fn check_channel(
             ));
         }
     }
-    let carries = match resolve_form(&scope.for_declaration(protocol), &channel.carries) {
+    let carries = match resolve_form(&scope.for_declaration(protocol, keys.exact()), &channel.carries) {
         Ok(value @ ValueType::Reference(_)) if channel.via.is_some() => Some(value),
         Ok(ValueType::Reference(_) | ValueType::Population(_)) => {
             let name = match &channel.carries.head {
@@ -259,6 +283,7 @@ fn check_channel(
         checked_roles,
         models,
         carries.as_ref(),
+        keys.exact(),
         refusals,
     );
     let ordering = match &channel.ordering.value {
@@ -306,6 +331,7 @@ fn check_channel_connection(
     roles: &[CheckedRole],
     models: &[super::lowering::AdmittedModel],
     carries: Option<&ValueType>,
+    exact: Exact<'_>,
     refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) -> Option<filament_checked::key::DeclarationKey> {
     let via = channel.via.as_ref()?;
@@ -413,12 +439,16 @@ fn check_channel_connection(
         _ => false,
     };
     if !conforms {
+        let actual = match carries {
+            Some(carries) => copied(carries, exact, channel.carries.span, refusals)?,
+            None => ValueType::Boolean,
+        };
         refusals.push((
             channel.carries.span,
             refusal(ProtocolAnchorCause::ChannelConnectionCarries {
                 channel: channel.name.name.clone(),
                 expected: Box::new(expected_type),
-                actual: Box::new(carries.cloned().unwrap_or(ValueType::Boolean)),
+                actual: Box::new(actual),
                 span: channel.carries.span,
             }),
         ));
@@ -442,7 +472,7 @@ fn check_fifo(
 ) -> Option<CheckedOrdering> {
     let name = channel.name.name.as_str();
     let binder_type = match resolve_form(
-        &keys.declarations.scope.for_declaration(protocol),
+        &keys.declarations.scope.for_declaration(protocol, keys.exact()),
         &binder.value_type,
     ) {
         Ok(binder_type) => binder_type,
@@ -460,19 +490,23 @@ fn check_fifo(
     };
     if let Some(carries) = carries {
         if *carries != binder_type {
+            let expected = copied(carries, keys.exact(), binder.value_type.span, refusals)?;
             refusals.push((
                 binder.value_type.span,
                 refusal(ProtocolAnchorCause::CarriesMismatch {
                     channel: name.to_owned(),
-                    expected: Box::new(carries.clone()),
-                    actual: Box::new(binder_type.clone()),
+                    expected: Box::new(expected),
+                    actual: Box::new(binder_type),
                     span: binder.value_type.span,
                 }),
             ));
             return None;
         }
     }
-    let bound = [(binder.name.name.clone(), binder_type.clone())];
+    let bound = [(
+        binder.name.name.clone(),
+        copied(&binder_type, keys.exact(), binder.value_type.span, refusals)?,
+    )];
     // The key is lowered into the channel's node, so its tree is rooted at
     // that channel's own key site (FR-096).
     let site = protocol_location(protocol, ProtocolSite::ChannelKey(name));
@@ -563,9 +597,16 @@ fn check_fifo(
         ),
         spans: key.spans.clone(),
     };
+    let key_span = span_of(key, &Location::root(Origin::Expression));
     let operands = [
-        ("left".to_owned(), key_type.clone()),
-        ("right".to_owned(), key_type.clone()),
+        (
+            "left".to_owned(),
+            copied(&key_type, keys.exact(), key_span, refusals)?,
+        ),
+        (
+            "right".to_owned(),
+            copied(&key_type, keys.exact(), key_span, refusals)?,
+        ),
     ];
     if keys
         .type_key(&equal, &operands, Goal::Boolean, &site)
@@ -590,6 +631,11 @@ fn check_fifo(
 }
 
 impl Keys<'_, '_, '_> {
+    /// The bounds and storage of this check.
+    fn exact(&self) -> Exact<'_> {
+        Exact::new(self.cx.exec.bounds(), self.cx.exec.storage())
+    }
+
     /// `form` checked through the clause checker over `bound` alone.
     fn type_key(
         &mut self,
@@ -618,6 +664,7 @@ impl Keys<'_, '_, '_> {
 fn check_messages(
     protocol: &ProtocolDeclarationForm,
     scope: &Scope,
+    exact: Exact<'_>,
     refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) {
     for (index, declaration) in protocol.declarations.iter().enumerate() {
@@ -645,7 +692,7 @@ fn check_messages(
             // Two channels of one name refuse at their declarations.
             _ => continue,
         };
-        let types = scope.for_declaration(&protocol.name.name);
+        let types = scope.for_declaration(&protocol.name.name, exact);
         let Ok(expected) = resolve_form(&types, &channel.carries) else {
             continue;
         };

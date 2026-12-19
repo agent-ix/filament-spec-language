@@ -706,7 +706,86 @@ impl fmt::Debug for SemanticGraph {
     }
 }
 
+impl SemanticNode {
+    /// This node copied under `bounds` and `storage`.
+    fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            key: self.key.clone(),
+            recursion: self.recursion.clone(),
+            nominal: self
+                .nominal
+                .as_ref()
+                .map(|nominal| nominal.checked_copy(bounds, storage))
+                .transpose()?,
+            content: self.content.clone(),
+        })
+    }
+}
+
+impl SourceCollection {
+    /// These facts copied under `bounds` and `storage`.
+    fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            value_type: self.value_type.checked_copy(bounds, storage)?,
+            base: self.base.clone(),
+            element: self.element.clone(),
+            key: self.key.clone(),
+        })
+    }
+}
+
+/// An empty hash map with room for `count` entries, or the allocation stop.
+fn hash_map_for<K: Eq + std::hash::Hash, V>(count: usize) -> Result<HashMap<K, V>, Stop> {
+    let mut map = HashMap::new();
+    map.try_reserve(count).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: count.saturating_mul(std::mem::size_of::<(K, V)>()),
+        })
+    })?;
+    Ok(map)
+}
+
 impl SemanticGraph {
+    /// This graph copied under `bounds` and `storage`: every node, its
+    /// retained types and the ranked order.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of a copy.
+    pub(crate) fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut nodes = hash_map_for(self.nodes.len())?;
+        for (key, node) in &self.nodes {
+            bounds.poll()?;
+            nodes.insert(key.clone(), node.checked_copy(bounds, storage)?);
+        }
+        let mut integer_intervals = hash_map_for(self.integer_intervals.len())?;
+        for (interval, key) in &self.integer_intervals {
+            integer_intervals.insert(interval.checked_copy(bounds, storage)?, key.clone());
+        }
+        let mut selected_model_unions = BTreeMap::new();
+        for (key, union) in &self.selected_model_unions {
+            selected_model_unions.insert(key.clone(), union.checked_copy(bounds, storage)?);
+        }
+        let mut collection_nodes = BTreeMap::new();
+        for (key, collection) in &self.collection_nodes {
+            collection_nodes.insert(key.clone(), collection.checked_copy(bounds, storage)?);
+        }
+        Ok(Self {
+            nodes,
+            integer_intervals,
+            selected_operation_members: self.selected_operation_members.clone(),
+            selected_model_enum_declarations: self.selected_model_enum_declarations.clone(),
+            selected_model_enum_members: self.selected_model_enum_members.clone(),
+            selected_model_unions,
+            source_enum_declarations: self.source_enum_declarations.clone(),
+            source_enum_members: self.source_enum_members.clone(),
+            composite_nodes: self.composite_nodes.clone(),
+            collection_nodes,
+            clock_size_places: self.clock_size_places.clone(),
+            order: self.order.clone(),
+        })
+    }
+
     fn replace_declared_node(&mut self, key: NodeKey, content: NodeContent) {
         self.nodes
             .insert(key.clone(), SemanticNode::declared(key, content));

@@ -3,13 +3,14 @@
 //! plan synthesis. Hybrid real variables stay in the hybrid term language;
 //! they are not assigned finite `ValueType::Rational` domains.
 
-use filament_exact::{IntegerInterval, Rational};
+use filament_exact::{IntegerInterval, Stop};
 use fsl_forms::{BinaryOperator, ExprId, ExprNode, Expression, HybridForm, SynthesisForm};
 use ix_trace_rs::implements;
 
 use super::hybrid::{
     CheckedHybridModel, HybridDeclaration, HybridModelIndex, HybridTerm, ModeIndex,
 };
+use super::exact_ops::Exact;
 use super::refusal::{CheckingLimitKind, CheckingStage, StageLimitCause};
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 
@@ -29,7 +30,7 @@ pub enum HybridPlanGoal {
 }
 
 /// A source synthesis whose grammar names a checked hybrid declaration.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedHybridSynthesis {
     source_index: usize,
     form: SynthesisForm,
@@ -108,6 +109,7 @@ pub(crate) fn check_forms(
         scope,
         source_owners,
         node_limit,
+        exact,
     } = inputs;
     let mut checked = Vec::new();
     for (source_index, form) in forms.iter().enumerate() {
@@ -157,7 +159,9 @@ pub(crate) fn check_forms(
                 filament_exact::IllTypedCause::TypeMismatch,
             )]);
         }
-        let goal = check_goal(&form.satisfies, &form.name.name, model).ok_or_else(|| {
+        let goal = check_goal(&form.satisfies, &form.name.name, model, *exact)
+            .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?;
+        let goal = goal.ok_or_else(|| {
             vec![SemanticCheckRefusal {
                 location: super::lowering::synthesis_satisfies_location(
                     source_index,
@@ -193,7 +197,9 @@ pub(crate) fn check_forms(
             model_form: declaration.form.clone(),
             source_reference: unit.cloned(),
             model: model_index,
-            lengths: lengths.clone(),
+            lengths: lengths
+                .checked_copy(exact.bounds(), exact.storage())
+                .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?,
             goal,
         });
     }
@@ -209,6 +215,9 @@ pub(crate) struct SynthesisInputs<'a> {
     pub(crate) source_owners:
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     pub(crate) node_limit: u64,
+    /// The bounds and storage the plan length and goal constants are copied
+    /// and built under.
+    pub(crate) exact: Exact<'a>,
 }
 
 #[implements("FSpec-FR-819-AC-1")]
@@ -246,13 +255,15 @@ fn goal_node_count(goal: &HybridPlanGoal) -> u64 {
     }
 }
 
-/// Check the terminal goal shapes supported by this source plan adapter.
+/// Check the terminal goal shapes supported by this source plan adapter;
+/// `None` for an unsupported shape. Constants are built under `exact`.
 #[implements("FSpec-FR-819-AC-1")]
 fn check_goal(
     form: &fsl_forms::ExpressionForm,
     candidate: &str,
     model: &CheckedHybridModel,
-) -> Option<HybridPlanGoal> {
+    exact: Exact<'_>,
+) -> Result<Option<HybridPlanGoal>, Stop> {
     let expression = &form.expression;
     let root = expression.root_id();
     let ExprNode::Binary {
@@ -261,24 +272,26 @@ fn check_goal(
         right,
     } = expression.at(root).node()
     else {
-        return None;
+        return Ok(None);
+    };
+    let continuous = || -> Result<Option<HybridPlanGoal>, Stop> {
+        Ok(
+            continuous_goal(expression, *left, *right, *operator, candidate, model, exact)?
+                .map(HybridPlanGoal::Continuous),
+        )
     };
     let equal = match operator {
         BinaryOperator::Equal => true,
         BinaryOperator::NotEqual => false,
-        _ => {
-            return continuous_goal(expression, *left, *right, *operator, candidate, model)
-                .map(HybridPlanGoal::Continuous)
-        }
+        _ => return continuous(),
     };
     if let Some(mode) = mode_goal(expression, *left, *right, candidate, model) {
-        return Some(HybridPlanGoal::FinalMode { mode, equal });
+        return Ok(Some(HybridPlanGoal::FinalMode { mode, equal }));
     }
     if let Some(mode) = mode_goal(expression, *right, *left, candidate, model) {
-        return Some(HybridPlanGoal::FinalMode { mode, equal });
+        return Ok(Some(HybridPlanGoal::FinalMode { mode, equal }));
     }
-    continuous_goal(expression, *left, *right, *operator, candidate, model)
-        .map(HybridPlanGoal::Continuous)
+    continuous()
 }
 
 #[implements("FSpec-FR-819-AC-1")]
@@ -320,7 +333,8 @@ fn continuous_goal(
     operator: BinaryOperator,
     candidate: &str,
     model: &CheckedHybridModel,
-) -> Option<HybridTerm> {
+    exact: Exact<'_>,
+) -> Result<Option<HybridTerm>, Stop> {
     let operator = match operator {
         BinaryOperator::Equal => super::hybrid::CompareOp::Eq,
         BinaryOperator::NotEqual => super::hybrid::CompareOp::Ne,
@@ -328,40 +342,55 @@ fn continuous_goal(
         BinaryOperator::LessOrEqual => super::hybrid::CompareOp::Le,
         BinaryOperator::Greater => super::hybrid::CompareOp::Gt,
         BinaryOperator::GreaterOrEqual => super::hybrid::CompareOp::Ge,
-        _ => return None,
+        _ => return Ok(None),
     };
-    let left = real_term(expression, left, candidate, model)?;
-    let right = real_term(expression, right, candidate, model)?;
-    Some(HybridTerm::Compare(
+    let Some(left) = real_term(expression, left, candidate, model, exact)? else {
+        return Ok(None);
+    };
+    let Some(right) = real_term(expression, right, candidate, model, exact)? else {
+        return Ok(None);
+    };
+    Ok(Some(HybridTerm::Compare(
         operator,
         Box::new(left),
         Box::new(right),
-    ))
+    )))
 }
 
+/// The real term `id` denotes, `None` for an unsupported shape; a constant
+/// is built under `exact`.
 #[implements("FSpec-FR-819-AC-1")]
 fn real_term(
     expression: &Expression,
     id: ExprId,
     candidate: &str,
     model: &CheckedHybridModel,
-) -> Option<HybridTerm> {
-    match expression.at(id).node() {
+    exact: Exact<'_>,
+) -> Result<Option<HybridTerm>, Stop> {
+    let term = |id| real_term(expression, id, candidate, model, exact);
+    Ok(match expression.at(id).node() {
         ExprNode::Integer(value) => {
-            Some(HybridTerm::Constant(Rational::from_integer(value.clone())))
+            let value = value.to_integer(exact.bounds(), exact.storage())?;
+            Some(HybridTerm::Constant(exact.of_integer(&value)?))
         }
         ExprNode::Rational(numerator, denominator) => {
-            Rational::new(numerator.clone(), denominator.clone())
-                .ok()
-                .map(HybridTerm::Constant)
+            let numerator = numerator.to_integer(exact.bounds(), exact.storage())?;
+            let denominator = denominator.to_integer(exact.bounds(), exact.storage())?;
+            if denominator.is_zero() {
+                None
+            } else {
+                Some(HybridTerm::Constant(exact.ratio(&numerator, &denominator)?))
+            }
         }
         ExprNode::Field { .. } => {
-            let path = field_path(expression, id)?;
+            let Some(path) = field_path(expression, id) else {
+                return Ok(None);
+            };
             let [name, final_state, variable] = path.as_slice() else {
-                return None;
+                return Ok(None);
             };
             if *name != candidate || *final_state != "final" {
-                return None;
+                return Ok(None);
             }
             model
                 .variables
@@ -369,9 +398,7 @@ fn real_term(
                 .position(|declared| declared.name.as_str() == *variable)
                 .map(|index| HybridTerm::Variable(super::hybrid::VariableIndex::new(index)))
         }
-        ExprNode::Negate(operand) => Some(HybridTerm::Negate(Box::new(real_term(
-            expression, *operand, candidate, model,
-        )?))),
+        ExprNode::Negate(operand) => term(*operand)?.map(|operand| HybridTerm::Negate(Box::new(operand))),
         ExprNode::Binary {
             operator,
             left,
@@ -382,16 +409,15 @@ fn real_term(
                 BinaryOperator::Subtract => super::hybrid::ArithmeticOp::Sub,
                 BinaryOperator::Multiply => super::hybrid::ArithmeticOp::Mul,
                 BinaryOperator::Divide => super::hybrid::ArithmeticOp::Div,
-                _ => return None,
+                _ => return Ok(None),
             };
-            Some(HybridTerm::Arithmetic(
-                operator,
-                Box::new(real_term(expression, *left, candidate, model)?),
-                Box::new(real_term(expression, *right, candidate, model)?),
-            ))
+            let (Some(left), Some(right)) = (term(*left)?, term(*right)?) else {
+                return Ok(None);
+            };
+            Some(HybridTerm::Arithmetic(operator, Box::new(left), Box::new(right)))
         }
         _ => None,
-    }
+    })
 }
 
 #[implements("FSpec-FR-819-AC-1")]

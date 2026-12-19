@@ -516,6 +516,24 @@ impl SourceFactsCell {
     }
 }
 
+/// A bounded copy of `body` under its own identity, so the facts kept for
+/// the body stay its copy's.
+pub(crate) fn copy_body(body: &CheckedBody, exact: Exact<'_>) -> Result<CheckedBody, Stop> {
+    let mut nodes = Vec::with_capacity(body.len());
+    for index in 0..body.len() {
+        let node = body.node(construct::node_id(index));
+        nodes.push(construct::node(
+            copy_kind(node.kind(), exact)?,
+            node.value_type()
+                .checked_copy(exact.bounds(), exact.storage())?,
+            node.location().clone(),
+        ));
+    }
+    // `None` is for no nodes only, and `body` has at least its root.
+    Ok(construct::checked_body(body.identity().clone(), nodes)
+        .expect("a body holds its root node"))
+}
+
 /// A copy of a checked node's operation.
 fn copy_kind(kind: &NodeKind<NodeId>, exact: Exact<'_>) -> Result<NodeKind<NodeId>, Stop> {
     Ok(match kind {
