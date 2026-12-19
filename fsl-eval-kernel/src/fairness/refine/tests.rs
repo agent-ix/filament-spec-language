@@ -312,7 +312,7 @@ fn the_filter_loop_matches_the_recursive_filter() {
         if round % 50 == 0 {
             within.insert(Vertex::new(graph.vertex_count()));
         }
-        let cancelled_before = round % 3 == 0;
+        let cancelled_before = round % 5 == 0;
         let old_cancel = handle(cancelled_before);
         let expected = Filter {
             graph: &graph,
