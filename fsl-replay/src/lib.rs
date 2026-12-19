@@ -837,7 +837,7 @@ pub mod spine {
         TlUnmatched, TypeDeclaration, TypeReport, TypeRequirement,
         UndefinedLocusRead, UnitBoundDefect, UnitCheckOptions, UnitListRefusal,
         UnsupportedDiagnostic, ValueInvariantEvaluation, WireArgument, DEFAULT_LIVE_OCCURRENCES,
-        DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
+        DEFAULT_MODEL_MAX_CANDIDATES, EMIT_OUTPUT_BYTES_DEFAULT,
         EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT, SAMPLE_AUTHORITY,
     };
     pub use fsl_replay_spine::spine::{PositionCheckOptions, PreparedPositionInputs};

@@ -6,7 +6,6 @@ use std::path::Path;
 
 use filament_semantic_value::catalog::Category;
 use fsl_command::command::{RequestOverrides, RunLimits};
-use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -199,21 +198,9 @@ pub(super) fn execute(
 
     let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
-    let mut stages = BTreeMap::new();
-    let mut accounting = BTreeMap::new();
-    for (setting, bound) in parsed {
-        match setting {
-            SettingName::Stage(setting) => {
-                stages.insert(setting, bound);
-            }
-            SettingName::Accounting(setting) => {
-                accounting.insert(setting, bound);
-            }
-        }
-    }
+    let stages: BTreeMap<_, _> = parsed.into_iter().collect();
     let overrides = RequestOverrides {
         limits: (!stages.is_empty()).then_some(&stages),
-        accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
     let host =

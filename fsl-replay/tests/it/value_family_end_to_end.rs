@@ -105,7 +105,7 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        default_accounting(spine::DEFAULT_WORK_UNITS),
+        default_accounting(),
         Default::default(),
     );
     spine::run(fsl_replay::RunRequest::new(

@@ -48,7 +48,7 @@ use crate::outcome::OutcomeDocument;
 use crate::spine::RunRefusal;
 use crate::spine::{
     check, check_units, default_accounting, package, package_with_temporal_selections,
-    CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary, DEFAULT_WORK_UNITS,
+    CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary,
 };
 
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/spine-compile.native");
@@ -3092,7 +3092,7 @@ fn the_chain_over_the_compile_fixture_returns_a_package_that_executes() {
 
     let evaluation = call_seven(
         &chain.checked,
-        default_accounting(DEFAULT_WORK_UNITS),
+        default_accounting(),
         &Cancel::new(),
     )
     .expect("seven admits no argument and takes no object");
@@ -3155,7 +3155,7 @@ fn equal_requests_return_equal_outcomes() {
     let outcome = |chain: &Chain| {
         call_seven(
             &chain.checked,
-            default_accounting(DEFAULT_WORK_UNITS),
+            default_accounting(),
             &Cancel::new(),
         )
         .map(|evaluation| format!("{:?}", evaluation.outcome))
@@ -3378,7 +3378,7 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
     assert_eq!(
         call_seven(
             &chain.checked,
-            default_accounting(DEFAULT_WORK_UNITS),
+            default_accounting(),
             &cancelled
         )
         .unwrap_err(),
@@ -3757,7 +3757,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
                 snapshot: None,
                 function: "seven".to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(DEFAULT_WORK_UNITS),
+                accounting: default_accounting(),
                 supplied: SuppliedLimits::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,

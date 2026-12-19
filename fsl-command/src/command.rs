@@ -7664,7 +7664,7 @@ mod tests {
         );
         let one = limits(r#"{"function":"f","arguments":[],"accounting":{"work_units":7}}"#);
         assert_eq!(one, fsl_replay::spine::default_accounting(7));
-        let defaults = fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS);
+        let defaults = fsl_replay::spine::default_accounting();
         assert_eq!(
             limits(r#"{"function":"f","arguments":[],"accounting":{}}"#),
             defaults

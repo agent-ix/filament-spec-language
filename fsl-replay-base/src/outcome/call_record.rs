@@ -81,12 +81,12 @@ impl CallIncomplete {
 
     /// The setting that raises this bound at every entry point (FR-255
     /// Behavior 9): the exhausted counter's.
-    pub fn setting(&self) -> Option<fsl_foundation::AccountingSetting> {
+    pub fn setting(&self) -> Option<fsl_foundation::Setting> {
         crate::limits::AccountingLimits::setting_of(self.record.limit_kind)
     }
 
     /// The setting name, including `evaluation.live_occurrences`, which is
-    /// configured outside the ten scalar accounting settings.
+    /// configured outside the eight `value.*` settings.
     #[must_use]
     pub fn setting_name(&self) -> &'static str {
         crate::limits::AccountingLimits::setting_name(self.record.limit_kind)

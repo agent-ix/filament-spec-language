@@ -877,7 +877,7 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
             .expect("omitted accounting uses the published defaults");
     assert_eq!(
         decoded_defaults.accounting,
-        fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS)
+        fsl_replay::spine::default_accounting()
     );
 
     let mut request = current_clause_request();

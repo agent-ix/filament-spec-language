@@ -10,7 +10,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::{AccountingSetting, SettingLimits};
+use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
 use fsl_semantics::model::observation;
@@ -1047,19 +1047,17 @@ fn run(
     }
     let mut accounting = fsl_replay::AccountingLimits::default();
     for (name, value) in object(&call_input["accounting"], "/accounting")? {
-        let setting = AccountingSetting::ALL
-            .iter()
-            .copied()
-            .find(|setting| setting.name() == format!("accounting.{name}"))
+        let setting = Setting::from_name(&format!("value.{name}"))
+            .filter(|setting| VALUE_SETTINGS.contains(setting))
             .ok_or_else(|| {
                 Failure::decode(format!("/accounting/{name}"), "unknown accounting counter")
             })?;
-        accounting.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?);
+        let _ = accounting.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?);
     }
     for operand in overrides {
         if let Some((name, _)) = operand.split_once('=') {
-            if let Some(fsl_foundation::SettingName::Accounting(setting)) =
-                fsl_foundation::SettingName::from_name(name)
+            if let Some(setting) =
+                Setting::from_name(name).filter(|setting| VALUE_SETTINGS.contains(setting))
             {
                 if let Some((_, bound)) = limits
                     .accounting
@@ -1067,7 +1065,7 @@ fn run(
                     .into_iter()
                     .find(|(candidate, _)| *candidate == setting)
                 {
-                    accounting.set_bound(setting, bound);
+                    let _ = accounting.set_bound(setting, bound);
                 }
             }
         }

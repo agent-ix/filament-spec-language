@@ -26,16 +26,15 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, Source, SourceIdentity};
+use fsl_foundation::{Setting, SettingLimits, Source, SourceIdentity, VALUE_SETTINGS};
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
     classify_clause_run, read_clause_run_request, AnchorWire, Classification, ClauseRunRefusal,
-    ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage,
-    DependencyInput, ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary,
-    SuppliedObservation,
+    ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage, DependencyInput,
+    ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary, SuppliedObservation,
 };
-use fsl_replay_spine::spine::ClauseRequestParts;
 use fsl_replay::AccountingLimits;
+use fsl_replay_spine::spine::ClauseRequestParts;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -569,7 +568,7 @@ fn dependencies(
 struct QualificationCaseLimits {
     spine: SpineLimits,
     observation: ObservationLimits,
-    accounting: Vec<(AccountingSetting, u64)>,
+    accounting: Vec<(Setting, u64)>,
 }
 
 impl QualificationCaseLimits {
@@ -600,12 +599,14 @@ impl QualificationCaseLimits {
         let accounting = case
             .accounting
             .iter()
-            .map(
-                |(name, bound)| match AccountingSetting::from_counter(name) {
+            .map(|(name, bound)| {
+                match Setting::from_name(&format!("value.{name}"))
+                    .filter(|setting| VALUE_SETTINGS.contains(setting))
+                {
                     Some(setting) => Ok((setting, *bound)),
                     None => Err(refused("accounting", format!("{name} is not a counter"))),
-                },
-            )
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             spine,
@@ -614,10 +615,10 @@ impl QualificationCaseLimits {
         })
     }
 
-    fn accounting(&self) -> fsl_replay::ScalarLimits {
+    fn accounting(&self) -> filament_exact::ValueLimits {
         let mut limits = AccountingLimits::default();
         for (setting, bound) in &self.accounting {
-            limits.set_bound(*setting, *bound);
+            let _ = limits.set_bound(*setting, *bound);
         }
         limits.0
     }

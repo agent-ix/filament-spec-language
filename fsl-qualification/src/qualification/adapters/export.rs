@@ -3,7 +3,6 @@
 //! an `export` member, executed through the public explicit-export route.
 
 use fsl_command::command::{self, ExportSelection, RequestOverrides, RunLimits};
-use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
@@ -37,21 +36,9 @@ pub(super) fn execute(
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
     let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
-    let mut stages = BTreeMap::new();
-    let mut accounting = BTreeMap::new();
-    for (setting, bound) in parsed {
-        match setting {
-            SettingName::Stage(setting) => {
-                stages.insert(setting, bound);
-            }
-            SettingName::Accounting(setting) => {
-                accounting.insert(setting, bound);
-            }
-        }
-    }
+    let stages: BTreeMap<_, _> = parsed.into_iter().collect();
     let overrides = RequestOverrides {
         limits: (!stages.is_empty()).then_some(&stages),
-        accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
     let outcome = match command::run(&fsl_command::command::RunRequest {
