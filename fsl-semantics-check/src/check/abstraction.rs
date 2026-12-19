@@ -27,9 +27,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use filament_exact::{
-    Bounds, EffectiveId, Identifier, NodeKey, Stop, StorageBudget, ValueType,
-};
+use filament_exact::{Bounds, EffectiveId, Identifier, NodeKey, Stop, StorageBudget, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -378,9 +376,7 @@ impl DebugWith for CheckedBinding {
         match self {
             Self::Object(binding) => f.debug_tuple("Object").field(binding).finish(),
             Self::Population(binding) => f.debug_tuple("Population").field(binding).finish(),
-            Self::Relationship(binding) => {
-                f.debug_tuple("Relationship").field(binding).finish()
-            }
+            Self::Relationship(binding) => f.debug_tuple("Relationship").field(binding).finish(),
             Self::Frame(binding) => f.debug_tuple("Frame").field(&With(binding, table)).finish(),
         }
     }
@@ -1270,9 +1266,7 @@ impl SourceCheckedGraph {
                 .scope
                 .types()
                 .composite(key, exact.bounds(), exact.storage())?
-                .is_some_and(|declaration| {
-                    matches!(declaration.shape(), CompositeShape::Tuple(_))
-                }),
+                .is_some_and(|declaration| matches!(declaration.shape(), CompositeShape::Tuple(_))),
             _ => false,
         };
         let mut members = BTreeMap::new();
@@ -1416,7 +1410,8 @@ impl SourceCheckedGraph {
         member: &str,
         exact: Exact<'_>,
     ) -> Result<Option<ValueType>, Stop> {
-        let copy = |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
+        let copy =
+            |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
         let member_type = match value_type {
             ValueType::Option(inner) => return self.composite_member_type(inner, member, exact),
             ValueType::Enum(_) => Some(value_type),
@@ -1457,14 +1452,10 @@ impl SourceCheckedGraph {
         form: &fsl_forms::TypeForm,
         exact: Exact<'_>,
     ) -> Result<bool, Stop> {
-        match super::type_form::resolve_form(&self.scope.in_source(None, exact), form) {
-            Ok(resolved) => Ok(&resolved == expected),
-            Err(super::type_form::TypeFormError {
-                fault: super::type_form::TypeFormFault::Stopped(stop),
-                ..
-            }) => Err(stop),
-            Err(_) => Ok(false),
-        }
+        Ok(
+            super::type_form::resolve_type_or_stop(&self.scope.in_source(None, exact), form)?
+                .is_some_and(|resolved| &resolved == expected),
+        )
     }
 
     /// One written binding as an [`AuthoredBinding`], its names resolved.
@@ -1494,15 +1485,16 @@ impl SourceCheckedGraph {
                 .and_then(|model| model.exports.get(name))
                 .cloned()
         };
-        let identifier = |name: &fsl_forms::DeclaredName| -> Result<Identifier, Box<AbstractionRefusal>> {
-            exact.identifier(&name.name)?.ok_or_else(|| {
-                Box::new(AbstractionRefusal::UnresolvedName {
-                    package: None,
-                    name: name.name.clone(),
-                    span: name.span,
+        let identifier =
+            |name: &fsl_forms::DeclaredName| -> Result<Identifier, Box<AbstractionRefusal>> {
+                exact.identifier(&name.name)?.ok_or_else(|| {
+                    Box::new(AbstractionRefusal::UnresolvedName {
+                        package: None,
+                        name: name.name.clone(),
+                        span: name.span,
+                    })
                 })
-            })
-        };
+            };
         let model_key = |name: &NameForm| -> Result<DeclarationKey, Box<AbstractionRefusal>> {
             name_parts(name, 2, exact)?
                 .and_then(|parts| export(&parts[0], &parts[1]))
@@ -2039,9 +2031,7 @@ impl SourceCheckedGraph {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<CheckedAbstractionRelation, Vec<AbstractionRefusal>> {
-        let items = bindings
-            .iter()
-            .map(|binding| ((), Ok(binding.clone())));
+        let items = bindings.iter().map(|binding| ((), Ok(binding.clone())));
         self.check_resolved(items, Exact::new(bounds, storage))
             .map_err(|found| found.into_iter().map(|(_, refusal)| refusal).collect())
     }

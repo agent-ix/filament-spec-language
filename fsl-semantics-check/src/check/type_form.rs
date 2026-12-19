@@ -1282,6 +1282,22 @@ pub(crate) fn resolve_type_form(
     resolve_form(names, form).map_err(|error| error.into_refusal(location))
 }
 
+/// `form`'s type, `None` when it names none; a stop resolving it is the
+/// stop, never a type that does not resolve.
+pub(crate) fn resolve_type_or_stop(
+    names: &impl TypeNames,
+    form: &TypeForm,
+) -> Result<Option<ValueType>, Stop> {
+    match resolve_form(names, form) {
+        Ok(resolved) => Ok(Some(resolved)),
+        Err(TypeFormError {
+            fault: TypeFormFault::Stopped(stop),
+            ..
+        }) => Err(stop),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Attaches a typed fault to its source type form.
 fn fault(form: &TypeForm, fault: TypeFormFault) -> TypeFormError {
     TypeFormError {

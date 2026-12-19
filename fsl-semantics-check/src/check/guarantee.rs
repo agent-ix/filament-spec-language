@@ -1491,9 +1491,12 @@ impl SourceCheckedGraph {
             .and_then(Result::ok)
             .unwrap_or_default();
         for operation in &facts.operations {
-            let Some(declaring) = self.checked.object_types().keys().find(|key| {
-                self.checked.object_nodes().get(*key) == Some(&operation.context)
-            }) else {
+            let Some(declaring) = self
+                .checked
+                .object_types()
+                .keys()
+                .find(|key| self.checked.object_nodes().get(*key) == Some(&operation.context))
+            else {
                 return Ok(None);
             };
             elements.insert(AbstractionKey::Frame(OperationKey {
