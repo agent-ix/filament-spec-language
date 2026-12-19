@@ -870,6 +870,7 @@ mod tests {
                 bytes,
                 RunLimits::default(),
                 &RequestOverrides::default(),
+                &filament_exact::Cancel::new(),
             )
             .expect_err("the repeated key must be refused");
             assert_eq!(cause.code(), Code::InvalidRequest);

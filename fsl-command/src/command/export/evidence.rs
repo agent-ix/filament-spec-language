@@ -554,6 +554,7 @@ mod tests {
             member,
             RunLimits::default(),
             &RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
         )
     }
 

@@ -152,6 +152,7 @@ fn copy_opened(
     maximum: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<u8>, AdmissionError> {
+    poll(cancel)?;
     let metadata = fstat(&descriptor)
         .map_err(|error| AdmissionError::io(format!("cannot inspect opened file: {error}")))?;
     if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {

@@ -8099,6 +8099,7 @@ mod filament_fence_route_tests {
             request.to_string().as_bytes(),
             &RequestOverrides::default(),
             &mut fsl_replay::Operation::Execute,
+            &filament_exact::Cancel::new(),
         )
         .expect("fence command parses")
         .expect("check route matches");
@@ -8121,6 +8122,7 @@ mod filament_fence_route_tests {
             request.to_string().as_bytes(),
             &RequestOverrides::default(),
             &mut fsl_replay::Operation::Execute,
+            &filament_exact::Cancel::new(),
         )
         .expect("fence command parses")
         .expect("the named artifact's Filament clause checks");
@@ -8179,6 +8181,7 @@ mod filament_fence_route_tests {
             mixed.to_string().as_bytes(),
             &RequestOverrides::default(),
             &mut fsl_replay::Operation::Execute,
+            &filament_exact::Cancel::new(),
         )
         .expect_err("--markdown and --fences are distinct routes");
         assert!(matches!(refusal, RunCause::ClauseRequest { member, .. } if member == "--fences"));

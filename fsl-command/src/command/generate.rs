@@ -4414,7 +4414,7 @@ mod tests {
         std::fs::create_dir(&stage).expect("staging directory");
         std::fs::write(stage.join("artifact"), b"staged").expect("staged bytes");
         std::fs::create_dir(&target).expect("racing empty target");
-        let error = rename_directory_noreplace(&stage, &target)
+        let error = super::super::output_file::rename_noreplace(&stage, &target)
             .expect_err("atomic no-replace refuses the target");
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(stage.join("artifact").exists());
