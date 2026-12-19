@@ -67,7 +67,7 @@ mod integer_division_range;
 mod modulo_interval;
 mod native_literal;
 mod typing;
-use typing::{is_option_some_constructor, TypedOperand};
+use typing::{is_option_some_constructor, OperandRole, TypedOperand};
 
 use super::ir::EqualityProducerData;
 use super::lowering::AdmittedModel;
@@ -3658,7 +3658,7 @@ impl<'a> Typer<'a> {
     /// `lowered_integer_types`): FR-495-AC-24 compares such an operand as that
     /// node, never as its checked interval.
     fn equality_operand_lowers_as_integer(&self, operand: &TypedOperand) -> bool {
-        operand.conversion_target.is_none()
+        !operand.converts()
             && matches!(
                 operand.node.value_type,
                 ValueType::Int(_) | ValueType::Integer
@@ -4830,42 +4830,40 @@ impl<'a> Typer<'a> {
                 (&left.node.value_type, &right.node.value_type),
                 (ValueType::Float(left), ValueType::Float(right)) if left == right
             );
-            if !same_float_type
-                || left.conversion_target.is_some()
-                || right.conversion_target.is_some()
-            {
+            if !same_float_type || left.converts() || right.converts() {
                 return Err(operand_mismatch(
                     location,
                     mismatch_operator,
-                    left.node.value_type.clone(),
-                    right.node.value_type.clone(),
+                    self.copy_type(&left.node.value_type, location)?,
+                    self.copy_type(&right.node.value_type, location)?,
                 ));
             }
         }
         if let (ValueType::Float(left_type), ValueType::Float(right_type)) =
             (&left.node.value_type, &right.node.value_type)
         {
-            if left_type != right_type {
+            if left_type != right_type || left.converts() || right.converts() {
                 return Err(mismatch(location));
             }
-            if left.conversion_target.is_some() || right.conversion_target.is_some() {
-                return Err(mismatch(location));
+            let mut operand_type_facts = Vec::new();
+            for (operand_position, operand) in [(0, &left), (1, &right)] {
+                operand_type_facts.push(super::ir::EqualityOperandTypeFact {
+                    operand_position,
+                    role: super::ir::EqualityUnitOperandRole::Source,
+                    value_type: self.copy_type(operand.source_type(), location)?,
+                });
             }
-            let operand_type_facts = [(0, &left.source_type), (1, &right.source_type)]
-                .into_iter()
-                .map(
-                    |(operand_position, value_type)| super::ir::EqualityOperandTypeFact {
-                        operand_position,
-                        role: super::ir::EqualityUnitOperandRole::Source,
-                        value_type: value_type.clone(),
-                    },
-                )
-                .collect();
             let producer = EqualityProducerData {
                 operator,
                 schedule: filament_semantic_value::declaration::EqualitySchedule::Float,
-                authored_operands: [left.authored.clone(), right.authored.clone()],
-                compared_operands: [left.stored.clone(), right.stored.clone()],
+                authored_operands: [
+                    left.operand(self, OperandRole::Authored)?,
+                    right.operand(self, OperandRole::Authored)?,
+                ],
+                compared_operands: [
+                    left.operand(self, OperandRole::Stored)?,
+                    right.operand(self, OperandRole::Stored)?,
+                ],
                 operand_type_facts,
                 units: UnitTable::default(),
                 unit_type_facts: Vec::new(),
@@ -4896,11 +4894,8 @@ impl<'a> Typer<'a> {
         if self.equality_operand_lowers_as_integer(&left)
             && self.equality_operand_lowers_as_integer(&right)
         {
-            for operand in [&mut left, &mut right] {
-                let integer = EqualityOperand::typed(ValueType::Integer);
-                operand.checked = integer.clone();
-                operand.stored = integer;
-            }
+            left.compare_as_integer();
+            right.compare_as_integer();
         }
         // FSpec FR-828 "Identities and types": a step identity (bare or `Option`) is
         // compared only with an identity of the same kind. Both routes retain
@@ -4915,85 +4910,60 @@ impl<'a> Typer<'a> {
         match (identity_of(&left), identity_of(&right)) {
             (None, None) => {}
             (Some(left_kind), Some(right_kind))
-                if left_kind == right_kind
-                    && left.conversion_target.is_none()
-                    && right.conversion_target.is_none() => {}
+                if left_kind == right_kind && !left.converts() && !right.converts() => {}
             _ => return Err(mismatch(location)),
         }
-        let conversion_location = if left.conversion_target.is_some() {
-            Some(left.node.location.clone())
-        } else if right.conversion_target.is_some() {
-            Some(right.node.location.clone())
+        let conversion_location = if left.converts() {
+            Some(&left.node.location)
+        } else if right.converts() {
+            Some(&right.node.location)
         } else {
             None
         };
-        let check = |left_equivalent: &EqualityOperand, right_equivalent: &EqualityOperand| {
+        let check = |role: OperandRole| {
             self.scope
                 .types
                 .check_equality_in(
                     &self.units,
                     operator,
-                    left_equivalent.clone(),
-                    right_equivalent.clone(),
-                    &|shape: &EnumShape| self.scope.enum_members_of(shape),
+                    left.operand(self, role)?,
+                    right.operand(self, role)?,
+                    &|shape: &EnumShape, bounds, storage| {
+                        self.scope.enum_members_of(shape, bounds, storage)
+                    },
+                    self.bounds(),
+                    self.storage(),
                 )
-                .map_err(|refusal| {
+                .map_err(|error| match error {
                     // A type mismatch discovered while admitting an explicit
                     // equality conversion belongs to that conversion operand,
                     // whose target is part of the authored operation. Keep
                     // other equality refusals at the equality expression.
-                    let refusal_location = if refusal.cause == IllTypedCause::TypeMismatch {
-                        conversion_location.as_ref().unwrap_or(location)
-                    } else {
-                        location
-                    };
-                    SemanticCheckRefusal::from_ill_typed(refusal_location, refusal)
+                    filament_semantic_value::declaration::EqualityCheckError::IllTyped(refusal) => {
+                        let refusal_location = if refusal.cause == IllTypedCause::TypeMismatch {
+                            conversion_location.unwrap_or(location)
+                        } else {
+                            location
+                        };
+                        SemanticCheckRefusal::from_ill_typed(refusal_location, refusal)
+                    }
+                    filament_semantic_value::declaration::EqualityCheckError::Stopped(stop) => {
+                        self.stopped(location, &stop)
+                    }
                 })
         };
-        let mut checked = check(&left.checked, &right.checked)?;
-        if (&left.stored, &right.stored) != (&left.checked, &right.checked) {
-            checked = check(&left.stored, &right.stored)?;
+        let mut checked = check(OperandRole::Checked)?;
+        if left.stores_differently() || right.stores_differently() {
+            checked = check(OperandRole::Stored)?;
         }
         let mut units = UnitTable::default();
         for value_type in [
-            &left.source_type,
-            left.conversion_target
-                .as_ref()
-                .unwrap_or(&left.node.value_type),
+            left.source_type(),
             &left.node.value_type,
-            &right.source_type,
-            right
-                .conversion_target
-                .as_ref()
-                .unwrap_or(&right.node.value_type),
+            right.source_type(),
             &right.node.value_type,
         ] {
-            let unit_id = match value_type {
-                ValueType::Quantity(unit) => Some(unit.clone()),
-                ValueType::BoundedQuantity(quantity) => Some(quantity.unit().clone()),
-                ValueType::CarriedQuantity(quantity) => Some(quantity.unit().clone()),
-                ValueType::Boolean
-                | ValueType::Integer
-                | ValueType::Int(_)
-                | ValueType::Rational(_)
-                | ValueType::Decimal(_)
-                | ValueType::Float(_)
-                | ValueType::Text(_)
-                | ValueType::String
-                | ValueType::Uuid
-                | ValueType::Timestamp
-                | ValueType::Bytes
-                | ValueType::JsonObject
-                | ValueType::Enum(_)
-                | ValueType::Option(_)
-                | ValueType::Composite(_)
-                | ValueType::Collection(_)
-                | ValueType::Map(_)
-                | ValueType::Reference(_)
-                | ValueType::ClockReference
-                | ValueType::Population(_) => None,
-            };
-            if let Some(unit_id) = unit_id {
+            if let Some(unit_id) = quantity_unit(value_type).cloned() {
                 let unit = self
                     .units
                     .get(unit_id.clone())
@@ -5004,7 +4974,8 @@ impl<'a> Typer<'a> {
                         )))),
                     })?;
                 units
-                    .insert(unit.clone())
+                    .insert(unit.clone(), self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?
                     .map_err(|refusal| SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::Identity(refusal)),
@@ -5013,37 +4984,17 @@ impl<'a> Typer<'a> {
         }
         let mut unit_type_facts = Vec::new();
         let mut operand_type_facts = Vec::new();
-        for (operand_position, source_type, conversion_target, node_type) in [
-            (
-                0,
-                left.source_type,
-                left.conversion_target,
-                &left.node.value_type,
-            ),
-            (
-                1,
-                right.source_type,
-                right.conversion_target,
-                &right.node.value_type,
-            ),
-        ] {
-            let typed_roles =
-                std::iter::once((source_type, super::ir::EqualityUnitOperandRole::Source)).chain(
-                    conversion_target.map(|_| {
-                        (
-                            node_type.clone(),
-                            super::ir::EqualityUnitOperandRole::ConversionTarget,
-                        )
-                    }),
-                );
-            for (value_type, role) in typed_roles {
-                let unit_id = match &value_type {
-                    ValueType::Quantity(unit) => Some(unit.clone()),
-                    ValueType::BoundedQuantity(quantity) => Some(quantity.unit().clone()),
-                    ValueType::CarriedQuantity(quantity) => Some(quantity.unit().clone()),
-                    _ => None,
-                };
-                if let Some(unit_id) = unit_id {
+        for (operand_position, operand) in [(0, &left), (1, &right)] {
+            let source = (
+                operand.source_type(),
+                super::ir::EqualityUnitOperandRole::Source,
+            );
+            let target = operand.converts().then_some((
+                &operand.node.value_type,
+                super::ir::EqualityUnitOperandRole::ConversionTarget,
+            ));
+            for (value_type, role) in std::iter::once(source).chain(target) {
+                if let Some(unit_id) = quantity_unit(value_type).cloned() {
                     if !units.ids().any(|held| held == unit_id) {
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),
@@ -5056,23 +5007,27 @@ impl<'a> Typer<'a> {
                         operand_position,
                         role,
                         unit_id,
-                        value_type: value_type.clone(),
+                        value_type: self.copy_type(value_type, location)?,
                     });
                 }
                 operand_type_facts.push(super::ir::EqualityOperandTypeFact {
                     operand_position,
                     role,
-                    value_type,
+                    value_type: self.copy_type(value_type, location)?,
                 });
             }
         }
-        let authored_operands = [left.authored, right.authored];
-        let compared_operands = [left.stored, right.stored];
         let producer = EqualityProducerData {
             operator,
             schedule: checked.schedule(),
-            authored_operands,
-            compared_operands,
+            authored_operands: [
+                left.operand(self, OperandRole::Authored)?,
+                right.operand(self, OperandRole::Authored)?,
+            ],
+            compared_operands: [
+                left.operand(self, OperandRole::Stored)?,
+                right.operand(self, OperandRole::Stored)?,
+            ],
             operand_type_facts,
             units,
             unit_type_facts,
@@ -5080,7 +5035,10 @@ impl<'a> Typer<'a> {
                 (
                     filament_semantic_value::declaration::EqualitySchedule::Enum,
                     ValueType::Enum(shape),
-                ) => self.scope.enum_members_of(shape),
+                ) => self
+                    .scope
+                    .enum_members_of(shape, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?,
                 _ => EnumMemberIndex::default(),
             },
         };
@@ -5088,7 +5046,7 @@ impl<'a> Typer<'a> {
         let mut equality = node(
             NodeKind::Equality(
                 operator,
-                Box::new(checked),
+                Arc::new(checked),
                 self.push(left),
                 self.push(right),
             ),

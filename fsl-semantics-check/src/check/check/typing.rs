@@ -540,36 +540,123 @@ enum PeerForm<'e, 'r> {
     },
 }
 
-/// A typed `=` operand with the equality operand the pair is first checked
-/// with (`checked`, which names a conversion) and the one the stored equality
-/// compares (`stored`, which compares an already converted operand as typed).
+/// A typed `=` operand. The equality operand the pair is first checked with
+/// (`checked`, which names a conversion), the one the stored equality
+/// compares (`stored`, which compares an already converted operand as typed)
+/// and the one authored are each built from copies of the operand's own
+/// types when they are read.
 pub(super) struct TypedOperand {
     pub(super) node: NodeDraft,
-    /// The equality operand authored before it is rewritten for the checked
-    /// comparison. In particular, this preserves explicit conversion intent
-    /// when the checked tree has a separate conversion node.
-    pub(super) authored: EqualityOperand,
-    pub(super) checked: EqualityOperand,
-    pub(super) stored: EqualityOperand,
-    /// The operand's source type before an explicit equality conversion.
-    pub(super) source_type: ValueType,
-    /// The explicit conversion target, including an identity conversion.
-    pub(super) conversion_target: Option<ValueType>,
+    /// The operand's source type before an explicit equality conversion;
+    /// `None` when it is the node's own type.
+    converted_from: Option<ValueType>,
+    form: OperandForm,
+    /// Whether the operand is checked and stored at the builtin `Integer`
+    /// node (FR-495-AC-24) instead of its own form.
+    as_integer: bool,
+}
+
+/// How a typed equality operand's authored, checked and stored operands
+/// derive from its source type `S` and the type `T` of its node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OperandForm {
+    /// No conversion: every operand is `S` as typed.
+    Typed,
+    /// A text or IEEE source converted by its own node: authored
+    /// `convert<T>(S)`, checked and stored `T` as typed.
+    Converted,
+    /// An identity conversion: every operand is `convert<T>(S)`.
+    Identity,
+    /// An exact conversion that is its own `ConvertScalar` node: authored and
+    /// checked `convert<T>(C)` for `S`'s compared source `C`, stored `T` as
+    /// typed.
+    Scalar,
+}
+
+/// One of a typed operand's equality operands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum OperandRole {
+    Authored,
+    Checked,
+    Stored,
 }
 
 impl TypedOperand {
     /// An operand compared as it is typed.
     fn typed(node: NodeDraft) -> Self {
-        let source_type = node.value_type.clone();
-        let operand = EqualityOperand::typed(source_type.clone());
         Self {
             node,
-            authored: operand.clone(),
-            checked: operand.clone(),
-            stored: operand,
-            source_type,
-            conversion_target: None,
+            converted_from: None,
+            form: OperandForm::Typed,
+            as_integer: false,
         }
+    }
+
+    /// An operand `convert<T>(e)` for `e` of type `source`, whose node has
+    /// the type `T`.
+    fn converting(node: NodeDraft, source: ValueType, form: OperandForm) -> Self {
+        Self {
+            node,
+            converted_from: Some(source),
+            form,
+            as_integer: false,
+        }
+    }
+
+    /// The operand's source type before an explicit equality conversion.
+    pub(super) fn source_type(&self) -> &ValueType {
+        self.converted_from.as_ref().unwrap_or(&self.node.value_type)
+    }
+
+    /// Whether the operand is an explicit conversion, an identity
+    /// conversion included.
+    pub(super) fn converts(&self) -> bool {
+        self.form != OperandForm::Typed
+    }
+
+    /// Check and store this operand at the builtin `Integer` node
+    /// (FR-495-AC-24).
+    pub(super) fn compare_as_integer(&mut self) {
+        self.as_integer = true;
+    }
+
+    /// Whether the checked operand names a conversion.
+    pub(super) fn checks_a_conversion(&self) -> bool {
+        !self.as_integer && matches!(self.form, OperandForm::Identity | OperandForm::Scalar)
+    }
+
+    /// Whether the stored operand differs from the checked one.
+    pub(super) fn stores_differently(&self) -> bool {
+        !self.as_integer && self.form == OperandForm::Scalar
+    }
+
+    /// The equality operand of `role`, built from copies of this operand's
+    /// types under `typer`'s bounds.
+    pub(super) fn operand(
+        &self,
+        typer: &Typer<'_>,
+        role: OperandRole,
+    ) -> Result<EqualityOperand, SemanticCheckRefusal> {
+        let location = &self.node.location;
+        let source = || typer.copy_type(self.source_type(), location);
+        let target = || typer.copy_type(&self.node.value_type, location);
+        if self.as_integer && role != OperandRole::Authored {
+            return Ok(EqualityOperand::typed(ValueType::Integer));
+        }
+        Ok(match (self.form, role) {
+            (OperandForm::Typed, _) => EqualityOperand::typed(source()?),
+            (OperandForm::Converted, OperandRole::Authored) | (OperandForm::Identity, _) => {
+                EqualityOperand::converted(source()?, target()?)
+            }
+            (OperandForm::Converted, OperandRole::Checked | OperandRole::Stored)
+            | (OperandForm::Scalar, OperandRole::Stored) => EqualityOperand::typed(target()?),
+            (OperandForm::Scalar, OperandRole::Authored | OperandRole::Checked) => {
+                EqualityOperand::converted(
+                    typer.compared_source(self.source_type(), location)?,
+                    target()?,
+                )
+            }
+        })
     }
 }
 
@@ -3640,24 +3727,22 @@ impl<'a> Typer<'a> {
                     }
                 }
                 if matches!(&typed.value_type, ValueType::Text(_) | ValueType::String) {
-                    let source = typed.value_type.clone();
+                    let source = self.copy_type(&typed.value_type, &location)?;
                     let converted = self.convert(&target, typed, &location)?;
-                    let authored = EqualityOperand::converted(source.clone(), target.clone());
-                    let compared = EqualityOperand::typed(target.clone());
                     return Ok((
-                        TypedOperand {
-                            node: converted,
-                            authored,
-                            checked: compared.clone(),
-                            stored: compared,
-                            source_type: source,
-                            conversion_target: Some(target.clone()),
-                        },
+                        TypedOperand::converting(converted, source, OperandForm::Converted),
                         target,
                     ));
                 }
                 if matches!(&target, ValueType::Float(_))
-                    && !super::admits_equality_conversion(&typed.value_type, &target, &self.units)
+                    && !super::admits_equality_conversion(
+                        &typed.value_type,
+                        &target,
+                        &self.units,
+                        self.bounds(),
+                        self.storage(),
+                    )
+                    .map_err(|stop| self.stopped(&location, &stop))?
                 {
                     return Err(super::operand_mismatch(
                         &location,
@@ -3665,74 +3750,60 @@ impl<'a> Typer<'a> {
                             EqualityOperator::Equal => BinaryOperator::Equal,
                             EqualityOperator::NotEqual => BinaryOperator::NotEqual,
                         },
-                        typed.value_type.clone(),
+                        typed.value_type,
                         target,
                     ));
                 }
                 if matches!(typed.value_type, ValueType::Float(_)) {
-                    let source = typed.value_type.clone();
+                    let source = self.copy_type(&typed.value_type, &location)?;
                     let converted = self.convert(&target, typed, &location)?;
-                    let authored = EqualityOperand::converted(source.clone(), target.clone());
                     return Ok((
-                        TypedOperand {
-                            node: converted,
-                            authored,
-                            checked: EqualityOperand::typed(target.clone()),
-                            stored: EqualityOperand::typed(target.clone()),
-                            source_type: source,
-                            conversion_target: Some(target.clone()),
-                        },
+                        TypedOperand::converting(converted, source, OperandForm::Converted),
                         target,
                     ));
                 }
-                let source = typed.value_type.clone();
-                // A carried quantity is the quantity of its unit with a
-                // restricted carrier (FR-497), so the exact conversion the
-                // equality admits starts from that quantity.
-                let compared_source = match &source {
-                    ValueType::CarriedQuantity(carried) => {
-                        ValueType::Quantity(carried.unit().clone())
-                    }
-                    other => other.clone(),
-                };
-                let operand = EqualityOperand::converted(source.clone(), target.clone());
-                let compared = EqualityOperand::converted(compared_source, target.clone());
+                let source = self.copy_type(&typed.value_type, &location)?;
                 // A conversion that changes the type is its own typed node,
                 // so FR-093 lowers it as a `numeric.convert` operand and
                 // the equality compares at the converted type.
                 if source == target {
-                    let part = TypedOperand {
-                        node: typed,
-                        authored: operand.clone(),
-                        checked: operand.clone(),
-                        stored: operand,
-                        source_type: source,
-                        conversion_target: Some(target.clone()),
-                    };
-                    return Ok((part, target));
+                    return Ok((
+                        TypedOperand::converting(typed, source, OperandForm::Identity),
+                        target,
+                    ));
                 }
+                let operand = EqualityOperand::converted(
+                    self.copy_type(&source, &location)?,
+                    self.copy_type(&target, &location)?,
+                );
                 let node = node(
-                    NodeKind::ConvertScalar(operand.clone(), self.push(typed)),
-                    target.clone(),
+                    NodeKind::ConvertScalar(Arc::new(operand), self.push(typed)),
+                    self.copy_type(&target, &location)?,
                     &location,
                 );
-                let stored = EqualityOperand::typed(target.clone());
                 Ok((
-                    TypedOperand {
-                        node,
-                        authored: compared.clone(),
-                        checked: compared,
-                        stored,
-                        source_type: source,
-                        conversion_target: Some(target.clone()),
-                    },
+                    TypedOperand::converting(node, source, OperandForm::Scalar),
                     target,
                 ))
             }
             None => {
-                let value_type = typed.value_type.clone();
+                let value_type = self.copy_type(&typed.value_type, &typed.location)?;
                 Ok((TypedOperand::typed(typed), value_type))
             }
+        }
+    }
+
+    /// The source an exact equality conversion starts from: a carried
+    /// quantity is the quantity of its unit with a restricted carrier
+    /// (FR-497).
+    pub(super) fn compared_source(
+        &self,
+        source: &ValueType,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
+        match source {
+            ValueType::CarriedQuantity(carried) => Ok(ValueType::Quantity(carried.unit().clone())),
+            other => self.copy_type(other, location),
         }
     }
 
@@ -5035,7 +5106,7 @@ impl<'a> Typer<'a> {
                     Pair::Second(first) => {
                         let (mut left, mut right) = ordered(right_first, first, typed);
                         (left, right) = self.admit_sum_into_peer(left, right)?;
-                        self.annotate_equality_range_context(&mut left, &mut right);
+                        self.annotate_equality_range_context(&mut left, &mut right)?;
                         self.equality(operator, left, right, &location)
                             .map(Step::Typed)
                     }
@@ -5057,57 +5128,79 @@ impl<'a> Typer<'a> {
         let is_sum = |part: &TypedOperand| {
             part.node.value_type == ValueType::Integer
                 && matches!(part.node.kind, NodeKind::Arithmetic(..))
-                && part.checked.target().is_none()
+                && !part.checks_a_conversion()
         };
-        let interval = |part: &TypedOperand| match &part.node.value_type {
-            ValueType::Int(_) if part.checked.target().is_none() => {
-                Some(part.node.value_type.clone())
-            }
-            _ => None,
+        let interval = |typer: &Self, part: &TypedOperand| match &part.node.value_type {
+            ValueType::Int(_) if !part.checks_a_conversion() => typer
+                .copy_type(&part.node.value_type, &part.node.location)
+                .map(Some),
+            _ => Ok(None),
         };
         let admit = |typer: &mut Self, sum: TypedOperand, into: &ValueType| {
             typer.coerce(sum.node, into).map(TypedOperand::typed)
         };
-        if let (true, Some(into)) = (is_sum(&right), interval(&left)) {
-            let right = admit(self, right, &into)?;
-            return Ok((left, right));
+        if is_sum(&right) {
+            if let Some(into) = interval(self, &left)? {
+                let right = admit(self, right, &into)?;
+                return Ok((left, right));
+            }
         }
-        if let (true, Some(into)) = (is_sum(&left), interval(&right)) {
-            let left = admit(self, left, &into)?;
-            return Ok((left, right));
+        if is_sum(&left) {
+            if let Some(into) = interval(self, &right)? {
+                let left = admit(self, left, &into)?;
+                return Ok((left, right));
+            }
         }
         Ok((left, right))
     }
 
-    fn annotate_equality_range_context(&self, left: &mut TypedOperand, right: &mut TypedOperand) {
-        if let Some(context) = self.equality_range_context(left, right) {
+    fn annotate_equality_range_context(
+        &self,
+        left: &mut TypedOperand,
+        right: &mut TypedOperand,
+    ) -> Result<(), SemanticCheckRefusal> {
+        if let Some(context) = self.equality_range_context(left, right)? {
             left.node.equality_range_context = Some(context);
-        } else if let Some(context) = self.equality_range_context(right, left) {
+        } else if let Some(context) = self.equality_range_context(right, left)? {
             right.node.equality_range_context = Some(context);
         }
+        Ok(())
     }
 
     fn equality_range_context(
         &self,
         arithmetic: &TypedOperand,
         peer: &TypedOperand,
-    ) -> Option<super::super::ir::EqualityRangeContext> {
+    ) -> Result<Option<super::super::ir::EqualityRangeContext>, SemanticCheckRefusal> {
         let NodeKind::Coerce(operand, _) = &arithmetic.node.kind else {
-            return None;
+            return Ok(None);
         };
-        let NodeKind::Arithmetic(..) = &self.body.get(*operand)?.kind else {
-            return None;
+        let Some(NodeKind::Arithmetic(..)) = self.body.get(*operand).map(|node| &node.kind) else {
+            return Ok(None);
         };
         let NodeKind::Local(slot) = &peer.node.kind else {
-            return None;
+            return Ok(None);
         };
         let ValueType::Int(interval) = &peer.node.value_type else {
-            return None;
+            return Ok(None);
         };
-        Some(super::super::ir::EqualityRangeContext {
-            expected: format!("Int[{}, {}]", interval.lower(), interval.upper()),
-            operand: self.slot_names.get(*slot)?.clone(),
-        })
+        let Some(operand) = self.slot_names.get(*slot) else {
+            return Ok(None);
+        };
+        let location = &peer.node.location;
+        let render = |value: &Integer| {
+            value
+                .to_decimal_text(self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))
+        };
+        Ok(Some(super::super::ir::EqualityRangeContext {
+            expected: format!(
+                "Int[{}, {}]",
+                render(interval.lower())?,
+                render(interval.upper())?
+            ),
+            operand: operand.clone(),
+        }))
     }
 
     fn accept_unary(
