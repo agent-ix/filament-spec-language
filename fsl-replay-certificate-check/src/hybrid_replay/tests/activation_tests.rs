@@ -400,6 +400,16 @@ fn an_origin_capture_over_a_moving_dwell_is_read_at_the_first_position() {
     );
 }
 
+/// The sign of `poly` at `time`, under a meter no test reaches.
+fn exact_sign(time: &ExactReal, poly: &Poly) -> Result<Ordering, HybridReplayRefusal> {
+    with_meter(|meter| time.sign_of(poly, meter))
+}
+
+/// `a` against `b`, under a meter no test reaches.
+fn exact_compare(a: &ExactReal, b: &ExactReal) -> Ordering {
+    with_meter(|meter| a.compare(b, meter)).expect("the comparison completes")
+}
+
 /// The first undefined evaluation a replay of `name` over `trace` reports.
 fn undefined(graph: &Unit, name: &str, trace: &HybridTrace) -> (UndefinedCause, ExactReal) {
     let Ok(ExactReplay::Reproduced(found)) = exact_replay(graph, claim(graph, name), trace) else {
@@ -596,7 +606,10 @@ fn the_minimum_inside_a_cell_is_the_infimum_of_a_curved_instant() {
     let trace = ramp_trace();
     let (_, time) = undefined(&graph, "DipA", &trace);
     assert_eq!(time, ExactReal::Rational(q(13, 10)));
-    assert!(time < ExactReal::Rational(q(139, 100)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(139, 100))),
+        Ordering::Less
+    );
 }
 
 /// An expression with no value only at the first-pass sample of an open
@@ -629,8 +642,8 @@ fn an_irrational_instant_with_no_value_for_every_activation_instant_is_reported(
     assert_eq!(cause, UndefinedCause::DivisionByZero);
     assert!(matches!(time, ExactReal::Root(_)));
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
 }
 
@@ -650,23 +663,22 @@ fn the_infimum_of_a_moving_instant_shifts_a_negative_offset_and_an_irrational_st
     let (cause, time) = undefined(&graph, "Irrational", &trace);
     assert_eq!(cause, UndefinedCause::DivisionByZero);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
 }
 
-/// FR-450-AC-12 (budget): three nested windows over a tau-dependent atom.
+/// FR-450-AC-12: three nested windows over a tau-dependent atom.
 /// The atom `4 <= v <= 4 + 12 tau` holds on `[4, 4 + 12 tau]` of a ramp that
 /// ends at time 40, so `eventually [0, 1]` holds at `[3, 4 + 12 tau]`,
 /// `always [1, 6]` at `[2, 12 tau - 2]`, and `eventually [2, 9]` from `tau`
 /// needs `12 tau - 2 >= tau + 2`, that is `tau >= 4/11`. The obligation is
 /// false for `tau` in `(0, 4/11)`, so the claim is reproduced. Shifted copies
 /// are made of the polynomials read, not of the window lines (which already
-/// hold their differences), and that keeps the decision within 400,000 work
-/// units; with every line copied it exhausts that meter.
+/// hold their differences).
 #[trace("TC-1221", "FR-450-AC-12")]
 #[test]
-fn three_nested_windows_are_decided_within_a_moderate_meter() {
+fn three_nested_windows_are_decided() {
     let graph = check(RAMP);
     let trace = HybridTrace {
         end: Some(before(n(40), &[n(40), n(0)])),
@@ -716,20 +728,33 @@ fn the_infimum_of_a_curved_moving_instant_is_the_limit_of_its_root_curve() {
     }
     let (_, time) = undefined(&graph, "CurveRoot", &trace);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(-3, 1), q(0, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(-3, 1), q(0, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
-    assert!(time > ExactReal::Rational(q(0, 1)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(0, 1))),
+        Ordering::Greater
+    );
     let (_, time) = undefined(&graph, "CurveCirc", &trace);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
-    assert!(time > ExactReal::Rational(q(1, 2)) && time < ExactReal::Rational(q(3, 5)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(1, 2))),
+        Ordering::Greater
+    );
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(3, 5))),
+        Ordering::Less
+    );
     let (_, time) = undefined(&graph, "CurveSq", &trace);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
-    assert!(time > ExactReal::Rational(q(3, 1)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(3, 1))),
+        Ordering::Greater
+    );
 }

@@ -4,7 +4,7 @@
 //! `witness-unique`, `witness-guard`, `witness-violation`, and the decisive
 //! reading an accepted witness returns.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridClock, HybridHorizon,
 };
@@ -14,8 +14,8 @@ use super::super::real::ExactReal;
 use super::super::signal::Span;
 use super::super::trace::zero;
 use super::super::{
-    ExactInterval, ExpressionLocus, ExpressionSite, HybridCounterexampleKind, HybridTrace,
-    UndefinedInstant,
+    ExactInterval, ExpressionLocus, ExpressionSite, HybridCheck, HybridCounterexampleKind,
+    HybridReplayRefusal, HybridTrace, UndefinedInstant,
 };
 use super::claim::{span, CapStatus, ClaimEval, Reading};
 use super::machine::{advance, tube, within, Bx, Def, Machine, ModelX, Undefined};
@@ -52,8 +52,8 @@ fn exact(bx: &Bx) -> Vec<ExactInterval> {
         .collect()
 }
 
-fn natural(value: usize) -> Rational {
-    Rational::from_integer(Integer::from(i64::try_from(value).unwrap_or(i64::MAX)))
+fn natural(value: usize, meter: &HybridCheck<'_>) -> Result<Rational, HybridReplayRefusal> {
+    meter.from_usize(value)
 }
 
 /// One reading of a witness, with where it is.
@@ -84,6 +84,7 @@ pub(super) fn check(
 ) -> Result<Decisive, Fail> {
     let variable_names = names(model);
     let n = mx.n;
+    let meter = machine.meter();
     // 1: box-shape
     let mut ws: Vec<Vec<Ws>> = Vec::with_capacity(dwells.len());
     for (d, steps) in dwells.iter().enumerate() {
@@ -152,7 +153,8 @@ pub(super) fn check(
             } else {
                 zero()
             };
-            if step.time != (start_instant.clone(), start_instant.add(&step.h)) {
+            let end_instant = meter.add(&start_instant, &step.h)?;
+            if step.time != (start_instant, end_instant) {
                 return reject(Rule::WitnessPicard, at);
             }
             for exp in mode.rates.iter().chain(std::iter::once(&mode.invariant)) {
@@ -161,7 +163,7 @@ pub(super) fn check(
                 }
             }
             let rates = machine.rates(mode, &step.ap).at(&at)?;
-            if !within(&tube(&step.bx, &step.h, &rates), &step.ap) {
+            if !within(&tube(&step.bx, &step.h, &rates, meter)?, &step.ap) {
                 return reject(Rule::WitnessPicard, at);
             }
             if machine.tri(&mode.invariant, &step.bx).at(&at)? != Tri::True {
@@ -174,7 +176,8 @@ pub(super) fn check(
             if k > 0 {
                 let before = &ws[d][k - 1];
                 let before_rates = machine.rates(&mx.modes[before.mode], &before.ap).at(&at)?;
-                if !within(&advance(&before.bx, &before.h, &before_rates), &step.bx) {
+                let advanced = advance(&before.bx, &before.h, &before_rates, meter)?;
+                if !within(&advanced, &step.bx) {
                     return reject(Rule::WitnessPicard, at);
                 }
             }
@@ -239,7 +242,7 @@ pub(super) fn check(
                     std::slice::from_ref(&value),
                     std::slice::from_ref(&y[*variable]),
                 ),
-                other => compare(*other, &y[*variable], &value, &zero()) == Tri::True,
+                other => compare(*other, &y[*variable], &value, &zero(), meter)? == Tri::True,
             };
             if !holds {
                 return reject(Rule::WitnessGuard, at);
@@ -323,12 +326,12 @@ pub(super) fn check(
             .then_with(|| a.step.cmp(&b.step))
     });
     let (spans, tail): (Vec<Span>, Option<ExactReal>) = if steps_clock {
-        (
-            (0..ws.len())
-                .map(|d| span(&natural(d), &natural(d)))
-                .collect(),
-            Some(natural(ws.len()).into()),
-        )
+        let mut spans = Vec::with_capacity(ws.len());
+        for d in 0..ws.len() {
+            let at = natural(d, meter)?;
+            spans.push(span(&at, &at));
+        }
+        (spans, Some(natural(ws.len(), meter)?.into()))
     } else {
         let spans = ws
             .iter()
@@ -339,11 +342,12 @@ pub(super) fn check(
             Some(ws[last_dwell][last_step(last_dwell)].time.1.clone().into()),
         )
     };
-    let reading_time = |m: &Meta| -> (Rational, Option<Rational>) {
+    let reading_time = |m: &Meta| -> Result<(Rational, Option<Rational>), HybridReplayRefusal> {
         if steps_clock {
-            (natural(m.dwell), Some(natural(m.dwell)))
+            let at = natural(m.dwell, meter)?;
+            Ok((at.clone(), Some(at)))
         } else {
-            (m.time.0.clone(), Some(m.time.1.clone()))
+            Ok((m.time.0.clone(), Some(m.time.1.clone())))
         }
     };
     let whole = vec![Interval::whole(); n];
@@ -404,13 +408,16 @@ pub(super) fn check(
         }
         activations.push(Activation { at, status, vals });
     }
-    let horizon_end = |origin: &Rational| -> Option<Rational> {
+    let horizon_end = |origin: &Rational| -> Result<Option<Rational>, HybridReplayRefusal> {
         match (&claim.horizon, claim.clock) {
-            (Some(HybridHorizon::Seconds(h)), HybridClock::ModelTime) => Some(origin.add(h)),
-            (Some(HybridHorizon::Positions(c)), HybridClock::ModelSteps) => {
-                Some(origin.add(&natural(usize::try_from(*c).unwrap_or(usize::MAX))))
+            (Some(HybridHorizon::Seconds(h)), HybridClock::ModelTime) => {
+                meter.add(origin, h).map(Some)
             }
-            _ => None,
+            (Some(HybridHorizon::Positions(c)), HybridClock::ModelSteps) => {
+                let count = natural(usize::try_from(*c).unwrap_or(usize::MAX), meter)?;
+                meter.add(origin, &count).map(Some)
+            }
+            _ => Ok(None),
         }
     };
     let decisive_of = |meta: &Meta, kind: HybridCounterexampleKind| Decisive {
@@ -439,9 +446,10 @@ pub(super) fn check(
         let meta = &metas[index];
         let included: Vec<usize> = order[..=position].to_vec();
         for (a, activation) in activations.iter().enumerate() {
-            let origin_time = activation
-                .at
-                .map_or_else(zero, |reading| reading_time(&metas[reading]).0);
+            let origin_time = match activation.at {
+                None => zero(),
+                Some(reading) => reading_time(&metas[reading])?.0,
+            };
             let activation_position = activation.at.map(|reading| {
                 order
                     .iter()
@@ -451,7 +459,10 @@ pub(super) fn check(
             if activation_position.is_some_and(|ap| ap > position) {
                 continue;
             }
-            let in_region = horizon_end(&origin_time).is_none_or(|end| reading_time(meta).0 <= end);
+            let in_region = match horizon_end(&origin_time)? {
+                None => true,
+                Some(end) => reading_time(meta)?.0 <= end,
+            };
             if let CapStatus::Undefined(undefined) = &activation.status {
                 let at_reading = activation
                     .at
@@ -483,32 +494,30 @@ pub(super) fn check(
                     }
                 }
             }
-            let readings: Vec<Reading> = metas
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let (lo, hi) = reading_time(m);
-                    Reading {
-                        step: m.step,
-                        segment: m.dwell,
-                        lo,
-                        hi,
-                        hi_closed: true,
-                        vals: activations[a].vals[i].clone(),
-                    }
-                })
-                .collect();
+            let mut readings: Vec<Reading> = Vec::with_capacity(metas.len());
+            for (i, m) in metas.iter().enumerate() {
+                let (lo, hi) = reading_time(m)?;
+                readings.push(Reading {
+                    step: m.step,
+                    segment: m.dwell,
+                    lo,
+                    hi,
+                    hi_closed: true,
+                    vals: activations[a].vals[i].clone(),
+                });
+            }
             let (timeline, signal) =
-                eval.formula_signal(&readings, &included, &spans, tail.clone());
+                eval.formula_signal(&readings, &included, &spans, tail.clone(), meter)?;
             let value = match activation.at {
-                None => timeline.at_origin(&signal),
+                None => timeline.at_origin(&signal, meter)?,
                 Some(reading) => {
                     let m = &metas[reading];
                     super::super::signal::Timeline::value(
                         &signal,
                         m.dwell,
-                        &ExactReal::Rational(reading_time(m).0),
-                    )
+                        &ExactReal::Rational(reading_time(m)?.0),
+                        meter,
+                    )?
                 }
             };
             if value == Tri::False {

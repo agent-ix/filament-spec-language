@@ -58,6 +58,9 @@ pub use certificate::{
     HybridCertificateBody, HybridCertificateBox, HybridCertificateStep, InitialHull, ModelReader,
     ProbeOutcome, ProofCoverage, ReadStop, RefusalCode, Rejection, Rule as HybridCertificateRule,
 };
+pub(crate) use check::wire_ratio;
+#[cfg(test)]
+pub(crate) use check::{q, ratio_of};
 pub use check::{
     HybridBounds, HybridCheck, HybridCheckBounds, HybridCheckLimits, HybridReplayBounds, MAX_BOXES,
     MAX_COEFFICIENT_BITS, MAX_CONSTRAINTS, MAX_REPLAY_STEPS, MAX_WITNESSES,
@@ -246,12 +249,12 @@ pub fn static_replay_for(
     trace: &HybridTrace,
     bounds: &HybridReplayBounds,
 ) -> Result<StaticReplay, HybridReplayRefusal> {
-    let mut meter = HybridCheck::replay(bounds);
+    let meter = HybridCheck::replay(bounds);
     meter.poll()?;
     let model = input.model();
     admit(model, trace)?;
     let mut expander = expand::Expander::with_functions(input.functions());
-    static_replay::replay(model, &mut expander, trace, &mut meter)
+    static_replay::replay(model, &mut expander, trace, &meter)
 }
 
 /// FR-450 "Exact replay": `trace` against `claim` and its model in `graph`,
@@ -271,12 +274,12 @@ pub fn exact_replay_for(
     trace: &HybridTrace,
     bounds: &HybridReplayBounds,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
-    let mut meter = HybridCheck::replay(bounds);
+    let meter = HybridCheck::replay(bounds);
     meter.poll()?;
     let model = input.model();
     admit(model, trace)?;
     let mut expander = expand::Expander::with_functions(input.functions());
-    match exact::replay(model, input.claim(), &mut expander, trace, &mut meter) {
+    match exact::replay(model, input.claim(), &mut expander, trace, &meter) {
         // FR-750 "Replay refusals": a recursive call is not a refusal. Exact
         // replay returns `NotExact` for it, as for a trace that is not a
         // point trace or that dwells in a mode without a polynomial flow.

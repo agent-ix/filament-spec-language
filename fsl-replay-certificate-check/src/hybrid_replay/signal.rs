@@ -17,6 +17,7 @@ use filament_exact::Rational;
 
 use super::interval::Tri;
 use super::real::ExactReal;
+use super::{HybridCheck, HybridReplayRefusal};
 
 /// The clock span of one segment.
 #[derive(Clone, Debug)]
@@ -55,25 +56,27 @@ struct End {
     open: bool,
 }
 
+type Checked<T> = Result<T, HybridReplayRefusal>;
+
 /// Whether the clock values between `lower` and `upper` (`None`: no end)
 /// are a nonempty set.
-fn nonempty(lower: Option<&End>, upper: Option<&End>) -> bool {
-    match (lower, upper) {
+fn nonempty(lower: Option<&End>, upper: Option<&End>, meter: &HybridCheck<'_>) -> Checked<bool> {
+    Ok(match (lower, upper) {
         (None, _) | (_, None) => true,
-        (Some(lower), Some(upper)) => match lower.at.cmp(&upper.at) {
+        (Some(lower), Some(upper)) => match lower.at.compare(&upper.at, meter)? {
             Ordering::Less => true,
             Ordering::Equal => !lower.open && !upper.open,
             Ordering::Greater => false,
         },
-    }
+    })
 }
 
 /// The greater of two lower ends, `None` being no end; at a tie, open when
 /// either is.
-fn max_lower(a: Option<End>, b: Option<End>) -> Option<End> {
-    match (a, b) {
+fn max_lower(a: Option<End>, b: Option<End>, meter: &HybridCheck<'_>) -> Checked<Option<End>> {
+    Ok(match (a, b) {
         (None, other) | (other, None) => other,
-        (Some(a), Some(b)) => Some(match a.at.cmp(&b.at) {
+        (Some(a), Some(b)) => Some(match a.at.compare(&b.at, meter)? {
             Ordering::Greater => a,
             Ordering::Less => b,
             Ordering::Equal => End {
@@ -81,14 +84,14 @@ fn max_lower(a: Option<End>, b: Option<End>) -> Option<End> {
                 at: a.at,
             },
         }),
-    }
+    })
 }
 
 /// The lesser of two upper ends, `None` being no end.
-fn min_upper(a: Option<End>, b: Option<End>) -> Option<End> {
-    match (a, b) {
+fn min_upper(a: Option<End>, b: Option<End>, meter: &HybridCheck<'_>) -> Checked<Option<End>> {
+    Ok(match (a, b) {
         (None, other) | (other, None) => other,
-        (Some(a), Some(b)) => Some(match a.at.cmp(&b.at) {
+        (Some(a), Some(b)) => Some(match a.at.compare(&b.at, meter)? {
             Ordering::Less => a,
             Ordering::Greater => b,
             Ordering::Equal => End {
@@ -96,58 +99,98 @@ fn min_upper(a: Option<End>, b: Option<End>) -> Option<End> {
                 at: a.at,
             },
         }),
+    })
+}
+
+/// Insert `point` into the ascending `sorted`, unless an equal one is there.
+fn insert_sorted(
+    sorted: &mut Vec<ExactReal>,
+    point: ExactReal,
+    meter: &HybridCheck<'_>,
+) -> Checked<()> {
+    let (mut low, mut high) = (0, sorted.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match sorted[middle].compare(&point, meter)? {
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
+            Ordering::Equal => return Ok(()),
+        }
     }
+    sorted.insert(low, point);
+    Ok(())
 }
 
 /// The pieces of `span` cut at `breakpoints`.
+///
+/// # Errors
+///
+/// A stop of the check.
 pub(super) fn partition(
     span: &Span,
     breakpoints: Vec<ExactReal>,
-) -> Vec<(ExactReal, ExactReal, bool)> {
-    let mut points: Vec<ExactReal> = breakpoints
-        .into_iter()
-        .filter(|b| *b >= span.low && (*b < span.high || (span.high_closed && *b == span.high)))
-        .collect();
-    points.push(span.low.clone());
-    if span.high_closed {
-        points.push(span.high.clone());
+    meter: &HybridCheck<'_>,
+) -> Checked<Vec<(ExactReal, ExactReal, bool)>> {
+    let mut points: Vec<ExactReal> = Vec::new();
+    for b in breakpoints {
+        let from_low = b.compare(&span.low, meter)? != Ordering::Less;
+        let before_high = match b.compare(&span.high, meter)? {
+            Ordering::Less => true,
+            Ordering::Equal => span.high_closed,
+            Ordering::Greater => false,
+        };
+        if from_low && before_high {
+            insert_sorted(&mut points, b, meter)?;
+        }
     }
-    points.sort();
-    points.dedup();
+    insert_sorted(&mut points, span.low.clone(), meter)?;
+    if span.high_closed {
+        insert_sorted(&mut points, span.high.clone(), meter)?;
+    }
     let mut pieces = Vec::with_capacity(points.len() * 2);
     for (i, point) in points.iter().enumerate() {
         pieces.push((point.clone(), point.clone(), true));
-        let next = points
-            .get(i + 1)
-            .cloned()
-            .or_else(|| (!span.high_closed && *point < span.high).then(|| span.high.clone()));
+        let next = match points.get(i + 1) {
+            Some(next) => Some(next.clone()),
+            None if !span.high_closed && point.compare(&span.high, meter)? == Ordering::Less => {
+                Some(span.high.clone())
+            }
+            None => None,
+        };
         if let Some(next) = next {
             pieces.push((point.clone(), next, false));
         }
     }
-    pieces
+    Ok(pieces)
 }
 
 /// The value of `pieces` at the instant `x`.
-fn value_at(pieces: &[Piece], x: &ExactReal) -> Tri {
-    pieces
-        .iter()
-        .find(|piece| {
-            if piece.point {
-                piece.low == *x
-            } else {
-                piece.low < *x && *x < piece.high
-            }
-        })
-        .map_or(Tri::Unknown, |piece| piece.value)
+fn value_at(pieces: &[Piece], x: &ExactReal, meter: &HybridCheck<'_>) -> Checked<Tri> {
+    for piece in pieces {
+        let hit = if piece.point {
+            piece.low.compare(x, meter)? == Ordering::Equal
+        } else {
+            piece.low.compare(x, meter)? == Ordering::Less
+                && x.compare(&piece.high, meter)? == Ordering::Less
+        };
+        if hit {
+            return Ok(piece.value);
+        }
+    }
+    Ok(Tri::Unknown)
 }
 
 /// A sample instant of the stretch `(low, high, point)`.
-fn sample(low: &ExactReal, high: &ExactReal, point: bool) -> ExactReal {
+fn sample(
+    low: &ExactReal,
+    high: &ExactReal,
+    point: bool,
+    meter: &HybridCheck<'_>,
+) -> Checked<ExactReal> {
     if point {
-        low.clone()
+        Ok(low.clone())
     } else {
-        ExactReal::Rational(low.between(high))
+        Ok(ExactReal::Rational(low.between(high, meter)?))
     }
 }
 
@@ -196,29 +239,36 @@ struct Stretch {
 
 impl Timeline {
     /// `f` of two signals, piece by piece.
-    pub(crate) fn combine(&self, a: &Signal, b: &Signal, f: impl Fn(Tri, Tri) -> Tri) -> Signal {
-        self.spans
-            .iter()
-            .enumerate()
-            .map(|(k, span)| {
-                let empty = Vec::new();
-                let (pa, pb) = (a.get(k).unwrap_or(&empty), b.get(k).unwrap_or(&empty));
-                let mut points = breakpoints(a, self, k);
-                points.extend(breakpoints(b, self, k));
-                partition(span, points)
-                    .into_iter()
-                    .map(|(low, high, point)| {
-                        let at = sample(&low, &high, point);
-                        Piece {
-                            value: f(value_at(pa, &at), value_at(pb, &at)),
-                            low,
-                            high,
-                            point,
-                        }
-                    })
-                    .collect()
-            })
-            .collect()
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub(crate) fn combine(
+        &self,
+        a: &Signal,
+        b: &Signal,
+        f: impl Fn(Tri, Tri) -> Tri,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Signal> {
+        let mut signal = Vec::with_capacity(self.spans.len());
+        for (k, span) in self.spans.iter().enumerate() {
+            let empty = Vec::new();
+            let (pa, pb) = (a.get(k).unwrap_or(&empty), b.get(k).unwrap_or(&empty));
+            let mut points = breakpoints(a, self, k);
+            points.extend(breakpoints(b, self, k));
+            let mut pieces = Vec::new();
+            for (low, high, point) in partition(span, points, meter)? {
+                let at = sample(&low, &high, point, meter)?;
+                pieces.push(Piece {
+                    value: f(value_at(pa, &at, meter)?, value_at(pb, &at, meter)?),
+                    low,
+                    high,
+                    point,
+                });
+            }
+            signal.push(pieces);
+        }
+        Ok(signal)
     }
 
     /// `f` of one signal, piece by piece.
@@ -238,26 +288,31 @@ impl Timeline {
     }
 
     /// The pieces of `a` and `b` merged on segment `k`.
-    fn merged(&self, a: &Signal, b: &Signal, k: usize) -> Vec<Stretch> {
+    fn merged(
+        &self,
+        a: &Signal,
+        b: &Signal,
+        k: usize,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Vec<Stretch>> {
         let empty = Vec::new();
         let (pa, pb) = (a.get(k).unwrap_or(&empty), b.get(k).unwrap_or(&empty));
         let Some(span) = self.spans.get(k) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut points = breakpoints(a, self, k);
         points.extend(breakpoints(b, self, k));
-        partition(span, points)
-            .into_iter()
-            .map(|(low, high, point)| {
-                let at = sample(&low, &high, point);
-                Stretch {
-                    values: [value_at(pa, &at), value_at(pb, &at)],
-                    low,
-                    high,
-                    point,
-                }
-            })
-            .collect()
+        let mut stretches = Vec::new();
+        for (low, high, point) in partition(span, points, meter)? {
+            let at = sample(&low, &high, point, meter)?;
+            stretches.push(Stretch {
+                values: [value_at(pa, &at, meter)?, value_at(pb, &at, meter)?],
+                low,
+                high,
+                point,
+            });
+        }
+        Ok(stretches)
     }
 
     /// The stretches a `direction` operator at `(k, s)` reads, in reading
@@ -269,14 +324,16 @@ impl Timeline {
         k: usize,
         s: &ExactReal,
         direction: Direction,
-    ) -> Vec<Stretch> {
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Vec<Stretch>> {
         let mut out = Vec::new();
         let own = merged.get(k).map(Vec::as_slice).unwrap_or(&[]);
-        let split = |stretch: &Stretch, out: &mut Vec<Stretch>| {
+        let split = |stretch: &Stretch, out: &mut Vec<Stretch>| -> Checked<()> {
             if stretch.point {
+                let order = stretch.low.compare(s, meter)?;
                 let keep = match direction {
-                    Direction::Future => stretch.low >= *s,
-                    Direction::Past => stretch.low <= *s,
+                    Direction::Future => order != Ordering::Less,
+                    Direction::Past => order != Ordering::Greater,
                 };
                 if keep {
                     out.push(Stretch {
@@ -286,19 +343,20 @@ impl Timeline {
                         values: stretch.values,
                     });
                 }
-                return;
+                return Ok(());
             }
-            let inside = stretch.low < *s && *s < stretch.high;
+            let inside = stretch.low.compare(s, meter)? == Ordering::Less
+                && s.compare(&stretch.high, meter)? == Ordering::Less;
             let (from, to) = match direction {
                 Direction::Future if inside => (s.clone(), stretch.high.clone()),
                 Direction::Past if inside => (stretch.low.clone(), s.clone()),
-                Direction::Future if stretch.low >= *s => {
+                Direction::Future if stretch.low.compare(s, meter)? != Ordering::Less => {
                     (stretch.low.clone(), stretch.high.clone())
                 }
-                Direction::Past if stretch.high <= *s => {
+                Direction::Past if stretch.high.compare(s, meter)? != Ordering::Greater => {
                     (stretch.low.clone(), stretch.high.clone())
                 }
-                Direction::Future | Direction::Past => return,
+                Direction::Future | Direction::Past => return Ok(()),
             };
             if inside {
                 out.push(Stretch {
@@ -314,11 +372,12 @@ impl Timeline {
                 point: false,
                 values: stretch.values,
             });
+            Ok(())
         };
         match direction {
             Direction::Future => {
                 for stretch in own {
-                    split(stretch, &mut out);
+                    split(stretch, &mut out)?;
                 }
                 for segment in merged.iter().skip(k + 1) {
                     for stretch in segment {
@@ -333,7 +392,7 @@ impl Timeline {
             }
             Direction::Past => {
                 for stretch in own.iter().rev() {
-                    split(stretch, &mut out);
+                    split(stretch, &mut out)?;
                 }
                 for segment in merged.iter().take(k).rev() {
                     for stretch in segment.iter().rev() {
@@ -347,38 +406,54 @@ impl Timeline {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// The clock values a `direction` operator with `window` reads from
     /// `s`: its lower and upper end.
-    fn reach(window: &Window, s: &ExactReal, direction: Direction) -> (Option<End>, Option<End>) {
-        match direction {
+    fn reach(
+        window: &Window,
+        s: &ExactReal,
+        direction: Direction,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<(Option<End>, Option<End>)> {
+        Ok(match direction {
             Direction::Future => (
                 Some(End {
-                    at: s.shifted(&window.lower),
+                    at: s.shifted(&window.lower, meter)?,
                     open: window.lower_open,
                 }),
-                window.upper.as_ref().map(|upper| End {
-                    at: s.shifted(upper),
-                    open: window.upper_open,
-                }),
+                match &window.upper {
+                    Some(upper) => Some(End {
+                        at: s.shifted(upper, meter)?,
+                        open: window.upper_open,
+                    }),
+                    None => None,
+                },
             ),
             Direction::Past => (
-                window.upper.as_ref().map(|upper| End {
-                    at: s.shifted(&upper.neg()),
-                    open: window.upper_open,
-                }),
+                match &window.upper {
+                    Some(upper) => Some(End {
+                        at: s.shifted(&meter.neg(upper)?, meter)?,
+                        open: window.upper_open,
+                    }),
+                    None => None,
+                },
                 Some(End {
-                    at: s.shifted(&window.lower.neg()),
+                    at: s.shifted(&meter.neg(&window.lower)?, meter)?,
                     open: window.lower_open,
                 }),
             ),
-        }
+        })
     }
 
     /// Whether the stretch meets the clock values `[lower, upper]`.
-    fn meets(stretch: &Stretch, lower: Option<&End>, upper: Option<&End>) -> bool {
+    fn meets(
+        stretch: &Stretch,
+        lower: Option<&End>,
+        upper: Option<&End>,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<bool> {
         let own_lower = End {
             at: stretch.low.clone(),
             open: !stretch.point,
@@ -387,9 +462,9 @@ impl Timeline {
             at: stretch.high.clone(),
             open: !stretch.point,
         };
-        let low = max_lower(Some(own_lower), lower.cloned());
-        let high = min_upper(Some(own_upper), upper.cloned());
-        nonempty(low.as_ref(), high.as_ref())
+        let low = max_lower(Some(own_lower), lower.cloned(), meter)?;
+        let high = min_upper(Some(own_upper), upper.cloned(), meter)?;
+        nonempty(low.as_ref(), high.as_ref(), meter)
     }
 
     /// The candidate breakpoints of an operator's output on segment `k`.
@@ -398,7 +473,8 @@ impl Timeline {
         signals: &[&Signal],
         window: &Window,
         direction: Direction,
-    ) -> Vec<ExactReal> {
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Vec<ExactReal>> {
         let mut points = Vec::new();
         for k in 0..self.spans.len() {
             for signal in signals {
@@ -415,13 +491,13 @@ impl Timeline {
             offsets.extend(window.upper.clone());
             for offset in offsets {
                 let offset = match direction {
-                    Direction::Future => offset.neg(),
+                    Direction::Future => meter.neg(&offset)?,
                     Direction::Past => offset,
                 };
-                shifted.push(point.shifted(&offset));
+                shifted.push(point.shifted(&offset, meter)?);
             }
         }
-        shifted
+        Ok(shifted)
     }
 
     /// The output of a two-operand operator, evaluated at a sample of each
@@ -432,118 +508,170 @@ impl Timeline {
         b: &Signal,
         window: &Window,
         direction: Direction,
-        at: impl Fn(&[Stretch], Option<&End>, Option<&End>, bool) -> Tri,
-    ) -> Signal {
-        let merged: Vec<Vec<Stretch>> = (0..self.spans.len())
-            .map(|k| self.merged(a, b, k))
-            .collect();
-        let candidates = self.candidates(&[a, b], window, direction);
-        self.spans
-            .iter()
-            .enumerate()
-            .map(|(k, span)| {
-                partition(span, candidates.clone())
-                    .into_iter()
-                    .map(|(low, high, point)| {
-                        let s = sample(&low, &high, point);
-                        let reading = self.reading(&merged, k, &s, direction);
-                        let (lower, upper) = Self::reach(window, &s, direction);
-                        let tail = direction == Direction::Future
-                            && self.tail.as_ref().is_some_and(|tail| {
-                                let tail = End {
-                                    at: tail.clone(),
-                                    open: false,
-                                };
-                                nonempty(
-                                    max_lower(Some(tail), lower.clone()).as_ref(),
-                                    upper.as_ref(),
-                                )
-                            });
-                        Piece {
-                            value: at(&reading, lower.as_ref(), upper.as_ref(), tail),
-                            low,
-                            high,
-                            point,
-                        }
-                    })
-                    .collect()
-            })
-            .collect()
+        meter: &HybridCheck<'_>,
+        at: impl Fn(&[Stretch], Option<&End>, Option<&End>, bool) -> Checked<Tri>,
+    ) -> Checked<Signal> {
+        let mut merged: Vec<Vec<Stretch>> = Vec::with_capacity(self.spans.len());
+        for k in 0..self.spans.len() {
+            merged.push(self.merged(a, b, k, meter)?);
+        }
+        let candidates = self.candidates(&[a, b], window, direction, meter)?;
+        let mut signal = Vec::with_capacity(self.spans.len());
+        for (k, span) in self.spans.iter().enumerate() {
+            let mut pieces = Vec::new();
+            for (low, high, point) in partition(span, candidates.clone(), meter)? {
+                let s = sample(&low, &high, point, meter)?;
+                let reading = self.reading(&merged, k, &s, direction, meter)?;
+                let (lower, upper) = Self::reach(window, &s, direction, meter)?;
+                let tail = match (&self.tail, direction) {
+                    (Some(tail), Direction::Future) => {
+                        let tail = End {
+                            at: tail.clone(),
+                            open: false,
+                        };
+                        nonempty(
+                            max_lower(Some(tail), lower.clone(), meter)?.as_ref(),
+                            upper.as_ref(),
+                            meter,
+                        )?
+                    }
+                    _ => false,
+                };
+                pieces.push(Piece {
+                    value: at(&reading, lower.as_ref(), upper.as_ref(), tail)?,
+                    low,
+                    high,
+                    point,
+                });
+            }
+            signal.push(pieces);
+        }
+        Ok(signal)
     }
 
     /// `eventually` (`always` when `universal`) with `window`, reading the
     /// future, or `once` (`historically`) reading the past.
-    pub(crate) fn unary(&self, f: &Signal, window: &Window, past: bool, universal: bool) -> Signal {
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub(crate) fn unary(
+        &self,
+        f: &Signal,
+        window: &Window,
+        past: bool,
+        universal: bool,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Signal> {
         let direction = if past {
             Direction::Past
         } else {
             Direction::Future
         };
-        self.operator(f, f, window, direction, |reading, lower, upper, tail| {
-            let mut value = Tri::from_bool(universal);
-            for stretch in reading {
-                if Self::meets(stretch, lower, upper) {
+        self.operator(
+            f,
+            f,
+            window,
+            direction,
+            meter,
+            |reading, lower, upper, tail| {
+                let mut value = Tri::from_bool(universal);
+                for stretch in reading {
+                    if Self::meets(stretch, lower, upper, meter)? {
+                        value = if universal {
+                            value.and(stretch.values[0])
+                        } else {
+                            value.or(stretch.values[0])
+                        };
+                    }
+                }
+                if tail {
                     value = if universal {
-                        value.and(stretch.values[0])
+                        value.and(Tri::Unknown)
                     } else {
-                        value.or(stretch.values[0])
+                        value.or(Tri::Unknown)
                     };
                 }
-            }
-            if tail {
-                value = if universal {
-                    value.and(Tri::Unknown)
-                } else {
-                    value.or(Tri::Unknown)
-                };
-            }
-            value
-        })
+                Ok(value)
+            },
+        )
     }
 
     /// `p until q` with `window` reading the future, or `p since q` reading
     /// the past: some position `j` in the window has `q`, and every position
     /// from the reading position up to `j`, `j` excluded, has `p`.
-    pub(crate) fn binary(&self, p: &Signal, q: &Signal, window: &Window, past: bool) -> Signal {
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub(crate) fn binary(
+        &self,
+        p: &Signal,
+        q: &Signal,
+        window: &Window,
+        past: bool,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Signal> {
         let direction = if past {
             Direction::Past
         } else {
             Direction::Future
         };
-        self.operator(p, q, window, direction, |reading, lower, upper, tail| {
-            let mut value = Tri::False;
-            let mut prefix = Tri::True;
-            for stretch in reading {
-                let [p, q] = stretch.values;
-                if Self::meets(stretch, lower, upper) {
-                    let here = if stretch.point {
-                        q.and(prefix)
-                    } else {
-                        q.and(prefix).and(p)
-                    };
-                    value = value.or(here);
+        self.operator(
+            p,
+            q,
+            window,
+            direction,
+            meter,
+            |reading, lower, upper, tail| {
+                let mut value = Tri::False;
+                let mut prefix = Tri::True;
+                for stretch in reading {
+                    let [p, q] = stretch.values;
+                    if Self::meets(stretch, lower, upper, meter)? {
+                        let here = if stretch.point {
+                            q.and(prefix)
+                        } else {
+                            q.and(prefix).and(p)
+                        };
+                        value = value.or(here);
+                    }
+                    prefix = prefix.and(p);
                 }
-                prefix = prefix.and(p);
-            }
-            if tail {
-                value = value.or(Tri::Unknown.and(prefix));
-            }
-            value
-        })
+                if tail {
+                    value = value.or(Tri::Unknown.and(prefix));
+                }
+                Ok(value)
+            },
+        )
     }
 
     /// The value of `signal` at the first position.
-    pub(crate) fn at_origin(&self, signal: &Signal) -> Tri {
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub(crate) fn at_origin(&self, signal: &Signal, meter: &HybridCheck<'_>) -> Checked<Tri> {
         match (signal.first(), self.spans.first()) {
-            (Some(pieces), Some(span)) => value_at(pieces, &span.low),
-            _ => Tri::Unknown,
+            (Some(pieces), Some(span)) => value_at(pieces, &span.low, meter),
+            _ => Ok(Tri::Unknown),
         }
     }
 
     /// The value of `signal` at the instant `at` of segment `k`.
-    pub(crate) fn value(signal: &Signal, k: usize, at: &ExactReal) -> Tri {
-        signal
-            .get(k)
-            .map_or(Tri::Unknown, |pieces| value_at(pieces, at))
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub(crate) fn value(
+        signal: &Signal,
+        k: usize,
+        at: &ExactReal,
+        meter: &HybridCheck<'_>,
+    ) -> Checked<Tri> {
+        match signal.get(k) {
+            Some(pieces) => value_at(pieces, at, meter),
+            None => Ok(Tri::Unknown),
+        }
     }
 }

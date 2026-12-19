@@ -17,10 +17,12 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop};
-use crate::hybrid_replay::UnsupportedConstruct;
 use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, HybridCertificate, HybridCounterexample,
     HybridInput, RefusalCode,
+};
+use crate::hybrid_replay::{
+    wire_ratio, HybridCheck, HybridReplayBounds, HybridReplayRefusal, UnsupportedConstruct,
 };
 use crate::proof_result::plugin_read::{
     read_hybrid_counterexample_for, read_plugin_basis, read_plugin_hybrid_counterexample_over,
@@ -264,9 +266,9 @@ fn check_trace_rational(value: &Value, pointer: &str) -> Result<(), CertificateR
     };
     let numerator = integer("numerator")?;
     let denominator = integer("denominator")?;
-    Rational::new(numerator, denominator)
+    wire_ratio(&numerator, &denominator)
         .map(|_| ())
-        .map_err(|_| trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue))
+        .ok_or_else(|| trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue))
 }
 
 fn check_trace_interval(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
@@ -332,9 +334,10 @@ fn mode_at_boundary(
     after: &crate::hybrid_replay::HybridBox,
     rates: &[Rational],
     dwell: &Rational,
-) -> bool {
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
     if contains_unsupported_boundary_logic(guard) {
-        return false;
+        return Ok(false);
     }
     let mut pending = vec![guard];
     while let Some(term) = pending.pop() {
@@ -343,15 +346,17 @@ fn mode_at_boundary(
                 pending.push(right);
                 pending.push(left);
             }
-            HybridTerm::Compare(operator, left, right)
-                if comparison_at_boundary(*operator, left, right, before, after, rates, dwell) =>
-            {
-                return true;
+            HybridTerm::Compare(operator, left, right) => {
+                if comparison_at_boundary(
+                    *operator, left, right, before, after, rates, dwell, meter,
+                )? {
+                    return Ok(true);
+                }
             }
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 #[implements("FR-1021-AC-3")]
@@ -394,7 +399,8 @@ fn comparison_at_boundary(
     after: &crate::hybrid_replay::HybridBox,
     rates: &[Rational],
     dwell: &Rational,
-) -> bool {
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
     let (variable, constant, operator) = match (left, right) {
         (HybridTerm::Variable(variable), HybridTerm::Constant(constant)) => {
             (*variable, constant, operator)
@@ -410,7 +416,7 @@ fn comparison_at_boundary(
             };
             (*variable, constant, operator)
         }
-        _ => return false,
+        _ => return Ok(false),
     };
     let index = variable.get();
     let (Some(start), Some(end), Some(rate)) = (
@@ -418,16 +424,16 @@ fn comparison_at_boundary(
         after.get(index).and_then(point),
         rates.get(index),
     ) else {
-        return false;
+        return Ok(false);
     };
     if dwell.numerator().is_negative() || dwell.numerator().is_zero() {
-        return false;
+        return Ok(false);
     }
-    let integrated = start.add(&rate.mul(dwell));
+    let integrated = meter.add(start, &meter.mul(rate, dwell)?)?;
     if &integrated != end {
-        return false;
+        return Ok(false);
     }
-    match operator {
+    Ok(match operator {
         CompareOp::Ge => {
             !rate.numerator().is_negative()
                 && !rate.numerator().is_zero()
@@ -437,7 +443,7 @@ fn comparison_at_boundary(
         CompareOp::Le => rate.numerator().is_negative() && start > constant && end == constant,
         CompareOp::Eq => end == constant && start != constant && !rate.numerator().is_zero(),
         CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
-    }
+    })
 }
 
 #[implements("FR-1021-AC-3")]
@@ -542,7 +548,9 @@ pub fn check_exact_hybrid_plan_certificate(
             }
         }
         let guard = &model.modes[mode].transitions[transition].guard;
-        if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
+        let at_boundary = mode_at_boundary(guard, &before, &state, &exact_rates, dwell, &meter)
+            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        if !at_boundary
             || reader
                 .guard_reading(mode, transition, &state)
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
@@ -585,15 +593,18 @@ impl HybridPlanSchedule {
         if self.dwells.len() != self.target_modes.len() {
             return None;
         }
-        self.dwells.iter().try_fold(
-            Rational::new(Integer::from(0_i64), Integer::from(1_i64)).ok()?,
-            |sum, dwell| {
+        // The schedule's own sum has no caller limits or cancellation handle:
+        // it adds under unlimited counts and sizes.
+        let bounds = HybridReplayBounds::new(u64::MAX, Cancel::new());
+        let meter = HybridCheck::replay(&bounds);
+        self.dwells
+            .iter()
+            .try_fold(meter.from_i64(0).ok()?, |sum, dwell| {
                 if dwell.numerator().is_negative() {
                     return None;
                 }
-                Some(sum.add(dwell))
-            },
-        )
+                meter.add(&sum, dwell).ok()
+            })
     }
 
     /// The exact schedule members on the provider wire (FR-331): dwell and
@@ -622,14 +633,14 @@ impl HybridPlanSchedule {
 
 fn rational_wire(value: &Rational) -> Value {
     serde_json::json!({
-        "numerator": value.numerator().as_big().to_string(),
-        "denominator": value.denominator().as_big().to_string(),
+        "numerator": value.numerator().to_string(),
+        "denominator": value.denominator().to_string(),
     })
 }
 
 #[cfg(test)]
 mod plan_schedule_tests {
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Rational;
     use fsl_semantics::check::{CompareOp, HybridTerm, LogicOp, VariableIndex};
     use ix_trace_rs::trace;
 
@@ -637,12 +648,12 @@ mod plan_schedule_tests {
         mode_at_boundary, HybridPlanAnswer, HybridPlanSchedule, HybridPlanVerdict, ModeIndex,
         RefusalCode,
     };
-    use crate::hybrid_replay::Interval;
+    use crate::hybrid_replay::{q, HybridCheck, HybridReplayBounds, Interval};
 
     #[test]
     #[trace("FR-1021-AC-3")]
     fn a_plan_schedule_spells_exact_dwell_and_elapsed_rationals() {
-        let eight = Rational::new(Integer::from(8_i64), Integer::from(1_i64)).unwrap();
+        let eight = q(8);
         let schedule = HybridPlanSchedule {
             dwells: vec![eight],
             target_modes: vec![ModeIndex::new(1)],
@@ -663,9 +674,11 @@ mod plan_schedule_tests {
     #[test]
     #[trace("FR-1021-AC-1")]
     fn a_conjunctive_guard_requires_a_supported_boundary_crossing() {
-        let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap();
-        let one = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();
-        let eight = Rational::new(Integer::from(8_i64), Integer::from(1_i64)).unwrap();
+        let zero = q(0);
+        let one = q(1);
+        let eight = q(8);
+        let bounds = HybridReplayBounds::new(u64::MAX, filament_exact::Cancel::new());
+        let meter = HybridCheck::replay(&bounds);
         let variable = HybridTerm::Variable(VariableIndex::new(0));
         let crossing = HybridTerm::Compare(
             CompareOp::Ge,
@@ -691,8 +704,10 @@ mod plan_schedule_tests {
             &before,
             &after,
             std::slice::from_ref(&one),
-            &eight
-        ));
+            &eight,
+            &meter
+        )
+        .expect("no stop"));
 
         let disjunction = HybridTerm::Logic(
             LogicOp::Or,
@@ -708,8 +723,10 @@ mod plan_schedule_tests {
             &before,
             &after,
             std::slice::from_ref(&one),
-            &eight
-        ));
+            &eight,
+            &meter
+        )
+        .expect("no stop"));
 
         let implication = HybridTerm::Logic(
             LogicOp::Implies,
@@ -725,8 +742,10 @@ mod plan_schedule_tests {
             &before,
             &after,
             std::slice::from_ref(&one),
-            &eight
-        ));
+            &eight,
+            &meter
+        )
+        .expect("no stop"));
     }
 
     #[test]
@@ -819,7 +838,7 @@ mod plan_schedule_tests {
     }
 
     fn exact(n: i64) -> Rational {
-        Rational::from_integer(Integer::from(n))
+        q(n)
     }
 
     #[test]

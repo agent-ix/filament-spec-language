@@ -10,7 +10,10 @@
 
 use std::cell::Cell;
 
-use filament_exact::{Bounds, Cancel, Needed, Rational, RationalArithmetic, Stop, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{
+    Bounds, Cancel, Integer, Needed, Rational, RationalArithmetic, Stop, StorageBudget,
+    StorageClass, ValueLimits,
+};
 use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::stop_record::{RoutePosition, StopRecord};
 
@@ -144,7 +147,9 @@ impl<'a> HybridCheck<'a> {
         Self::start(
             &bounds.bounds,
             &bounds.storage,
-            Counting::Replay { steps: bounds.steps },
+            Counting::Replay {
+                steps: bounds.steps,
+            },
         )
     }
 
@@ -189,17 +194,9 @@ impl<'a> HybridCheck<'a> {
     pub(crate) fn visit(&self) -> Result<(), HybridReplayRefusal> {
         self.poll()?;
         match self.counting {
-            Counting::Replay { steps } => self
-                .exec
-                .visit(MAX_REPLAY_STEPS, steps)
-                .map_err(stopped),
+            Counting::Replay { steps } => self.exec.visit(MAX_REPLAY_STEPS, steps).map_err(stopped),
             Counting::Check(_) => Ok(()),
         }
-    }
-
-    /// Poll inside arithmetic working on an operand of `_words` words.
-    pub(crate) fn poll_work(&self, _words: u64) -> Result<(), HybridReplayRefusal> {
-        self.poll()
     }
 
     fn count(
@@ -306,6 +303,104 @@ impl<'a> HybridCheck<'a> {
         self.arithmetic(RationalArithmetic::Negate(a))
     }
 
+    /// `a / 10^exponent`, under the coefficient cap and the scale bound.
+    pub(crate) fn divided_by_power_of_ten(
+        &self,
+        a: &Rational,
+        exponent: u64,
+    ) -> Result<Rational, HybridReplayRefusal> {
+        self.poll()?;
+        a.divided_by_power_of_ten(exponent, self.bounds, self.storage)
+            .map_err(|stop| kernel_stop(&self.exec, stop))
+    }
+
+    /// `|a|`.
+    pub(crate) fn abs(&self, a: &Rational) -> Result<Rational, HybridReplayRefusal> {
+        if a.numerator().is_negative() {
+            self.neg(a)
+        } else {
+            self.poll()?;
+            Ok(a.clone())
+        }
+    }
+
+    /// `numerator / denominator` reduced, under the coefficient cap.
+    ///
+    /// # Errors
+    ///
+    /// A stop for the cap, a byte bound, a cancel or a deadline; a zero
+    /// denominator is [`HybridReplayRefusal::Arithmetic`].
+    pub(crate) fn ratio(
+        &self,
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<Rational, HybridReplayRefusal> {
+        self.poll()?;
+        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+            .map_err(|stop| kernel_stop(&self.exec, stop))
+    }
+
+    /// The rational `value / 1`.
+    pub(crate) fn integer(&self, value: &Integer) -> Result<Rational, HybridReplayRefusal> {
+        self.ratio(value, &Integer::one())
+    }
+
+    /// The rational `value / 1`.
+    pub(crate) fn from_i64(&self, value: i64) -> Result<Rational, HybridReplayRefusal> {
+        self.integer(&Integer::from(value))
+    }
+
+    /// The rational `value / 1`.
+    pub(crate) fn from_u64(&self, value: u64) -> Result<Rational, HybridReplayRefusal> {
+        self.integer(&Integer::from(value))
+    }
+
+    /// The rational `value / 1`.
+    pub(crate) fn from_usize(&self, value: usize) -> Result<Rational, HybridReplayRefusal> {
+        self.integer(&Integer::from(value))
+    }
+
+    /// The greatest common divisor of two integers, never negative. The
+    /// kernel offers no integer gcd, so it is read off the reduced quotient:
+    /// `a / b` reduces to `(a/g) / (b/g)`, and `a` over that numerator is
+    /// `±g`.
+    pub(crate) fn gcd(&self, a: &Integer, b: &Integer) -> Result<Integer, HybridReplayRefusal> {
+        let (a, b) = (self.integer(a)?, self.integer(b)?);
+        if a.is_zero() {
+            return Ok(self.abs(&b)?.numerator().clone());
+        }
+        if b.is_zero() {
+            return Ok(self.abs(&a)?.numerator().clone());
+        }
+        let reduced = self.div(&a, &b)?;
+        let divisor = self.integer(reduced.numerator())?;
+        let common = self.div(&a, &divisor)?;
+        Ok(self.abs(&common)?.numerator().clone())
+    }
+
+    /// The positive rational that scales `values` to the primitive integer
+    /// polynomial: the least common multiple of their denominators over the
+    /// greatest common divisor of their numerators. `None` when every value is
+    /// zero.
+    pub(crate) fn primitive_factor<'v>(
+        &self,
+        values: impl IntoIterator<Item = &'v Rational>,
+    ) -> Result<Option<Rational>, HybridReplayRefusal> {
+        let mut divisor = Integer::zero();
+        let mut multiple = Integer::one();
+        for value in values {
+            divisor = self.gcd(&divisor, value.numerator())?;
+            let shared = self.gcd(&multiple, value.denominator())?;
+            let step = self.div(&self.integer(&multiple)?, &self.integer(&shared)?)?;
+            let scaled = self.mul(&step, &self.integer(value.denominator())?)?;
+            multiple = scaled.numerator().clone();
+        }
+        if divisor.is_zero() {
+            return Ok(None);
+        }
+        self.ratio(&multiple, &divisor).map(Some)
+    }
+
     /// Admit a coefficient read from a certificate against
     /// `hybrid.max_coefficient_bits` before any rule uses it.
     ///
@@ -325,6 +420,60 @@ impl<'a> HybridCheck<'a> {
         }
         Ok(())
     }
+}
+
+impl fsl_replay_base::hybrid_replay::poly::ExactOps for HybridCheck<'_> {
+    type Error = HybridReplayRefusal;
+
+    fn poll(&self) -> Result<(), Self::Error> {
+        HybridCheck::poll(self)
+    }
+
+    fn add(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error> {
+        HybridCheck::add(self, a, b)
+    }
+
+    fn sub(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error> {
+        HybridCheck::sub(self, a, b)
+    }
+
+    fn mul(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error> {
+        HybridCheck::mul(self, a, b)
+    }
+
+    fn div(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error> {
+        HybridCheck::div(self, a, b)
+    }
+
+    fn neg(&self, a: &Rational) -> Result<Rational, Self::Error> {
+        HybridCheck::neg(self, a)
+    }
+
+    fn integer(&self, value: i64) -> Result<Rational, Self::Error> {
+        self.from_i64(value)
+    }
+}
+
+/// A rational `numerator / denominator` for a value read off the wire or a
+/// request, which has no check context yet. Its size is admitted afterwards
+/// against the coefficient cap. `None` for a zero denominator.
+pub(crate) fn wire_ratio(numerator: &Integer, denominator: &Integer) -> Option<Rational> {
+    let bounds = Bounds::new(value_limits(u64::MAX), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, WORKSPACE_BYTES);
+    Rational::from_parts(numerator, denominator, &bounds, &storage).ok()
+}
+
+/// The rational `n`, for a test fixture.
+#[cfg(test)]
+pub(crate) fn q(n: i64) -> Rational {
+    wire_ratio(&Integer::from(n), &Integer::one()).expect("an integer is a rational")
+}
+
+/// The rational `numerator / denominator`, for a test fixture.
+#[cfg(test)]
+pub(crate) fn ratio_of(numerator: i64, denominator: i64) -> Rational {
+    wire_ratio(&Integer::from(numerator), &Integer::from(denominator))
+        .expect("a nonzero denominator")
 }
 
 /// The bounds of a hybrid item's replay and its certificate check. Each starts
@@ -377,5 +526,27 @@ impl OwnedBounds {
             replay: &self.0,
             check: &self.1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    #[test]
+    #[trace("FR-751-AC-3")]
+    fn gcd_and_the_primitive_factor_follow_the_integers() {
+        let bounds = HybridReplayBounds::unlimited();
+        let check = HybridCheck::replay(&bounds);
+        let gcd = check
+            .gcd(&Integer::from(-12_i64), &Integer::from(18_i64))
+            .expect("a gcd");
+        assert_eq!(gcd, Integer::from(6_i64));
+        let values = [ratio_of(2, 3), ratio_of(4, 9)];
+        let factor = check.primitive_factor(&values).expect("a factor");
+        assert_eq!(factor, Some(ratio_of(9, 2)));
+        assert_eq!(check.primitive_factor(&[q(0)]).expect("a factor"), None);
     }
 }

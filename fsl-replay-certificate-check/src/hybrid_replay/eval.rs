@@ -19,7 +19,9 @@ use super::poly::Poly;
 use super::poly2::{Poly2, RatFunc2};
 use super::rat_func::RatFunc;
 use super::real::ExactReal;
-use super::{ExactGap, HybridReplayRefusal, UndefinedCause};
+use super::{ExactGap, HybridCheck, HybridReplayRefusal, UndefinedCause};
+
+type Result<T> = std::result::Result<T, HybridReplayRefusal>;
 
 /// A capture's value, read throughout its obligation.
 #[derive(Clone, Debug)]
@@ -40,21 +42,21 @@ pub(crate) trait Algebra {
     type Poly: Clone;
     fn variable(var: &Self::Var) -> Self::Value;
     fn constant(value: &Rational) -> Self::Value;
-    fn add(a: &Self::Value, b: &Self::Value) -> Self::Value;
-    fn sub(a: &Self::Value, b: &Self::Value) -> Self::Value;
-    fn mul(a: &Self::Value, b: &Self::Value) -> Self::Value;
+    fn add(a: &Self::Value, b: &Self::Value, meter: &HybridCheck<'_>) -> Result<Self::Value>;
+    fn sub(a: &Self::Value, b: &Self::Value, meter: &HybridCheck<'_>) -> Result<Self::Value>;
+    fn mul(a: &Self::Value, b: &Self::Value, meter: &HybridCheck<'_>) -> Result<Self::Value>;
     /// `a / b`, `b` not the zero function.
-    fn div(a: &Self::Value, b: &Self::Value) -> Self::Value;
-    fn neg(a: &Self::Value) -> Self::Value;
+    fn div(a: &Self::Value, b: &Self::Value, meter: &HybridCheck<'_>) -> Result<Self::Value>;
+    fn neg(a: &Self::Value, meter: &HybridCheck<'_>) -> Result<Self::Value>;
     /// The polynomial that is zero exactly where `value` is zero.
     fn numerator(value: &Self::Value) -> Self::Poly;
     /// The polynomial whose sign is `value`'s sign wherever it is defined.
-    fn sign_poly(value: &Self::Value) -> Self::Poly;
+    fn sign_poly(value: &Self::Value, meter: &HybridCheck<'_>) -> Result<Self::Poly>;
 }
 
 /// A point at which an evaluation reads the sign of a polynomial.
 pub(crate) trait Probe<A: Algebra> {
-    fn sign(&self, poly: &A::Poly) -> Ordering;
+    fn sign(&self, poly: &A::Poly, meter: &HybridCheck<'_>) -> Result<Ordering>;
 }
 
 /// Evaluation in one real variable: the instant along a dwell.
@@ -73,38 +75,38 @@ impl Algebra for Uni {
         RatFunc::constant(value.clone())
     }
 
-    fn add(a: &RatFunc, b: &RatFunc) -> RatFunc {
-        a.add(b)
+    fn add(a: &RatFunc, b: &RatFunc, meter: &HybridCheck<'_>) -> Result<RatFunc> {
+        a.add(b, meter)
     }
 
-    fn sub(a: &RatFunc, b: &RatFunc) -> RatFunc {
-        a.sub(b)
+    fn sub(a: &RatFunc, b: &RatFunc, meter: &HybridCheck<'_>) -> Result<RatFunc> {
+        a.sub(b, meter)
     }
 
-    fn mul(a: &RatFunc, b: &RatFunc) -> RatFunc {
-        a.mul(b)
+    fn mul(a: &RatFunc, b: &RatFunc, meter: &HybridCheck<'_>) -> Result<RatFunc> {
+        a.mul(b, meter)
     }
 
-    fn div(a: &RatFunc, b: &RatFunc) -> RatFunc {
-        a.div(b)
+    fn div(a: &RatFunc, b: &RatFunc, meter: &HybridCheck<'_>) -> Result<RatFunc> {
+        a.div(b, meter)
     }
 
-    fn neg(a: &RatFunc) -> RatFunc {
-        a.neg()
+    fn neg(a: &RatFunc, meter: &HybridCheck<'_>) -> Result<RatFunc> {
+        a.neg(meter)
     }
 
     fn numerator(value: &RatFunc) -> Poly {
         value.numerator.clone()
     }
 
-    fn sign_poly(value: &RatFunc) -> Poly {
-        value.sign_poly()
+    fn sign_poly(value: &RatFunc, meter: &HybridCheck<'_>) -> Result<Poly> {
+        value.sign_poly(meter)
     }
 }
 
 impl Probe<Uni> for ExactReal {
-    fn sign(&self, poly: &Poly) -> Ordering {
-        self.sign_of(poly)
+    fn sign(&self, poly: &Poly, meter: &HybridCheck<'_>) -> Result<Ordering> {
+        self.sign_of(poly, meter)
     }
 }
 
@@ -125,32 +127,32 @@ impl Algebra for Bi {
         RatFunc2::constant(value.clone())
     }
 
-    fn add(a: &RatFunc2, b: &RatFunc2) -> RatFunc2 {
-        a.add(b)
+    fn add(a: &RatFunc2, b: &RatFunc2, meter: &HybridCheck<'_>) -> Result<RatFunc2> {
+        a.add(b, meter)
     }
 
-    fn sub(a: &RatFunc2, b: &RatFunc2) -> RatFunc2 {
-        a.sub(b)
+    fn sub(a: &RatFunc2, b: &RatFunc2, meter: &HybridCheck<'_>) -> Result<RatFunc2> {
+        a.sub(b, meter)
     }
 
-    fn mul(a: &RatFunc2, b: &RatFunc2) -> RatFunc2 {
-        a.mul(b)
+    fn mul(a: &RatFunc2, b: &RatFunc2, meter: &HybridCheck<'_>) -> Result<RatFunc2> {
+        a.mul(b, meter)
     }
 
-    fn div(a: &RatFunc2, b: &RatFunc2) -> RatFunc2 {
-        a.div(b)
+    fn div(a: &RatFunc2, b: &RatFunc2, meter: &HybridCheck<'_>) -> Result<RatFunc2> {
+        a.div(b, meter)
     }
 
-    fn neg(a: &RatFunc2) -> RatFunc2 {
-        a.neg()
+    fn neg(a: &RatFunc2, meter: &HybridCheck<'_>) -> Result<RatFunc2> {
+        a.neg(meter)
     }
 
     fn numerator(value: &RatFunc2) -> Poly2 {
         value.numerator.clone()
     }
 
-    fn sign_poly(value: &RatFunc2) -> Poly2 {
-        value.sign_poly()
+    fn sign_poly(value: &RatFunc2, meter: &HybridCheck<'_>) -> Result<Poly2> {
+        value.sign_poly(meter)
     }
 }
 
@@ -181,8 +183,9 @@ pub(crate) fn eval(
     env: &Env<'_>,
     at: &ExactReal,
     decisions: &mut Vec<Poly>,
-) -> Result<Ev, ExactGap> {
-    eval_in::<Uni, ExactReal>(exp, env, at, decisions)
+    meter: &HybridCheck<'_>,
+) -> Result<Ev> {
+    eval_in::<Uni, ExactReal>(exp, env, at, decisions, meter)
 }
 
 /// [`eval`] in the arithmetic `A`, at the point `at`.
@@ -192,7 +195,8 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
     env: &Env<'_, A>,
     at: &P,
     decisions: &mut Vec<A::Poly>,
-) -> Result<Ev<A::Value>, ExactGap> {
+    meter: &HybridCheck<'_>,
+) -> Result<Ev<A::Value>> {
     /// The explicit work stack: enter a term, check the kind of the result
     /// an operand left, or finish a term from its operands' results.
     enum Task<'e> {
@@ -207,17 +211,17 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
         ConditionalAfterCondition(&'e Exp),
         Ranged(&'e Exp),
     }
-    let sign = |value: &A::Value, decisions: &mut Vec<A::Poly>| {
-        let poly = A::sign_poly(value);
-        let sign = at.sign(&poly);
+    let sign = |value: &A::Value, decisions: &mut Vec<A::Poly>| -> Result<Ordering> {
+        let poly = A::sign_poly(value, meter)?;
+        let sign = at.sign(&poly, meter)?;
         decisions.push(poly);
-        sign
+        Ok(sign)
     };
     macro_rules! number {
         ($done:expr) => {
             match $done.pop() {
                 Some(Ev::Number(value)) => value,
-                _ => return Err(ExactGap::IllKindedTerm),
+                _ => return Err(ExactGap::IllKindedTerm.into()),
             }
         };
     }
@@ -225,7 +229,7 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
         ($done:expr) => {
             match $done.pop() {
                 Some(Ev::Boolean(value)) => value,
-                _ => return Err(ExactGap::IllKindedTerm),
+                _ => return Err(ExactGap::IllKindedTerm.into()),
             }
         };
     }
@@ -246,7 +250,7 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
                         Constant::Boolean(value) => Ev::Boolean(*value),
                     });
                 }
-                Exp::Parameter(_) | Exp::Recursive(_) => return Err(ExactGap::RecursiveCall),
+                Exp::Parameter(_) | Exp::Recursive(_) => return Err(ExactGap::RecursiveCall.into()),
                 Exp::Number(value) => done.push(Ev::Number(A::constant(value))),
                 Exp::Boolean(value) => done.push(Ev::Boolean(*value)),
                 Exp::Negate(a) => {
@@ -291,15 +295,15 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
             },
             Task::CheckNumber => match done.last() {
                 Some(Ev::Number(_)) => {}
-                _ => return Err(ExactGap::IllKindedTerm),
+                _ => return Err(ExactGap::IllKindedTerm.into()),
             },
             Task::CheckTruth => match done.last() {
                 Some(Ev::Boolean(_)) => {}
-                _ => return Err(ExactGap::IllKindedTerm),
+                _ => return Err(ExactGap::IllKindedTerm.into()),
             },
             Task::Negate => {
                 let a = number!(done);
-                done.push(Ev::Number(A::neg(&a)));
+                done.push(Ev::Number(A::neg(&a, meter)?));
             }
             Task::Arithmetic(exp) => {
                 let Exp::Arithmetic(op, _, _, locus) = exp else {
@@ -307,12 +311,12 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
                 };
                 let (b, a) = (number!(done), number!(done));
                 let value = match op {
-                    ArithmeticOp::Add => A::add(&a, &b),
-                    ArithmeticOp::Sub => A::sub(&a, &b),
-                    ArithmeticOp::Mul => A::mul(&a, &b),
+                    ArithmeticOp::Add => A::add(&a, &b, meter)?,
+                    ArithmeticOp::Sub => A::sub(&a, &b, meter)?,
+                    ArithmeticOp::Mul => A::mul(&a, &b, meter)?,
                     ArithmeticOp::Div => {
                         let divisor = A::numerator(&b);
-                        let zero = at.sign(&divisor) == Ordering::Equal;
+                        let zero = at.sign(&divisor, meter)? == Ordering::Equal;
                         decisions.push(divisor);
                         if zero {
                             return Ok(Ev::Undefined {
@@ -320,15 +324,15 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
                                 cause: UndefinedCause::DivisionByZero,
                             });
                         }
-                        A::div(&a, &b)
+                        A::div(&a, &b, meter)?
                     }
                 };
                 done.push(Ev::Number(value));
             }
             Task::Compare(op) => {
                 let (b, a) = (number!(done), number!(done));
-                let difference = A::sub(&a, &b);
-                let s = sign(&difference, decisions);
+                let difference = A::sub(&a, &b, meter)?;
+                let s = sign(&difference, decisions)?;
                 done.push(Ev::Boolean(match op {
                     CompareOp::Eq => s == Ordering::Equal,
                     CompareOp::Ne => s != Ordering::Equal,
@@ -371,12 +375,12 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
                 let value = number!(done);
                 let mut inside = true;
                 if let Some(lower) = &range.lower {
-                    inside &=
-                        sign(&A::sub(&value, &A::constant(lower)), decisions) != Ordering::Less;
+                    let difference = A::sub(&value, &A::constant(lower), meter)?;
+                    inside &= sign(&difference, decisions)? != Ordering::Less;
                 }
                 if let Some(upper) = &range.upper {
-                    inside &=
-                        sign(&A::sub(&A::constant(upper), &value), decisions) != Ordering::Less;
+                    let difference = A::sub(&A::constant(upper), &value, meter)?;
+                    inside &= sign(&difference, decisions)? != Ordering::Less;
                 }
                 if !inside {
                     return Ok(Ev::Undefined {
@@ -429,33 +433,67 @@ pub(super) fn ceiling_bound(x: &ExactReal) -> Rational {
     }
 }
 
+/// `items` stably ordered by the fallible `cmp`: binary insertion, so each
+/// comparison may stop the check.
+pub(crate) fn sorted_by<T>(
+    items: Vec<T>,
+    mut cmp: impl FnMut(&T, &T) -> Result<Ordering>,
+) -> Result<Vec<T>> {
+    let mut sorted: Vec<T> = Vec::with_capacity(items.len());
+    for item in items {
+        let (mut low, mut high) = (0, sorted.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if cmp(&sorted[middle], &item)? == Ordering::Greater {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        sorted.insert(low, item);
+    }
+    Ok(sorted)
+}
+
+/// `values` ascending, each distinct value once.
+pub(crate) fn sort_dedup(
+    values: Vec<ExactReal>,
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<ExactReal>> {
+    let sorted = sorted_by(values, |x, y| x.compare(y, meter))?;
+    let mut distinct: Vec<ExactReal> = Vec::with_capacity(sorted.len());
+    for value in sorted {
+        let repeated = match distinct.last() {
+            Some(last) => last.compare(&value, meter)? == Ordering::Equal,
+            None => false,
+        };
+        if !repeated {
+            distinct.push(value);
+        }
+    }
+    Ok(distinct)
+}
+
 /// What `cells` splits a stretch for: the values of some expressions at an
 /// instant and every polynomial whose sign the evaluation read.
 pub(crate) trait Evaluate {
-    fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal>;
-
-    /// Charge `work` words of operand to the meter the evaluator works
-    /// under, if it has one, before a step on them is taken.
-    fn charge(&mut self, work: u64) -> Result<(), HybridReplayRefusal> {
-        let _ = work;
-        Ok(())
-    }
+    fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>)>;
 }
 
 /// The expressions `exps` evaluated directly in `env`.
 struct Direct<'a> {
     exps: &'a [Exp],
     env: &'a Env<'a>,
+    meter: &'a HybridCheck<'a>,
 }
 
 impl Evaluate for Direct<'_> {
-    fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal> {
+    fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>)> {
         let mut decisions = Vec::new();
-        let values = self
-            .exps
-            .iter()
-            .map(|exp| eval(exp, self.env, at, &mut decisions))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut values = Vec::with_capacity(self.exps.len());
+        for exp in self.exps {
+            values.push(eval(exp, self.env, at, &mut decisions, self.meter)?);
+        }
         Ok((values, decisions))
     }
 }
@@ -468,16 +506,19 @@ pub(crate) fn cells(
     low: &ExactReal,
     high: &ExactReal,
     high_closed: bool,
-) -> Result<Vec<Cell>, HybridReplayRefusal> {
-    cells_of(&mut Direct { exps, env }, low, high, high_closed)
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<Cell>> {
+    cells_of(
+        &mut Direct { exps, env, meter },
+        low,
+        high,
+        high_closed,
+        meter,
+    )
 }
 
 /// The instant `at` as a cell of its own.
-fn point_cell(
-    evaluator: &mut impl Evaluate,
-    at: &ExactReal,
-    done: &mut Vec<Cell>,
-) -> Result<(), HybridReplayRefusal> {
+fn point_cell(evaluator: &mut impl Evaluate, at: &ExactReal, done: &mut Vec<Cell>) -> Result<()> {
     let (values, _) = evaluator.at(at)?;
     done.push(Cell {
         low: at.clone(),
@@ -495,27 +536,27 @@ pub(crate) fn cells_of(
     low: &ExactReal,
     high: &ExactReal,
     high_closed: bool,
-) -> Result<Vec<Cell>, HybridReplayRefusal> {
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<Cell>> {
     let mut done = Vec::new();
     point_cell(evaluator, low, &mut done)?;
     let mut pending = Vec::new();
-    if low < high {
+    if low.compare(high, meter)? == Ordering::Less {
         if high_closed {
             point_cell(evaluator, high, &mut done)?;
         }
         pending.push((low.clone(), high.clone()));
     }
     while let Some((a, b)) = pending.pop() {
-        let sample = ExactReal::Rational(a.between(&b));
+        let sample = ExactReal::Rational(a.between(&b, meter)?);
         let (values, decisions) = evaluator.at(&sample)?;
         let mut splits: Vec<ExactReal> = Vec::new();
         for decision in &decisions {
-            let found =
-                decision.roots_in_by(&floor_bound(&a), &ceiling_bound(&b), &mut |work| {
-                    evaluator.charge(work)
-                })?;
+            let found = decision.roots_in(&floor_bound(&a), &ceiling_bound(&b), meter)?;
             for root in found {
-                if root > a && root < b {
+                if root.compare(&a, meter)? == Ordering::Greater
+                    && root.compare(&b, meter)? == Ordering::Less
+                {
                     splits.push(root);
                 }
             }
@@ -529,18 +570,17 @@ pub(crate) fn cells_of(
             });
             continue;
         }
-        splits.sort();
-        splits.dedup();
         let mut from = a;
-        for split in splits {
+        for split in sort_dedup(splits, meter)? {
             point_cell(evaluator, &split, &mut done)?;
             pending.push((from, split.clone()));
             from = split;
         }
         pending.push((from, b));
     }
-    done.sort_by(|x, y| x.low.cmp(&y.low).then(y.point.cmp(&x.point)));
-    Ok(done)
+    sorted_by(done, |x, y| {
+        Ok(x.low.compare(&y.low, meter)?.then(y.point.cmp(&x.point)))
+    })
 }
 
 #[cfg(test)]
@@ -548,6 +588,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::super::deep::{negate_chain, on_small_stack, sum_chain, DEPTH};
+    use super::super::{q, HybridReplayBounds};
     use super::*;
 
     /// TC-902: a 100,000-deep negation and a 100,000-deep sum evaluate on a
@@ -561,25 +602,23 @@ mod deep_tests {
                 captures: &[],
                 activation: &[],
             };
-            let at = ExactReal::Rational(Rational::from_integer(0_i64.into()));
+            let bounds = HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&bounds);
+            let at = ExactReal::Rational(q(0));
             let mut decisions = Vec::new();
-            let Ok(Ev::Number(value)) = eval(&negate_chain(DEPTH), &env, &at, &mut decisions)
+            let Ok(Ev::Number(value)) =
+                eval(&negate_chain(DEPTH), &env, &at, &mut decisions, &meter)
             else {
                 panic!("a number")
             };
             // An even count of negations leaves 1.
-            assert_eq!(
-                value,
-                RatFunc::constant(Rational::from_integer(1_i64.into()))
-            );
-            let Ok(Ev::Number(sum)) = eval(&sum_chain(DEPTH), &env, &at, &mut decisions) else {
+            assert_eq!(value, RatFunc::constant(q(1)));
+            let Ok(Ev::Number(sum)) = eval(&sum_chain(DEPTH), &env, &at, &mut decisions, &meter)
+            else {
                 panic!("a number")
             };
             let expected = i64::try_from(DEPTH + 1).expect("the sum fits");
-            assert_eq!(
-                sum,
-                RatFunc::constant(Rational::from_integer(expected.into()))
-            );
+            assert_eq!(sum, RatFunc::constant(q(expected)));
         });
     }
 }

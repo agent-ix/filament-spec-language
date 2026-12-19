@@ -15,6 +15,7 @@ use super::super::expand::Exp;
 use super::super::flow::{poly_of, Flow};
 use super::super::interval::{Interval, Tri};
 use super::super::poly::Poly;
+use super::super::trace::zero;
 use super::super::{HybridCheck, HybridReplayRefusal};
 use super::flowpipe::narrowed_over;
 use super::machine::{self, Machine, ModelX, Stop};
@@ -34,6 +35,12 @@ impl From<Stop> for ReadStop {
         match stop {
             Stop::Fault(fault) => Self::Fault(fault),
         }
+    }
+}
+
+impl From<HybridReplayRefusal> for ReadStop {
+    fn from(fault: HybridReplayRefusal) -> Self {
+        Self::Fault(fault)
     }
 }
 
@@ -244,7 +251,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ) -> Read<Option<HybridBox>> {
         let x = &self.mx.modes[mode];
         let rates = self.machine.rates(x, ap)?;
-        let advanced = machine::advance(bx, h, &rates);
+        let advanced = machine::advance(bx, h, &rates, self.machine.meter())?;
         Ok(self.machine.contract(&[&x.invariant], advanced)?)
     }
 
@@ -336,74 +343,137 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     /// polynomial in time per variable, lowest coefficient first; `None`
     /// when the flow is not a polynomial flow (its rates depend on one
     /// another cyclically).
+    ///
+    /// # Errors
+    ///
+    /// [`ReadStop`] when a bound stops the read.
     pub fn polynomial_solution(
         &self,
         mode: usize,
         start: &[Rational],
-    ) -> Option<Vec<Vec<Rational>>> {
-        let flow = Flow::of(self.mx.modes[mode].rates.clone())?;
-        Some(
-            flow.solve(start)
+    ) -> Read<Option<Vec<Vec<Rational>>>> {
+        let Some(flow) = Flow::of(self.mx.modes[mode].rates.clone()) else {
+            return Ok(None);
+        };
+        let solved = flow.solve(start, self.machine.meter())?;
+        Ok(Some(
+            solved
                 .iter()
                 .map(|poly| poly.coefficients().to_vec())
                 .collect(),
-        )
+        ))
     }
 }
 
 /// `bx + [0, h] * rates` per variable.
-pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> HybridBox {
-    machine::tube(bx, h, rates)
+///
+/// # Errors
+///
+/// A stop of the check.
+pub(crate) fn box_tube(
+    bx: &HybridBox,
+    h: &Rational,
+    rates: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<HybridBox, HybridReplayRefusal> {
+    machine::tube(bx, h, rates, meter)
 }
 
 /// `bx + h * rates` per variable.
-pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> HybridBox {
-    machine::advance(bx, h, rates)
+///
+/// # Errors
+///
+/// A stop of the check.
+pub(crate) fn box_advance(
+    bx: &HybridBox,
+    h: &Rational,
+    rates: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<HybridBox, HybridReplayRefusal> {
+    machine::advance(bx, h, rates, meter)
 }
 
-fn root_of(value: &Integer) -> Option<Integer> {
-    let root = Integer::from_big(value.as_big().sqrt());
-    (root.mul(&root) == *value).then_some(root)
-}
-
-fn rational_sqrt(value: &Rational) -> Option<Rational> {
-    if value.numerator().is_negative() {
-        return None;
+/// The root of the nonnegative `value` when it is a perfect square. The
+/// kernel has no integer square root, so the root is built bit by bit: the
+/// largest `root` whose square is at most `value`, one power of two at a
+/// time from the least power of two whose square exceeds it.
+fn integer_root(
+    value: &Integer,
+    meter: &HybridCheck<'_>,
+) -> Result<Option<Integer>, HybridReplayRefusal> {
+    let n = meter.integer(value)?;
+    let one = meter.from_i64(1)?;
+    let two = meter.from_i64(2)?;
+    let mut step = one.clone();
+    while meter.mul(&step, &step)? <= n {
+        step = meter.mul(&step, &two)?;
     }
-    Rational::new(root_of(value.numerator())?, root_of(value.denominator())?).ok()
+    let mut root = zero();
+    while step != one {
+        step = meter.div(&step, &two)?;
+        let candidate = meter.add(&root, &step)?;
+        if meter.mul(&candidate, &candidate)? <= n {
+            root = candidate;
+        }
+    }
+    Ok((meter.mul(&root, &root)? == n).then(|| root.numerator().clone()))
+}
+
+fn rational_sqrt(
+    value: &Rational,
+    meter: &HybridCheck<'_>,
+) -> Result<Option<Rational>, HybridReplayRefusal> {
+    if value.numerator().is_negative() {
+        return Ok(None);
+    }
+    let (Some(numerator), Some(denominator)) = (
+        integer_root(value.numerator(), meter)?,
+        integer_root(value.denominator(), meter)?,
+    ) else {
+        return Ok(None);
+    };
+    meter.ratio(&numerator, &denominator).map(Some)
 }
 
 /// The rational roots of the polynomial with `coefficients` (lowest first):
 /// 0 for the zero polynomial, none for a nonzero constant, and for degree 1
 /// and 2 the roots that are rational; `None` above degree 2.
-fn rational_roots(coefficients: &[Rational]) -> Option<Vec<Rational>> {
+fn rational_roots(
+    coefficients: &[Rational],
+    meter: &HybridCheck<'_>,
+) -> Result<Option<Vec<Rational>>, HybridReplayRefusal> {
     let mut c = coefficients.to_vec();
     while c.last().is_some_and(Rational::is_zero) {
         c.pop();
     }
-    let zero = Rational::from_integer(Integer::zero());
-    match c.len() {
-        0 => Some(vec![zero]),
+    Ok(match c.len() {
+        0 => Some(vec![zero()]),
         1 => Some(Vec::new()),
-        2 => Some(vec![c[0].neg().div(&c[1])?]),
+        2 => Some(vec![meter.div(&meter.neg(&c[0])?, &c[1])?]),
         3 => {
-            let four = Rational::from_integer(Integer::from(4_i64));
-            let two = Rational::from_integer(Integer::from(2_i64));
-            let discriminant = c[1].mul(&c[1]).sub(&four.mul(&c[2]).mul(&c[0]));
+            let four = meter.from_i64(4)?;
+            let two = meter.from_i64(2)?;
+            let discriminant = meter.sub(
+                &meter.mul(&c[1], &c[1])?,
+                &meter.mul(&meter.mul(&four, &c[2])?, &c[0])?,
+            )?;
             if discriminant.numerator().is_negative() {
-                return Some(Vec::new());
+                return Ok(Some(Vec::new()));
             }
             // A positive discriminant that is no square has irrational roots.
-            let root = rational_sqrt(&discriminant)?;
-            let scale = two.mul(&c[2]);
-            let mut roots = vec![c[1].neg().add(&root).div(&scale)?];
+            let Some(root) = rational_sqrt(&discriminant, meter)? else {
+                return Ok(None);
+            };
+            let scale = meter.mul(&two, &c[2])?;
+            let minus_b = meter.neg(&c[1])?;
+            let mut roots = vec![meter.div(&meter.add(&minus_b, &root)?, &scale)?];
             if !root.is_zero() {
-                roots.push(c[1].neg().sub(&root).div(&scale)?);
+                roots.push(meter.div(&meter.sub(&minus_b, &root)?, &scale)?);
             }
             Some(roots)
         }
         _ => None,
-    }
+    })
 }
 
 #[implements("FR-356-AC-5")]
@@ -427,27 +497,41 @@ impl ModelReader<'_, '_> {
     /// coefficient first): the instants at which the guard can change its
     /// truth. `None` when a difference has degree above 2 or is not a
     /// polynomial in time.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadStop`] when a bound stops the read.
     pub fn guard_instants(
         &self,
         mode: usize,
         transition: usize,
         solution: &[Vec<Rational>],
-    ) -> Option<Vec<Rational>> {
+    ) -> Read<Option<Vec<Rational>>> {
+        let meter = self.machine.meter();
         let solved: Vec<Poly> = solution.iter().cloned().map(Poly::new).collect();
         let guard = &self.mx.modes[mode].transitions[transition].guard;
         let mut atoms = Vec::new();
         comparisons(guard, &mut atoms);
         let mut instants: Vec<Rational> = Vec::new();
         for (a, b) in atoms {
-            let difference = poly_of(a, &solved)?.sub(&poly_of(b, &solved)?);
-            for root in rational_roots(difference.coefficients())? {
+            let Some(left) = poly_of(a, &solved, meter)? else {
+                return Ok(None);
+            };
+            let Some(right) = poly_of(b, &solved, meter)? else {
+                return Ok(None);
+            };
+            let difference = left.sub(&right, meter)?;
+            let Some(roots) = rational_roots(difference.coefficients(), meter)? else {
+                return Ok(None);
+            };
+            for root in roots {
                 if !root.numerator().is_negative() && !instants.contains(&root) {
                     instants.push(root);
                 }
             }
         }
         instants.sort();
-        Some(instants)
+        Ok(Some(instants))
     }
 
     /// The state a jump over transition `transition` of `mode` reaches from
@@ -511,6 +595,7 @@ mod deep_tests {
 
     use super::super::super::deep::{on_small_stack, DEPTH};
     use super::*;
+    use crate::hybrid_replay::q;
 
     /// TC-902: the comparisons of a 100,000-deep conjunction are collected
     /// in order on a 512 KiB stack.
@@ -522,7 +607,7 @@ mod deep_tests {
                 Exp::Compare(
                     CompareOp::Lt,
                     Box::new(Exp::Variable(0)),
-                    Box::new(Exp::Number(Rational::from_integer(1_i64.into()))),
+                    Box::new(Exp::Number(q(1))),
                 )
             };
             let mut exp = compare();

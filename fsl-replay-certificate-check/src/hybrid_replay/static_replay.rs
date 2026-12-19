@@ -4,9 +4,9 @@
 //! by the trace's `delta`. A check fails only when its value is definitely
 //! false, and the outcome names the first failing check in trace order.
 
-use fsl_replay_base::hybrid_replay::trace::HybridTraceExt as _;
 use filament_exact::Rational;
 use fsl_foundation::diagnostic::JsonPointer;
+use fsl_replay_base::hybrid_replay::trace::HybridTraceExt as _;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 
 use super::expand::Expander;
@@ -32,8 +32,14 @@ fn interval(time: &ExactInterval) -> Interval {
 }
 
 /// Whether `a op b`, widened by `delta`, is at least possibly true.
-fn possibly(op: CompareOp, a: &Interval, b: &Interval, delta: &Rational) -> bool {
-    compare(op, a, b, delta) != Tri::False
+fn possibly(
+    op: CompareOp,
+    a: &Interval,
+    b: &Interval,
+    delta: &Rational,
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
+    Ok(compare(op, a, b, delta, meter)? != Tri::False)
 }
 
 struct Checker<'m, 'e, 'g, 'b> {
@@ -82,7 +88,7 @@ pub(super) fn replay(
     // contains 0.
     let start = &trace.start;
     let start_variables = intervals(&start.enclosure);
-    let mut meets_initial = possibly(CompareOp::Eq, &interval(&start.time), &zero, &delta);
+    let mut meets_initial = possibly(CompareOp::Eq, &interval(&start.time), &zero, &delta, meter)?;
     if meets_initial {
         meets_initial = false;
         for entry in model
@@ -118,7 +124,8 @@ pub(super) fn replay(
                 &Interval::point(before.time.upper.clone()),
                 &previous_lower,
                 &delta,
-            ) || !possibly(CompareOp::Eq, &before_time, &reached_time, &delta)
+                meter,
+            )? || !possibly(CompareOp::Eq, &before_time, &reached_time, &delta, meter)?
             {
                 return inconsistent(before_pointer(j).key("time"), StaticCheck::Time);
             }
@@ -128,7 +135,8 @@ pub(super) fn replay(
             &Interval::point(reached.time.upper.clone()),
             &previous_lower,
             &delta,
-        ) {
+            meter,
+        )? {
             return inconsistent(jump_pointer(j).key("state").key("time"), StaticCheck::Time);
         }
         // Check 4: the source invariant and the guard before the jump, and
@@ -155,7 +163,13 @@ pub(super) fn replay(
                     super::interval::IValue::Number(value) => value,
                     super::interval::IValue::Boolean(_) => Interval::whole(),
                 };
-                holds = possibly(reset.relation, &reached_variables[variable], &value, &delta);
+                holds = possibly(
+                    reset.relation,
+                    &reached_variables[variable],
+                    &value,
+                    &delta,
+                    meter,
+                )?;
             }
             for (variable, constrained) in constrained.iter().enumerate() {
                 if holds && !constrained {
@@ -164,7 +178,8 @@ pub(super) fn replay(
                         &reached_variables[variable],
                         &before_variables[variable],
                         &delta,
-                    );
+                        meter,
+                    )?;
                 }
             }
             if !holds {
@@ -183,7 +198,8 @@ pub(super) fn replay(
             &Interval::point(end.time.upper.clone()),
             &Interval::point(previous.time.lower.clone()),
             &delta,
-        ) || !checker.invariant(previous.mode.get(), &intervals(&end.enclosure))?
+            meter,
+        )? || !checker.invariant(previous.mode.get(), &intervals(&end.enclosure))?
         {
             return inconsistent(JsonPointer::root().key("end"), StaticCheck::End);
         }
@@ -195,11 +211,18 @@ pub(super) fn replay(
             .and_then(|k| trace.state(k))
             .unwrap_or_else(|| unreachable!("an admitted loop names a state"));
         let last = previous;
-        let meets = last.mode == target.mode
-            && intervals(&last.enclosure)
+        let mut meets = last.mode == target.mode;
+        if meets {
+            for (a, b) in intervals(&last.enclosure)
                 .iter()
                 .zip(intervals(&target.enclosure))
-                .all(|(a, b)| possibly(CompareOp::Eq, a, &b, &delta));
+            {
+                if !possibly(CompareOp::Eq, a, &b, &delta, meter)? {
+                    meets = false;
+                    break;
+                }
+            }
+        }
         if !meets {
             return inconsistent(loop_pointer(), StaticCheck::Loop);
         }

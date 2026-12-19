@@ -16,13 +16,13 @@ impl Recursive<'_, '_> {
         let mut depth = depth;
         let mut p = std::borrow::Cow::Borrowed(p);
         loop {
-            self.meter.poll_work(p.size())?;
+            self.meter.poll()?;
             if p.0.is_empty() {
                 return Ok(Ordering::Equal);
             }
             if depth == 0 {
                 let p = p.univariate(self.meter)?;
-                return self.time.sign_with(&p, &mut |w| self.meter.poll_work(w));
+                return self.time.sign_of(&p, self.meter);
             }
             if p.degree(depth) == Some(0) {
                 depth -= 1;
@@ -54,7 +54,7 @@ impl Recursive<'_, '_> {
     fn trimmed(&mut self, p: &Polynomial, coordinate: usize) -> Result<Polynomial> {
         let mut p = p.clone();
         while let Some(degree) = p.degree(coordinate) {
-            self.meter.poll_work(p.size())?;
+            self.meter.poll()?;
             if self.sign_over(&p.coefficient(coordinate, degree), coordinate - 1)?
                 != Ordering::Equal
             {
@@ -100,8 +100,7 @@ impl Recursive<'_, '_> {
         let negative = self.sign_over(&lead, coordinate - 1)? == Ordering::Less;
         let mut odd = false;
         while let Some(top) = remainder.degree(coordinate).filter(|top| *top >= degree) {
-            self.meter
-                .poll_work(remainder.size().saturating_mul(b.size()))?;
+            self.meter.poll()?;
             let factor = remainder.coefficient(coordinate, top);
             let subtrahend = b
                 .shifted(coordinate, top - degree, self.meter)?
@@ -127,7 +126,7 @@ impl Recursive<'_, '_> {
         low: &Bound,
         high: &Bound,
     ) -> Result<i64> {
-        self.meter.poll_work(p.size().saturating_mul(q.size()))?;
+        self.meter.poll()?;
         let p = self.trimmed(p, coordinate)?;
         let second = p.derivative(coordinate, self.meter)?.mul(q, self.meter)?;
         let second = self.trimmed(&second, coordinate)?;
@@ -183,7 +182,7 @@ enum Answer {
 }
 
 fn n(value: i64) -> Rational {
-    Rational::from_integer(value.into())
+    crate::hybrid_replay::check::q(value)
 }
 
 fn c(value: i64) -> Polynomial {
@@ -274,12 +273,7 @@ fn prior(
     }
 }
 
-fn compare(
-    operation: Operation,
-    prefix: &[Coordinate],
-    p: &Polynomial,
-    q: &Polynomial,
-) {
+fn compare(operation: Operation, prefix: &[Coordinate], p: &Polynomial, q: &Polynomial) {
     let time = ExactReal::Rational(n(0));
     let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
     let old_meter = HybridCheck::replay(&bounds);

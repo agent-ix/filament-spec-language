@@ -232,7 +232,7 @@ mod deep_tests {
             assert_eq!(kleene(&formula, &[Tri::True]), Some(Tri::True));
             let always = |operand: Formula| Formula::Unary {
                 window: super::super::super::signal::Window {
-                    lower: filament_exact::Rational::from_integer(0_i64.into()),
+                    lower: crate::hybrid_replay::q(0),
                     lower_open: false,
                     upper: None,
                     upper_open: false,

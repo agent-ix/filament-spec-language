@@ -17,7 +17,7 @@ use filament_exact::Rational;
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
 
 use super::expand::{Exp, Expander, RecursiveCall, ResultKind, ValueRange};
-use super::poly::sign;
+use super::poly::{one, sign};
 use super::trace::zero;
 use super::{HybridCheck, HybridReplayRefusal};
 
@@ -95,15 +95,15 @@ impl Extended {
         }
     }
 
-    fn mul(&self, other: &Self) -> Self {
+    fn mul(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
         match (self, other) {
-            (Self::Finite(a), Self::Finite(b)) => Self::Finite(a.mul(b)),
+            (Self::Finite(a), Self::Finite(b)) => Ok(Self::Finite(meter.mul(a, b)?)),
             // An infinite end times a zero end is 0 in interval end products.
             _ if self.sign() == Ordering::Equal || other.sign() == Ordering::Equal => {
-                Self::Finite(zero())
+                Ok(Self::Finite(zero()))
             }
-            _ if self.sign() == other.sign() => Self::PositiveInfinity,
-            _ => Self::NegativeInfinity,
+            _ if self.sign() == other.sign() => Ok(Self::PositiveInfinity),
+            _ => Ok(Self::NegativeInfinity),
         }
     }
 }
@@ -156,39 +156,52 @@ impl Interval {
     }
 
     /// The sum.
-    pub fn add(&self, other: &Self) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub fn add(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
         let both = |a: &Option<Rational>, b: &Option<Rational>| match (a, b) {
-            (Some(a), Some(b)) => Some(a.add(b)),
-            _ => None,
+            (Some(a), Some(b)) => meter.add(a, b).map(Some),
+            _ => Ok(None),
         };
-        Self {
-            lower: both(&self.lower, &other.lower),
-            upper: both(&self.upper, &other.upper),
-        }
+        Ok(Self {
+            lower: both(&self.lower, &other.lower)?,
+            upper: both(&self.upper, &other.upper)?,
+        })
     }
 
     /// The negation.
-    pub fn neg(&self) -> Self {
-        Self {
-            lower: self.upper.as_ref().map(Rational::neg),
-            upper: self.lower.as_ref().map(Rational::neg),
-        }
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub fn neg(&self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
+        let negate = |end: &Option<Rational>| end.as_ref().map(|q| meter.neg(q)).transpose();
+        Ok(Self {
+            lower: negate(&self.upper)?,
+            upper: negate(&self.lower)?,
+        })
     }
 
     /// The product.
-    pub fn mul(&self, other: &Self) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub fn mul(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
         let products = [
-            self.low().mul(&other.low()),
-            self.low().mul(&other.high()),
-            self.high().mul(&other.low()),
-            self.high().mul(&other.high()),
+            self.low().mul(&other.low(), meter)?,
+            self.low().mul(&other.high(), meter)?,
+            self.high().mul(&other.low(), meter)?,
+            self.high().mul(&other.high(), meter)?,
         ];
         let low = products.iter().min().cloned();
         let high = products.iter().max().cloned();
-        match (low, high) {
+        Ok(match (low, high) {
             (Some(low), Some(high)) => Self::from_extended(low, high),
             _ => Self::whole(),
-        }
+        })
     }
 
     /// Whether 0 lies in the interval.
@@ -197,20 +210,27 @@ impl Interval {
     }
 
     /// The quotient, the whole line when the divisor contains 0.
-    pub fn div(&self, divisor: &Self) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// A stop of the check.
+    pub fn div(
+        &self,
+        divisor: &Self,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Self, HybridReplayRefusal> {
         if divisor.contains_zero() {
-            return Self::whole();
+            return Ok(Self::whole());
         }
-        let reciprocal = |e: &Extended| match e {
-            Extended::Finite(q) => Extended::Finite(
-                Rational::from_integer(1_i64.into())
-                    .div(q)
-                    .unwrap_or_else(|| unreachable!("the divisor excludes 0")),
-            ),
-            Extended::NegativeInfinity | Extended::PositiveInfinity => Extended::Finite(zero()),
+        let reciprocal = |e: &Extended| -> Result<Extended, HybridReplayRefusal> {
+            Ok(match e {
+                Extended::Finite(q) => Extended::Finite(meter.div(&one(), q)?),
+                Extended::NegativeInfinity | Extended::PositiveInfinity => Extended::Finite(zero()),
+            })
         };
-        let inverse = Self::from_extended(reciprocal(&divisor.high()), reciprocal(&divisor.low()));
-        self.mul(&inverse)
+        let inverse =
+            Self::from_extended(reciprocal(&divisor.high())?, reciprocal(&divisor.low())?);
+        self.mul(&inverse, meter)
     }
 
     /// The interval hull.
@@ -246,9 +266,19 @@ impl Interval {
 /// `a op b`, widened by `delta >= 0` (FSpec FR-193 "Trace replay"): `a < b`
 /// reads `a < b + delta`, `a = b` reads `|a - b| <= delta`, `>` and `>=`
 /// likewise, and `a != b` holds whenever `delta > 0`.
-pub(crate) fn compare(op: CompareOp, a: &Interval, b: &Interval, delta: &Rational) -> Tri {
-    let difference = a.add(&b.neg());
-    let negative_delta = delta.neg();
+///
+/// # Errors
+///
+/// A stop of the check.
+pub(crate) fn compare(
+    op: CompareOp,
+    a: &Interval,
+    b: &Interval,
+    delta: &Rational,
+    meter: &HybridCheck<'_>,
+) -> Result<Tri, HybridReplayRefusal> {
+    let difference = a.add(&b.neg(meter)?, meter)?;
+    let negative_delta = meter.neg(delta)?;
     let below = |bound: &Option<Rational>, limit: &Rational, strict: bool| {
         bound
             .as_ref()
@@ -269,7 +299,7 @@ pub(crate) fn compare(op: CompareOp, a: &Interval, b: &Interval, delta: &Rationa
             Tri::Unknown
         }
     };
-    match op {
+    Ok(match op {
         CompareOp::Lt => decide(below(high, delta, true), above(low, delta, false)),
         CompareOp::Le => decide(below(high, delta, false), above(low, delta, true)),
         CompareOp::Gt => decide(
@@ -286,7 +316,7 @@ pub(crate) fn compare(op: CompareOp, a: &Interval, b: &Interval, delta: &Rationa
         ),
         CompareOp::Ne => {
             if !delta.is_zero() {
-                return Tri::True;
+                return Ok(Tri::True);
             }
             let point_zero = low.as_ref().is_some_and(Rational::is_zero)
                 && high.as_ref().is_some_and(Rational::is_zero);
@@ -295,7 +325,7 @@ pub(crate) fn compare(op: CompareOp, a: &Interval, b: &Interval, delta: &Rationa
                 point_zero,
             )
         }
-    }
+    })
 }
 
 /// A recursive body's undecided base case: the call takes its result range.
@@ -571,10 +601,10 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                     }
                 }
                 Work::Negate => {
-                    let result = values
-                        .pop()
-                        .expect("operand is evaluated")
-                        .map(|v| IValue::Number(number(v).neg()));
+                    let result = match values.pop().expect("operand is evaluated") {
+                        Ok(v) => Ok(IValue::Number(number(v).neg(self.meter)?)),
+                        Err(undecided) => Err(undecided),
+                    };
                     values.push(result);
                 }
                 Work::Not => {
@@ -625,17 +655,17 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                     }
                 },
                 Work::BinaryRight { op, left } => {
-                    let result = values
-                        .pop()
-                        .expect("right operand is evaluated")
-                        .map(|right| match op {
+                    let result = match values.pop().expect("right operand is evaluated") {
+                        Err(undecided) => Err(undecided),
+                        Ok(right) => Ok(match op {
                             Binary::Arithmetic(op) => {
+                                let meter = self.meter;
                                 let (a, b) = (number(left), number(right));
                                 IValue::Number(match op {
-                                    ArithmeticOp::Add => a.add(&b),
-                                    ArithmeticOp::Sub => a.add(&b.neg()),
-                                    ArithmeticOp::Mul => a.mul(&b),
-                                    ArithmeticOp::Div => a.div(&b),
+                                    ArithmeticOp::Add => a.add(&b, meter)?,
+                                    ArithmeticOp::Sub => a.add(&b.neg(meter)?, meter)?,
+                                    ArithmeticOp::Mul => a.mul(&b, meter)?,
+                                    ArithmeticOp::Div => a.div(&b, meter)?,
                                 })
                             }
                             Binary::Compare(op) => IValue::Boolean(compare(
@@ -643,7 +673,8 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                                 &number(left),
                                 &number(right),
                                 &self.delta,
-                            )),
+                                self.meter,
+                            )?),
                             Binary::Logic(op) => {
                                 let (a, b) = (truth(left), truth(right));
                                 IValue::Boolean(match op {
@@ -652,7 +683,8 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                                     LogicOp::Implies => a.not().or(b),
                                 })
                             }
-                        });
+                        }),
+                    };
                     values.push(result);
                 }
                 Work::Conditional {

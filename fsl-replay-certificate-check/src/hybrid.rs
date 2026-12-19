@@ -15,17 +15,18 @@ pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
 pub(crate) use crate::proof_result::solver_basis::{
     ClaimHorizon, SolverCoverage, SolverMethod, SolverOutcome, SolverStop,
 };
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 #[cfg(test)]
 use std::collections::BTreeSet;
 
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::hybrid_replay::{
-    check_certificate_for, exact_replay_for, static_replay_for, Acceptance, CertificateOutcome,
-    Decisive, ExactReal, ExactRecord, ExactReplay, HybridCertificate, HybridCertificateRule,
-    HybridCounterexample, HybridBounds, HybridCounterexampleKind, HybridInput,
-    HybridReplayRefusal, HybridTrace, ProofCoverage, ReplayRecord,
+    check_certificate_for, exact_replay_for, static_replay_for, wire_ratio, Acceptance,
+    CertificateOutcome, Decisive, ExactReal, ExactRecord, ExactReplay, HybridBounds,
+    HybridCertificate, HybridCertificateRule, HybridCheck, HybridCounterexample,
+    HybridCounterexampleKind, HybridInput, HybridReplayBounds, HybridReplayRefusal, HybridTrace,
+    ProofCoverage, ReplayRecord,
 };
 use crate::proof_result::{
     Certification, InconclusiveCause, PluginResultRefusal, ProofBasis, SettlementBasis,
@@ -416,7 +417,13 @@ impl SolverResult {
             }),
             SolverCoverage::Inductive => None,
         };
-        let outcome = match check_certificate_for(input, certificate, coverage.as_ref(), None, bounds.check) {
+        let outcome = match check_certificate_for(
+            input,
+            certificate,
+            coverage.as_ref(),
+            None,
+            bounds.check,
+        ) {
             Ok(outcome) => outcome,
             Err(HybridReplayRefusal::Stopped { stop }) => {
                 settled.value = stopped_value(stop);
@@ -632,17 +639,15 @@ fn run_witness(
         Err(HybridReplayRefusal::Stopped { stop }) => return Ok(Witnessed::Stopped(stop)),
         Err(refusal) => return Err(refusal),
     };
-    Ok(
-        match outcome {
-            CertificateOutcome::Accepted(Acceptance::Witness(decisive)) => {
-                Witnessed::Accepted(decisive)
-            }
-            CertificateOutcome::Accepted(Acceptance::Proof) => Witnessed::Absent,
-            CertificateOutcome::Rejected(rejection) => {
-                Witnessed::Rejected(rejection.at, rejection.rule)
-            }
-        },
-    )
+    Ok(match outcome {
+        CertificateOutcome::Accepted(Acceptance::Witness(decisive)) => {
+            Witnessed::Accepted(decisive)
+        }
+        CertificateOutcome::Accepted(Acceptance::Proof) => Witnessed::Absent,
+        CertificateOutcome::Rejected(rejection) => {
+            Witnessed::Rejected(rejection.at, rejection.rule)
+        }
+    })
 }
 
 /// The value of an item a bound, the deadline or a cancellation stopped: it
@@ -794,24 +799,37 @@ impl HybridSettlement {
             counterexample: None,
             certificate,
         };
+        let not_reproduced = |counterexample: HybridCounterexample| {
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+                DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced {
+                    counterexample: Box::new(counterexample),
+                }),
+            ))
+        };
         match exact_replay_for(input, &counterexample.trace, bounds.replay) {
-            Ok(ExactReplay::Reproduced(replayed))
-                if agrees(&counterexample.kind, &replayed.kind) =>
-            {
-                Ok(Self {
-                    value: TerminalValue::Refuted,
-                    counterexample: Some(counterexample),
-                    certificate: unchecked,
-                })
+            Ok(ExactReplay::Reproduced(replayed)) => {
+                let agreed = match agrees(&counterexample.kind, &replayed.kind, bounds.replay) {
+                    Ok(agreed) => agreed,
+                    Err(HybridReplayRefusal::Stopped { stop }) => {
+                        let mut settled = exhausted(stop);
+                        settled.certificate = unchecked;
+                        return Ok(settled);
+                    }
+                    Err(refusal) => return Err(refusal),
+                };
+                if agreed {
+                    Ok(Self {
+                        value: TerminalValue::Refuted,
+                        counterexample: Some(counterexample),
+                        certificate: unchecked,
+                    })
+                } else {
+                    Ok(settle(not_reproduced(counterexample), unchecked))
+                }
             }
-            Ok(ExactReplay::Reproduced(_)) | Ok(ExactReplay::NotReproduced { .. }) => Ok(settle(
-                TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                    DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced {
-                        counterexample: Box::new(counterexample),
-                    }),
-                )),
-                unchecked,
-            )),
+            Ok(ExactReplay::NotReproduced { .. }) => {
+                Ok(settle(not_reproduced(counterexample), unchecked))
+            }
             Ok(ExactReplay::NotExact) => {
                 let not_exact = |counterexample: HybridCounterexample| {
                     TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
@@ -925,9 +943,13 @@ pub fn witness_agrees(claimed: &HybridCounterexampleKind, decisive: &Decisive) -
 /// with the reproduced one when both are `formula`, or both are
 /// `undefined-evaluation` with equal position, locus and cause and a claimed
 /// time interval that contains the reproduced instant (FSpec FR-364 step 6).
-fn agrees(claimed: &HybridCounterexampleKind, replayed: &HybridCounterexampleKind) -> bool {
+fn agrees(
+    claimed: &HybridCounterexampleKind,
+    replayed: &HybridCounterexampleKind,
+    bounds: &HybridReplayBounds,
+) -> Result<bool, HybridReplayRefusal> {
     match (claimed, replayed) {
-        (HybridCounterexampleKind::Formula, HybridCounterexampleKind::Formula) => true,
+        (HybridCounterexampleKind::Formula, HybridCounterexampleKind::Formula) => Ok(true),
         (
             HybridCounterexampleKind::UndefinedEvaluation {
                 at: claim,
@@ -946,13 +968,22 @@ fn agrees(claimed: &HybridCounterexampleKind, replayed: &HybridCounterexampleKin
                     ExactReal::Root(root) => (root.lower(), root.upper()),
                 }
             };
-            claim.state == found.state
-                && claim.locus == found.locus
-                && claim_cause == found_cause
-                && ExactReal::Rational(lower.clone()) <= found.time
-                && found.time <= ExactReal::Rational(upper.clone())
+            if claim.state != found.state
+                || claim.locus != found.locus
+                || claim_cause != found_cause
+            {
+                return Ok(false);
+            }
+            let meter = HybridCheck::replay(bounds);
+            Ok(ExactReal::Rational(lower.clone())
+                .compare(&found.time, &meter)?
+                .is_le()
+                && found
+                    .time
+                    .compare(&ExactReal::Rational(upper.clone()), &meter)?
+                    .is_le())
         }
-        _ => false,
+        _ => Ok(false),
     }
 }
 
@@ -1010,18 +1041,24 @@ impl SolverBudget {
         if time.numerator().is_negative() || time.is_zero() {
             return Err(BudgetRefusal::NotPositive(TIME_MEMBER));
         }
-        let divisor = NonZeroInteger::try_from(time.denominator())
-            .map_err(|_| BudgetRefusal::NotAWholeNumber(TIME_MEMBER))?;
-        let (floor, remainder) = time.numerator().div_mod_floor(divisor);
-        let ceiling = if remainder.is_zero() {
-            floor
-        } else {
-            floor.add(&Integer::one())
-        };
-        ceiling
-            .to_u64()
-            .filter(|seconds| *seconds <= MAX_COUNT)
-            .ok_or(BudgetRefusal::OutOfDomain(TIME_MEMBER))
+        let out_of_domain = BudgetRefusal::OutOfDomain(TIME_MEMBER);
+        let whole = |count: u64| wire_ratio(&Integer::from(count), &Integer::one());
+        let limit = whole(MAX_COUNT).ok_or_else(|| out_of_domain.clone())?;
+        if *time > limit {
+            return Err(out_of_domain);
+        }
+        // The least whole number of seconds at or above `time`.
+        let (mut low, mut high) = (1_u64, MAX_COUNT);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let candidate = whole(middle).ok_or_else(|| out_of_domain.clone())?;
+            if candidate >= *time {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        Ok(low)
     }
 
     /// `count`, when it is a `PositiveCount` the member `member` can carry.
@@ -1183,7 +1220,6 @@ impl SolverBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     #[test]
@@ -1252,7 +1288,8 @@ mod tests {
     }
 
     fn horizon(seconds: u64) -> SolverHorizon {
-        SolverHorizon::new(Rational::from_integer(Integer::from(seconds))).expect("non-negative")
+        let seconds = i64::try_from(seconds).expect("a test horizon fits");
+        SolverHorizon::new(crate::hybrid_replay::q(seconds)).expect("non-negative")
     }
 
     #[trace("TC-705", "FR-250-AC-7", "FR-250-AC-6")]

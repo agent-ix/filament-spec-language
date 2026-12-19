@@ -2,8 +2,8 @@
 //! The interval reading of FSpec FR-652 "Interval reading": exact rational
 //! evaluation over a box, definedness, the contractor, guarded parts and
 //! post images, tubes and advances, boundary faces and strictly decided
-//! conditionals. Each evaluation of one expression over one box is one unit
-//! of the item's work meter ("Work limit").
+//! conditionals. Each evaluation of one expression over one box is one visit
+//! counted against `hybrid.max_constraints`.
 
 use filament_checked::model::function::CheckedFunctions;
 use filament_exact::Rational;
@@ -158,6 +158,11 @@ impl<'g, 'w> Machine<'g, 'w> {
             expander: Expander::with_functions(functions),
             work,
         }
+    }
+
+    /// The context the machine counts and does arithmetic in.
+    pub(super) const fn meter(&self) -> &'w HybridCheck<'w> {
+        self.work
     }
 
     /// Count one certificate box against `hybrid.max_boxes`.
@@ -670,7 +675,7 @@ impl<'g, 'w> Machine<'g, 'w> {
             }
         }
         let rates = self.rates(mode, ap)?;
-        let region = tube(bx, h, &rates);
+        let region = tube(bx, h, &rates, self.work)?;
         if mode.admitted {
             return Ok(match self.contract(&[&mode.invariant], region)? {
                 None => true,
@@ -788,7 +793,7 @@ impl<'g, 'w> Machine<'g, 'w> {
                 Exp::Compare(_, a, b) => {
                     let left = self.raw_num(a, bx)?;
                     let right = self.raw_num(b, bx)?;
-                    if !excludes_zero(&left.add(&right.neg())) {
+                    if !excludes_zero(&left.add(&right.neg(self.work)?, self.work)?) {
                         return Ok(false);
                     }
                     pending.extend([&**a, &**b]);
@@ -810,23 +815,33 @@ impl<'g, 'w> Machine<'g, 'w> {
 }
 
 /// `box + [0, h] * rates`, per variable.
-pub(super) fn tube(bx: &Bx, h: &Rational, rates: &[Interval]) -> Bx {
+pub(super) fn tube(
+    bx: &Bx,
+    h: &Rational,
+    rates: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<Bx, HybridReplayRefusal> {
     let span = Interval {
         lower: Some(zero()),
         upper: Some(h.clone()),
     };
     bx.iter()
         .zip(rates)
-        .map(|(x, rate)| x.add(&span.mul(rate)))
+        .map(|(x, rate)| x.add(&span.mul(rate, meter)?, meter))
         .collect()
 }
 
 /// `box + h * rates`, per variable.
-pub(super) fn advance(bx: &Bx, h: &Rational, rates: &[Interval]) -> Bx {
+pub(super) fn advance(
+    bx: &Bx,
+    h: &Rational,
+    rates: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<Bx, HybridReplayRefusal> {
     let point = Interval::point(h.clone());
     bx.iter()
         .zip(rates)
-        .map(|(x, rate)| x.add(&point.mul(rate)))
+        .map(|(x, rate)| x.add(&point.mul(rate, meter)?, meter))
         .collect()
 }
 
@@ -845,7 +860,7 @@ mod deep_tests {
         on_small_stack(|| {
             let graph = super::super::super::tests::graph_for_class_walk();
             let work_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-            let mut work = HybridCheck::replay(&work_bounds);
+            let work = HybridCheck::replay(&work_bounds);
             let mut machine = Machine::new(&graph, &work);
             let conjunction = and_chain(DEPTH);
             let mut out = Vec::new();

@@ -101,7 +101,7 @@ fn run_with(
     expect: Expect<'_>,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    work: u64,
+    count: u64,
 ) -> Result<CertificateOutcome, CertificateRefusal> {
     let claim = claim(unit, name);
     let model = &unit.hybrid_models()[claim.model.get()];
@@ -112,7 +112,7 @@ fn run_with(
         &read,
         coverage,
         trace,
-        &super::super::check::test_bounds(work).1,
+        &super::super::check::test_bounds(count).1,
     )
     .expect("the checked model is sound"))
 }
@@ -475,7 +475,10 @@ fn a_check_the_box_count_stops_is_a_search_limit_stop_never_a_verdict() {
         None,
         1,
     );
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
     assert_eq!(stop.setting, Some(crate::hybrid_replay::MAX_BOXES));
     assert_eq!(stop.bound, Some(1));
     assert_eq!(stop.position.map(|p| p.index), Some(1));
@@ -1573,7 +1576,7 @@ fn the_form_follows_the_basis_never_the_method() {
     );
 }
 
-/// FSpec FR-652-AC-3 and FR-751-AC-8: a witness check the work limit stops.
+/// FSpec FR-652-AC-3 and FR-751-AC-8: a witness check the witness count stops.
 #[test]
 #[trace("FSpec-TC-1605", "FSpec-FR-652-AC-18")]
 #[trace("TC-2101", "FR-751-AC-8")]
@@ -1588,7 +1591,10 @@ fn a_witness_check_the_witness_count_stops_is_a_search_limit_stop() {
         Some(&trace),
         4,
     );
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
     assert_eq!(stop.setting, Some(crate::hybrid_replay::MAX_WITNESSES));
     assert_eq!(stop.bound, Some(4));
 }
@@ -1600,12 +1606,12 @@ fn settle_provider(
     kind: HybridCounterexampleKind,
     trace: HybridTrace,
     certificate: &Value,
-    work: u64,
+    count: u64,
 ) -> crate::hybrid::HybridSettlement {
     let claim = claim(unit, "Below");
     let model = &unit.hybrid_models()[claim.model.get()];
     let read = read_certificate(model, Expect::Witness(&trace), certificate).expect("readable");
-    let (replay, check) = super::super::check::test_bounds(work);
+    let (replay, check) = super::super::check::test_bounds(count);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: u64::MAX,

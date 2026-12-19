@@ -15,6 +15,8 @@ use filament_exact::{Integer, Rational};
 use fsl_semantics::check::CheckedHybridModel;
 use serde_json::{Map, Value};
 
+use crate::hybrid_replay::check::wire_ratio;
+use crate::hybrid_replay::trace::zero;
 use crate::hybrid_replay::{ExactInterval, HybridTrace};
 
 /// The root of every certificate pointer.
@@ -248,7 +250,7 @@ fn rational(value: &Value, pointer: &str) -> Result<Rational, CertificateRefusal
     {
         return refuse(pointer, RefusalCode::InvalidValue);
     }
-    let Ok(reduced) = Rational::new(numerator.clone(), denominator.clone()) else {
+    let Some(reduced) = wire_ratio(&numerator, &denominator) else {
         return refuse(pointer, RefusalCode::InvalidValue);
     };
     Ok(reduced)
@@ -347,10 +349,6 @@ fn mode_of(model: &CheckedHybridModel, name: &str) -> Option<usize> {
         .modes
         .iter()
         .position(|mode| mode.name.as_str() == name)
-}
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0_i64))
 }
 
 /// A step's own structural refusals (FSpec FR-652 "Structural refusals"):

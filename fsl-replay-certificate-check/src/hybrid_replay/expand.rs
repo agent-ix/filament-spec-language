@@ -577,6 +577,7 @@ impl Exp {
 
 #[cfg(test)]
 mod map_reads_tests {
+    use super::super::q;
     use super::*;
     use ix_trace_rs::trace;
     use std::cell::RefCell;
@@ -625,7 +626,7 @@ mod map_reads_tests {
             arguments,
             measured: vec![true, false],
             result: ResultKind::Number(ValueRange {
-                lower: Some(Rational::from_integer(3_i64.into())),
+                lower: Some(q(3)),
                 upper: None,
             }),
             locus: TermLocus {
@@ -650,7 +651,7 @@ mod map_reads_tests {
         let then_value = Exp::Arithmetic(
             ArithmeticOp::Sub,
             Box::new(Exp::Negate(Box::new(Exp::Variable(2)))),
-            Box::new(Exp::Number(Rational::from_integer(5_i64.into()))),
+            Box::new(Exp::Number(q(5))),
             locus.clone(),
         );
         let else_value = Exp::Compare(
@@ -669,7 +670,7 @@ mod map_reads_tests {
                 value: Box::new(Exp::Variable(5)),
                 range: ValueRange {
                     lower: None,
-                    upper: Some(Rational::from_integer(8_i64.into())),
+                    upper: Some(q(8)),
                 },
                 role: RangeRole::Parameter {
                     function: CheckedFunctionRef::new(7),
@@ -937,9 +938,7 @@ impl<'g> Expander<'g> {
                     match node.kind() {
                         NodeKind::Literal(literal) => values.push(match &literal.0 {
                             Value::Boolean(value) => Exp::Boolean(*value),
-                            Value::Integer(value) => {
-                                Exp::Number(Rational::from_integer(value.clone()))
-                            }
+                            Value::Integer(value) => Exp::Number(meter.integer(value)?),
                             Value::Rational(value) => Exp::Number(value.clone()),
                             Value::Decimal(value) => Exp::Number(value.normalized().to_rational()),
                             _ => return Err(unsupported.into()),
@@ -1318,16 +1317,28 @@ impl<'g> Expander<'g> {
 /// Boolean nor numeric. A numeric type's value range is the interval between
 /// its least and greatest members; its precision components do not apply
 /// (FSpec FR-193 "Continuous values and expressions").
-pub(crate) fn result_kind(ty: &ValueType) -> Option<ResultKind> {
+///
+/// # Errors
+///
+/// A stop record when the range's ends exceed the coefficient cap, or a
+/// cancel or deadline stops the check.
+pub(crate) fn result_kind(
+    ty: &ValueType,
+    meter: &HybridCheck<'_>,
+) -> Result<Option<ResultKind>, HybridReplayRefusal> {
     let ratio = |numerator: &Integer, denominator: &Integer| {
-        Rational::new(numerator.clone(), denominator.clone()).ok()
+        if denominator.is_zero() {
+            Ok(None)
+        } else {
+            meter.ratio(numerator, denominator).map(Some)
+        }
     };
     let range = match ty {
-        ValueType::Boolean => return Some(ResultKind::Boolean),
+        ValueType::Boolean => return Ok(Some(ResultKind::Boolean)),
         ValueType::Integer | ValueType::Float(_) => ValueRange::unbounded(),
         ValueType::Int(interval) => ValueRange {
-            lower: Some(Rational::from_integer(interval.lower().clone())),
-            upper: Some(Rational::from_integer(interval.upper().clone())),
+            lower: Some(meter.integer(interval.lower())?),
+            upper: Some(meter.integer(interval.upper())?),
         },
         ValueType::Rational(domain) => {
             let (numerator, denominator) = (domain.numerator(), domain.denominator());
@@ -1342,14 +1353,13 @@ pub(crate) fn result_kind(ty: &ValueType) -> Option<ResultKind> {
                 denominator.lower()
             };
             ValueRange {
-                lower: ratio(numerator.lower(), lower),
-                upper: ratio(numerator.upper(), upper),
+                lower: ratio(numerator.lower(), lower)?,
+                upper: ratio(numerator.upper(), upper)?,
             }
         }
         ValueType::Decimal(decimal) => {
             let scaled = |coefficient: &Integer, scale: u32| {
-                Rational::from_integer(coefficient.clone())
-                    .divided_by_power_of_ten(u64::from(scale))
+                meter.divided_by_power_of_ten(&meter.integer(coefficient)?, u64::from(scale))
             };
             let lower_scale = if decimal.lower().is_negative() {
                 decimal.min_scale()
@@ -1362,11 +1372,11 @@ pub(crate) fn result_kind(ty: &ValueType) -> Option<ResultKind> {
                 decimal.min_scale()
             };
             ValueRange {
-                lower: Some(scaled(decimal.lower(), lower_scale)),
-                upper: Some(scaled(decimal.upper(), upper_scale)),
+                lower: Some(scaled(decimal.lower(), lower_scale)?),
+                upper: Some(scaled(decimal.upper(), upper_scale)?),
             }
         }
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(ResultKind::Number(range))
+    Ok(Some(ResultKind::Number(range)))
 }

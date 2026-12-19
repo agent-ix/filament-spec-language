@@ -49,11 +49,7 @@ fn and(a: Exp, b: Exp) -> Exp {
 
 /// Whether some real `x` satisfies `body` at the instant `at` (`Variable(0)` is
 /// `x`, `Variable(1)` is `t`) under a replay bound of `steps` visits.
-fn exists_within(
-    body: &Exp,
-    at: &ExactReal,
-    steps: u64,
-) -> Result<bool, HybridReplayRefusal> {
+fn exists_within(body: &Exp, at: &ExactReal, steps: u64) -> Result<bool, HybridReplayRefusal> {
     let variables = [
         Poly2::variable(),
         Poly2::constant(Poly::new(vec![n(0), n(1)])),
@@ -79,9 +75,15 @@ fn rational(value: Rational) -> ExactReal {
     ExactReal::Rational(value)
 }
 
+/// The real roots of `poly` in `[low, high]`, ascending, under a meter no
+/// test reaches.
+fn roots_over(poly: &Poly, low: Rational, high: Rational) -> Vec<ExactReal> {
+    with_meter(|meter| poly.roots_in(&low, &high, meter)).expect("the roots are isolated")
+}
+
 /// The one root of `t^3 - 4` (the cube root of 4, irrational, near 1.5874).
 fn cube_root_of_four() -> ExactReal {
-    let roots = Poly::new(vec![n(-4), n(0), n(0), n(1)]).roots_in(&n(0), &n(3));
+    let roots = roots_over(&Poly::new(vec![n(-4), n(0), n(0), n(1)]), n(0), n(3));
     let [root] = roots.as_slice() else {
         panic!("one real root: {roots:?}");
     };
@@ -107,7 +109,7 @@ fn a_square_has_a_real_root_exactly_where_it_is_not_negative() {
     ] {
         assert_eq!(exists_at(&body, &rational(at.clone())), expected, "{at:?}");
     }
-    let two = Poly::new(vec![n(-2), n(0), n(1)]).roots_in(&n(-2), &n(2));
+    let two = roots_over(&Poly::new(vec![n(-2), n(0), n(1)]), n(-2), n(2));
     let [negative, positive] = two.as_slice() else {
         panic!("two roots: {two:?}");
     };
@@ -159,12 +161,12 @@ fn the_projection_of_a_square_has_its_discriminant_root() {
         Poly::zero(),
         Poly::constant(n(1)),
     ]);
-    let projected = projection(&[square], &mut |_| Ok(())).expect("unmetered");
+    let projected = with_meter(|meter| projection(&[square], meter)).expect("unlimited");
     assert!(!projected.is_empty());
     for poly in &projected {
-        assert_eq!(poly.roots_in(&n(-100), &n(100)).len(), 1, "{poly:?}");
+        assert_eq!(roots_over(poly, n(-100), n(100)).len(), 1, "{poly:?}");
         assert_eq!(
-            poly.roots_in(&n(-100), &n(100))[0],
+            roots_over(poly, n(-100), n(100))[0],
             rational(n(0)),
             "{poly:?}"
         );
@@ -178,8 +180,8 @@ fn the_projection_of_a_square_has_its_discriminant_root() {
 fn the_projection_of_two_lines_has_their_crossing() {
     let moving = Poly2::new(vec![Poly::new(vec![n(0), n(-1)]), Poly::constant(n(1))]);
     let fixed = Poly2::new(vec![Poly::constant(n(-1)), Poly::constant(n(1))]);
-    let projected = projection(&[moving, fixed], &mut |_| Ok(())).expect("unmetered");
-    let roots_of = |poly: &Poly| poly.roots_in(&n(-100), &n(100));
+    let projected = with_meter(|meter| projection(&[moving, fixed], meter)).expect("unlimited");
+    let roots_of = |poly: &Poly| roots_over(poly, n(-100), n(100));
     // The resultant is the one projected polynomial that vanishes at the
     // crossing and nowhere else; the coefficient `-t` adds the root 0, where
     // `x - t` loses its constant term.

@@ -23,30 +23,10 @@
 //! read shifted by each difference of the window offsets, so the projection
 //! holds their resultants.
 //!
-//! Work accounting: the meter is charged before every pass of the fixpoint,
-//! every sample of `tau`, every re-evaluation of a segment's atoms at a
-//! sample, every cell of an atom read bivariately, every capture read, every
-//! root isolation of a projected polynomial, every period of the past-reach
-//! ceiling, and at an algebraic activation instant every capture read and
-//! every evaluation of the atoms at an instant. A step that does arithmetic
-//! on polynomials is charged by the size of its operands (per coefficient the
-//! square of its words, 200 to the unit, each step at least one: a rational
-//! product costs the product of its operands' words, so a unit is about
-//! the same time on every path): the resultant with `tau`'s polynomial
-//! ([`super::super::poly2::eliminate`]) and the subresultants of
-//! [`super::super::poly2::projection`] by the determinant of each evaluation
-//! point and the interpolation, and every sign at `tau` (see
-//! [`super::super::section::Section`]) down to each bisection of `tau`'s
-//! isolating interval. A root isolation ([`Poly::roots_in_by`]) is charged
-//! for its square-free part and Sturm sequence, whose coefficients grow with
-//! the square of the degree, and for the evaluation of the sequence at both
-//! ends of every interval it splits; comparing two algebraic cuts is charged
-//! by the gcd of their polynomials, once per cut already held for each new
-//! one and for the sort of every pass. The curve an instant of no value moves
-//! along is charged by its polynomial's size, each isolation of its roots at
-//! the activation instant and at every separator, the resultant that
-//! isolates its limit, and every refinement of that limit's interval and
-//! test of it for a rational.
+//! Counting: the check counts a visit before every pass of the fixpoint,
+//! every sample of `tau`, every capture read and every segment read
+//! bivariately; every arithmetic step runs under the coefficient cap and
+//! polls the caller's cancellation and deadline.
 use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 
@@ -59,7 +39,7 @@ use super::super::eval::{
 };
 use super::super::expand::{result_kind, Exp, ResultKind};
 use super::super::interval::Tri;
-use super::super::poly::Poly;
+use super::super::poly::{one, Poly};
 use super::super::poly2::{eliminate, projection, stationary, Poly2};
 use super::super::real::ExactReal;
 use super::super::section::{Sample, Section};
@@ -69,10 +49,6 @@ use super::super::{ExactGap, ExpressionSite, HybridCheck, HybridReplayRefusal};
 use super::{
     Claim, ClaimSegment, ExpressionLocus, Formula, Period, Record, Records, UndefinedCause,
 };
-
-fn one() -> Rational {
-    Rational::from_integer(1_i64.into())
-}
 
 /// The activation instants of an `on each` claim read by activation state.
 pub(super) struct Obligations {
@@ -90,8 +66,8 @@ struct Instant<'a> {
 }
 
 impl Probe<Bi> for Instant<'_> {
-    fn sign(&self, poly: &Poly2) -> Ordering {
-        self.t.sign_of(&poly.at_t(self.tau))
+    fn sign(&self, poly: &Poly2, meter: &HybridCheck<'_>) -> Result<Ordering, HybridReplayRefusal> {
+        self.t.sign_of(&poly.at_t(self.tau, meter)?, meter)
     }
 }
 
@@ -103,7 +79,11 @@ struct SectionAt<'a, 'u, 'm> {
 }
 
 impl Probe<Bi> for SectionAt<'_, '_, '_> {
-    fn sign(&self, poly: &Poly2) -> Ordering {
+    fn sign(
+        &self,
+        poly: &Poly2,
+        _meter: &HybridCheck<'_>,
+    ) -> Result<Ordering, HybridReplayRefusal> {
         self.section.sign_of(poly, self.at)
     }
 }
@@ -124,12 +104,9 @@ struct Atoms<'a, 'u, 'm> {
 }
 
 impl Evaluate for Atoms<'_, '_, '_> {
-    fn charge(&mut self, work: u64) -> Result<(), HybridReplayRefusal> {
-        self.section.poll_work(work)
-    }
-
     fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal> {
         self.section.visit()?;
+        let meter = self.section.meter();
         let sample = Sample::of(at);
         let probe = SectionAt {
             section: self.section,
@@ -138,10 +115,7 @@ impl Evaluate for Atoms<'_, '_, '_> {
         let mut decisions: Vec<Poly2> = Vec::new();
         let mut values = Vec::with_capacity(self.atoms.len());
         for atom in self.atoms {
-            let value = eval_in::<Bi, _>(atom, self.env, &probe, &mut decisions)?;
-            if let Some(refusal) = self.section.take_failure() {
-                return Err(refusal);
-            }
+            let value = eval_in::<Bi, _>(atom, self.env, &probe, &mut decisions, meter)?;
             values.push(match value {
                 Ev::Boolean(value) => Ev::Boolean(value),
                 Ev::Undefined { locus, cause } => Ev::Undefined { locus, cause },
@@ -154,36 +128,30 @@ impl Evaluate for Atoms<'_, '_, '_> {
             let eliminated = match known {
                 Some(index) => self.eliminated[index].clone(),
                 None => {
-                    let section = self.section;
                     let eliminated = if decision.degree().is_some_and(|degree| degree > 0) {
-                        section.poll_work(decision.size().saturating_mul(self.minimal.size()))?;
                         // `tau`'s polynomial is square-free, not irreducible:
                         // a factor it shares with every coefficient of the
                         // decision makes the resultant vanish. If `tau` is a
                         // root of that factor the decision vanishes at `tau`
                         // for every `x` and has no roots there; else `tau` is
                         // a root of the cofactor, which shares none.
-                        let content = decision
-                            .coefficients()
-                            .iter()
-                            .fold(Poly::zero(), |common, c| common.gcd(c));
-                        let shared = self.minimal.gcd(&content);
+                        let mut content = Poly::zero();
+                        for c in decision.coefficients() {
+                            content = content.gcd(c, meter)?;
+                        }
+                        let shared = self.minimal.gcd(&content, meter)?;
                         if shared.degree().is_some_and(|degree| degree > 0) {
-                            if self
-                                .tau
-                                .sign_with(&shared, &mut |work| section.poll_work(work))?
-                                == Ordering::Equal
-                            {
+                            if self.tau.sign_of(&shared, meter)? == Ordering::Equal {
                                 Poly::zero()
                             } else {
                                 eliminate(
-                                    &self.minimal.exact_div(&shared),
+                                    &self.minimal.exact_div(&shared, meter)?,
                                     &decision,
-                                    &mut |work| section.poll_work(work),
+                                    meter,
                                 )?
                             }
                         } else {
-                            eliminate(self.minimal, &decision, &mut |work| section.poll_work(work))?
+                            eliminate(self.minimal, &decision, meter)?
                         }
                     } else {
                         Poly::zero()
@@ -207,7 +175,11 @@ impl Evaluate for Atoms<'_, '_, '_> {
 /// adding `b`, an unbounded one with lower bound `a` adding `a + period`,
 /// a future operator nothing, nested operators adding up.
 #[implements("FR-356-AC-5")]
-fn past_reach(formula: &Formula, period: &Rational) -> Rational {
+fn past_reach(
+    formula: &Formula,
+    period: &Rational,
+    meter: &HybridCheck<'_>,
+) -> Result<Rational, HybridReplayRefusal> {
     let mut done: Vec<Rational> = Vec::new();
     for node in formula.post_order() {
         let value = match node {
@@ -220,7 +192,8 @@ fn past_reach(formula: &Formula, period: &Rational) -> Rational {
             Formula::Unary { window, past, .. } => {
                 let inner = done.pop().expect("an operand");
                 if *past {
-                    bound(window.upper.as_ref(), &window.lower, period).add(&inner)
+                    let reach = bound(window.upper.as_ref(), &window.lower, period, meter)?;
+                    meter.add(&reach, &inner)?
                 } else {
                     inner
                 }
@@ -229,7 +202,8 @@ fn past_reach(formula: &Formula, period: &Rational) -> Rational {
                 let (right, left) = (done.pop().expect("right"), done.pop().expect("left"));
                 let inner = left.max(right);
                 if *past {
-                    bound(window.upper.as_ref(), &window.lower, period).add(&inner)
+                    let reach = bound(window.upper.as_ref(), &window.lower, period, meter)?;
+                    meter.add(&reach, &inner)?
                 } else {
                     inner
                 }
@@ -237,11 +211,19 @@ fn past_reach(formula: &Formula, period: &Rational) -> Rational {
         };
         done.push(value);
     }
-    done.pop().expect("the root's reach")
+    Ok(done.pop().expect("the root's reach"))
 }
 
-fn bound(upper: Option<&Rational>, lower: &Rational, period: &Rational) -> Rational {
-    upper.cloned().unwrap_or_else(|| lower.add(period))
+fn bound(
+    upper: Option<&Rational>,
+    lower: &Rational,
+    period: &Rational,
+    meter: &HybridCheck<'_>,
+) -> Result<Rational, HybridReplayRefusal> {
+    match upper {
+        Some(upper) => Ok(upper.clone()),
+        None => meter.add(lower, period),
+    }
 }
 
 /// The last activation instant of a lasso replay decides: `onset` plus
@@ -255,34 +237,40 @@ pub(super) fn decided_until(
     if period.period <= zero() {
         return Ok(period.onset.clone());
     }
-    let reach = past_reach(formula, &period.period);
+    let reach = past_reach(formula, &period.period, meter)?;
     let mut covered = zero();
     let mut periods = one();
     while covered < reach {
         meter.visit()?;
-        covered = covered.add(&period.period);
-        periods = periods.add(&one());
+        covered = meter.add(&covered, &period.period)?;
+        periods = meter.add(&periods, &one())?;
     }
-    Ok(period.onset.add(&period.period.mul(&periods)))
+    meter.add(&period.onset, &meter.mul(&period.period, &periods)?)
 }
 
 /// The clock offsets `c` at which an atom's change of truth, read through
 /// `formula`'s windows, meets the activation instant `tau`: `tau + c`.
 #[implements("FR-356-AC-5")]
-fn offsets(formula: &Formula) -> Vec<Rational> {
-    let shifted = |inner: Vec<Rational>, window: &super::Window, past: bool| {
+fn offsets(
+    formula: &Formula,
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<Rational>, HybridReplayRefusal> {
+    let shifted = |inner: Vec<Rational>,
+                   window: &super::Window,
+                   past: bool|
+     -> Result<Vec<Rational>, HybridReplayRefusal> {
         let mut out = inner.clone();
         let ends = std::iter::once(&window.lower).chain(window.upper.as_ref());
         for end in ends {
             for offset in &inner {
                 out.push(if past {
-                    offset.sub(end)
+                    meter.sub(offset, end)?
                 } else {
-                    offset.add(end)
+                    meter.add(offset, end)?
                 });
             }
         }
-        out
+        Ok(out)
     };
     let mut done: Vec<Vec<Rational>> = Vec::new();
     for node in formula.post_order() {
@@ -296,13 +284,13 @@ fn offsets(formula: &Formula) -> Vec<Rational> {
                 out
             }
             Formula::Unary { window, past, .. } => {
-                shifted(done.pop().expect("an operand"), window, *past)
+                shifted(done.pop().expect("an operand"), window, *past)?
             }
             Formula::Binary { window, past, .. } => {
                 let b = done.pop().expect("right");
                 let mut inner = done.pop().expect("left");
                 inner.extend(b);
-                shifted(inner, window, *past)
+                shifted(inner, window, *past)?
             }
         };
         done.push(value);
@@ -310,7 +298,7 @@ fn offsets(formula: &Formula) -> Vec<Rational> {
     let mut out = done.pop().expect("the root's offsets");
     out.sort();
     out.dedup();
-    out
+    Ok(out)
 }
 
 /// What one cell of activation instants decides.
@@ -326,20 +314,25 @@ struct Outcome {
 /// `point`, else the open interval `(low, high)`.
 type Cell = (ExactReal, ExactReal, bool);
 
-/// The work of comparing `root` with every one of `others`: two algebraic
-/// numbers are told apart by the gcd of their polynomials and bisection.
-fn comparison_work(root: &ExactReal, others: &[ExactReal]) -> u64 {
-    let ExactReal::Root(root) = root else {
-        return 1;
-    };
-    let own = Poly::new(root.coefficients().to_vec());
-    others
-        .iter()
-        .map(|other| match other {
-            ExactReal::Root(other) => own.gcd_work(&Poly::new(other.coefficients().to_vec())),
-            ExactReal::Rational(_) => 1,
-        })
-        .fold(1, u64::saturating_add)
+/// Whether `list` holds a real equal to `value`.
+fn holds_real(
+    list: &[ExactReal],
+    value: &ExactReal,
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
+    for known in list {
+        if known.compare(value, meter)? == Ordering::Equal {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `a` and `b` are the same cell.
+fn same_cell(a: &Cell, b: &Cell, meter: &HybridCheck<'_>) -> Result<bool, HybridReplayRefusal> {
+    Ok(a.2 == b.2
+        && a.0.compare(&b.0, meter)? == Ordering::Equal
+        && a.1.compare(&b.1, meter)? == Ordering::Equal)
 }
 
 /// What placing an expression with no value over a cell settles.
@@ -367,22 +360,27 @@ fn in_x(poly: &Poly) -> Poly2 {
 }
 
 /// The activation instants of `segment`, cut at `until`.
-fn activations(segment: &ClaimSegment, until: Option<&Rational>) -> Option<Span> {
+fn activations(
+    segment: &ClaimSegment,
+    until: Option<&Rational>,
+    meter: &HybridCheck<'_>,
+) -> Result<Option<Span>, HybridReplayRefusal> {
     let Some(until) = until else {
-        return Some(segment.span.clone());
+        return Ok(Some(segment.span.clone()));
     };
     let until: ExactReal = until.clone().into();
-    if segment.span.low > until {
-        return None;
+    if segment.span.low.compare(&until, meter)? == Ordering::Greater {
+        return Ok(None);
     }
-    if segment.span.high > until || (segment.span.high == until && !segment.span.high_closed) {
-        return Some(Span {
+    let high = segment.span.high.compare(&until, meter)?;
+    if high == Ordering::Greater || (high == Ordering::Equal && !segment.span.high_closed) {
+        return Ok(Some(Span {
             low: segment.span.low.clone(),
             high: until,
             high_closed: true,
-        });
+        }));
     }
-    Some(segment.span.clone())
+    Ok(Some(segment.span.clone()))
 }
 
 /// The obligations' expressions read at the activation position, and the
@@ -408,7 +406,12 @@ struct Decider<'a, 'c> {
 }
 
 impl<'a, 'c> Decider<'a, 'c> {
-    fn new(claim: &'a Claim<'c>, segments: &'a [ClaimSegment], timeline: &'a Timeline) -> Self {
+    fn new(
+        claim: &'a Claim<'c>,
+        segments: &'a [ClaimSegment],
+        timeline: &'a Timeline,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Self, HybridReplayRefusal> {
         let mut captures: Vec<Exp> = Vec::with_capacity(claim.captures.len());
         for capture in &claim.captures {
             let inlined = capture.map_reads(&|read| match read {
@@ -429,31 +432,32 @@ impl<'a, 'c> Decider<'a, 'c> {
             })
             .collect();
         let line = |constant: Poly| Poly2::new(vec![constant, Poly::constant(one())]);
-        let window_offsets = offsets(&claim.formula);
+        let window_offsets = offsets(&claim.formula, meter)?;
         let mut shifts: Vec<Rational> = Vec::new();
         for a in &window_offsets {
             for b in &window_offsets {
-                let difference = a.sub(b);
+                let difference = meter.sub(a, b)?;
                 if difference != zero() && !shifts.contains(&difference) {
                     shifts.push(difference);
                 }
             }
         }
-        let mut lines: Vec<Poly2> = window_offsets
-            .into_iter()
-            .map(|c| line(Poly::new(vec![c.neg(), one().neg()])))
-            .collect();
+        let minus_one = meter.neg(&one())?;
+        let mut lines: Vec<Poly2> = Vec::with_capacity(window_offsets.len());
+        for c in &window_offsets {
+            lines.push(line(Poly::new(vec![meter.neg(c)?, minus_one.clone()])));
+        }
         for segment in segments {
             for end in [&segment.span.low, &segment.span.high] {
                 if let Some(end) = end.as_rational() {
-                    let end = line(Poly::constant(end.neg()));
+                    let end = line(Poly::constant(meter.neg(end)?));
                     if !lines.contains(&end) {
                         lines.push(end);
                     }
                 }
             }
         }
-        Self {
+        Ok(Self {
             claim,
             segments,
             timeline,
@@ -461,7 +465,7 @@ impl<'a, 'c> Decider<'a, 'c> {
             atoms,
             shifts,
             lines,
-        }
+        })
     }
 
     /// The polynomials in `tau` whose roots bound the cells the obligation
@@ -491,11 +495,12 @@ impl<'a, 'c> Decider<'a, 'c> {
             activation: &activation,
         };
         if let Some(guard) = &self.claim.guard {
-            eval_in::<Bi, _>(guard, &env, &here, &mut read)?;
+            eval_in::<Bi, _>(guard, &env, &here, &mut read, meter)?;
         }
         for (index, capture) in self.captures.iter().enumerate() {
             meter.visit()?;
-            let Ev::Number(value) = eval_in::<Bi, _>(capture, &env, &here, &mut read)? else {
+            let Ev::Number(value) = eval_in::<Bi, _>(capture, &env, &here, &mut read, meter)?
+            else {
                 continue;
             };
             let range = self
@@ -506,10 +511,12 @@ impl<'a, 'c> Decider<'a, 'c> {
                 .and_then(|c| result_kind(&c.ty));
             if let Some(ResultKind::Number(range)) = range {
                 if let Some(lower) = &range.lower {
-                    read.push(Bi::sign_poly(&Bi::sub(&value, &Bi::constant(lower))));
+                    let end = Bi::sub(&value, &Bi::constant(lower), meter)?;
+                    read.push(Bi::sign_poly(&end, meter)?);
                 }
                 if let Some(upper) = &range.upper {
-                    read.push(Bi::sign_poly(&Bi::sub(&Bi::constant(upper), &value)));
+                    let end = Bi::sub(&Bi::constant(upper), &value, meter)?;
+                    read.push(Bi::sign_poly(&end, meter)?);
                 }
             }
         }
@@ -526,6 +533,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                     &k.span.low,
                     &k.span.high,
                     k.span.high_closed,
+                    meter,
                 )?;
                 let variables: Vec<Poly2> = k.values.iter().map(in_x).collect();
                 let env = Env::<Bi> {
@@ -537,22 +545,17 @@ impl<'a, 'c> Decider<'a, 'c> {
                     let t = if cell.point {
                         cell.low.clone()
                     } else {
-                        cell.low.between(&cell.high).into()
+                        ExactReal::Rational(cell.low.between(&cell.high, meter)?)
                     };
-                    // Each atom's polynomials are signed at `t`, the work of
-                    // which grows with its size.
-                    meter.poll_work(
-                        t.size()
-                            .saturating_mul(u64::try_from(self.atoms.len()).unwrap_or(u64::MAX)),
-                    )?;
+                    meter.poll()?;
                     let at = Instant { tau, t: &t };
                     for atom in &self.atoms {
-                        eval_in::<Bi, _>(atom, &env, &at, &mut read)?;
+                        eval_in::<Bi, _>(atom, &env, &at, &mut read, meter)?;
                     }
                 }
             }
         }
-        self.project(read, &mut |work| meter.poll_work(work))
+        self.project(read, meter)
     }
 
     /// The projection onto `tau` of `read` and the lines, with the shifted
@@ -560,7 +563,7 @@ impl<'a, 'c> Decider<'a, 'c> {
     fn project(
         &self,
         read: Vec<Poly2>,
-        charge: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
+        meter: &HybridCheck<'_>,
     ) -> Result<(Vec<Poly>, Vec<Poly2>), HybridReplayRefusal> {
         let mut set = self.lines.clone();
         let mut fresh: Vec<Poly2> = Vec::new();
@@ -576,18 +579,22 @@ impl<'a, 'c> Decider<'a, 'c> {
         }
         // The shifted copies are of the polynomials read, never of the
         // lines: a shifted line is a line already present.
-        let moved: Vec<Poly2> = fresh
+        let mut moved: Vec<Poly2> = Vec::new();
+        for poly in fresh
             .iter()
             .filter(|poly| poly.degree().is_some_and(|degree| degree > 0))
-            .flat_map(|poly| self.shifts.iter().map(|shift| poly.shifted(shift)))
-            .collect();
+        {
+            for shift in &self.shifts {
+                moved.push(poly.shifted(shift, meter)?);
+            }
+        }
         set.extend(fresh);
         for poly in moved {
             if !set.contains(&poly) {
                 set.push(poly);
             }
         }
-        Ok((projection(&set, charge)?, held))
+        Ok((projection(&set, meter)?, held))
     }
 
     /// The obligation activated at `tau` in `segment` (position `j`), its
@@ -604,8 +611,8 @@ impl<'a, 'c> Decider<'a, 'c> {
         let state: Vec<Poly> = segment
             .values
             .iter()
-            .map(|p| Poly::constant(p.eval(tau)))
-            .collect();
+            .map(|p| Ok(Poly::constant(p.eval(tau, meter)?)))
+            .collect::<Result<_, HybridReplayRefusal>>()?;
         let here = ClaimSegment {
             span: Span {
                 low: at.clone(),
@@ -629,12 +636,13 @@ impl<'a, 'c> Decider<'a, 'c> {
                 &state,
                 &mut records,
                 ExpressionSite::Activation,
+                meter,
             )?,
         };
         let mut value = Tri::True;
         let mut captures = None;
         if guard != Tri::False {
-            captures = self.claim.captures(&here, &state, &mut records)?;
+            captures = self.claim.captures(&here, &state, &mut records, meter)?;
             if let Some(captures) = &captures {
                 for _ in self.segments {
                     meter.visit()?;
@@ -645,8 +653,9 @@ impl<'a, 'c> Decider<'a, 'c> {
                     captures,
                     &state,
                     &mut records,
+                    meter,
                 )?;
-                value = guard.not().or(Timeline::value(&signal, j, &at));
+                value = guard.not().or(Timeline::value(&signal, j, &at, meter)?);
             }
         }
         let (bounds, read) = self.reads(segment, tau, &state, captures.as_deref(), meter)?;
@@ -698,30 +707,34 @@ impl<'a, 'c> Decider<'a, 'c> {
         };
         let mut read: Vec<Poly2> = Vec::new();
         let mut records = Records::default();
-        let keep = |records: &mut Records, value: Ev<_>, site: ExpressionSite| {
+        let keep = |records: &mut Records,
+                    value: Ev<_>,
+                    site: ExpressionSite|
+         -> Result<(), HybridReplayRefusal> {
             if let Ev::Undefined { locus, cause } = value {
-                records.keep(Record {
-                    segment: segment.segment,
-                    time: tau.clone(),
-                    open: false,
-                    state: segment.state,
-                    locus: ExpressionLocus { site, term: locus },
-                    cause,
-                });
+                records.keep(
+                    Record {
+                        segment: segment.segment,
+                        time: tau.clone(),
+                        open: false,
+                        state: segment.state,
+                        locus: ExpressionLocus { site, term: locus },
+                        cause,
+                    },
+                    meter,
+                )?;
             }
+            Ok(())
         };
         let guard = match &self.claim.guard {
             None => Tri::True,
             Some(guard) => {
-                let value = eval_in::<Bi, _>(guard, &env, &probe, &mut read)?;
-                if let Some(refusal) = section.take_failure() {
-                    return Err(refusal);
-                }
+                let value = eval_in::<Bi, _>(guard, &env, &probe, &mut read, meter)?;
                 match value {
                     Ev::Boolean(value) => Tri::from_bool(value),
                     Ev::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
                     undefined => {
-                        keep(&mut records, undefined, ExpressionSite::Activation);
+                        keep(&mut records, undefined, ExpressionSite::Activation)?;
                         Tri::Unknown
                     }
                 }
@@ -733,10 +746,7 @@ impl<'a, 'c> Decider<'a, 'c> {
             for (capture, exp) in self.captures.iter().enumerate() {
                 section.visit()?;
                 let site = ExpressionSite::Capture { capture };
-                let found = eval_in::<Bi, _>(exp, &env, &probe, &mut read)?;
-                if let Some(refusal) = section.take_failure() {
-                    return Err(refusal);
-                }
+                let found = eval_in::<Bi, _>(exp, &env, &probe, &mut read, meter)?;
                 match found {
                     Ev::Boolean(_) => {}
                     Ev::Number(number) => {
@@ -748,43 +758,40 @@ impl<'a, 'c> Decider<'a, 'c> {
                             .and_then(|c| result_kind(&c.ty));
                         let mut inside = true;
                         if let Some(ResultKind::Number(range)) = range {
-                            let ends = [
-                                range
-                                    .lower
-                                    .as_ref()
-                                    .map(|lower| Bi::sub(&number, &Bi::constant(lower))),
-                                range
-                                    .upper
-                                    .as_ref()
-                                    .map(|upper| Bi::sub(&Bi::constant(upper), &number)),
-                            ];
-                            for end in ends.into_iter().flatten() {
-                                let poly = Bi::sign_poly(&end);
-                                inside &= probe.sign(&poly) != Ordering::Less;
-                                if let Some(refusal) = section.take_failure() {
-                                    return Err(refusal);
-                                }
+                            let mut ends = Vec::new();
+                            if let Some(lower) = &range.lower {
+                                ends.push(Bi::sub(&number, &Bi::constant(lower), meter)?);
+                            }
+                            if let Some(upper) = &range.upper {
+                                ends.push(Bi::sub(&Bi::constant(upper), &number, meter)?);
+                            }
+                            for end in ends {
+                                let poly = Bi::sign_poly(&end, meter)?;
+                                inside &= probe.sign(&poly, meter)? != Ordering::Less;
                                 read.push(poly);
                             }
                         }
                         if !inside && valid {
-                            records.keep(Record {
-                                segment: segment.segment,
-                                time: tau.clone(),
-                                open: false,
-                                state: segment.state,
-                                locus: ExpressionLocus {
-                                    site,
-                                    term: super::super::TermLocus::default(),
+                            records.keep(
+                                Record {
+                                    segment: segment.segment,
+                                    time: tau.clone(),
+                                    open: false,
+                                    state: segment.state,
+                                    locus: ExpressionLocus {
+                                        site,
+                                        term: super::super::TermLocus::default(),
+                                    },
+                                    cause: UndefinedCause::OutsideCaptureRange { capture },
                                 },
-                                cause: UndefinedCause::OutsideCaptureRange { capture },
-                            });
+                                meter,
+                            )?;
                         }
                         valid &= inside;
                     }
                     undefined => {
                         if valid {
-                            keep(&mut records, undefined, site);
+                            keep(&mut records, undefined, site)?;
                         }
                         valid = false;
                     }
@@ -798,6 +805,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                     self.timeline,
                     self.segments,
                     &mut records,
+                    meter,
                     &mut |k| {
                         let variables: Vec<Poly2> = k.values.iter().map(in_x).collect();
                         let env = Env::<Bi> {
@@ -814,8 +822,13 @@ impl<'a, 'c> Decider<'a, 'c> {
                             read: Vec::new(),
                             eliminated: Vec::new(),
                         };
-                        let found =
-                            cells_of(&mut atoms, &k.span.low, &k.span.high, k.span.high_closed)?;
+                        let found = cells_of(
+                            &mut atoms,
+                            &k.span.low,
+                            &k.span.high,
+                            k.span.high_closed,
+                            meter,
+                        )?;
                         for poly in atoms.read {
                             if !read.contains(&poly) {
                                 read.push(poly);
@@ -824,10 +837,10 @@ impl<'a, 'c> Decider<'a, 'c> {
                         Ok(found)
                     },
                 )?;
-                value = guard.not().or(Timeline::value(&signal, j, tau));
+                value = guard.not().or(Timeline::value(&signal, j, tau, meter)?);
             }
         }
-        let (bounds, held) = self.project(read, &mut |work| section.poll_work(work))?;
+        let (bounds, held) = self.project(read, meter)?;
         Ok((
             Outcome {
                 value,
@@ -875,18 +888,20 @@ impl<'a, 'c> Decider<'a, 'c> {
             return Ok(Over::Record(Some(Box::new(record))));
         }
         let time = record.time.clone();
-        let mut ends = self
+        let ends = self
             .segments
             .iter()
             .chain(std::iter::once(segment))
             .flat_map(|k| [&k.span.low, &k.span.high]);
-        if ends.any(|end| *end == time) {
-            return Ok(Over::Record(Some(Box::new(record))));
+        for end in ends {
+            if end.compare(&time, meter)? == Ordering::Equal {
+                return Ok(Over::Record(Some(Box::new(record))));
+            }
         }
         let mut curved: Option<&Poly2> = None;
         for poly in read {
-            meter.poll_work(poly.size().saturating_mul(time.size()))?;
-            if (Instant { tau, t: &time }).sign(poly) != Ordering::Equal {
+            meter.poll()?;
+            if (Instant { tau, t: &time }).sign(poly, meter)? != Ordering::Equal {
                 continue;
             }
             // The instant is the same for every `tau`: `poly(tau, time)`
@@ -906,7 +921,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                         .map(|c| c.coefficients().get(power).cloned().unwrap_or_else(zero))
                         .collect(),
                 );
-                if time.sign_with(&part, &mut |work| meter.poll_work(work))? != Ordering::Equal {
+                if time.sign_of(&part, meter)? != Ordering::Equal {
                     stationary = false;
                     break;
                 }
@@ -920,20 +935,18 @@ impl<'a, 'c> Decider<'a, 'c> {
                 curved = curved.or(Some(poly));
                 continue;
             };
-            let shift = time.sub(tau);
+            let shift = meter.sub(time, tau)?;
             let moving = Poly::new(vec![shift.clone(), one()]);
-            let along = poly.coefficients().iter().enumerate().fold(
-                Poly::zero(),
-                |sum, (power, coefficient)| {
-                    let mut factor = Poly::constant(one());
-                    for _ in 0..power {
-                        factor = factor.mul(&moving);
-                    }
-                    sum.add(&coefficient.mul(&factor))
-                },
-            );
+            let mut along = Poly::zero();
+            for (power, coefficient) in poly.coefficients().iter().enumerate() {
+                let mut factor = Poly::constant(one());
+                for _ in 0..power {
+                    factor = factor.mul(&moving, meter)?;
+                }
+                along = along.add(&coefficient.mul(&factor, meter)?, meter)?;
+            }
             if along.is_zero() {
-                record.time = cell.0.shifted(&shift);
+                record.time = cell.0.shifted(&shift, meter)?;
                 record.open = true;
                 return Ok(Over::Record(Some(Box::new(record))));
             }
@@ -970,22 +983,28 @@ impl<'a, 'c> Decider<'a, 'c> {
         requested: &[Poly],
         meter: &HybridCheck<'_>,
     ) -> Result<Over, HybridReplayRefusal> {
-        meter.poll_work(poly.size().saturating_mul(poly.size()))?;
-        let g = poly.primitive_t().without_vertical_factors().squarefree_x();
-        let critical = stationary(&g, &mut |work| meter.poll_work(work))?;
+        meter.poll()?;
+        let g = poly
+            .primitive_t(meter)?
+            .without_vertical_factors(meter)?
+            .squarefree_x(meter)?;
+        let critical = stationary(&g, meter)?;
         if critical.degree().is_some_and(|degree| degree > 0) && !requested.contains(&critical) {
             return Ok(Over::Cuts(vec![critical]));
         }
-        let rank = {
-            let here = g.at_t(tau);
-            here.real_roots_by(&mut |work| meter.poll_work(work))?
-                .iter()
-                .filter(|root| **root < record.time)
-                .count()
-        };
+        let mut rank = 0;
+        for root in g.at_t(tau, meter)?.real_roots(meter)? {
+            if root.compare(&record.time, meter)? == Ordering::Less {
+                rank += 1;
+            }
+        }
         let start = self.limit(&g, &cell.0, true, cell, rank, meter)?;
         let end = self.limit(&g, &cell.1, false, cell, rank, meter)?;
-        record.time = start.min(end);
+        record.time = if end.compare(&start, meter)? == Ordering::Less {
+            end
+        } else {
+            start
+        };
         record.open = true;
         Ok(Over::Record(Some(Box::new(record))))
     }
@@ -1002,7 +1021,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         meter: &HybridCheck<'_>,
     ) -> Result<ExactReal, HybridReplayRefusal> {
         let minimal = match end {
-            ExactReal::Rational(q) => Poly::new(vec![q.neg(), one()]),
+            ExactReal::Rational(q) => Poly::new(vec![meter.neg(q)?, one()]),
             ExactReal::Root(root) => Poly::new(root.coefficients().to_vec()),
         };
         let section = Section::new(end, meter);
@@ -1018,13 +1037,15 @@ impl<'a, 'c> Decider<'a, 'c> {
         };
         for separator in &separators {
             for crossing in g
-                .at_x(separator)
-                .roots_in_by(&floor, &ceiling, &mut |work| section.poll_work(work))?
+                .at_x(separator, meter)?
+                .roots_in(&floor, &ceiling, meter)?
             {
                 let nearer = if above {
-                    crossing > *end && crossing < bound
+                    crossing.compare(end, meter)? == Ordering::Greater
+                        && crossing.compare(&bound, meter)? == Ordering::Less
                 } else {
-                    crossing < *end && crossing > bound
+                    crossing.compare(end, meter)? == Ordering::Less
+                        && crossing.compare(&bound, meter)? == Ordering::Greater
                 };
                 if nearer {
                     bound = crossing;
@@ -1032,26 +1053,26 @@ impl<'a, 'c> Decider<'a, 'c> {
             }
         }
         let near = if above {
-            end.between(&bound)
+            end.between(&bound, meter)?
         } else {
-            bound.between(end)
+            bound.between(end, meter)?
         };
-        let at = g.at_t(&near);
-        let branch = at
-            .real_roots_by(&mut |work| section.poll_work(work))?
-            .into_iter()
-            .nth(rank);
+        let at = g.at_t(&near, meter)?;
+        let branch = at.real_roots(meter)?.into_iter().nth(rank);
         let (Some(branch), false) = (branch, roots.is_empty()) else {
             return Err(ExactGap::IllKindedTerm.into());
         };
-        let Some(gap) = separators
-            .iter()
-            .position(|s| branch < ExactReal::Rational(s.clone()))
-            .and_then(|above| above.checked_sub(1))
-        else {
+        let mut gap = None;
+        for (index, separator) in separators.iter().enumerate() {
+            if branch.compare(&ExactReal::Rational(separator.clone()), meter)? == Ordering::Less {
+                gap = index.checked_sub(1);
+                break;
+            }
+        }
+        let Some(gap) = gap else {
             return Err(ExactGap::IllKindedTerm.into());
         };
-        let eliminated = eliminate(&minimal, g, &mut |work| section.poll_work(work))?;
+        let eliminated = eliminate(&minimal, g, meter)?;
         section.real_root(&roots[gap], &eliminated)
     }
 
@@ -1070,24 +1091,24 @@ impl<'a, 'c> Decider<'a, 'c> {
         let (floor, ceiling) = (floor_bound(&span.low), ceiling_bound(&span.high));
         loop {
             meter.visit()?;
-            // Sorting the cuts compares each with about log-many others.
-            let sorting = cuts
-                .iter()
-                .map(|cut| comparison_work(cut, &cuts))
-                .fold(0, u64::saturating_add);
-            meter.poll_work(sorting)?;
             let mut results = Vec::new();
             let mut grew = false;
-            for cell in partition(span, cuts.clone()) {
-                if let Some((_, outcome, sample)) = done.iter().find(|(known, _, _)| *known == cell)
-                {
+            for cell in partition(span, cuts.clone(), meter)? {
+                let mut known = None;
+                for (candidate, outcome, sample) in &done {
+                    if same_cell(candidate, &cell, meter)? {
+                        known = Some((outcome, sample));
+                        break;
+                    }
+                }
+                if let Some((outcome, sample)) = known {
                     results.push((cell, outcome.clone(), sample.clone()));
                     continue;
                 }
                 let tau: ExactReal = if cell.2 {
                     cell.0.clone()
                 } else {
-                    cell.0.between(&cell.1).into()
+                    ExactReal::Rational(cell.0.between(&cell.1, meter)?)
                 };
                 meter.visit()?;
                 let (outcome, bounds, read) = match &tau {
@@ -1096,15 +1117,14 @@ impl<'a, 'c> Decider<'a, 'c> {
                 };
                 for poly in bounds {
                     meter.visit()?;
-                    let found =
-                        poly.roots_in_by(&floor, &ceiling, &mut |work| meter.poll_work(work))?;
+                    let found = poly.roots_in(&floor, &ceiling, meter)?;
                     for root in found {
-                        if root > span.low && root < span.high {
-                            meter.poll_work(comparison_work(&root, &cuts))?;
-                            if !cuts.contains(&root) {
-                                cuts.push(root);
-                                grew = true;
-                            }
+                        if root.compare(&span.low, meter)? == Ordering::Greater
+                            && root.compare(&span.high, meter)? == Ordering::Less
+                            && !holds_real(&cuts, &root, meter)?
+                        {
+                            cuts.push(root);
+                            grew = true;
                         }
                     }
                 }
@@ -1136,16 +1156,13 @@ impl<'a, 'c> Decider<'a, 'c> {
                                 again = true;
                                 for poly in polys {
                                     meter.visit()?;
-                                    let found =
-                                        poly.roots_in_by(&floor, &ceiling, &mut |work| {
-                                            meter.poll_work(work)
-                                        })?;
+                                    let found = poly.roots_in(&floor, &ceiling, meter)?;
                                     for root in found {
-                                        if root > span.low && root < span.high {
-                                            meter.poll_work(comparison_work(&root, &cuts))?;
-                                            if !cuts.contains(&root) {
-                                                cuts.push(root);
-                                            }
+                                        if root.compare(&span.low, meter)? == Ordering::Greater
+                                            && root.compare(&span.high, meter)? == Ordering::Less
+                                            && !holds_real(&cuts, &root, meter)?
+                                        {
+                                            cuts.push(root);
                                         }
                                     }
                                     requested.push(poly);
@@ -1181,16 +1198,16 @@ impl Claim<'_> {
             spans: segments.iter().map(|s| s.span.clone()).collect(),
             tail: Some(tail.clone()),
         };
-        let decider = Decider::new(self, segments, &timeline);
+        let decider = Decider::new(self, segments, &timeline, meter)?;
         let mut claim = Tri::True;
         for (j, segment) in segments.iter().enumerate() {
-            let Some(span) = activations(segment, obligations.until.as_ref()) else {
+            let Some(span) = activations(segment, obligations.until.as_ref(), meter)? else {
                 continue;
             };
             for (_, outcome) in decider.scan(j, segment, &span, meter)? {
                 claim = claim.and(outcome.value);
                 if let Some(record) = outcome.record {
-                    records.keep(record);
+                    records.keep(record, meter)?;
                 }
             }
         }
@@ -1211,17 +1228,24 @@ mod deep_tests {
     #[test]
     fn offsets_and_past_reach_of_a_deep_formula_finish_on_a_small_stack() {
         on_small_stack(|| {
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
             let formula = not_chain(DEPTH);
-            assert_eq!(offsets(&formula), vec![zero()]);
-            assert_eq!(past_reach(&formula, &one()), zero());
+            assert_eq!(offsets(&formula, &meter), Ok(vec![zero()]));
+            assert_eq!(past_reach(&formula, &one(), &meter), Ok(zero()));
             let formula = unary_chain(DEPTH, true);
             let depth = i64::try_from(DEPTH).expect("the depth fits");
             assert_eq!(
-                past_reach(&formula, &one()),
-                Rational::from_integer(depth.into())
+                past_reach(&formula, &one(), &meter),
+                Ok(crate::hybrid_replay::check::q(depth))
             );
             // Each operator shifts every offset by its window ends 0 and 1.
-            assert_eq!(offsets(&unary_chain(3, true)).len(), 4);
+            assert_eq!(
+                offsets(&unary_chain(3, true), &meter)
+                    .expect("offsets")
+                    .len(),
+                4
+            );
         });
     }
 }

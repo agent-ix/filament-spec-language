@@ -15,7 +15,8 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridClock, 
 use ix_trace_rs::implements;
 
 use super::{
-    ExactInterval, HybridCheck, HybridCheckBounds, HybridCounterexampleKind, HybridReplayRefusal, HybridTrace,
+    ExactInterval, HybridCheck, HybridCheckBounds, HybridCounterexampleKind, HybridReplayRefusal,
+    HybridTrace,
 };
 use fsl_replay_base::proof_result::bound_dimension::BoundDimension;
 
@@ -115,14 +116,14 @@ impl ProofCoverage {
 #[cfg(test)]
 mod coverage_tests {
     use super::{BoundDimension, HybridClock, HybridHorizon, ProofCoverage};
-    use filament_exact::{Integer, Rational};
+    use crate::hybrid_replay::q;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
     #[test]
     #[trace("FR-751-AC-10")]
     fn coverage_contract_requires_the_clock_dimension_and_exact_extent() {
-        let exact = |n: i64| Rational::from_integer(Integer::from(n));
+        let exact = q;
         let mut coverage = ProofCoverage {
             horizon: exact(2),
             jumps: 2,
@@ -160,6 +161,12 @@ pub(super) enum Fail {
     Fault(HybridReplayRefusal),
 }
 
+impl From<HybridReplayRefusal> for Fail {
+    fn from(fault: HybridReplayRefusal) -> Self {
+        Self::Fault(fault)
+    }
+}
+
 pub(super) fn reject<T>(rule: Rule, at: impl Into<String>) -> Result<T, Fail> {
     Err(Fail::Reject(rule, at.into()))
 }
@@ -174,7 +181,6 @@ impl<T> At<T> for Result<T, Stop> {
         self.map_err(|Stop::Fault(fault)| Fail::Fault(fault))
     }
 }
-}
 
 /// The pointer of `/certificate/<kind>/<k>`.
 pub(super) fn step_pointer(k: usize) -> String {
@@ -188,12 +194,15 @@ pub(super) fn step_pointer(k: usize) -> String {
 /// Boxes, constraints and witness evaluations are counted under the limits of
 /// `bounds`, and a coefficient over `hybrid.max_coefficient_bits` stops the
 /// check. A stop, a deadline or a cancellation is never `Accepted` and never a
-/// rejection.
+/// rejection. A semantic refusal of arithmetic on the certificate's content
+/// (a zero divisor) rejects the certificate as invalid.
 ///
 /// # Errors
 ///
 /// [`HybridReplayRefusal`] for a fault of the checked model: a claim whose
-/// model the package lacks or a call whose function cannot be expanded.
+/// model the package lacks or a call whose function cannot be expanded, or
+/// [`HybridReplayRefusal::Stopped`] when a bound, the deadline or a
+/// cancellation stopped the check.
 pub fn check_certificate(
     graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
@@ -262,6 +271,15 @@ pub fn check_certificate_for(
     match result {
         Ok(acceptance) => Ok(CertificateOutcome::Accepted(acceptance)),
         Err(Fail::Reject(rule, at)) => Ok(CertificateOutcome::Rejected(Rejection { rule, at })),
+        // A semantic refusal of arithmetic on the certificate's own content
+        // (a zero divisor) makes the certificate invalid; a stop of any
+        // kind decides nothing and stays an incomplete check.
+        Err(Fail::Fault(HybridReplayRefusal::Arithmetic(_))) => {
+            Ok(CertificateOutcome::Rejected(Rejection {
+                rule: Rule::BoxShape,
+                at: wire::ROOT.to_owned(),
+            }))
+        }
         Err(Fail::Fault(fault)) => Err(fault),
     }
 }

@@ -4,6 +4,9 @@
 use filament_exact::Rational;
 
 use super::poly::{one, Poly};
+use super::{HybridCheck, HybridReplayRefusal};
+
+type Result<T> = std::result::Result<T, HybridReplayRefusal>;
 
 /// A rational function `numerator / denominator`, the denominator nonzero.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,68 +27,74 @@ impl RatFunc {
         Self::poly(Poly::constant(value))
     }
 
-    fn reduced(numerator: Poly, denominator: Poly) -> Self {
+    fn reduced(numerator: Poly, denominator: Poly, meter: &HybridCheck<'_>) -> Result<Self> {
         if numerator.is_zero() {
-            return Self::poly(Poly::zero());
+            return Ok(Self::poly(Poly::zero()));
         }
-        let common = numerator.gcd(&denominator);
+        let common = numerator.gcd(&denominator, meter)?;
         let (numerator, denominator) = if common.degree().unwrap_or(0) > 0 {
-            (numerator.exact_div(&common), denominator.exact_div(&common))
+            (
+                numerator.exact_div(&common, meter)?,
+                denominator.exact_div(&common, meter)?,
+            )
         } else {
             (numerator, denominator)
         };
         // A monic denominator keeps one representation per function.
-        let lead = denominator
-            .lead()
-            .cloned()
-            .unwrap_or_else(|| unreachable!("a denominator is nonzero"));
-        let inverse = one()
-            .div(&lead)
-            .unwrap_or_else(|| unreachable!("a leading coefficient is nonzero"));
-        Self {
-            numerator: numerator.scale(&inverse),
-            denominator: denominator.scale(&inverse),
-        }
+        let Some(lead) = denominator.lead().cloned() else {
+            return Ok(Self {
+                numerator,
+                denominator,
+            });
+        };
+        let inverse = meter.div(&one(), &lead)?;
+        Ok(Self {
+            numerator: numerator.scale(&inverse, meter)?,
+            denominator: denominator.scale(&inverse, meter)?,
+        })
     }
 
-    pub(crate) fn add(&self, other: &Self) -> Self {
+    pub(crate) fn add(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let left = self.numerator.mul(&other.denominator, meter)?;
+        let right = other.numerator.mul(&self.denominator, meter)?;
         Self::reduced(
-            self.numerator
-                .mul(&other.denominator)
-                .add(&other.numerator.mul(&self.denominator)),
-            self.denominator.mul(&other.denominator),
+            left.add(&right, meter)?,
+            self.denominator.mul(&other.denominator, meter)?,
+            meter,
         )
     }
 
-    pub(crate) fn neg(&self) -> Self {
-        Self {
-            numerator: self.numerator.neg(),
+    pub(crate) fn neg(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        Ok(Self {
+            numerator: self.numerator.neg(meter)?,
             denominator: self.denominator.clone(),
-        }
+        })
     }
 
-    pub(crate) fn sub(&self, other: &Self) -> Self {
-        self.add(&other.neg())
+    pub(crate) fn sub(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        self.add(&other.neg(meter)?, meter)
     }
 
-    pub(crate) fn mul(&self, other: &Self) -> Self {
+    pub(crate) fn mul(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
         Self::reduced(
-            self.numerator.mul(&other.numerator),
-            self.denominator.mul(&other.denominator),
+            self.numerator.mul(&other.numerator, meter)?,
+            self.denominator.mul(&other.denominator, meter)?,
+            meter,
         )
     }
 
     /// `self / other`, `other` not the zero function.
-    pub(crate) fn div(&self, other: &Self) -> Self {
+    pub(crate) fn div(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
         Self::reduced(
-            self.numerator.mul(&other.denominator),
-            self.denominator.mul(&other.numerator),
+            self.numerator.mul(&other.denominator, meter)?,
+            self.denominator.mul(&other.numerator, meter)?,
+            meter,
         )
     }
 
     /// The polynomial whose sign is the sign of `self` wherever `self` is
     /// defined: `numerator * denominator`.
-    pub(crate) fn sign_poly(&self) -> Poly {
-        self.numerator.mul(&self.denominator)
+    pub(crate) fn sign_poly(&self, meter: &HybridCheck<'_>) -> Result<Poly> {
+        self.numerator.mul(&self.denominator, meter)
     }
 }
