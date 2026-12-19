@@ -2572,8 +2572,23 @@ impl SourceCheckedGraph {
             semantic_graph: self.semantic_graph.checked_copy(bounds, storage)?,
             function_check_modes: self.function_check_modes.clone(),
             dependency_references: self.dependency_references.clone(),
-            equality_producer_data: self.equality_producer_data.clone(),
-            equality_producer_identities: self.equality_producer_identities.clone(),
+            equality_producer_data: self
+                .equality_producer_data
+                .iter()
+                .map(|(key, data)| {
+                    Ok((key.clone(), data.checked_copy(exact_ops::Exact::new(bounds, storage))?))
+                })
+                .collect::<Result<_, filament_exact::Stop>>()?,
+            equality_producer_identities: self
+                .equality_producer_identities
+                .iter()
+                .map(|(key, identity)| {
+                    Ok((
+                        key.clone(),
+                        identity.checked_copy(exact_ops::Exact::new(bounds, storage))?,
+                    ))
+                })
+                .collect::<Result<_, filament_exact::Stop>>()?,
             dispatch_producer_decisions: self
                 .dispatch_producer_decisions
                 .iter()
@@ -2912,8 +2927,13 @@ fn finish_step_relations(
                 ))),
             }]
         })?;
-        let record =
-            claims::RequirementRecord::model_claim(requirements, claims::wire(boolean.clone()));
+        let record = claims::RequirementRecord::model_claim(
+            requirements,
+            claims::wire(boolean.clone()),
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(stopped)?;
         added.push((occurrence.clone(), record));
         if let Some(code_claim) = abstraction.and_then(|abstraction| {
             hyper_clause::relation_code_claim(&relation.executions, &relation.facts, abstraction)
@@ -2932,7 +2952,9 @@ fn finish_step_relations(
                 ValueType::Boolean,
                 claims::wire(boolean),
                 references::ModelReferences::default(),
-            );
+                exact,
+            )
+            .map_err(stopped)?;
             added.push((occurrence.clone(), code_record));
         }
         relations.push(relation.publish(Some(key), Some(occurrence)));
@@ -3377,9 +3399,16 @@ impl SourceCheckedGraph {
     }
 
     /// FR-251: the exact scale of a checked time unit to seconds, or the
-    /// checked reason the name is not a linear time unit.
-    pub fn time_unit_scale(&self, unit: &str) -> Result<&filament_exact::Rational, TimeUnitCause> {
-        self.time_units.scale(unit)
+    /// checked reason the name is not a linear time unit. An affine unit's
+    /// offset in that reason is rendered under `bounds` and `storage`.
+    pub fn time_unit_scale(
+        &self,
+        unit: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<&filament_exact::Rational, TimeUnitCause> {
+        self.time_units
+            .scale(unit, exact_ops::Exact::new(bounds, storage))
     }
 
     /// The synthetic packages of the unit's own `object` declarations
@@ -4030,12 +4059,12 @@ impl SourceCheckedGraph {
         .with_source_facts(&self.scope.facts)
         .with_check_mode(mode)
         .check(root.root())?;
-        let formed_units =
-            identify_formed_units(&typer.into_formed_units()).map_err(|identity| {
-                SemanticCheckRefusal {
-                    location: location.clone(),
-                    cause: Box::new(CheckCause::Identity(identity)),
-                }
+        let formed_units = typer
+            .identify_formed_units()
+            .map_err(|stop| stage_exec::stop_refusal(&location, &stop))?
+            .map_err(|identity| SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::Identity(identity)),
             })?;
         Ok(filament_checked::construct::expression_record(
             self.checked.identity().clone(),

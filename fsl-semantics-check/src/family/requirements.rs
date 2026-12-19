@@ -351,6 +351,9 @@ pub enum ClassifyFailure {
     /// A checked type named a record or tuple the environment does not
     /// hold, or a position index past `u32`: a broken check invariant.
     Fault(InternalFault),
+    /// A kernel operation of the walk stopped: a value limit, storage or
+    /// cancellation.
+    Stopped(Stop),
 }
 
 /// The fault stage name [`classify_extent`] reports.
@@ -382,12 +385,14 @@ pub fn classify_extent(
     roots: &[(NodeKey, &ValueType)],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ClaimExtent, ClassifyFailure> {
     let rooted: Vec<(NodeKey, Vec<u32>, &ValueType)> = roots
         .iter()
         .map(|(node, value_type)| (node.clone(), Vec::new(), *value_type))
         .collect();
-    classify_extent_at(&rooted, types, position_limit)
+    classify_extent_at(&rooted, types, position_limit, bounds, storage)
 }
 
 /// Classify exactly the admitting populations lacking a finite universe,
@@ -492,10 +497,12 @@ pub fn classify_extent_at(
     roots: &[(NodeKey, Vec<u32>, &ValueType)],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ClaimExtent, ClassifyFailure> {
     let types_only: Vec<&ValueType> = roots.iter().map(|(_, _, value_type)| *value_type).collect();
     let mut domains = BTreeMap::new();
-    for ((root, path), kind) in classify_domains(&types_only, types, position_limit)? {
+    for ((root, path), kind) in classify_domains(&types_only, types, position_limit, bounds, storage)? {
         let Some((node, base, _)) = roots.get(root) else {
             return Err(ClassifyFailure::Fault(InternalFault::new(
                 STAGE,
@@ -523,6 +530,8 @@ pub fn classify_domains(
     roots: &[&ValueType],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<BTreeMap<(usize, Vec<u32>), DomainKind>, ClassifyFailure> {
     let mut domains = BTreeMap::new();
     let mut pending: Vec<Position<'_>> = roots
@@ -583,7 +592,10 @@ pub fn classify_domains(
                     domains.insert((position.root, entered.clone()), DomainKind::Recursive);
                     continue;
                 }
-                let Some(composite) = types.composite(declaration.clone()) else {
+                let Some(composite) = types
+                    .composite(declaration, bounds, storage)
+                    .map_err(ClassifyFailure::Stopped)?
+                else {
                     return Err(ClassifyFailure::Fault(InternalFault::new(
                         STAGE,
                         "checked-composite-type-not-in-environment",

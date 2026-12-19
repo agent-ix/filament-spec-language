@@ -3888,13 +3888,23 @@ impl<'a> Typer<'a> {
         scope.imported_for_source(self.source_owner.as_ref(), qualifier)
     }
 
-    /// The static range of the integer `node` computes (FR-139).
-    pub(crate) fn static_range(&self, node: &NodeDraft) -> Option<super::ir::IntegerRange> {
-        super::ir::static_integer_range((&node.kind, &node.value_type), &|id| {
-            self.body
-                .get(id)
-                .map(|found| (&found.kind, &found.value_type))
-        })
+    /// The static range of the integer `node` computes (FR-139), its
+    /// arithmetic's stop refused at `location`.
+    pub(crate) fn static_range(
+        &self,
+        node: &NodeDraft,
+        location: &Location,
+    ) -> Result<Option<super::ir::IntegerRange>, SemanticCheckRefusal> {
+        super::ir::static_integer_range(
+            (&node.kind, &node.value_type),
+            &|id| {
+                self.body
+                    .get(id)
+                    .map(|found| (&found.kind, &found.value_type))
+            },
+            super::exact_ops::Exact::new(self.bounds(), self.storage()),
+        )
+        .map_err(|stop| self.stopped(location, &stop))
     }
 
     /// Whether an integer argument already has the catalog's Integer type
@@ -4242,6 +4252,27 @@ impl<'a> Typer<'a> {
     /// keys each one's type node).
     pub(crate) fn into_formed_units(self) -> filament_semantic_value::quantity::UnitTable {
         self.units.into_formed()
+    }
+
+    /// The units this pass formed, identified under its own bounds.
+    ///
+    /// # Errors
+    ///
+    /// As [`super::formed_units::identify_formed_units`].
+    pub(crate) fn identify_formed_units(
+        self,
+    ) -> Result<
+        Result<
+            filament_checked::model::function::FormedUnits,
+            filament_semantic_value::semantic_node::IdentityRefusal,
+        >,
+        filament_exact::Stop,
+    > {
+        let Self { units, exec, .. } = self;
+        super::formed_units::identify_formed_units(
+            &units.into_formed(),
+            super::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+        )
     }
 
     /// The package-level declarations this typing pass resolves names
@@ -5165,7 +5196,10 @@ impl<'a> Typer<'a> {
                 ValueType::Boolean,
                 location,
             );
-            equal.equality_producer = Some(Box::new(producer));
+            equal.equality_producer = Some(
+                filament_exact::StorageBox::admitted(producer, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&equal.location, &stop))?,
+            );
             return Ok(if operator == EqualityOperator::Equal {
                 equal
             } else {
@@ -5347,7 +5381,10 @@ impl<'a> Typer<'a> {
             ValueType::Boolean,
             location,
         );
-        equality.equality_producer = Some(Box::new(producer));
+        equality.equality_producer = Some(
+            filament_exact::StorageBox::admitted(producer, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(&equality.location, &stop))?,
+        );
         Ok(equality)
     }
 

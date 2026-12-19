@@ -4773,7 +4773,7 @@ impl<'a> Typer<'a> {
                             self.copy_type(&then.value_type, &location)?
                         } else if is_integer(&then.value_type) && is_integer(&otherwise.value_type)
                         {
-                            match (self.static_range(&then), self.static_range(&otherwise)) {
+                            match (self.static_range(&then, &then.location)?, self.static_range(&otherwise, &otherwise.location)?) {
                                 (
                                     Some((then_lower, then_upper)),
                                     Some((else_lower, else_upper)),
@@ -5103,7 +5103,7 @@ impl<'a> Typer<'a> {
                     if !is_integer(&left.value_type) || !is_integer(&right.value_type) {
                         return Err(mismatch(&location));
                     }
-                    let excludes_zero = self.static_range(&right).is_some_and(|(lower, upper)| {
+                    let excludes_zero = self.static_range(&right, &right.location)?.is_some_and(|(lower, upper)| {
                         lower > Integer::zero() || upper < Integer::zero()
                     });
                     if self.protocol_capture_definedness && !excludes_zero {
@@ -5135,8 +5135,8 @@ impl<'a> Typer<'a> {
                     };
                     let value_type = match operator {
                         IntegerDivisionOperator::Mod => {
-                            let left_range = self.static_range(&left);
-                            let right_range = self.static_range(&right);
+                            let left_range = self.static_range(&left, &left.location)?;
+                            let right_range = self.static_range(&right, &right.location)?;
                             self.modulo_result_type(
                                 &left.value_type,
                                 &right.value_type,
@@ -5147,8 +5147,8 @@ impl<'a> Typer<'a> {
                         }
                         IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem => {
                             let range = if let Some(selection) = selection {
-                                let dividend = self.static_range(&left);
-                                let divisor = self.static_range(&right);
+                                let dividend = self.static_range(&left, &left.location)?;
+                                let divisor = self.static_range(&right, &right.location)?;
                                 let mut charge = || super::poll_cancel(self.cancel, &location);
                                 super::integer_division_range::infer(
                                     operator,
@@ -6133,7 +6133,7 @@ impl<'a> Typer<'a> {
                         ));
                     }
                     let value_type = if is_integer(&body.value_type) {
-                        match (named, maximum, self.static_range(&body)) {
+                        match (named, maximum, self.static_range(&body, &body.location)?) {
                             (true, Some(maximum), Some((low, high))) => {
                                 let ops = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
                                 let stopped = |stop| self.stopped(location, &stop);
@@ -6187,7 +6187,7 @@ impl<'a> Typer<'a> {
                 }
                 let (binder_type, maximum) = seq_binder(
                     self,
-                    (self.static_range(&low), self.static_range(&typed)),
+                    (self.static_range(&low, &low.location)?, self.static_range(&typed, &typed.location)?),
                     &frame.location,
                 )?;
                 let slot = self.bind_declared(

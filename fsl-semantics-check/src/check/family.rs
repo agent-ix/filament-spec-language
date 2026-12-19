@@ -2474,9 +2474,14 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
             declarations.scope.types(),
             &declarations.scope.facts,
             cx.limits().node_count,
+            super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
         )
         .map_err(|failure| match failure {
             ClassifyFailure::Limit(exceeded) => located(exceeded),
+            ClassifyFailure::Stopped(stop) => StageFailure::Refused(super::stage_exec::stop_refusal(
+                declarations.location,
+                &stop,
+            )),
             ClassifyFailure::Fault(fault) => StageFailure::Refused(SemanticCheckRefusal {
                 location: declarations.location.clone(),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
