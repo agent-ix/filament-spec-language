@@ -6,7 +6,7 @@
 
 #[cfg(feature = "test-support")]
 use filament_exact::CancelCause;
-use filament_exact::{Cancel, Rational, WorkScope};
+use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput, PopulationUniverse,
     SubjectRunLimits,
@@ -183,7 +183,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         limits: ProbabilityDocumentLimits,
         max_paths: u64,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
         super::document::on_each_outcome_with_work_scope(
             &self.system,
@@ -269,7 +269,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         role: CertificateRole,
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        work: &WorkScope,
+        work: &ProbabilityCheck<'_>,
     ) -> Check {
         super::check_probability_certificate_document_as_with_work_scope(
             &self.system,
@@ -321,7 +321,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<Rational, ProbabilityDocumentError> {
         super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, cancel, work)
     }
@@ -339,7 +339,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
         super::reproduce_timed_chain_refutation(
             &self.system,
@@ -555,7 +555,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         limits: ProbabilityDocumentLimits,
         max_paths: u64,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
         super::replay_on_each_witness_with_work_scope(
             &self.system,
@@ -595,7 +595,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         witness: &ProbabilisticCounterexample,
         limits: &ExactProbLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Replay {
         super::witness::replay_witness_owned(
             &self.system,
@@ -657,7 +657,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         witness: &ProbabilityUndefinedWitness,
         limits: &ExactProbLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Replay {
         super::witness::replay_undefined_owned(
             self.system

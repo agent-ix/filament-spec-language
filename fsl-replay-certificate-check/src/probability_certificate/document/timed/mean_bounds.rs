@@ -10,7 +10,7 @@ pub(super) struct Context<'a> {
     pub(super) relation: super::super::super::ValueRelation,
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) meter: &'a ProbabilityCheck<'a>,
     pub(super) storage: &'a mut u64,
 }
 

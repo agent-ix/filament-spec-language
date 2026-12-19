@@ -134,7 +134,7 @@ pub fn subsystem_from_value_bound(
     ranking: Option<&[(ProbabilityProductKey, u64)]>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
         super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
@@ -233,7 +233,7 @@ fn validate_randomized_entry(
     distribution: &[(ProductAction, Rational)],
     enabled: &[ProductAction],
     max_rational_bits: u64,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityWitnessError> {
     // One encoding per choice: a single certain choice is a deterministic entry.
@@ -277,7 +277,7 @@ mod randomized_entry_tests {
         max_bits: u64,
     ) -> Result<(), ProbabilityWitnessError> {
         let mut meter = filament_exact::Meter::new(crate::spine::default_accounting(1_000_000));
-        validate_randomized_entry(distribution, enabled, max_bits, &mut meter, &Cancel::new())
+        validate_randomized_entry(distribution, enabled, max_bits, meter, &Cancel::new())
     }
 
     fn both() -> Vec<ProductAction> {
@@ -424,7 +424,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
@@ -456,7 +456,7 @@ fn replay_probabilistic_witness_impl(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
@@ -471,7 +471,7 @@ fn replay_probabilistic_witness_impl(
     // bind the failing instance before strict scalar refutation. Other Each
     // witnesses retain their dedicated profile-specific replay entry.
     if let Some(subsystem) = &witness.subsystem {
-        let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+        let document_limits = ProbabilityDocumentLimits::for_exact(limits);
         if super::document::general_long_run::owns(subsystem.as_bytes(), document_limits, cancel)? {
             return super::document::general_long_run::replay(
                 system,
@@ -572,12 +572,9 @@ fn replay_probabilistic_witness_impl(
     };
     let mut model_states = BTreeMap::new();
     let graph_storage = std::cell::RefCell::new(0u64);
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let key_error = std::cell::RefCell::new(None);
     let mut issue = None;
     let graph = enumerate_model_graph_with_keys_and_reservation(
@@ -604,7 +601,7 @@ fn replay_probabilistic_witness_impl(
         #[cfg(feature = "test-support")]
         observe,
         &mut |key, state| {
-            bounded::visit(&mut meter, cancel).map_err(|error| {
+            bounded::visit(meter, cancel).map_err(|error| {
                 *key_error.borrow_mut() = Some(error);
                 ExactProbabilityGraphError::ExpansionRefused
             })?;
@@ -735,7 +732,7 @@ fn replay_probabilistic_witness_impl(
                     distribution,
                     &enabled_actions,
                     limits.max_rational_bits,
-                    &mut meter,
+                    meter,
                     cancel,
                 )?;
                 for (action, _) in distribution {
@@ -764,7 +761,7 @@ fn replay_probabilistic_witness_impl(
             &witness.initial_key,
             limits,
             cancel,
-            &mut meter,
+            meter,
             &mut storage,
         )?
     {
@@ -912,14 +909,14 @@ fn replay_probabilistic_witness_impl(
                     .ok_or(ProbabilityWitnessError::Refused)?;
                 probability = bounded::arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&probability, weight),
-                    &mut meter,
+                    meter,
                     cancel,
                 )?;
                 check_bits(&probability, limits.max_rational_bits)?;
             }
             probability = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&probability, &step_mass),
-                &mut meter,
+                meter,
                 cancel,
             )?;
             check_bits(&probability, limits.max_rational_bits)?;
@@ -957,7 +954,7 @@ fn replay_probabilistic_witness_impl(
             poll_cancel(cancel)?;
             let mut prefix = true;
             for (a, b) in previous.steps.iter().zip(&path.steps) {
-                bounded::visit(&mut meter, cancel)?;
+                bounded::visit(meter, cancel)?;
                 if a.action != b.action
                     || a.transition != b.transition
                     || a.post_key != b.post_key
@@ -985,7 +982,7 @@ fn replay_probabilistic_witness_impl(
         replayed.push(path);
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&mass, &probability),
-            &mut meter,
+            meter,
             cancel,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
@@ -994,7 +991,7 @@ fn replay_probabilistic_witness_impl(
         Bound::AtMost(threshold) => threshold.clone(),
         Bound::AtLeast(threshold) => bounded::arithmetic(
             filament_exact::RationalArithmetic::Subtract(&rational(1), threshold),
-            &mut meter,
+            meter,
             cancel,
         )?,
     };
@@ -1181,7 +1178,7 @@ fn witness_is_fair(
     initial_key: &ProbabilityProductKey,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
     let is_leaf = |key: &ProbabilityProductKey| -> Result<bool, ProbabilityWitnessError> {

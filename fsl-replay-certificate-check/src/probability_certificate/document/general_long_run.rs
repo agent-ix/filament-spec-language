@@ -430,10 +430,12 @@ fn with_default_admission<T>(
     operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
 ) -> Result<T, ProbabilityDocumentError> {
     let cancel = filament_exact::Cancel::new();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut admission = super::super::ProbabilityKeyAdmission::new(
-        &mut meter,
+        meter,
         &mut storage,
         limits.storage_bytes,
         &cancel,
@@ -852,9 +854,11 @@ mod tests {
             );
             let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
             let body = write_scheduler_choice(&choice, limits(), &cancel).unwrap();
-            let mut meter = limits().accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             assert_eq!(
-                read_scheduler_choice(&body, limits(), &cancel, (&mut meter, &mut 0)).unwrap(),
+                read_scheduler_choice(&body, limits(), &cancel, (meter, &mut 0)).unwrap(),
                 choice
             );
             let mut document = envelope_document(
@@ -1315,10 +1319,12 @@ mod tests {
     fn reset_root(key: &ProbabilityProductKey, root: u32, roots: usize) -> ProbabilityProductKey {
         let limits = limits();
         let cancel = Cancel::new();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -1622,9 +1628,11 @@ mod tests {
                 .is_err());
                 altered[member] = Value::Null;
                 let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-                let mut meter = limits().accounting_meter(&cancel);
+                let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 assert!(
-                    identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err(),
+                    identity_with_budget(&bytes, limits(), &cancel, meter, &mut 0).is_err(),
                     "a forbidden null {member} is still a present outer member"
                 );
             }
@@ -1721,7 +1729,7 @@ mod tests {
             .unwrap();
         let mut storage = 17;
         assert!(matches!(
-            read_with_budget(&bytes, limits, &cancel, &mut meter, &mut storage),
+            read_with_budget(&bytes, limits, &cancel, meter, &mut storage),
             Err(ProbabilityDocumentError::Accounting(_))
         ));
         assert_eq!(scope.consumed_work(), 4);
@@ -1729,7 +1737,7 @@ mod tests {
         let mut meter = self::limits().accounting_meter(&cancel);
         let mut storage = self::limits().storage_bytes;
         assert!(matches!(
-            read_with_budget(&bytes, self::limits(), &cancel, &mut meter, &mut storage),
+            read_with_budget(&bytes, self::limits(), &cancel, meter, &mut storage),
             Err(ProbabilityDocumentError::Limit {
                 limit: super::super::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -1757,10 +1765,12 @@ mod tests {
             let mut altered = wire.clone();
             edit(&mut altered);
             let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-            let mut meter = limits().accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             assert_eq!(
-                identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut storage).unwrap(),
+                identity_with_budget(&bytes, limits(), &cancel, meter, &mut storage).unwrap(),
                 expected.certificate.identity
             );
             assert!(
@@ -1770,8 +1780,10 @@ mod tests {
         let mut altered = wire;
         altered["invented_member"] = json!([]);
         let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-        let mut meter = limits().accounting_meter(&cancel);
-        assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
+        let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
+        assert!(identity_with_budget(&bytes, limits(), &cancel, meter, &mut 0).is_err());
     }
     #[trace("FR-196-AC-15", "FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
     #[test]
@@ -1854,7 +1866,9 @@ mod tests {
                 "activation probabilities remain finite and canonically ordered"
             );
         }
-        let mut meter = limits().accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = limits().storage_bytes;
         assert!(
             matches!(
@@ -1862,7 +1876,7 @@ mod tests {
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut meter,
+                    meter,
                     &mut storage
                 ),
                 Err(ProbabilityDocumentError::Limit {

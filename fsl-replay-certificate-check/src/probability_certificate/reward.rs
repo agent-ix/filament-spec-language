@@ -168,7 +168,7 @@ pub(super) fn enumerate(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     profile: RewardProfile,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     used: &mut u64,
     control: &RewardControl<'_>,
 ) -> Result<
@@ -205,7 +205,7 @@ pub(super) fn enumerate(
         let mut meter = meter.borrow_mut();
         let mut storage = storage.borrow_mut();
         let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, cancel);
+            ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel);
         let encoded = (|| {
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
@@ -245,7 +245,7 @@ pub(super) fn enumerate(
                 let mut meter = meter.borrow_mut();
                 let mut storage = storage.borrow_mut();
                 let mut admission = ProbabilityKeyAdmission::new(
-                    &mut meter,
+                    meter,
                     &mut storage,
                     limits.storage_bytes,
                     cancel,
@@ -299,7 +299,7 @@ pub(super) fn enumerate(
                         cancel,
                         identity,
                         &mut storage,
-                        &mut meter.borrow_mut(),
+                        meter.borrow_mut(),
                         &mut remaining_edges,
                         control,
                     )
@@ -355,7 +355,7 @@ pub(super) fn enumerate(
             limits,
             cancel,
             &mut storage.borrow_mut(),
-            &mut meter.borrow_mut(),
+            meter.borrow_mut(),
             control,
         )?;
         return Ok((graph, ranks, RewardGraph { objective, costs }));
@@ -473,7 +473,7 @@ pub(super) fn enumerate_bindings(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     profile: RewardProfile,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     used: &mut u64,
     control: &RewardControl<'_>,
 ) -> Result<
@@ -516,7 +516,7 @@ fn progress_ranks(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     storage: &mut u64,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     control: &RewardControl<'_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, u64>, ProbabilityDocumentError> {
     let mut reverse = BTreeMap::<&ProbabilityProductKey, Vec<&ProbabilityProductKey>>::new();
@@ -603,17 +603,10 @@ fn progress_ranks(
 
 pub(super) fn visit(
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     poll_cancel(cancel)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .map_err(|incomplete| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-        })
+    meter.visit()
 }
 
 fn reserve_order(
@@ -657,7 +650,7 @@ pub(super) fn magnitude(
     cancel: &Cancel,
     storage: &mut u64,
     remaining: &mut usize,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     poll_cancel(cancel)?;
     if *remaining == 0 {
@@ -676,19 +669,6 @@ pub(super) fn magnitude(
     let Some((_, value)) = rewards.iter().find(|(name, _)| name == &objective.name) else {
         return Ok(rational(0));
     };
-    if let ExactValue::Integer(integer) = value {
-        meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain).size(
-                    filament_exact::LimitKind::IntegerBits,
-                    integer.magnitude_bits(),
-                ),
-            )
-            .map_err(|error| match cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            })?;
-    }
     let (numerator, denominator) = match value {
         ExactValue::Integer(integer) => (integer.magnitude_bits(), 1),
         ExactValue::Quantity(quantity) => (
@@ -735,7 +715,7 @@ fn step_costs(
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     storage: &mut u64,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     remaining_edges: &mut usize,
     control: &RewardControl<'_>,
 ) -> Result<Vec<Vec<Rational>>, ProbabilityDocumentError> {

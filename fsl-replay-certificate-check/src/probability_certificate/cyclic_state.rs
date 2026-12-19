@@ -84,7 +84,7 @@ pub(super) fn certificate_graph(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<Subject, ProbabilityDocumentError> {
@@ -328,7 +328,7 @@ fn end_components(
     limits: ProbabilityDocumentLimits,
     storage: &mut u64,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let index: BTreeMap<&ProbabilityProductKey, usize> = states
         .keys()
@@ -440,7 +440,7 @@ fn strongly_connected(
     adjacent: &[Vec<usize>],
     count: usize,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let mut account = |_| visit(cancel, meter);
     crate::certificate::scc::tarjan_components(set, adjacent, count, &mut account, || {
@@ -454,7 +454,7 @@ pub(super) fn violated_bound(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Bound, ProbabilityDocumentError> {
     Ok(Bound::AtMost(match bound {
         Bound::AtLeast(threshold) => complement(threshold, limits, cancel, meter)?,
@@ -466,7 +466,7 @@ fn complement(
     value: &Rational,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     let one = rational(1);
     let result = super::document::arithmetic(
@@ -484,7 +484,7 @@ fn claim_value(
     violated: &Rational,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     match bound {
         Bound::AtLeast(_) => complement(violated, limits, cancel, meter),
@@ -499,7 +499,7 @@ pub(super) fn claim_acceptance(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExactProbabilityCertificateCheck::Accepted(mut accepted) = check else {
         return Ok(check);
@@ -581,7 +581,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut meter = filament_exact::Meter::new(bound.accounting).with_cancel(cancel.clone());
         let mut storage = 0;
-        end_components(states, bound, &mut storage, &cancel, &mut meter)
+        end_components(states, bound, &mut storage, &cancel, meter)
     }
 
     /// FR-201-AC-63: storage is charged at its peak once, so a subject with

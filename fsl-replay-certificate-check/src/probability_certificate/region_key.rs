@@ -1032,7 +1032,7 @@ mod tests {
         let mut storage = 0;
         let result = {
             let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+                ProbabilityKeyAdmission::new(meter, &mut storage, storage_bound, cancel);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, storage)

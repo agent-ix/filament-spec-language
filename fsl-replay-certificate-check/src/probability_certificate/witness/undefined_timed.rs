@@ -17,7 +17,7 @@ fn replay_first_undefined_race(
     exact_limits: &ExactProbLimits,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
     let unknown = || {
@@ -81,7 +81,7 @@ pub(super) fn replay(
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let evidence = &witness.path;
     let [path] = evidence.paths.as_slice() else {
@@ -114,12 +114,9 @@ pub(super) fn replay(
     }
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let workload = claim_workload(system, claim)?;
     let binding = claim_binding(system, claim)?;
@@ -128,7 +125,7 @@ pub(super) fn replay(
     }
     let activation = activation_instance(system, claim, evidence.instance.as_ref())?;
     let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
     let initial = timed.initial()?;
     let [current] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
@@ -214,9 +211,9 @@ pub(super) fn replay(
             binding.as_ref().map(|binding| &binding.reference),
             &path.steps,
             limits,
-            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+            ProbabilityDocumentLimits::for_exact(limits),
             cancel,
-            &mut meter,
+            meter,
             &mut storage,
         )? {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -237,7 +234,7 @@ pub(super) fn replay(
         limits,
     )?;
     for (position, supplied) in path.steps.iter().enumerate() {
-        bounded::visit(&mut meter, cancel)?;
+        bounded::visit(meter, cancel)?;
         // An undefined activation guard read is a stop locus (FR-875-AC-9): a
         // run does not continue past it.
         if matches!(guard, PredicateReading::Undefined { .. }) {
@@ -297,7 +294,7 @@ pub(super) fn replay(
             .ok_or_else(|| ProbabilityWitnessError::Refused)?;
         elapsed_total = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&elapsed_total, &supplied.elapsed),
-            &mut meter,
+            meter,
             cancel,
         )?;
         check_bits(&elapsed_total, limits.max_rational_bits)?;
@@ -338,7 +335,7 @@ pub(super) fn replay(
                 workload,
                 &untimed_step,
                 limits,
-                &mut meter,
+                meter,
                 &mut storage,
                 &mut edges,
                 cancel,
@@ -438,7 +435,7 @@ pub(super) fn replay(
         }
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&mass, &probability),
-            &mut meter,
+            meter,
             cancel,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
@@ -839,7 +836,7 @@ fn replay_measure_control(
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let mut untimed = witness.clone();
     untimed.path.initial_key =

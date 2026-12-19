@@ -1467,7 +1467,9 @@ mod tests {
                 storage_bytes,
                 ..limits
             };
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut ctx = Context {
                 system: &system,
@@ -1487,7 +1489,7 @@ mod tests {
                 threshold_negative: false,
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter: meter,
                 storage: &mut storage,
                 edges: 0,
             };
@@ -1559,7 +1561,9 @@ mod tests {
         );
         let route = TimedProbabilityRoute::Region;
         let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let (mut ctx, source, _) = build(
             &system,
@@ -1569,7 +1573,7 @@ mod tests {
             route,
             limits,
             &cancel,
-            &mut meter,
+            meter,
             &mut storage,
         )
         .expect("the independent checker context");

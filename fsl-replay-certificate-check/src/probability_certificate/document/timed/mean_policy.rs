@@ -21,7 +21,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &super::super::super::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(
         super::super::super::ProbabilityWitnessSemanticPhase,
     ),
@@ -53,7 +53,7 @@ pub(in crate::probability_certificate) fn replay(
     if !witness.paths.is_empty() || witness.instance.is_some() {
         return Err(Error::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let bytes = witness.subsystem.as_ref().ok_or(Error::Refused)?.as_bytes();
     let bound = super::super::value_bounds::unwrap(bytes, document_limits, cancel)
         .map_err(map)?
@@ -106,11 +106,13 @@ pub(in crate::probability_certificate) fn replay(
     {
         return Err(Error::Refused);
     }
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let mut offered = Vec::new();
     for (key, choice) in document.policy.as_ref().ok_or(Error::Refused)? {
-        charge_work(&mut meter, cancel, 1).map_err(map)?;
+        charge_work(meter, cancel, 1).map_err(map)?;
         reserve_storage(
             &mut storage,
             key.as_bytes().len().saturating_add(std::mem::size_of::<(
@@ -122,7 +124,7 @@ pub(in crate::probability_certificate) fn replay(
         .map_err(map)?;
         offered.push((
             key.clone(),
-            read_scheduler_choice(choice, document_limits, cancel, (&mut meter, &mut storage))
+            read_scheduler_choice(choice, document_limits, cancel, (meter, &mut storage))
                 .map_err(map)?,
         ));
     }
@@ -141,7 +143,7 @@ pub(in crate::probability_certificate) fn replay(
             relation: ValueRelation::Lower(super::super::super::CertificateRole::Counterpart),
             limits: document_limits,
             cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
         },
     )
@@ -163,7 +165,7 @@ pub(in crate::probability_certificate) fn replay(
     if accepted.value() <= &threshold {
         return Ok(Replay::Parity);
     }
-    charge_work(&mut meter, cancel, 1).map_err(map)?;
+    charge_work(meter, cancel, 1).map_err(map)?;
     reserve_storage(
         &mut storage,
         bytes
@@ -543,7 +545,7 @@ fn reachable_policy(
     policy: &Policy,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut reached = BTreeSet::new();
@@ -601,7 +603,7 @@ fn recurrent_progress(
     accounting: (
         ProbabilityDocumentLimits,
         &Cancel,
-        &mut filament_exact::Meter,
+        &ProbabilityCheck<'_>,
         &mut u64,
     ),
 ) -> Result<(), ProbabilityDocumentError> {

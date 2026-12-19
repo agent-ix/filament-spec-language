@@ -53,6 +53,8 @@ pub(crate) fn claims_match_evaluator(
 }
 
 mod bounded;
+mod check;
+pub use check::{ProbabilityBounds, ProbabilityCheck, MAX_STATE_EDGE_VISITS};
 mod bounded_monitor;
 mod initial_roots;
 mod key_admission;
@@ -1881,41 +1883,36 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
     })
 }
 
-/// The checker's work meter for the graph passes of a cyclic check. The
-/// default charges nothing, for a caller that holds no meter.
+/// The checker's visit count for the graph passes of a cyclic check. The
+/// default counts nothing, for a caller that holds no count.
 #[derive(Default)]
 struct GraphWork<'a> {
-    meter: Option<&'a mut filament_exact::Meter>,
-    /// The meter's refusal, once a charge stopped a pass: the caller reports
-    /// it in place of the pass's `LimitReached`.
-    spent: Option<Box<filament_exact::Incomplete>>,
+    check: Option<&'a ProbabilityCheck<'a>>,
+    /// The stop that ended a pass: the caller reports it in place of the
+    /// pass's `LimitReached`.
+    spent: Option<ProbabilityDocumentError>,
 }
 
 impl<'a> GraphWork<'a> {
-    fn metered(meter: &'a mut filament_exact::Meter) -> Self {
+    fn metered(check: &'a ProbabilityCheck<'a>) -> Self {
         Self {
-            meter: Some(meter),
+            check: Some(check),
             spent: None,
         }
     }
 
-    /// Charge the `edges` a pass reads.
+    /// Count the `edges` a pass reads, each checked before it is visited.
     fn charge(&mut self, cancel: &Cancel, edges: usize) -> Result<(), ExactProbabilityGraphError> {
-        let Some(meter) = self.meter.as_deref_mut() else {
+        let Some(check) = self.check else {
             return Ok(());
         };
-        let units = u64::try_from(edges).unwrap_or(u64::MAX);
-        let charge = filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-            .work(filament_exact::Integer::from(units));
-        meter
-            .charge(charge)
-            .map_err(|error| match cancel.tripped() {
-                Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
-                None => {
-                    self.spent = Some(Box::new(error));
-                    ExactProbabilityGraphError::LimitReached
-                }
-            })
+        check.visit_edges(edges).map_err(|stop| match cancel.tripped() {
+            Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
+            None => {
+                self.spent = Some(stop);
+                ExactProbabilityGraphError::LimitReached
+            }
+        })
     }
 }
 

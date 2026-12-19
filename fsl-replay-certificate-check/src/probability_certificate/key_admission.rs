@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One borrowed caller scope for model identity work, storage and representation.
 
-use super::ProbabilityDocumentError;
+use super::{ProbabilityCheck, ProbabilityDocumentError};
 use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
+    Cancel, Integer, IntegerDecimalBudget, Reservation,
     ReservationDenied,
 };
 use filament_semantic_value::model_transition::TransitionCause;
@@ -35,7 +35,7 @@ impl StorageMark {
 /// Transient working storage may be refunded back to a `StorageMark` taken from
 /// this view; a refund never raises the count or refunds earlier reservations.
 pub struct ProbabilityKeyAdmission<'a> {
-    meter: &'a mut Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
     storage_bound: u64,
     cancel: &'a Cancel,
@@ -45,7 +45,7 @@ pub struct ProbabilityKeyAdmission<'a> {
 impl<'a> ProbabilityKeyAdmission<'a> {
     /// Borrow the real accounting state for one or more qualified key operations.
     pub fn new(
-        meter: &'a mut Meter,
+        meter: &'a ProbabilityCheck<'a>,
         storage: &'a mut u64,
         storage_bound: u64,
         cancel: &'a Cancel,
@@ -211,15 +211,12 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         Ok(())
     }
 
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
+    fn visit_edges(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.poll()?;
-        self.meter.charge(charge).map_err(|error| {
-            let error = match self.cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            };
-            self.deny(error)
-        })
+        let edges = usize::try_from(units).unwrap_or(usize::MAX);
+        self.meter
+            .visit_edges(edges)
+            .map_err(|stop| self.deny(stop))
     }
 }
 
@@ -239,21 +236,28 @@ impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_> {
 
 impl IntegerDecimalBudget for ProbabilityKeyAdmission<'_> {
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+        self.visit_edges(units)
     }
 }
 impl ModelKeyBudget for ProbabilityKeyAdmission<'_> {
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
+        self.poll()?;
+        let bits = value.magnitude_bits();
+        let bound = self.meter.bounds().limits().integer_bits;
+        if bits > bound {
+            return Err(self.deny(ProbabilityDocumentError::Limit {
+                limit: super::ProbabilityDocumentLimit::RationalBits,
+                bound,
+                actual: bits,
+            }));
+        }
+        Ok(())
     }
 }
 
 impl fsl_eval::simulation::model::ModelRestoreBudget for ProbabilityKeyAdmission<'_> {
-    fn meter(&mut self) -> &mut filament_exact::Meter {
-        self.meter
+    fn bounds(&self) -> (&filament_exact::Bounds, &filament_exact::StorageBudget) {
+        (self.meter.bounds(), self.meter.storage())
     }
 }
 
@@ -268,7 +272,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut meter = Meter::new(crate::AccountingLimits::default().0);
         let mut storage = 0;
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1000, &cancel);
+        let mut admission = ProbabilityKeyAdmission::new(meter, &mut storage, 1000, &cancel);
         admission.reserve_storage(100).unwrap();
         let low = admission.storage_mark();
         admission.reserve_storage(50).unwrap();

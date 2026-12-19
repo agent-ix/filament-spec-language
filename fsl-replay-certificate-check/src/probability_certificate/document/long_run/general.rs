@@ -18,7 +18,7 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
     elapsed: &[Rational],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     if chain.len() != elapsed.len() || chain.is_empty() {
@@ -99,7 +99,7 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     delta: &Rational,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     if states == 0
         || most_actions == 0

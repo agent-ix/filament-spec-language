@@ -283,7 +283,7 @@ mod tests {
             let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
             let mut storage = 37;
             let mut work = window::Arithmetic {
-                meter: &mut meter,
+                meter: meter,
                 storage: &mut storage,
                 limits,
                 cancel: &cancel,
@@ -352,7 +352,7 @@ mod tests {
             limits.storage_bytes = bytes;
             let cancel = Cancel::new();
             let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
-            charge_work(&mut meter, &cancel, 1).expect("caller work prefix");
+            charge_work(meter, &cancel, 1).expect("caller work prefix");
             let mut storage = 37;
             let mut out = Vec::new();
             let stop = orders(
@@ -362,7 +362,7 @@ mod tests {
                 &mut out,
                 limits.edges,
                 Some(&mut window::Arithmetic {
-                    meter: &mut meter,
+                    meter: meter,
                     storage: &mut storage,
                     limits,
                     cancel: &cancel,

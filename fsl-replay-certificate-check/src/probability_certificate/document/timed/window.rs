@@ -137,7 +137,7 @@ pub(super) enum Payoff {
 /// A borrowed view of the existing item allowance, never a new quota.
 pub(super) struct Arithmetic<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) meter: &'a ProbabilityCheck<'a>,
     pub(super) storage: &'a mut u64,
     pub(super) cancel: &'a filament_exact::Cancel,
 }
@@ -1344,7 +1344,7 @@ fn lock_closed_zero_time_classes(
 /// cyclic graph too (QSL-3672 R4.1).
 pub(super) fn absorbing(
     graph: &CheckerGraph,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
     let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
@@ -1423,7 +1423,7 @@ pub(super) fn check_measure_values(
     payoff: super::super::measure::MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<
     Result<BTreeMap<ProbabilityProductKey, Rational>, ExactProbabilityCertificateCheck>,
     ProbabilityDocumentError,
@@ -1516,10 +1516,9 @@ pub(super) fn graph_failure(
     work: &mut GraphWork<'_>,
     error: ExactProbabilityGraphError,
 ) -> ProbabilityDocumentError {
-    work.spent.take().map_or_else(
-        || unsupported_graph(error),
-        ProbabilityDocumentError::Accounting,
-    )
+    work.spent
+        .take()
+        .unwrap_or_else(|| unsupported_graph(error))
 }
 
 /// The checker's own graph of a time-window measure under its admitted scheduler,
@@ -1535,7 +1534,7 @@ pub(super) fn rebuild(
     limits: ProbabilityDocumentLimits,
     activation: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding_override: Option<&filament_exact::ObjectReference>,
@@ -1750,7 +1749,7 @@ pub(super) struct Witnessed<'a> {
 fn induced_chain(
     graph: &CheckerGraph,
     rows: &[(ProbabilityProductKey, crate::ProductAction)],
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<CheckerGraph>, ProbabilityDocumentError> {
     let mut wanted = BTreeMap::new();
@@ -1834,7 +1833,7 @@ pub(super) fn check_with(
     witness: Option<&Witnessed<'_>>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     check_with_options(
@@ -1861,7 +1860,7 @@ pub(super) fn check_with_starts_and_initial(
     bound: Option<&Bound>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding: Option<&filament_exact::ObjectReference>,
@@ -1889,7 +1888,7 @@ fn check_with_options(
     witness: Option<&Witnessed<'_>>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding: Option<&filament_exact::ObjectReference>,
@@ -2064,7 +2063,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &crate::probability_certificate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<
     crate::probability_certificate::ProbabilityWitnessReplay,
     crate::probability_certificate::ProbabilityWitnessError,
@@ -2085,7 +2084,7 @@ pub(in crate::probability_certificate) fn replay(
         _ => unsupported(),
     };
     let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
     if route != TimedProbabilityRoute::Digital {
@@ -2127,12 +2126,9 @@ pub(in crate::probability_certificate) fn replay(
         }
         _ => return Err(Error::Refused),
     };
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(document_limits.accounting),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let (graph, _, _) = rebuild(
         system,
         claim,
@@ -2142,7 +2138,7 @@ pub(in crate::probability_certificate) fn replay(
         document_limits,
         activation.as_ref(),
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         None,
         None,
@@ -2197,7 +2193,7 @@ pub(in crate::probability_certificate) fn replay(
         window_horizon: Some(measure.watch.query.horizon),
         steps: super::run::steps_watch(claim),
     };
-    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+    if !super::run::paths_run(&subject, witness, &kept, cancel, meter)
         .map_err(from_document)?
     {
         return Ok(Replay::Parity);
@@ -2226,7 +2222,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
     witness: &crate::probability_certificate::ProbabilityUndefinedWitness,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Option<Rational>, crate::probability_certificate::ProbabilityWitnessError> {
     use crate::probability_certificate::ProbabilityWitnessError as Error;
     let unsupported = || Error::Graph(ExactProbabilityGraphError::UnsupportedClaimForm);
@@ -2249,7 +2245,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
         return Err(unsupported());
     }
     let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
     if route != TimedProbabilityRoute::Digital {
@@ -2294,12 +2290,9 @@ pub(in crate::probability_certificate) fn replay_undefined(
     {
         return Ok(None);
     }
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(document_limits.accounting),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let (graph, _, _) = rebuild(
         system,
         claim,
@@ -2309,7 +2302,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
         document_limits,
         None,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         None,
         None,
@@ -2366,7 +2359,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
         evidence,
         &[0],
         cancel,
-        &mut meter,
+        meter,
         Some(&mut reached),
     )
     .map_err(from_document)?
@@ -2395,7 +2388,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     witness: &crate::probability_certificate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<
     crate::probability_certificate::ProbabilityWitnessReplay,
     crate::probability_certificate::ProbabilityWitnessError,
@@ -2409,8 +2402,10 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         return Err(Error::Refused);
     }
     let rows = crate::probability_certificate::deterministic_scheduler_rows(&witness.scheduler)?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     // A workload's subsystem is an exact document only.
     let wrapped = if every {
@@ -2425,7 +2420,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
             .map_or(subsystem.as_bytes(), |wrapped| wrapped.exact.as_slice()),
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         false,
         None,
         &mut storage,
@@ -2492,7 +2487,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         witnessed.as_ref(),
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     ) {
         Ok(Some(checked)) => checked,

@@ -136,8 +136,10 @@ pub(in crate::probability_certificate) fn admit(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    decode(bytes, limits, cancel, &mut meter).map(|_| ())
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    decode(bytes, limits, cancel, meter).map(|_| ())
 }
 
 #[ix_trace_rs::string_edge]
@@ -145,7 +147,7 @@ fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Decoded, ProbabilityDocumentError> {
     poll(cancel)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -256,7 +258,7 @@ struct SubjectInput<'a, 's> {
     offered_base: &'a Value,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
 }
 
@@ -592,9 +594,11 @@ pub(in crate::probability_certificate) fn write(
     ranking: Option<&[(ProbabilityProductKey, u64)]>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let members = ProbabilityCertificateDocument {
         values: Vec::new(),
         ranking: Vec::new(),
@@ -644,7 +648,7 @@ pub(in crate::probability_certificate) fn write(
         document.insert("ranking".into(), Value::Array(ranks));
     }
     let bytes = canonical(&Value::Object(document), limits.bytes)?;
-    decode(&bytes, limits, cancel, &mut meter)?;
+    decode(&bytes, limits, cancel, meter)?;
     Ok(bytes)
 }
 
@@ -677,11 +681,13 @@ pub(in crate::probability_certificate) fn check(
     witness_root: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<SubsystemRefutationCheck, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
-    let decoded = decode(bytes, limits, cancel, &mut meter)?;
+    let decoded = decode(bytes, limits, cancel, meter)?;
     if &decoded.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -694,7 +700,7 @@ pub(in crate::probability_certificate) fn check(
         offered_base: &decoded.base,
         limits,
         cancel,
-        meter: &mut meter,
+        meter: meter,
         storage: &mut storage,
     })?;
     if subject.workload && !scheduler.is_empty() {
@@ -709,14 +715,14 @@ pub(in crate::probability_certificate) fn check(
             subject.reference.as_ref(),
             scheduler,
             (limits, cancel),
-            (&mut meter, &mut storage),
+            (meter, &mut storage),
             None,
         )? {
             Some(choices) => choices,
             None => return Ok(SubsystemRefutationCheck::SchedulerRefused),
         }
     };
-    let Some(induced) = induce(&subject, &choices, &mut meter, cancel)? else {
+    let Some(induced) = induce(&subject, &choices, meter, cancel)? else {
         return Ok(SubsystemRefutationCheck::SchedulerRefused);
     };
     if !subject.fairness.is_empty() {
@@ -776,7 +782,7 @@ pub(in crate::probability_certificate) fn check(
     }
     let mut full = BTreeMap::new();
     for key in induced.keys() {
-        super::super::reward::visit(cancel, &mut meter)?;
+        super::super::reward::visit(cancel, meter)?;
         full.insert(
             key.clone(),
             decoded
@@ -799,12 +805,12 @@ pub(in crate::probability_certificate) fn check(
             &induced,
             matches!(subject.bound, Bound::AtMost(_)),
             subject.undecided_accepts,
-            &mut meter,
+            meter,
             cancel,
         )?)
     };
     for (key, value) in &decoded.values {
-        super::super::reward::visit(cancel, &mut meter)?;
+        super::super::reward::visit(cancel, meter)?;
         let state = graph
             .states
             .get(key)
@@ -846,7 +852,7 @@ pub(in crate::probability_certificate) fn check(
             subject.reward.as_ref(),
             limits,
             cancel,
-            &mut meter,
+            meter,
             &control,
         )?;
         let holds = match expected {
@@ -864,7 +870,7 @@ pub(in crate::probability_certificate) fn check(
         };
         let mut progress = false;
         for edge in edges {
-            super::super::reward::visit(cancel, &mut meter)?;
+            super::super::reward::visit(cancel, meter)?;
             let positive = expected == SubsystemBoundKind::Upper
                 || full
                     .get(&edge.target)
@@ -926,7 +932,7 @@ pub(super) fn root_at(
 fn induce(
     subject: &Subject,
     scheduler: &BTreeMap<ProbabilityProductKey, usize>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<BTreeMap<ProbabilityProductKey, Option<usize>>>, ProbabilityDocumentError> {
     let graph = &subject.graph;
@@ -981,7 +987,7 @@ fn classified_union(
     induced: &BTreeMap<ProbabilityProductKey, Option<usize>>,
     accepting: bool,
     undecided_accepts: bool,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let keys = induced.keys().collect::<Vec<_>>();
@@ -1110,7 +1116,7 @@ pub(super) fn scheduled_choices(
     reference: Option<&ObjectReference>,
     rows: &[(ProbabilityProductKey, crate::ProductAction)],
     (limits, cancel): (ProbabilityDocumentLimits, &Cancel),
-    (meter, storage): (&mut filament_exact::Meter, &mut u64),
+    (meter, storage): (&ProbabilityCheck<'_>, &mut u64),
     mut enabled: Option<
         &mut BTreeMap<ProbabilityProductKey, Vec<fsl_eval::simulation::model::ScheduledIdentity>>,
     >,
@@ -1131,7 +1137,7 @@ pub(super) fn scheduled_choices(
         wanted.insert(key, schedule);
     }
     let key_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
+                  meter: &ProbabilityCheck<'_>,
                   storage: &mut u64|
      -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let mut admission =
@@ -1232,7 +1238,7 @@ pub(super) fn randomized_scheduled_choices(
     evidence: ScheduleEvidence<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     mut enabled: Option<
         &mut BTreeMap<ProbabilityProductKey, Vec<fsl_eval::simulation::model::ScheduledIdentity>>,
@@ -1275,7 +1281,7 @@ pub(super) fn randomized_scheduled_choices(
         wanted.insert(key.clone(), schedules);
     }
     let key_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
+                  meter: &ProbabilityCheck<'_>,
                   storage: &mut u64|
      -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let mut admission =
@@ -1376,12 +1382,12 @@ pub(super) fn enabled_schedules(
     reference: Option<&ObjectReference>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<BTreeMap<ProbabilityProductKey, Vec<crate::Schedule>>, ProbabilityDocumentError> {
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let key_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
+                  meter: &ProbabilityCheck<'_>,
                   storage: &mut u64|
      -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let mut admission =
@@ -1615,10 +1621,12 @@ mod tests {
         let forgery = offered(&other);
         for (objective, accepts) in [(genuine, true), (forgery, false)] {
             let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
+                meter,
                 &mut storage,
                 limits.storage_bytes,
                 &cancel,
@@ -1674,10 +1682,12 @@ mod tests {
                 bounded.storage_bytes -= 1;
             }
             let cancel = Cancel::new();
-            let mut meter = bounded.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&bounded, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 7;
             let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
+                meter,
                 &mut storage,
                 bounded.storage_bytes,
                 &cancel,
@@ -1724,10 +1734,12 @@ mod tests {
             });
             slot.set(cancel.clone()).unwrap();
             let limits = super::super::tests::limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 7;
             let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
+                meter,
                 &mut storage,
                 limits.storage_bytes,
                 &cancel,

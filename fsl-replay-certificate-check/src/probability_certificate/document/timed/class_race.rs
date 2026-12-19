@@ -205,7 +205,7 @@ impl Race<'_, '_> {
         current: &RegionState,
         timer_cap: u64,
         actions: &[fsl_eval::simulation::model::Action],
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
         temporary: &mut u64,
     ) -> Result<Vec<Point>, ProbabilityDocumentError> {
@@ -311,7 +311,7 @@ impl Race<'_, '_> {
         &self,
         current: &RegionState,
         actions: &[fsl_eval::simulation::model::Action],
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
         reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
         pending: &mut VecDeque<ProbabilityProductKey>,
@@ -336,7 +336,7 @@ impl Race<'_, '_> {
         &self,
         current: &RegionState,
         actions: &[fsl_eval::simulation::model::Action],
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
         reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
         pending: &mut VecDeque<ProbabilityProductKey>,
@@ -971,7 +971,7 @@ impl Race<'_, '_> {
     fn row_choices(
         &self,
         per_draw: &[Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>],
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
         temporary: &mut u64,
     ) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
@@ -1159,7 +1159,7 @@ pub(super) fn check_values(
     relation: super::super::super::ValueRelation,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let public = certificate
@@ -1581,10 +1581,12 @@ mod tests {
     fn admitted_class_buffers_preserve_all_thirteen_weak_orders_and_native_29_rows() {
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 17;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -1685,11 +1687,13 @@ mod tests {
                 17 + 3 * row + 2 * class,
             ),
         ] {
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 17;
             let mut rows = Vec::new();
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+                crate::ProbabilityKeyAdmission::new(meter, &mut storage, bound, &cancel);
             let error = native_classes(&instants, &sets, 100, &cancel, &mut rows, &mut admission)
                 .unwrap_err();
             assert!(
@@ -1838,10 +1842,12 @@ mod tests {
         let capacity = rows.capacity();
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 17;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -1870,11 +1876,13 @@ mod tests {
         let cancel = Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting.work_units = 0;
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 17;
         let mut rows = original.clone();
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -1892,7 +1900,7 @@ mod tests {
         let scope = filament_exact::WorkScope::new(limits.accounting);
         let mut meter = scope.meter();
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -1931,12 +1939,14 @@ mod tests {
     fn admitted_class_buffers_preserve_precancel_and_empty_enabled_set_early_return() {
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 17;
         let mut rows = Vec::new();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -2053,7 +2063,9 @@ mod tests {
                 .collect(),
             };
             let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let checked = check_values(
                 &graph,
                 &certificate,
@@ -2062,7 +2074,7 @@ mod tests {
                 super::super::super::super::ValueRelation::Exact,
                 limits,
                 &cancel,
-                &mut meter,
+                meter,
                 &mut 0,
             )
             .expect("independent row evaluation");

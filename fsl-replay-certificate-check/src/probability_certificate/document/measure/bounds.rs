@@ -104,7 +104,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
     if wire.objective.profile != PROFILE {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let document = read_wire(
         WireDocument {
             identity: wire.identity,
@@ -116,11 +118,11 @@ pub(in crate::probability_certificate) fn admit_subsystem(
         },
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         0,
     )?;
-    validate_ranges(&document, cancel, &mut meter)
+    validate_ranges(&document, cancel, meter)
 }
 
 fn policy_action(
@@ -157,7 +159,7 @@ pub(super) fn check(
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<MeanRefutationCheck, ProbabilityDocumentError> {
     let mut storage = 0;
     admit(bytes, limits, cancel, &mut storage)?;
@@ -178,14 +180,16 @@ pub(super) fn check(
         "upper" => false,
         _ => return Err(ProbabilityDocumentError::MalformedMember("kind")),
     };
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let selected = plan(
         system,
         claim,
         MeasurePayoffKind::Fraction,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
     // A refutation bound has the opposite direction to a proof of the claim.
@@ -219,7 +223,7 @@ pub(super) fn check(
         },
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         0,
     )?;
@@ -237,10 +241,10 @@ pub(super) fn check(
         &selected,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
-    validate_ranges(&document, cancel, &mut meter)?;
+    validate_ranges(&document, cancel, meter)?;
     let named = document
         .values
         .iter()
@@ -252,7 +256,7 @@ pub(super) fn check(
         &selected,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         if lower {
             Scope::Restored(&named)
@@ -265,7 +269,7 @@ pub(super) fn check(
         document.values.iter().map(|row| &row.state),
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )? {
         return Ok(MeanRefutationCheck::Rejected(malformed_values()));
@@ -311,7 +315,7 @@ pub(super) fn check(
             &selected.objective,
             limits,
             cancel,
-            &mut meter,
+            meter,
             &mut storage,
         )?;
         if policy
@@ -343,15 +347,9 @@ pub(super) fn check(
             .get(key)
             .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
         if lower {
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
-                        Integer::from(u64::from(
+            meter.visit_edges(usize::try_from(u64::from(
                             usize::BITS.saturating_sub(document.ranking.len().leading_zeros()),
-                        )),
-                    ),
-                )
-                .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+                        )).unwrap_or(usize::MAX))?;
         }
         if lower
             && document
@@ -425,19 +423,19 @@ pub(super) fn check(
                 let target = values.get(&edge.target).unwrap_or(&zero);
                 let term = arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&edge.probability, target),
-                    &mut meter,
+                    meter,
                     cancel,
                 )?;
                 sum = arithmetic(
                     filament_exact::RationalArithmetic::Add(&sum, &term),
-                    &mut meter,
+                    meter,
                     cancel,
                 )?;
             }
             let holds = if lower {
-                ordered(Order::LessOrEqual, value, &sum, &mut meter, cancel)?
+                ordered(Order::LessOrEqual, value, &sum, meter, cancel)?
             } else {
-                ordered(Order::LessOrEqual, &sum, value, &mut meter, cancel)?
+                ordered(Order::LessOrEqual, &sum, value, meter, cancel)?
             };
             if !holds && (!needs_policy || policy.contains_key(key)) {
                 return Ok(rejection(
@@ -520,8 +518,8 @@ pub(super) fn check(
         .get(&graph.initial)
         .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
     if !match &selected.bound {
-        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, &mut meter, cancel)?,
-        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, &mut meter, cancel)?,
+        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, meter, cancel)?,
+        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, meter, cancel)?,
     } {
         return Ok(rejection(
             ProbabilityCertificateRule::ThresholdMissed,

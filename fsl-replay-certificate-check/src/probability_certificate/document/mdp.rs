@@ -112,7 +112,7 @@ pub(in crate::probability_certificate) fn read_probability_proof_document_in_sco
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     let cyclic_mdp = matches!(
         profile_dispatch(bytes, limits, cancel)?,
@@ -122,14 +122,16 @@ pub(in crate::probability_certificate) fn read_probability_proof_document_in_sco
         profile_dispatch(bytes, limits, cancel)?,
         ProfileDispatch::FairMdp
     );
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut fairness = Vec::new();
     let mut positive_infinity_values = Vec::new();
     let document = read_document_profile(
         bytes,
         limits,
         cancel,
-        &mut meter,
+        meter,
         cyclic_mdp,
         Some(&mut fairness),
         &mut 0,
@@ -160,7 +162,7 @@ pub fn write_probability_proof_document_with_work_scope(
     document: &ProbabilityProofDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: &filament_exact::WorkScope,
+    work: &ProbabilityCheck<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     write_probability_proof_document_in_scope(document, limits, cancel, Some(work))
 }
@@ -170,7 +172,7 @@ fn write_probability_proof_document_in_scope(
     document: &ProbabilityProofDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !document.fairness.is_empty() {
         super::fairness::admit_encoding(&document.fairness, limits, cancel)?;
@@ -226,7 +228,7 @@ struct Context<'a, 'control> {
     storage: u64,
     reward: bool,
     reward_control: Option<&'a super::super::reward::RewardControl<'control>>,
-    work: Option<&'a filament_exact::WorkScope>,
+    work: Option<&'a ProbabilityCheck<'a>>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 }
@@ -240,7 +242,7 @@ pub(super) struct ValueBoundControl<'a, 'control> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
     pub(super) reward: &'a super::super::reward::RewardControl<'control>,
-    pub(super) work: Option<&'a filament_exact::WorkScope>,
+    pub(super) work: Option<&'a ProbabilityCheck<'a>>,
 }
 
 /// The states a fair *minimum* values at zero: `U`, the non-target states in a
@@ -331,7 +333,7 @@ impl<'a, 'control> Context<'a, 'control> {
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
         observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
-        work: Option<&'a filament_exact::WorkScope>,
+        work: Option<&'a ProbabilityCheck<'a>>,
     ) -> Self {
         Self {
             limits,
@@ -384,7 +386,7 @@ impl<'a, 'control> Context<'a, 'control> {
 pub(super) fn member_shapes(
     document: &filament_canonical::Document,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let root = document.root();
     let exact_kind = matches!(
@@ -440,7 +442,7 @@ fn reward_subject(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &super::super::reward::RewardControl<'_>,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
@@ -1649,7 +1651,7 @@ pub(super) fn check_with_reward_control<'a, 'control>(
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     control: &'a super::super::reward::RewardControl<'control>,
-    work: Option<&'a filament_exact::WorkScope>,
+    work: Option<&'a ProbabilityCheck<'a>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel, None);
     cx.meter = limits.accounting_meter_in_scope(cancel, work);

@@ -97,7 +97,7 @@ pub(super) fn solve(
     chain: &TimedChain,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     // A clock-reading target needs TS-5 observation edges and the original
     // recurrent continuation; a concrete delay/operation chain has neither.

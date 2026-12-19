@@ -227,7 +227,9 @@ pub(super) fn certificate_identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     Ok(read(bytes, &mut cx)?.document.identity)
 }
 
@@ -237,7 +239,9 @@ pub fn read_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     let decoded = read(bytes, &mut cx)?;
     if decoded.weight.is_some() {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -251,7 +255,9 @@ pub fn read_weighted_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     let decoded = read(bytes, &mut cx)?;
     Ok(WeightedLongRunProbabilityDocument {
         certificate: decoded.document,
@@ -346,7 +352,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
         &wire.objective.fairness,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )?;
     cx.rows(wire.values.len())?;
@@ -381,13 +387,13 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
         let value = ratio(
             component.value,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
         )?;
         let gain = ratio_checked(
             component.gain,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             false,
         )?;
@@ -530,7 +536,7 @@ fn read_rows(
         let value = ratio_checked(
             row.value,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             probability,
         )?;
@@ -551,7 +557,7 @@ fn parse_long_run_policy_choice(
             bytes.as_bytes(),
             cx.limits,
             cx.cancel,
-            (&mut cx.meter, &mut cx.storage),
+            (cx.meter, &mut cx.storage),
         )?,
     };
     Ok(match choice {
@@ -834,7 +840,7 @@ struct Context<'a> {
     ordinary_operations: Option<crate::written_operation::OperationIdentities>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: u64,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The initial state a witness names, in the counterexample role: the
@@ -843,18 +849,22 @@ struct Context<'a> {
     witness_root: Option<ProbabilityProductKey>,
     /// The chain is the one a scheduler witness induces over every scheduler.
     scheduled: bool,
-    work_scope: Option<&'a filament_exact::WorkScope>,
+    work_scope: Option<&'a ProbabilityCheck<'a>>,
     #[cfg(feature = "test-support")]
     observe: Option<&'a mut dyn FnMut(LongRunProbabilityPhase)>,
 }
 impl<'a> Context<'a> {
-    fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+    fn new(
+        limits: ProbabilityDocumentLimits,
+        cancel: &'a Cancel,
+        meter: &'a ProbabilityCheck<'a>,
+    ) -> Self {
         Self {
             policy_wire: PolicyWire::Native,
             ordinary_operations: None,
             limits,
             cancel,
-            meter: limits.accounting_meter(cancel),
+            meter,
             storage: 0,
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             witness_root: None,
@@ -896,15 +906,10 @@ impl<'a> Context<'a> {
     }
     fn work(&mut self, n: u64) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
-        self.meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(n)),
-            )
-            .map_err(|error| match self.cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            })
+        for _ in 0..n {
+            self.meter.visit()?;
+        }
+        Ok(())
     }
     /// Every enabled action of `state` as one distribution each, under the
     /// document's meter and storage.
@@ -914,7 +919,7 @@ impl<'a> Context<'a> {
         state: &ModelSimState,
     ) -> Result<Vec<super::super::ModelDistribution>, ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
@@ -937,7 +942,7 @@ impl<'a> Context<'a> {
             -> Result<T, fsl_eval::simulation::model::ModelKeyExpansionError>,
     ) -> Result<T, ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
@@ -951,7 +956,7 @@ impl<'a> Context<'a> {
     ) -> Result<Rational, ProbabilityDocumentError> {
         #[cfg(feature = "test-support")]
         self.phase(LongRunProbabilityPhase::Arithmetic)?;
-        let value = arithmetic(operation, &mut self.meter, self.cancel)?;
+        let value = arithmetic(operation, self.meter, self.cancel)?;
         check_scalar(&value, self.limits)?;
         Ok(value)
     }
@@ -1002,7 +1007,7 @@ fn subject(
             claim,
             cx.limits,
             cx.cancel,
-            &mut cx.meter,
+            cx.meter,
             &mut cx.storage,
             &super::fairness::Control::new(cx.cancel),
         )?
@@ -1167,7 +1172,7 @@ fn subject(
                                     cancel,
                                     &mut context.storage,
                                     &mut remaining_weight_edges,
-                                    &mut context.meter,
+                                    context.meter,
                                 )?
                             };
                             if step.probability == rational(0) {
@@ -1212,7 +1217,7 @@ fn subject(
                                         cancel,
                                         &mut context.storage,
                                         &mut remaining_weight_edges,
-                                        &mut context.meter,
+                                        context.meter,
                                     )?
                                 };
                                 let term = context.arithmetic(
@@ -1334,10 +1339,11 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, work.unwrap_or(&own_check));
     cx.work_scope = work;
     check_with_context(system, claims, item, bytes, &mut cx)
 }
@@ -1361,10 +1367,11 @@ pub(in crate::probability_certificate) fn check_refutation(
     witness_root: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<LongRunRefutation, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, work.unwrap_or(&own_check));
     cx.witness_root = Some(witness_root.clone());
     check_scheduled(system, claims, item, bytes, scheduler, &mut cx)
 }
@@ -1387,7 +1394,9 @@ pub(in crate::probability_certificate) fn admit(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     read(bytes, &mut cx).map(|_| ())
 }
 
@@ -1402,7 +1411,9 @@ pub(crate) fn check_long_run_probability_certificate_observing(
     cancel: &Cancel,
     observe: &mut dyn FnMut(LongRunProbabilityPhase),
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     cx.observe = Some(observe);
     check_with_context(system, claims, item, bytes, &mut cx)
 }
@@ -1418,7 +1429,9 @@ pub(crate) fn check_long_run_probability_certificate_with_identity(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     cx.identity = identity;
     check_with_context(system, claims, item, bytes, &mut cx)
 }
@@ -1483,7 +1496,7 @@ fn induced_graph(
         },
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
         with_enabled.then_some(&mut enabled),
     )?
@@ -1563,7 +1576,9 @@ pub(super) fn scheduler_is_fair(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Option<bool>, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     let rows = rows
         .iter()
         .map(|(key, action)| {
@@ -1738,7 +1753,7 @@ fn check_scheduled(
         &document.fairness,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )? {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -2394,7 +2409,7 @@ fn check_mdp(
             cx.limits,
             cx.cancel,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut cx.meter,
+            cx.meter,
             &mut cx.storage,
             None,
         )?;
@@ -2490,7 +2505,7 @@ fn check_mdp(
         reference,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )?;
     let mut values = vec![None; keys.len()];

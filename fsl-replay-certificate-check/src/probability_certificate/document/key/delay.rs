@@ -239,7 +239,7 @@ mod tests {
             Meter::new(crate::spine::default_accounting(work)).with_cancel(cancel.clone());
         let mut storage = 0;
         let result = {
-            let mut budget = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, cancel);
+            let mut budget = ProbabilityKeyAdmission::new(meter, &mut storage, bound, cancel);
             operation(&mut budget).map_err(|error| budget.refusal(error))
         };
         (result, storage)
@@ -381,7 +381,7 @@ mod tests {
         accounting.integer_bits = 64;
         let mut meter = Meter::new(accounting);
         let mut used = 0;
-        let mut budget = ProbabilityKeyAdmission::new(&mut meter, &mut used, u64::MAX, &cancel);
+        let mut budget = ProbabilityKeyAdmission::new(meter, &mut used, u64::MAX, &cancel);
         let result = digital_probability_product_key_with_delay(
             input(1),
             &crate::fixture_node(2),

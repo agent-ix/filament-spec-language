@@ -1462,7 +1462,7 @@ mod tests {
         let mut used = 0;
         let result = {
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, bound, cancel);
+                crate::ProbabilityKeyAdmission::new(meter, &mut used, bound, cancel);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, used)
@@ -1534,7 +1534,7 @@ mod tests {
         let mut used = 0;
         {
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, required, &cancel);
+                crate::ProbabilityKeyAdmission::new(meter, &mut used, required, &cancel);
             pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel)
                 .unwrap();
             assert!(matches!(

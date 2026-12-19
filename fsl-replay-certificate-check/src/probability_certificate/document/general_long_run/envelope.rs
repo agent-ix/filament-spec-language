@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The closed General initial-envelope document. Decoding establishes no source premise.
 
+use crate::probability_certificate::ProbabilityCheck;
 use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
 use super::super::{
     canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, ExactProbabilityValue,
@@ -15,7 +16,7 @@ use super::NativeGeneralLongRunControl;
 use crate::{Cancel, ProductAction};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use filament_exact::{Meter, NodeKey};
+use filament_exact::{NodeKey};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -187,7 +188,7 @@ pub(in super::super) fn identity_with_budget(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
     let mut cx = Context {
@@ -228,7 +229,7 @@ pub(in super::super) fn identity_with_budget(
 struct Context<'a> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
     reset_roots: Option<usize>,
     reset_fair: bool,
@@ -535,9 +536,11 @@ pub fn read_general_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
-    read_with_budget(bytes, limits, cancel, &mut meter, &mut storage)
+    read_with_budget(bytes, limits, cancel, meter, &mut storage)
 }
 
 /// Decode using the original check's work and storage budget.
@@ -546,7 +549,7 @@ pub(in super::super) fn read_with_budget(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     read_with_metadata(
@@ -565,7 +568,7 @@ pub(in super::super) fn read_with_metadata(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     compare: impl FnOnce(
         &ObligationIdentity,
@@ -583,7 +586,7 @@ fn read_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     reset_roots: Option<usize>,
     compare: impl FnOnce(
@@ -857,12 +860,14 @@ fn write_role(
     cancel: &Cancel,
     reset_roots: Option<usize>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut cx = Context {
         limits,
         cancel,
-        meter: &mut meter,
+        meter: meter,
         storage: &mut storage,
         reset_roots,
         reset_fair: !document.certificate.fairness.is_empty(),

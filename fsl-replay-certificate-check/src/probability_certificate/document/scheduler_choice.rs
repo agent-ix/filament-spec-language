@@ -37,7 +37,7 @@ pub(crate) fn read_scheduler_choice(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    accounting: (&mut filament_exact::Meter, &mut u64),
+    accounting: (&ProbabilityCheck<'_>, &mut u64),
 ) -> Result<ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
     read_using(bytes, limits, cancel, accounting, |bytes, _| {
         crate::ProductAction::parse(bytes)
@@ -50,7 +50,7 @@ pub(super) fn read_using(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    accounting: (&mut filament_exact::Meter, &mut u64),
+    accounting: (&ProbabilityCheck<'_>, &mut u64),
     action: impl Fn(
         &[u8],
         ProbabilityDocumentLimits,
@@ -138,8 +138,10 @@ pub fn write_scheduler_choice(
             .to_bytes()
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
     })?;
-    let mut meter = limits.accounting_meter(cancel);
-    read_scheduler_choice(&bytes, limits, cancel, (&mut meter, &mut 0))?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    read_scheduler_choice(&bytes, limits, cancel, (meter, &mut 0))?;
     Ok(bytes)
 }
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker terminal valuation, including strict lower quantiles.
 
+use crate::probability_certificate::ProbabilityCheck;
 use super::{arithmetic, completed, control, tick, zero};
 use filament_exact::{
-    Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
+    Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
 };
 use fsl_eval::probabilistic::{
     Accumulator, Amount, MeasureComparison, MeasureError, MeasurePayoff, MonitorState,
@@ -15,7 +16,7 @@ pub(in crate::probability_certificate) fn terminal(
     payoff: &MeasurePayoff,
     state: MonitorState,
     sums: &Accumulator,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<Rational>, MeasureError> {
     tick(meter)?;
     if !control::is_decided(state) {
@@ -51,19 +52,17 @@ pub(in crate::probability_certificate) fn terminal(
         MeasureComparison::Ge => OrderingOperator::GreaterOrEqual,
     };
     let satisfies = match amount {
-        Some(Amount::Exact(value)) => completed(filament_exact::order_numbers(
+        Some(Amount::Exact(value)) => completed(meter.order(
             operator,
             OrderedOperands::Rationals(value, bound),
-            meter,
-        ))?,
+            ))?,
         Some(Amount::AboveBound | Amount::Censored) => comparison == MeasureComparison::Ge,
         None => {
             let value = fraction(sums, meter)?;
-            completed(filament_exact::order_numbers(
+            completed(meter.order(
                 operator,
                 OrderedOperands::Rationals(&value, bound),
-                meter,
-            ))?
+                ))?
         }
     };
     let indicator = if satisfies { one } else { zero() };
@@ -78,7 +77,7 @@ pub(in crate::probability_certificate) fn terminal(
     }))
 }
 
-fn fraction(sums: &Accumulator, meter: &mut Meter) -> Result<Rational, MeasureError> {
+fn fraction(sums: &Accumulator, meter: &ProbabilityCheck<'_>) -> Result<Rational, MeasureError> {
     let (numerator, denominator) = match sums {
         Accumulator::CountFraction {
             true_count,

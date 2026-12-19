@@ -206,7 +206,7 @@ pub(super) struct CheckOptions<'a> {
     pub(super) role: super::CertificateRole,
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) work: Option<&'a filament_exact::WorkScope>,
+    pub(super) work: Option<&'a ProbabilityCheck<'a>>,
 }
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]
@@ -229,24 +229,14 @@ pub(in crate::probability_certificate) fn ordered(
     operator: filament_exact::OrderingOperator,
     left: &Rational,
     right: &Rational,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
     poll(cancel)?;
-    match filament_exact::order_numbers(
+    meter.finish(meter.order(
         operator,
         filament_exact::OrderedOperands::Rationals(left, right),
-        meter,
-    ) {
-        filament_exact::Outcome::Completed(value) => Ok(value),
-        filament_exact::Outcome::Incomplete(error) => match cancel.tripped() {
-            Some(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
-            None => Err(ProbabilityDocumentError::Accounting(Box::new(error))),
-        },
-        filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-            Err(ProbabilityDocumentError::Malformed)
-        }
-    }
+    ))
 }
 
 pub(super) fn plan<'a>(
@@ -255,7 +245,7 @@ pub(super) fn plan<'a>(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -563,7 +553,7 @@ fn measure_state_key_bytes(
     state: &ModelSimState,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
@@ -808,7 +798,7 @@ fn whole_or_lower_part(
     lower: Option<(MeasurePayoffKind, &[ExactProbabilityValue])>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Graph, ProbabilityDocumentError> {
     let exhausted = match enumerate(
@@ -875,7 +865,7 @@ fn enumerate(
     plan: &Plan<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     scope: Scope<'_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
@@ -919,7 +909,7 @@ fn enumerate(
     let product_key = |raw: &[u8],
                        control: MonitorState,
                        accumulator: &Accumulator,
-                       meter: &mut filament_exact::Meter,
+                       meter: &ProbabilityCheck<'_>,
                        storage: &mut u64| {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
@@ -1508,7 +1498,7 @@ fn decode_state(
     objective: &MeasureObjective,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -1587,7 +1577,7 @@ pub(super) fn preflight_document(
     plan: &Plan<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<(), ProbabilityDocumentError> {
     for key in document
@@ -1646,7 +1636,7 @@ fn read_wire(
     wire: ReadBody,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     depth: u8,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
@@ -1838,7 +1828,7 @@ pub(super) fn decode_measure_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -1873,10 +1863,12 @@ pub fn read_measure_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let document =
-        decode_measure_probability_certificate(bytes, limits, cancel, &mut meter, &mut 0)?;
-    validate_ranges(&document, cancel, &mut meter)?;
+        decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut 0)?;
+    validate_ranges(&document, cancel, meter)?;
     Ok(document)
 }
 pub(super) fn identity(
@@ -1896,7 +1888,7 @@ pub(super) fn identity(
 fn validate_ranges(
     document: &MeasureProbabilityDocument,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     // Each conditional ratio's two parts are checked from an explicit stack,
     // numerator first, so a document of any nesting runs on a small native
@@ -2031,7 +2023,7 @@ fn checked_values(
     graph: &Graph,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     partial_floor: Option<&Rational>,
 ) -> Result<
     Result<BTreeMap<ProbabilityProductKey, Rational>, ExactProbabilityCertificateCheck>,
@@ -2171,7 +2163,7 @@ pub(super) fn check_value_bits(
 fn action_sum(
     choice: &[ProbabilityEdge],
     values: &BTreeMap<ProbabilityProductKey, Rational>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Rational, ProbabilityDocumentError> {
     let mut sum = super::rational(0);
@@ -2210,7 +2202,7 @@ fn partial_lower_action_sum(
     choice: &[ProbabilityEdge],
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     floor: &Rational,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Rational, ProbabilityDocumentError> {
     let mut sum = super::rational(0);
@@ -2248,7 +2240,7 @@ fn partial_lower_action_sum(
 fn tight_activation(
     graph: &Graph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut seen = BTreeSet::from([graph.initial.clone()]);
@@ -2288,7 +2280,7 @@ fn tight_zero_activation(
     graph: &Graph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     initial: &Rational,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     if !(plan.strict && initial.is_zero()) {
@@ -2333,13 +2325,15 @@ pub(super) fn check(
         cancel,
         work,
     } = options;
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let document = match decode_measure_probability_certificate(
         bytes,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     ) {
         Ok(document) => document,
@@ -2356,7 +2350,7 @@ pub(super) fn check(
             document,
             limits,
             cancel,
-            &mut meter,
+            meter,
             &mut storage,
         );
     }
@@ -2366,15 +2360,15 @@ pub(super) fn check(
         document.payoff,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
     if plan.objective != document.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    preflight_document(&document, &plan, limits, cancel, &mut meter, &mut storage)?;
+    preflight_document(&document, &plan, limits, cancel, meter, &mut storage)?;
     if document.conditional.is_none() && bound_side.is_none() {
-        if let Err(error) = validate_ranges(&document, cancel, &mut meter) {
+        if let Err(error) = validate_ranges(&document, cancel, meter) {
             return document_admission_error(error);
         }
     }
@@ -2391,7 +2385,7 @@ pub(super) fn check(
                 &plan,
                 limits,
                 cancel,
-                &mut meter,
+                meter,
                 &mut storage,
                 Scope::Whole,
             )?;
@@ -2434,7 +2428,7 @@ pub(super) fn check(
                 numerator,
                 limits,
                 cancel,
-                &mut meter,
+                meter,
                 &mut storage,
             )?,
             plan_for_part(
@@ -2443,7 +2437,7 @@ pub(super) fn check(
                 denominator,
                 limits,
                 cancel,
-                &mut meter,
+                meter,
                 &mut storage,
             )?,
         ];
@@ -2454,7 +2448,7 @@ pub(super) fn check(
         .into_iter()
         .zip(&plans)
         {
-            if let Err(error) = validate_ranges(part, cancel, &mut meter) {
+            if let Err(error) = validate_ranges(part, cancel, meter) {
                 return document_admission_error(error);
             }
             if graph.is_none() {
@@ -2464,7 +2458,7 @@ pub(super) fn check(
                     part_plan,
                     limits,
                     cancel,
-                    &mut meter,
+                    meter,
                     &mut storage,
                     Scope::Whole,
                 )?);
@@ -2481,7 +2475,7 @@ pub(super) fn check(
                         .map(|row| &row.state),
                     limits,
                     cancel,
-                    &mut meter,
+                    meter,
                     &mut storage,
                 )? {
                     return Ok(ExactProbabilityCertificateCheck::Rejected(
@@ -2495,12 +2489,7 @@ pub(super) fn check(
                 let existing = graph.as_mut().ok_or(ProbabilityDocumentError::Malformed)?;
                 for state in existing.states.values_mut() {
                     poll(cancel)?;
-                    meter
-                        .charge(
-                            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                                .work(Integer::one()),
-                        )
-                        .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+                    meter.visit()?;
                     state.terminal = state.activation_terminal.take();
                 }
             }
@@ -2513,13 +2502,13 @@ pub(super) fn check(
                 part,
                 limits,
                 &mut ProbabilityKeyAdmission::new(
-                    &mut meter,
+                    meter,
                     &mut storage,
                     limits.storage_bytes,
                     cancel,
                 ),
             )?;
-            let values = match checked_values(part, graph, limits, cancel, &mut meter, None)? {
+            let values = match checked_values(part, graph, limits, cancel, meter, None)? {
                 Ok(values) => values,
                 Err(mut rejection) => {
                     if let ExactProbabilityCertificateCheck::Rejected(failure) = &mut rejection {
@@ -2567,7 +2556,7 @@ pub(super) fn check(
             }
             let value = arithmetic(
                 filament_exact::RationalArithmetic::Divide(numerator, denominator),
-                &mut meter,
+                meter,
                 cancel,
             )?;
             check_value_bits(&value, limits.scalar_bits)?;
@@ -2588,7 +2577,7 @@ pub(super) fn check(
                 },
                 &value,
                 threshold,
-                &mut meter,
+                meter,
                 cancel,
             )? {
                 return Ok(rejected(
@@ -2606,7 +2595,7 @@ pub(super) fn check(
                     },
                     &value,
                     old,
-                    &mut meter,
+                    meter,
                     cancel,
                 )?,
             };
@@ -2660,7 +2649,7 @@ pub(super) fn check(
         claim_lower.then_some((document.payoff, document.values.as_slice())),
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
     admit_value_keys(
@@ -2670,7 +2659,7 @@ pub(super) fn check(
         &graph,
         &document,
         limits,
-        &mut ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, cancel),
+        &mut ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel),
     )?;
     let partial_lower =
         partial_lower || (claim_lower && document.values.len() < graph.states.len());
@@ -2679,7 +2668,7 @@ pub(super) fn check(
         document.values.iter().map(|row| &row.state),
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )? {
         return Ok(ExactProbabilityCertificateCheck::Rejected(
@@ -2702,7 +2691,7 @@ pub(super) fn check(
     }
     if let Some(side) = bound_side.filter(|_| !partial_lower) {
         return check_value_bounds(
-            &document, &graph, &plan, side, role, bytes, limits, cancel, &mut meter,
+            &document, &graph, &plan, side, role, bytes, limits, cancel, meter,
         );
     }
     let partial_floor = if partial_lower {
@@ -2725,7 +2714,7 @@ pub(super) fn check(
         &graph,
         limits,
         cancel,
-        &mut meter,
+        meter,
         partial_floor.as_ref(),
     )? {
         Ok(values) => values,
@@ -2737,7 +2726,7 @@ pub(super) fn check(
         .clone();
     let (holds, side) = if document.payoff == MeasurePayoffKind::Shifted {
         if let Some(key) =
-            tight_zero_activation(&plan, &graph, &values, &value, &mut meter, cancel)?
+            tight_zero_activation(&plan, &graph, &values, &value, meter, cancel)?
         {
             return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
         }
@@ -2747,7 +2736,7 @@ pub(super) fn check(
                     Order::LessOrEqual,
                     &value,
                     &super::rational(0),
-                    &mut meter,
+                    meter,
                     cancel,
                 )?
             } else {
@@ -2755,7 +2744,7 @@ pub(super) fn check(
                     Order::GreaterOrEqual,
                     &value,
                     &super::rational(0),
-                    &mut meter,
+                    meter,
                     cancel,
                 )?
             },
@@ -2768,11 +2757,11 @@ pub(super) fn check(
     } else {
         match &plan.bound {
             Bound::AtLeast(threshold) => (
-                ordered(Order::GreaterOrEqual, &value, threshold, &mut meter, cancel)?,
+                ordered(Order::GreaterOrEqual, &value, threshold, meter, cancel)?,
                 ProbabilityBoundSide::AtLeast,
             ),
             Bound::AtMost(threshold) => (
-                ordered(Order::LessOrEqual, &value, threshold, &mut meter, cancel)?,
+                ordered(Order::LessOrEqual, &value, threshold, meter, cancel)?,
                 ProbabilityBoundSide::AtMost,
             ),
         }
@@ -2795,7 +2784,7 @@ fn check_value_bounds(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let malformed = |member| {
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
@@ -2963,7 +2952,7 @@ fn plan_for_part<'a>(
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
     let plan = plan(
@@ -3010,7 +2999,7 @@ pub(in crate::probability_certificate) fn replay_control<'a>(
     kind: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ReplayControl<'a>, ProbabilityDocumentError> {
     let plan = plan(system, claim, kind, limits, cancel, meter, storage)?;
@@ -3037,7 +3026,7 @@ impl MeasurePayoffKind {
         unread: bool,
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), ProbabilityDocumentError> {
         let selected = replay_control(system, claim, self, limits, cancel, meter, storage)?;
@@ -3124,7 +3113,7 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<MeanRefutationCheck, ProbabilityDocumentError> {
     poll(cancel)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -3137,10 +3126,12 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     if bounds::is_bound(bytes)? {
         return bounds::check(system, claim, item, bytes, scheduler, limits, cancel, work);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let document =
-        decode_measure_probability_certificate(bytes, limits, cancel, &mut meter, &mut storage)?;
+        decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut storage)?;
     if document.identity != *item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -3153,7 +3144,7 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
         MeasurePayoffKind::Fraction,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
     if selected.objective != document.objective {
@@ -3164,17 +3155,17 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
         &selected,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
-    validate_ranges(&document, cancel, &mut meter)?;
+    validate_ranges(&document, cancel, meter)?;
     let graph = enumerate(
         system,
         claim,
         &selected,
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         Scope::Whole,
     )?;
@@ -3183,12 +3174,12 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
         document.values.iter().map(|row| &row.state),
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )? {
         return Ok(MeanRefutationCheck::Rejected(malformed_values()));
     }
-    let values = match checked_values(&document, &graph, limits, cancel, &mut meter, None)? {
+    let values = match checked_values(&document, &graph, limits, cancel, meter, None)? {
         Ok(values) => values,
         Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
             return Ok(MeanRefutationCheck::Rejected(rejection));
@@ -3223,7 +3214,7 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
                         .get(index)
                         .ok_or(ProbabilityDocumentError::Malformed)?,
                     &values,
-                    &mut meter,
+                    meter,
                     cancel,
                 )? != *values.get(key).ok_or(ProbabilityDocumentError::Malformed)?
             {
@@ -3273,8 +3264,8 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
         .get(&graph.initial)
         .ok_or(ProbabilityDocumentError::Malformed)?;
     let refutes = match &selected.bound {
-        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, &mut meter, cancel)?,
-        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, &mut meter, cancel)?,
+        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, meter, cancel)?,
+        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, meter, cancel)?,
     };
     if !refutes {
         return Ok(MeanRefutationCheck::Rejected(

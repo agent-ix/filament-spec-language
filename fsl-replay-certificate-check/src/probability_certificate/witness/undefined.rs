@@ -25,7 +25,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
     let evidence = &witness.path;
@@ -51,7 +51,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 claims,
                 item,
                 witness,
-                ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+                ProbabilityDocumentLimits::for_exact(limits),
                 limits.max_witness_paths,
                 cancel,
                 work,
@@ -123,14 +123,11 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     };
     let mut control: Option<Handle> = None;
     let mut storage = 0;
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
     let mut transition_count = 0;
     let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
@@ -152,7 +149,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     // read there and the decided control is carried unchanged.
     let mut swept = false;
     for position in 0..=path.steps.len() {
-        bounded::visit(&mut meter, cancel)?;
+        bounded::visit(meter, cancel)?;
         if let (Some(monitor), Some(control), false) = (monitor.as_ref(), control, swept) {
             if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, Verdict::Open { remaining } if remaining > 0)
             {
@@ -420,7 +417,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             workload,
             step,
             limits,
-            &mut meter,
+            meter,
             &mut storage,
             &mut transition_count,
             cancel,
@@ -468,7 +465,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         )?;
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&mass, &probability),
-            &mut meter,
+            meter,
             cancel,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;

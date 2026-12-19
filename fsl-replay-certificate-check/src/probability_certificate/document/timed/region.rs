@@ -1284,10 +1284,12 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 let cancel = Cancel::new();
                 let mut limits = crate::probability_certificate::document::tests::limits();
                 limits.accounting.integer_bits = bits;
-                let mut meter = limits.accounting_meter(&cancel);
+                let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 let mut storage = 0;
                 let mut admission = ProbabilityKeyAdmission::new(
-                    &mut meter,
+                    meter,
                     &mut storage,
                     limits.storage_bytes,
                     &cancel,
@@ -1325,10 +1327,12 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let cancel = Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting.work_units = 0;
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+            ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let error = region
             .representative_with_budget(1, &mut admission, &cancel)
             .expect_err("the caller has no work left for the input scan");

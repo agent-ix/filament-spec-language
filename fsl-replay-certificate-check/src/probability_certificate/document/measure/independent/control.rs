@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read-position semantics owned by the finite-horizon certificate checker.
 
+use crate::probability_certificate::ProbabilityCheck;
 use super::{arithmetic, completed, tick, zero};
 use filament_exact::{
-    Identifier, Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
+    Identifier, Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
     Value,
 };
 use fsl_eval::probabilistic::{
@@ -28,7 +29,7 @@ pub(in crate::probability_certificate) fn is_decided(control: MonitorState) -> b
 #[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn initial_control(
     plan: &MeasurePlan<'_>,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     tick(meter)?;
     match plan {
@@ -51,7 +52,7 @@ pub(in crate::probability_certificate) fn initial_control(
 pub(in crate::probability_certificate) fn start(
     plan: &MeasurePlan<'_>,
     truths: &[bool],
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     tick(meter)?;
     match plan {
@@ -120,7 +121,7 @@ pub(in crate::probability_certificate) fn step(
     source: &[bool],
     post: &[bool],
     rewards: &[(Identifier, Value)],
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     tick(meter)?;
     match (plan, monitor, accumulator) {
@@ -265,16 +266,15 @@ fn position(
     phase: MeasurePhase,
     amount: Amount,
     threshold: &Rational,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     let activated = phase != MeasurePhase::Inactive;
     let amount = match amount {
         Amount::Exact(value) if activated => {
-            let above = completed(filament_exact::order_numbers(
+            let above = completed(meter.order(
                 OrderingOperator::Greater,
                 OrderedOperands::Rationals(&value, threshold),
-                meter,
-            ))?;
+                ))?;
             if above {
                 Amount::AboveBound
             } else {

@@ -671,7 +671,7 @@ pub(super) fn memberships(
     queries: &[(&ModelSimState, &CheckerRegion)],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Option<Vec<bool>>, Error> {
     let result = (|| {
@@ -864,10 +864,12 @@ pub(super) mod tests {
         .unwrap();
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            meter,
             &mut storage,
             limits.storage_bytes,
             &cancel,
@@ -919,7 +921,7 @@ pub(super) mod tests {
         drop(admission);
         let before = storage;
         let mut denied =
-            crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, before, &cancel);
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, before, &cancel);
         let error = project(&native, &[4, 4], &[4, 2], 2, &mut denied, &cancel).unwrap_err();
         assert!(
             matches!(denied.refusal(error), Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. } if bound == before)
@@ -938,7 +940,7 @@ pub(super) mod tests {
             &CheckedProbabilisticClaim,
             ProbabilityDocumentLimits,
             &Cancel,
-            &mut filament_exact::Meter,
+            &ProbabilityCheck<'_>,
             &mut u64,
         ),
     ) {
@@ -973,9 +975,11 @@ pub(super) mod tests {
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
-        check(&timed, original, limits, &cancel, &mut meter, &mut storage);
+        check(&timed, original, limits, &cancel, meter, &mut storage);
     }
 
     #[trace("FR-877-AC-12", "FR-877-AC-17", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -1080,7 +1084,9 @@ pub(super) mod tests {
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let initial = timed
             .initial()
@@ -1089,7 +1095,7 @@ pub(super) mod tests {
             .unwrap();
         let caps = place_caps(&timed, 1).unwrap();
         let region = CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
-        assert_eq!(memberships(&timed, original, 1, &caps, &[(initial.discrete(), &region)], limits, &cancel, &mut meter, &mut storage).unwrap(), Some(vec![false]),
+        assert_eq!(memberships(&timed, original, 1, &caps, &[(initial.discrete(), &region)], limits, &cancel, meter, &mut storage).unwrap(), Some(vec![false]),
             "the infinite positive-delay retry path has probability zero but stays in the complete source support");
     }
 

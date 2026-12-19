@@ -54,7 +54,7 @@ impl ActionRefusal {
 pub(super) fn scheduler<'a>(
     rows: &'a [(ProbabilityProductKey, ProductAction)],
     limits: &ExactProbLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     cancel: &Cancel,
 ) -> Result<BTreeMap<&'a ProbabilityProductKey, &'a ProductAction>, ProbabilityWitnessError> {
@@ -92,7 +92,7 @@ pub(super) fn replay<T>(
     workload: Option<&Workload>,
     step: &ProbabilityWitnessStep,
     limits: &ExactProbLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     edges: &mut usize,
     cancel: &Cancel,
@@ -100,7 +100,7 @@ pub(super) fn replay<T>(
     mut project: impl FnMut(
         &ModelSimState,
         &[(filament_exact::Identifier, SemanticValue)],
-        &mut filament_exact::Meter,
+        &ProbabilityCheck<'_>,
         &mut u64,
     ) -> Result<Option<T>, ProbabilityWitnessError>,
 ) -> Result<(Rational, ModelSimState, T), ProbabilityWitnessError> {

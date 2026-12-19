@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing General envelope in its exact conditional-reset proof role.
 
+use crate::probability_certificate::ProbabilityCheck;
 use super::super::super::scheduler_choice::{read_scheduler_choice, Alternative, Randomized};
 use super::*;
 
@@ -70,8 +71,10 @@ pub fn read_general_long_run_reset_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    read_reset_with_budget(bytes, root_count, limits, cancel, &mut meter, &mut 0)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    read_reset_with_budget(bytes, root_count, limits, cancel, meter, &mut 0)
 }
 
 pub(in super::super::super) fn read_reset_with_budget(
@@ -79,7 +82,7 @@ pub(in super::super::super) fn read_reset_with_budget(
     root_count: usize,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     if root_count == 0 {
@@ -251,12 +254,14 @@ mod tests {
         let limits = crate::probability_certificate::document::tests::limits();
         let cancel = Cancel::new();
         let bytes = ProductAction::IdleDelay.to_bytes().unwrap();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 11;
         let mut cx = Context {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,
@@ -289,12 +294,14 @@ mod tests {
                 limits.accounting.work_units = 7 + bytes.len() as u64;
             }
             let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 11;
             let mut cx = Context {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter: meter,
                 storage: &mut storage,
                 reset_roots: Some(1),
                 reset_fair: true,
@@ -330,12 +337,14 @@ mod tests {
         ] {
             let limits = crate::probability_certificate::document::tests::limits();
             let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 11;
             let mut cx = Context {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter: meter,
                 storage: &mut storage,
                 reset_roots: Some(1),
                 reset_fair: true,
@@ -356,12 +365,14 @@ mod tests {
     fn fair_reset_policy_round_trips_original_and_reset_action_support() {
         let limits = crate::probability_certificate::document::tests::limits();
         let cancel = Cancel::new();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut cx = Context {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,
@@ -404,12 +415,14 @@ mod tests {
     fn general_roles_refuse_ordinary_reset_action_aliases() {
         let limits = crate::probability_certificate::document::tests::limits();
         let cancel = Cancel::new();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut cx = Context {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,

@@ -845,7 +845,7 @@ impl<'a> Context<'a> {
     fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
-        work: Option<&filament_exact::WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Self {
         let scope = work.map_or_else(
             || filament_exact::WorkScope::new(limits.accounting),
@@ -862,12 +862,7 @@ impl<'a> Context<'a> {
     }
     fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
-        self.meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(count)),
-            )
-            .map_err(|incomplete| ProbabilityDocumentError::Accounting(Box::new(incomplete)))
+        self.meter.visit_edges(usize::try_from(count).unwrap_or(usize::MAX))
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
@@ -1042,7 +1037,7 @@ fn source_scale(
 pub(super) struct ScaleAdmission<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) meter: &'a ProbabilityCheck<'a>,
     pub(super) storage: &'a mut u64,
 }
 
@@ -1063,7 +1058,7 @@ pub(super) fn source_scale_with_budget(
     model: &filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<u64, ProbabilityDocumentError> {
     let values = source_clock_constants_with_budget(model, limits, cancel, meter, storage)?;
@@ -1099,7 +1094,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     model: &'m filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<(filament_checked::model::timed::ClockId, &'m Rational)>, ProbabilityDocumentError>
 {
@@ -1471,7 +1466,7 @@ pub(super) fn source_constraints_with_budget<'m>(
     timed: &'m TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<&'m filament_checked::model::timed::CheckedClockConstraint>, ProbabilityDocumentError>
 {
@@ -1668,7 +1663,7 @@ pub(super) fn scheduled_identities_with_budget(
     steps: &[GuardedStep],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
     let mut cx = ScaleAdmission {
@@ -2325,7 +2320,7 @@ pub(super) fn fairness_premises_hold(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Ok(false);
@@ -3256,7 +3251,7 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel, work);
     let (document, graph, bound) = match checked_subject(system, claims, item, bytes, &mut cx) {
@@ -3341,7 +3336,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &ProbabilisticCounterexample,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     if !witness.paths.is_empty() || !witness.scheduler.is_empty() || witness.instance.is_some() {
         return Err(ProbabilityWitnessError::CertificateRejected(

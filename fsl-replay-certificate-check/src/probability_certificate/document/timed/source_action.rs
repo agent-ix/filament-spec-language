@@ -269,7 +269,7 @@ mod tests {
         let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
         let mut storage = 0;
         let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+            ProbabilityKeyAdmission::new(meter, &mut storage, storage_bound, cancel);
         let result = {
             let scope = ModelKeyScope::new(identity, &mut admission, cancel);
             operation(&scope)

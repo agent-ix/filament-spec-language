@@ -17,7 +17,7 @@ pub(super) fn check_expected_elapsed(
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Some((bound, predicate)) = mean_time_query(claim) else {
@@ -46,7 +46,7 @@ pub(super) fn check_expected_elapsed(
     let binding = claim_binding(system, claim)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
-    let priced = |meter: &mut filament_exact::Meter, storage: &mut u64| {
+    let priced = |meter: &ProbabilityCheck<'_>, storage: &mut u64| {
         enumerate_region_mean_time(
             system,
             timed,
@@ -148,7 +148,7 @@ fn check_workload_mean_time(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     if let Some(every) = every {

@@ -86,7 +86,7 @@ pub(super) fn check(
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Some(query) = query(claim) else {
@@ -253,7 +253,7 @@ pub(super) fn check_event(
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::Event;
@@ -373,7 +373,7 @@ fn enumerate(
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<
     (
@@ -473,7 +473,7 @@ pub(super) fn replay(
     witness: &super::super::super::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<
     super::super::super::ProbabilityWitnessReplay,
     super::super::super::ProbabilityWitnessError,
@@ -502,7 +502,7 @@ pub(super) fn replay(
         system,
         &timed,
         claim,
-        ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+        ProbabilityDocumentLimits::for_exact(limits),
         cancel,
     )
     .map_err(from_document)?;
@@ -528,8 +528,10 @@ pub(super) fn replay(
     if reference != witness.binding {
         return Err(Error::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let (graph, terminals, _) = enumerate(
         system,
@@ -540,7 +542,7 @@ pub(super) fn replay(
         scale,
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )
     .map_err(from_document)?;
@@ -596,7 +598,7 @@ pub(super) fn replay(
         window_horizon: None,
         steps: None,
     };
-    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+    if !super::run::paths_run(&subject, witness, &kept, cancel, meter)
         .map_err(from_document)?
     {
         return Ok(Replay::Parity);

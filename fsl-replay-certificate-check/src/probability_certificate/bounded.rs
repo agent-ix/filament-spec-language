@@ -117,7 +117,7 @@ pub(super) fn enumerate_with_budget(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
     enumerate_controlled(
@@ -144,7 +144,7 @@ fn enumerate_controlled(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
-    scope: Option<(&mut filament_exact::Meter, &mut u64)>,
+    scope: Option<(&ProbabilityCheck<'_>, &mut u64)>,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
     let budgeted = scope.is_some();
     let scope = std::cell::RefCell::new(scope);

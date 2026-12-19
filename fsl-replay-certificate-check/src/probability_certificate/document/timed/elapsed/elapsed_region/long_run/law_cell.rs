@@ -4,10 +4,11 @@
 #[cfg(test)]
 mod causal_assignment;
 
+use crate::probability_certificate::ProbabilityCheck;
 use std::collections::BTreeSet;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, GuardedStep, PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 
@@ -34,7 +35,7 @@ fn zone_error(_: ZoneError) -> Error {
 pub(super) struct Budget<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut Meter,
+    pub(super) meter: &'a ProbabilityCheck<'a>,
     pub(super) storage: &'a mut u64,
 }
 

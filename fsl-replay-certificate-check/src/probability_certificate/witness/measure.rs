@@ -9,7 +9,7 @@ use fsl_eval::probabilistic::{Accumulator, MeasureError, MonitorState};
 use ix_trace_rs::implements;
 
 fn limits_of(system: &ModelSystem<'_>, limits: &ExactProbLimits) -> ProbabilityDocumentLimits {
-    ProbabilityDocumentLimits::for_exact(limits, system.meter_limits())
+    ProbabilityDocumentLimits::for_exact(limits)
 }
 fn measure_error(error: MeasureError) -> ProbabilityWitnessError {
     bounded::document_error(ProbabilityDocumentError::from(error))
@@ -49,7 +49,7 @@ fn key(
     accumulator: &Accumulator,
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
@@ -92,7 +92,7 @@ struct ResidualChoice<'a, 'model> {
     edges: &'a mut usize,
     execution: &'a ExactProbLimits,
     limits: ProbabilityDocumentLimits,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
     cancel: &'a Cancel,
 }
@@ -209,7 +209,7 @@ pub(super) fn replay(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let kind = match &claim.form() {
         ProbForm::Probability { .. } => MeasurePayoffKind::Event,
@@ -217,12 +217,9 @@ pub(super) fn replay(
         _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
     };
     let document_limits = limits_of(system, limits);
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let selected = replay_control(
         system,
@@ -230,7 +227,7 @@ pub(super) fn replay(
         kind,
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )
     .map_err(bounded::document_error)?;
@@ -255,7 +252,7 @@ pub(super) fn replay(
     };
     let root_truths = read(system, &selected.predicates, reference, initial, cancel)?;
     let (root_control, root_sums) =
-        independent::control::start(&selected.control, &root_truths, &mut meter)
+        independent::control::start(&selected.control, &root_truths, meter)
             .map_err(measure_error)?;
     let root_control = root_control.ok_or(ProbabilityWitnessError::Refused)?;
     let root_sums = root_sums.ok_or(ProbabilityWitnessError::Refused)?;
@@ -267,7 +264,7 @@ pub(super) fn replay(
         &root_sums,
         selected.reward.as_ref(),
         document_limits,
-        &mut meter,
+        meter,
         &mut storage,
         cancel,
     )?;
@@ -280,7 +277,7 @@ pub(super) fn replay(
             &root_sums,
             selected.reward.as_ref(),
             document_limits,
-            &mut meter,
+            meter,
             &mut storage,
             cancel,
         )? != root
@@ -290,7 +287,7 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     let deterministic = super::deterministic_scheduler_rows(&witness.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
     let mut used = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut edges = 0;
@@ -331,7 +328,7 @@ pub(super) fn replay(
                 edges: &mut edges,
                 execution: limits,
                 limits: document_limits,
-                meter: &mut meter,
+                meter: meter,
                 storage: &mut storage,
                 cancel,
             })?;
@@ -341,7 +338,7 @@ pub(super) fn replay(
                 workload,
                 offered,
                 limits,
-                &mut meter,
+                meter,
                 &mut storage,
                 &mut edges,
                 cancel,
@@ -401,7 +398,7 @@ pub(super) fn replay(
             )?;
             mass = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&mass, &probability),
-                &mut meter,
+                meter,
                 cancel,
             )?;
             check_bits(&mass, limits.max_rational_bits)?;
@@ -412,7 +409,7 @@ pub(super) fn replay(
             current = post_key;
         }
         bounded::admit_state(&current, &mut seen, &mut storage, limits)?;
-        let terminal = independent::payoff::terminal(&selected.payoff, control, &sums, &mut meter)
+        let terminal = independent::payoff::terminal(&selected.payoff, control, &sums, meter)
             .map_err(measure_error)?;
         let Some(value) = terminal else {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -450,7 +447,7 @@ pub(super) fn replay(
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         for previous in &cylinders {
-            bounded::visit(&mut meter, cancel)?;
+            bounded::visit(meter, cancel)?;
             if previous.steps.iter().zip(&path.steps).all(|(a, b)| {
                 a.choice == b.choice
                     && a.transition == b.transition
@@ -469,13 +466,13 @@ pub(super) fn replay(
         if unactivated && matches!(claim.form(), ProbForm::Quantile { .. }) {
             never = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Add(&never, &mass),
-                &mut meter,
+                meter,
                 cancel,
             )?;
         } else {
             violating = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Add(&violating, &mass),
-                &mut meter,
+                meter,
                 cancel,
             )?;
         }
@@ -492,14 +489,14 @@ pub(super) fn replay(
     };
     let holds = match &claim.form() {
         ProbForm::Quantile { q, threshold, .. } => {
-            let remaining = one_minus(&never, &mut meter)?;
+            let remaining = one_minus(&never, meter)?;
             let coefficient = match threshold {
-                Bound::AtMost(_) => one_minus(q, &mut meter)?,
+                Bound::AtMost(_) => one_minus(q, meter)?,
                 Bound::AtLeast(_) => q.clone(),
             };
             let threshold_mass = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&coefficient, &remaining),
-                &mut meter,
+                meter,
                 cancel,
             )?;
             match threshold {
@@ -507,18 +504,18 @@ pub(super) fn replay(
                     Order::Greater,
                     &violating,
                     &threshold_mass,
-                    &mut meter,
+                    meter,
                     cancel,
                 )
                 .map_err(bounded::document_error)?,
                 Bound::AtLeast(_) => {
-                    ordered(Order::Greater, &violating, &rational(0), &mut meter, cancel)
+                    ordered(Order::Greater, &violating, &rational(0), meter, cancel)
                         .map_err(bounded::document_error)?
                         && ordered(
                             Order::GreaterOrEqual,
                             &violating,
                             &threshold_mass,
-                            &mut meter,
+                            meter,
                             cancel,
                         )
                         .map_err(bounded::document_error)?
@@ -529,14 +526,14 @@ pub(super) fn replay(
             bound: Bound::AtLeast(threshold),
             ..
         } => {
-            let threshold = one_minus(threshold, &mut meter)?;
-            ordered(Order::Greater, &violating, &threshold, &mut meter, cancel)
+            let threshold = one_minus(threshold, meter)?;
+            ordered(Order::Greater, &violating, &threshold, meter, cancel)
                 .map_err(bounded::document_error)?
         }
         ProbForm::Probability {
             bound: Bound::AtMost(threshold),
             ..
-        } => ordered(Order::Greater, &violating, threshold, &mut meter, cancel)
+        } => ordered(Order::Greater, &violating, threshold, meter, cancel)
             .map_err(bounded::document_error)?,
         _ => false,
     };
@@ -545,7 +542,7 @@ pub(super) fn replay(
     }
     let mass = bounded::arithmetic(
         filament_exact::RationalArithmetic::Add(&violating, &never),
-        &mut meter,
+        meter,
         cancel,
     )?;
     poll_cancel(cancel)?;
@@ -608,7 +605,7 @@ pub(super) fn replay_undefined(
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let evidence = &witness.path;
     let [path] = evidence.paths.as_slice() else {
@@ -621,12 +618,9 @@ pub(super) fn replay_undefined(
         });
     }
     let document_limits = limits_of(system, limits);
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let kind = match &claim.form() {
         ProbForm::Quantile { .. } => MeasurePayoffKind::Satisfied,
@@ -639,7 +633,7 @@ pub(super) fn replay_undefined(
         kind,
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )
     .map_err(bounded::document_error)?;
@@ -653,12 +647,12 @@ pub(super) fn replay_undefined(
         return Err(ProbabilityWitnessError::Refused);
     }
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
     let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
-    let (control, sums) = independent::control::initial_control(&selected.control, &mut meter)
+    let (control, sums) = independent::control::initial_control(&selected.control, meter)
         .map_err(measure_error)?;
     let mut control = control.ok_or(ProbabilityWitnessError::Refused)?;
     let mut sums = sums.ok_or(ProbabilityWitnessError::Refused)?;
@@ -670,7 +664,7 @@ pub(super) fn replay_undefined(
         &sums,
         selected.reward.as_ref(),
         document_limits,
-        &mut meter,
+        meter,
         &mut storage,
         cancel,
     )? != key(
@@ -681,7 +675,7 @@ pub(super) fn replay_undefined(
         &sums,
         selected.reward.as_ref(),
         document_limits,
-        &mut meter,
+        meter,
         &mut storage,
         cancel,
     )? || initial.anchor() != evidence.initial.anchor()
@@ -697,7 +691,7 @@ pub(super) fn replay_undefined(
     let mut used = BTreeSet::new();
     let mut edges = 0;
     for position in 0..=path.steps.len() {
-        bounded::visit(&mut meter, cancel)?;
+        bounded::visit(meter, cancel)?;
         if position > 0 && independent::control::is_decided(control) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
@@ -709,7 +703,7 @@ pub(super) fn replay_undefined(
             &sums,
             selected.reward.as_ref(),
             document_limits,
-            &mut meter,
+            meter,
             &mut storage,
             cancel,
         )?;
@@ -727,7 +721,7 @@ pub(super) fn replay_undefined(
                 &previous_truths,
                 &[],
                 &rewards,
-                &mut meter,
+                meter,
             ) {
                 Err(MeasureError::Undefined(cause)) => {
                     let evaluation = crate::UndefinedEvaluation {
@@ -811,7 +805,7 @@ pub(super) fn replay_undefined(
             }
         }
         let (next, next_sums) = if position == 0 {
-            independent::control::start(&selected.control, &truths, &mut meter)
+            independent::control::start(&selected.control, &truths, meter)
         } else {
             independent::control::step(
                 &selected.control,
@@ -820,7 +814,7 @@ pub(super) fn replay_undefined(
                 &previous_truths,
                 &truths,
                 &rewards,
-                &mut meter,
+                meter,
             )
         }
         .map_err(measure_error)?;
@@ -834,7 +828,7 @@ pub(super) fn replay_undefined(
             &sums,
             selected.reward.as_ref(),
             document_limits,
-            &mut meter,
+            meter,
             &mut storage,
             cancel,
         )?;
@@ -871,7 +865,7 @@ pub(super) fn replay_undefined(
             edges: &mut edges,
             execution: limits,
             limits: document_limits,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
             cancel,
         })?;
@@ -881,7 +875,7 @@ pub(super) fn replay_undefined(
             workload,
             offered_step,
             limits,
-            &mut meter,
+            meter,
             &mut storage,
             &mut edges,
             cancel,
@@ -924,7 +918,7 @@ pub(super) fn replay_undefined(
         )?;
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&mass, &probability),
-            &mut meter,
+            meter,
             cancel,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
@@ -942,7 +936,7 @@ pub(super) fn replay_subsystem(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     if !matches!(claim.form(), ProbForm::MeanOfFraction { .. }) || !witness.paths.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
@@ -959,12 +953,9 @@ pub(super) fn replay_subsystem(
         .as_ref()
         .ok_or(ProbabilityWitnessError::Refused)?;
     let document_limits = limits_of(system, limits);
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|binding| &binding.reference);
@@ -977,7 +968,7 @@ pub(super) fn replay_subsystem(
         MeasurePayoffKind::Fraction,
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )
     .map_err(bounded::document_error)?;
@@ -986,7 +977,7 @@ pub(super) fn replay_subsystem(
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
     let truths = read(system, &selected.predicates, reference, initial, cancel)?;
-    let (control, sums) = independent::control::start(&selected.control, &truths, &mut meter)
+    let (control, sums) = independent::control::start(&selected.control, &truths, meter)
         .map_err(measure_error)?;
     let control = control.ok_or(ProbabilityWitnessError::Refused)?;
     let sums = sums.ok_or(ProbabilityWitnessError::Refused)?;
@@ -998,7 +989,7 @@ pub(super) fn replay_subsystem(
         &sums,
         selected.reward.as_ref(),
         document_limits,
-        &mut meter,
+        meter,
         &mut storage,
         cancel,
     )?;
@@ -1011,7 +1002,7 @@ pub(super) fn replay_subsystem(
             &sums,
             selected.reward.as_ref(),
             document_limits,
-            &mut meter,
+            meter,
             &mut storage,
             cancel,
         )? != initial_key
@@ -1021,7 +1012,7 @@ pub(super) fn replay_subsystem(
         return Err(ProbabilityWitnessError::Refused);
     }
     let deterministic = super::deterministic_scheduler_rows(&witness.scheduler)?;
-    step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
     let checked = super::super::document::measure::check_mean_refutation(
         system,
         claim,

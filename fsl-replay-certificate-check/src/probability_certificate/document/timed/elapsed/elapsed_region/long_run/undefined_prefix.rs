@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing complete original-plan law for a first undefined race.
 
+use crate::probability_certificate::ProbabilityCheck;
 use super::*;
 use crate::probability_certificate::document::ProbabilityDocumentLimits;
-use filament_exact::{Cancel, Meter};
+use filament_exact::{Cancel};
 use ix_trace_rs::implements;
 
 /// A sufficient first-race proof. The initial point is independently obtained
@@ -25,7 +26,7 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     selected: &ScheduledIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, Error> {
     if !matches!(

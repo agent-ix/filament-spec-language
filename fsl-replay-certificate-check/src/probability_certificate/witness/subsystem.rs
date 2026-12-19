@@ -18,9 +18,9 @@ pub(super) fn replay(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     if let Some(subsystem) = &witness.subsystem {
         if super::super::document::reset_long_run::owns(
             subsystem.as_bytes(),
@@ -173,7 +173,7 @@ pub(super) fn replay(
     if workload && !rows.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let claims = system
         .input()
         .source_probabilistic

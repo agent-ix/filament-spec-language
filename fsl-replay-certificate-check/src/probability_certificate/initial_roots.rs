@@ -32,7 +32,7 @@ pub(super) fn model_roots(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Vec<InitialRoot>, ProbabilityDocumentError> {
     let claim = bind_claim(claims, item, cancel)?;
     let initials = system.try_initial()?;
@@ -46,7 +46,9 @@ pub(super) fn model_roots(
             .collect()
     };
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0_u64;
     let mut roots = Vec::new();
     for (index, state) in initials.iter().enumerate() {
@@ -56,7 +58,7 @@ pub(super) fn model_roots(
         };
         for reference in &references {
             let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
+                meter,
                 &mut storage,
                 limits.storage_bytes,
                 cancel,
@@ -127,7 +129,7 @@ pub(super) fn retain(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
         return Ok(check);

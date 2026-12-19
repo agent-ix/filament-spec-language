@@ -1090,7 +1090,7 @@ enum Part {
 }
 
 struct Arith<'a> {
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     cancel: &'a Cancel,
     limits: ProbabilityDocumentLimits,
 }
@@ -1347,7 +1347,7 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
     let claim = each_claim(system, claims, item, cancel)?;
     // No initial state, then no instance, settle before the profile is
@@ -1368,9 +1368,11 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     if subject.workload.is_none() {
         return reset_optimum_outcome(system, item, &subject, &found, limits, cancel);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut arith = Arith {
-        meter: &mut meter,
+        meter: meter,
         cancel,
         limits,
     };
@@ -1674,7 +1676,7 @@ fn post_graph_optimum(
     walk: &Walk,
     minimum: bool,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<OptimumGraph, ProbabilityDocumentError> {
     let active = walk
@@ -1877,15 +1879,7 @@ fn post_graph_optimum(
     loop {
         poll(cancel)?;
         iterations = iterations.saturating_add(1);
-        meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(edges.max(1))),
-            )
-            .map_err(|error| match cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            })?;
+        meter.visit_edges(usize::try_from(edges.max(1)).unwrap_or(usize::MAX))?;
         if iterations > edges.saturating_mul(10_000).max(10_000) {
             return Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::Edges,
@@ -1990,7 +1984,7 @@ struct ResetGraphContext<'a, 's> {
 fn reset_graph_optimum(
     context: ResetGraphContext<'_, '_>,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<ResetSolution, ProbabilityDocumentError> {
     let ResetGraphContext {
@@ -2176,7 +2170,7 @@ fn evaluate_reset_policy(
     policy: &BTreeMap<Key, usize>,
     post: &BTreeMap<Key, Rational>,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<BTreeMap<Key, Rational>, ProbabilityDocumentError> {
     let keys = waiting.iter().cloned().collect::<Vec<_>>();
@@ -2237,15 +2231,7 @@ fn evaluate_reset_policy(
             bound: u64::try_from(limits.edges).unwrap_or(u64::MAX),
             actual: u64::MAX,
         })?;
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::from(elimination_work)),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })?;
+    meter.visit_edges(usize::try_from(elimination_work).unwrap_or(usize::MAX))?;
     let mut matrix = vec![vec![rational(0); size + 1]; size];
     for (row, key) in keys.iter().enumerate() {
         poll(cancel)?;
@@ -2305,7 +2291,7 @@ fn proper_policy_ranks(
     choices: &BTreeMap<Key, Vec<Vec<(Key, Rational)>>>,
     policy: &BTreeMap<Key, usize>,
     terminal: &BTreeSet<Key>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<BTreeMap<Key, u64>>, ProbabilityDocumentError> {
     let mut ranks = terminal
@@ -2318,15 +2304,7 @@ fn proper_policy_ranks(
         let mut changed = false;
         for key in waiting {
             poll(cancel)?;
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(1_u64)),
-                )
-                .map_err(|error| match cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(error)),
-                })?;
+            meter.visit_edges(usize::try_from(1_u64).unwrap_or(usize::MAX))?;
             if ranks.contains_key(key) {
                 continue;
             }
@@ -2362,14 +2340,14 @@ fn proper_policy_ranks(
 fn waiting_end_component_members(
     waiting: &BTreeSet<Key>,
     choices: &BTreeMap<Key, Vec<Vec<(Key, Rational)>>>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<BTreeSet<Key>, ProbabilityDocumentError> {
     fn reachable(
         start: &Key,
         choices: &BTreeMap<Key, Vec<Vec<(Key, Rational)>>>,
         candidate: &BTreeSet<Key>,
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         cancel: &Cancel,
     ) -> Result<BTreeSet<Key>, ProbabilityDocumentError> {
         let mut seen = BTreeSet::from([start.clone()]);
@@ -2465,18 +2443,10 @@ fn waiting_end_component_members(
 }
 
 fn charge_reset_graph_work(
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::one()),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })
+    meter.visit()
 }
 
 fn can_activate(
@@ -2777,7 +2747,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     let claim = bind_claim(claims, item, cancel)?;
     if claim.activation().is_each()
@@ -2833,9 +2803,11 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
             system, claims, item, evidence, root, limits, cancel, work,
         );
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut arith = Arith {
-        meter: &mut meter,
+        meter: meter,
         cancel,
         limits,
     };
@@ -2932,7 +2904,7 @@ fn replay_on_each_optimum_subsystem(
     root: &Root,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     if !evidence.paths.is_empty() || !evidence.scheduler.is_empty() {
         return Ok(ProbabilityWitnessReplay::Parity);
@@ -2995,7 +2967,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     let subject = subject(system, claims, item, cancel)?;
     let evidence = &witness.path;
@@ -3059,14 +3031,12 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
     {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut spent = Spent::default();
     spent.state(&evidence.initial_key, limits)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::GraphExpand,
-        ))
-        .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+    meter.visit()?;
     let mut state = start.clone();
     let mut active = false;
     let instance = named;
@@ -3139,16 +3109,8 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         let step = &path.steps[position];
         spent.edge(limits)?;
         spent.state(&step.post_key, limits)?;
-        meter
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge,
-            ))
-            .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
-        meter
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphExpand,
-            ))
-            .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+        meter.visit()?;
+        meter.visit()?;
         let schedule = crate::Schedule::of(
             system,
             step.action
@@ -3277,8 +3239,10 @@ pub(super) fn admit_on_each_window_subsystem(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|_| ())
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    decode_timed_windows(bytes, limits, cancel, meter).map(|_| ())
 }
 
 #[allow(
@@ -3294,7 +3258,7 @@ fn replay_on_each_window_subsystem(
     evidence: &ProbabilisticCounterexample,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     use crate::probability_certificate::ProbabilityWitnessReplay as Replay;
 
@@ -3307,8 +3271,10 @@ fn replay_on_each_window_subsystem(
     let Some(subsystem) = &evidence.subsystem else {
         return Ok(Replay::Parity);
     };
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let (identity, roots) = decode_timed_windows(subsystem.as_bytes(), limits, cancel, &mut meter)?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
+    let (identity, roots) = decode_timed_windows(subsystem.as_bytes(), limits, cancel, meter)?;
     if &identity != item {
         return Ok(Replay::Parity);
     }
@@ -3865,15 +3831,17 @@ pub(super) fn timed_window_identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|(identity, _)| identity)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    decode_timed_windows(bytes, limits, cancel, meter).map(|(identity, _)| identity)
 }
 
 fn decode_timed_windows(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(ObligationIdentity, Vec<DecodedWindowRoot>), ProbabilityDocumentError> {
     poll(cancel)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -4007,7 +3975,7 @@ fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Decoded, ProbabilityDocumentError> {
     poll(cancel)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -4276,8 +4244,10 @@ pub(super) fn identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    Ok(decode(bytes, limits, cancel, &mut meter)?.identity)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    Ok(decode(bytes, limits, cancel, meter)?.identity)
 }
 
 /// The checker's own phase graph, rebuilt from the checked subject. Its
@@ -4577,7 +4547,7 @@ fn check_cyclic_post_values(
     graph: &rebuilt::Graph,
     values: &BTreeMap<Key, Rational>,
     minimum: bool,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<ProbabilityCertificateRejection>, ProbabilityDocumentError> {
     let active = graph
@@ -4688,18 +4658,10 @@ fn check_cyclic_post_values(
 }
 
 fn charge_post_check(
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::from(1_u64)),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })
+    meter.visit_edges(usize::try_from(1_u64).unwrap_or(usize::MAX))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4714,8 +4676,10 @@ pub(super) fn admit_on_each_optimum_subsystem(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    let document = decode(bytes, limits, cancel, &mut meter)?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let document = decode(bytes, limits, cancel, meter)?;
     if !matches!(document.mode, Mode::Optimum { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
     }
@@ -4730,7 +4694,7 @@ struct OptimumCheckContext<'a, 's> {
     bytes: &'a [u8],
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     role: OnEachDocumentRole,
 }
 
@@ -5232,7 +5196,7 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_in_role(
         system,
@@ -5255,11 +5219,13 @@ fn check_in_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     role: OnEachDocumentRole,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let document = decode(bytes, limits, cancel, &mut meter)?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
+    let document = decode(bytes, limits, cancel, meter)?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -5350,7 +5316,7 @@ fn check_in_role(
             bytes,
             limits,
             cancel,
-            meter: &mut meter,
+            meter: meter,
             role,
         });
     }
@@ -5400,7 +5366,7 @@ fn check_in_role(
         Mode::Optimum { .. } => return Err(ProbabilityDocumentError::Malformed),
     };
     let mut arith = Arith {
-        meter: &mut meter,
+        meter: meter,
         cancel,
         limits,
     };
@@ -5564,7 +5530,7 @@ pub(super) fn check_timed_windows(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_timed_windows_mode(system, claims, item, bytes, limits, cancel, work, true)
 }
@@ -5581,12 +5547,14 @@ fn check_timed_windows_mode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     enforce_bound: bool,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0_u64;
-    let (identity, roots) = decode_timed_windows(bytes, limits, cancel, &mut meter)?;
+    let (identity, roots) = decode_timed_windows(bytes, limits, cancel, meter)?;
     if &identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -5673,7 +5641,7 @@ fn check_timed_windows_mode(
                     scale,
                     limits,
                     cancel,
-                    &mut meter,
+                    meter,
                     &mut storage,
                 )?;
                 if prefix_graph.initial != root.initial
@@ -5719,7 +5687,7 @@ fn check_timed_windows_mode(
                     &root.reset.policy,
                     &root.reset.ranking,
                     objective,
-                    &mut meter,
+                    meter,
                     cancel,
                 )?;
                 if value.is_some() {
@@ -6080,7 +6048,7 @@ mod tests {
         let limits = test_limits();
         let mut meter = filament_exact::Meter::new(limits.accounting);
         let rejection =
-            check_cyclic_post_values(&graph, &forged, false, &mut meter, &Cancel::new())
+            check_cyclic_post_values(&graph, &forged, false, meter, &Cancel::new())
                 .expect("the finite cyclic checker settles")
                 .expect("a positive fixed point in a closed non-target component is rejected");
         assert_eq!(
@@ -6129,7 +6097,7 @@ mod tests {
         let limits = test_limits();
         let mut meter = filament_exact::Meter::new(limits.accounting);
         let (maximum, maximum_ranks) =
-            post_graph_optimum(&walk, false, limits, &mut meter, &Cancel::new())
+            post_graph_optimum(&walk, false, limits, meter, &Cancel::new())
                 .expect("maximum on the active cycle is finite");
         assert_eq!(maximum[&x], rational(1));
         assert_eq!(maximum[&target], rational(1));
@@ -6175,20 +6143,20 @@ mod tests {
             &rebuilt_graph,
             &maximum,
             false,
-            &mut meter,
+            meter,
             &Cancel::new(),
         )
         .expect("independent maximum post check")
         .is_none());
 
         let (minimum, minimum_ranks) =
-            post_graph_optimum(&walk, true, limits, &mut meter, &Cancel::new())
+            post_graph_optimum(&walk, true, limits, meter, &Cancel::new())
                 .expect("minimum closed-cycle value is finite");
         assert_eq!(minimum[&x], rational(0));
         assert_eq!(minimum_ranks[&x], 0);
         assert_eq!(minimum_ranks[&target], 0);
         let zero_minimum_check =
-            check_cyclic_post_values(&rebuilt_graph, &minimum, true, &mut meter, &Cancel::new())
+            check_cyclic_post_values(&rebuilt_graph, &minimum, true, meter, &Cancel::new())
                 .expect("independent zero minimum post check");
         assert_eq!(zero_minimum_check, None, "minimum cycle is exact");
 
@@ -6200,7 +6168,7 @@ mod tests {
             &positive_minimum_walk,
             true,
             limits,
-            &mut meter,
+            meter,
             &Cancel::new(),
         )
         .expect("minimum positive cyclic reachability value is finite");
@@ -6210,7 +6178,7 @@ mod tests {
             &rebuilt_graph,
             &positive_minimum,
             true,
-            &mut meter,
+            meter,
             &Cancel::new(),
         )
         .expect("independent positive minimum post check")

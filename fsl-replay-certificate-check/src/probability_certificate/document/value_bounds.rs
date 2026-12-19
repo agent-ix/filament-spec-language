@@ -759,7 +759,7 @@ pub fn write_value_bounds_proof_document(
     members: BoundMembers,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let exact = match work {
         Some(work) => {

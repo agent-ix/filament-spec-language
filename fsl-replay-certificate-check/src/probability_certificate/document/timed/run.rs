@@ -692,7 +692,7 @@ fn class_row_operations(
     row: &crate::FreeDelayActionRow,
     post: &Keyed,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<Operations>, ProbabilityDocumentError> {
     let (before, from) = predecessor;
     if subject.route != TimedProbabilityRoute::Region
@@ -991,7 +991,7 @@ fn discrete_of(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<JsonValue, ProbabilityDocumentError> {
     charge_work(meter, cancel, 1)?;
     let (bytes, _) = system
@@ -1011,7 +1011,7 @@ fn records(
     state: &ModelSimState,
     discrete: &JsonValue,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     Ok(state.anchor() == step.post.anchor()
         && state.reached_by() == step.post.reached_by()
@@ -1233,7 +1233,7 @@ fn holds(
     post: &Keyed,
     reached: &Reached,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::BoundedMeasure;
     use filament_checked::model::probabilistic::Event;
@@ -1342,7 +1342,7 @@ fn apply(
     step: &super::super::super::ProbabilityWitnessStep,
     from: &Taking,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Taking>, ProbabilityDocumentError> {
     let system = subject.system;
     let stop = |_| ProbabilityDocumentError::Unsupported;
@@ -1509,7 +1509,7 @@ fn follow(
     step: &super::super::super::ProbabilityWitnessStep,
     post: &Keyed,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
     if let crate::ProductAction::FreeDelays(rows) = &step.choice {
         if rows.iter().any(|row| {
@@ -1559,7 +1559,7 @@ fn follow_operations(
     post: &Keyed,
     operations: Operations,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
     let elapsed = from.elapsed.add(&step.elapsed);
     let steps = match (&subject.steps, &from.steps) {
@@ -1717,7 +1717,7 @@ pub(super) fn paths_run(
     witness: &super::super::super::ProbabilisticCounterexample,
     kept: &[usize],
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     paths_run_clocks(subject, witness, kept, cancel, meter, None)
 }
@@ -1731,7 +1731,7 @@ pub(super) fn paths_run_clocks(
     witness: &super::super::super::ProbabilisticCounterexample,
     kept: &[usize],
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     mut finals: Option<&mut Vec<Vec<Rational>>>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let initial = subject.timed.initial()?;
@@ -1868,7 +1868,9 @@ mod class_row_successor_tests {
     fn original_support_timer_cap_preserves_later_classes_and_every_given_boundary() {
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let source =
             region::CheckerRegion::from_places(&[1], &[crate::ClockPlace::Integer(0)]).unwrap();
         // Original available supports reach 9 even when this row's drawn G is 1.
@@ -1879,7 +1881,7 @@ mod class_row_successor_tests {
             4,
             1,
             &mut chain,
-            || charge_work(&mut meter, &cancel, 1),
+            || charge_work(meter, &cancel, 1),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1902,7 +1904,7 @@ mod class_row_successor_tests {
             4,
             1,
             &mut conditioned_cap,
-            || charge_work(&mut meter, &cancel, 1),
+            || charge_work(meter, &cancel, 1),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1921,7 +1923,7 @@ mod class_row_successor_tests {
             0,
             9,
             &mut given,
-            || charge_work(&mut meter, &cancel, 1),
+            || charge_work(meter, &cancel, 1),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1999,7 +2001,9 @@ mod class_row_successor_tests {
         assert!(chain.is_empty() && chain.capacity() == 0);
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             class_row_successors(
@@ -2008,7 +2012,7 @@ mod class_row_successor_tests {
                 0,
                 0,
                 &mut chain,
-                || charge_work(&mut meter, &cancel, 1),
+                || charge_work(meter, &cancel, 1),
                 |_| panic!("original cancellation precedes successor allocation"),
                 |_, _| panic!("original cancellation precedes chain allocation")
             ),

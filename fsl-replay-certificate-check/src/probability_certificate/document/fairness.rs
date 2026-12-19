@@ -130,7 +130,7 @@ impl Record {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
     ) -> Result<Self, ProbabilityDocumentError> {
         let text = std::str::from_utf8(bytes)
@@ -249,7 +249,7 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
 struct Admission<'a> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
 }
 impl Admission<'_> {
@@ -385,7 +385,7 @@ pub(super) fn checked(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
     checked_with_control(
@@ -405,7 +405,7 @@ pub(super) fn checked_with_control(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &Control<'_>,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
@@ -421,7 +421,7 @@ pub(super) fn records(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &Control<'_>,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
@@ -528,7 +528,7 @@ pub(super) fn non_target_fair_end_component_states(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<std::collections::BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
@@ -578,7 +578,7 @@ pub(super) fn fair_end_component_keys(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ProbabilityDocumentError> {
@@ -795,7 +795,7 @@ pub(super) fn reconstructed_components(
     universe: std::collections::BTreeSet<usize>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     reconstructed_components_by(
@@ -822,7 +822,7 @@ pub(super) fn reconstructed_components_by<I: PartialEq>(
     matches_operation: impl Fn(&I, &str) -> bool,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     use filament_semantic_value::fairness::FairnessKind;
@@ -1057,7 +1057,7 @@ pub(super) fn same(
     offered: &[Record],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     let mut cx = Admission {
@@ -1090,12 +1090,14 @@ pub(super) fn admit_encoding(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut cx = Admission {
         limits,
         cancel,
-        meter: &mut meter,
+        meter: meter,
         storage: &mut storage,
     };
     for record in records {
@@ -1109,7 +1111,7 @@ pub(super) fn read(
     records: &[Box<serde_json::value::RawValue>],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
     let mut cx = Admission {
@@ -1232,7 +1234,7 @@ mod tests {
                 [0, 1].into_iter().collect(),
                 limits(),
                 &cancel,
-                &mut meter,
+                meter,
                 &mut 0,
             )
             .unwrap();
@@ -1260,7 +1262,7 @@ mod tests {
         let mut admission = Admission {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
         };
 
@@ -1303,7 +1305,7 @@ mod tests {
         let mut admission = Admission {
             limits: limits(),
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
         };
 
@@ -1331,7 +1333,7 @@ mod tests {
         let mut admission = Admission {
             limits: bounded,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
         };
         assert!(matches!(
@@ -1358,7 +1360,7 @@ mod tests {
         let mut admission = Admission {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
         };
         assert!(matches!(
@@ -1399,7 +1401,7 @@ mod tests {
                 let bytes = Admission {
                     limits: limits(),
                     cancel: &cancel,
-                    meter: &mut meter,
+                    meter: meter,
                     storage: &mut storage,
                 }
                 .bytes(&record)
@@ -1407,13 +1409,13 @@ mod tests {
                 let raw =
                     serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap())
                         .unwrap();
-                let records = read(&[raw], limits(), &cancel, &mut meter, &mut storage).unwrap();
+                let records = read(&[raw], limits(), &cancel, meter, &mut storage).unwrap();
                 assert!(same(
                     std::slice::from_ref(&record),
                     &records,
                     limits(),
                     &cancel,
-                    &mut meter,
+                    meter,
                     &mut storage
                 )
                 .unwrap());
@@ -1431,7 +1433,7 @@ mod tests {
                         Admission {
                             limits: bound,
                             cancel: &cancel,
-                            meter: &mut meter,
+                            meter: meter,
                             storage: &mut storage
                         }
                         .bytes(&record),
@@ -1448,7 +1450,7 @@ mod tests {
                     Admission {
                         limits: bound,
                         cancel: &cancel,
-                        meter: &mut meter,
+                        meter: meter,
                         storage: &mut 0
                     }
                     .declaration(&text),
@@ -1464,7 +1466,7 @@ mod tests {
                     assert!(matches!(Admission {
                             limits: limits(),
                             cancel: &cancel,
-                            meter: &mut meter,
+                            meter: meter,
                             storage: &mut 0
                         }
                         .declaration(&text), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause));

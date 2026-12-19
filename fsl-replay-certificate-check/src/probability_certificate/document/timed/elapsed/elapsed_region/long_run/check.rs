@@ -28,7 +28,7 @@ fn checked_subject(
     item: &crate::ObligationIdentity,
     bytes: &[u8],
     budget: &mut Budget<'_>,
-    scope: &filament_exact::WorkScope,
+    scope: &ProbabilityCheck<'_>,
 ) -> Result<
     Result<(crate::GeneralLongRunDocument, SourceGraph, Bound), ExactProbabilityCertificateCheck>,
     Error,
@@ -234,7 +234,7 @@ pub(in crate::probability_certificate) fn check(
     bytes: &[u8],
     limits: document::ProbabilityDocumentLimits,
     cancel: &crate::Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
     let scope = work.map_or_else(
         || filament_exact::WorkScope::new(limits.accounting),
@@ -245,7 +245,7 @@ pub(in crate::probability_certificate) fn check(
     let mut budget = Budget {
         limits,
         cancel,
-        meter: &mut meter,
+        meter: meter,
         storage: &mut storage,
     };
     let (offered, graph, bound) =
@@ -350,7 +350,7 @@ pub(in crate::probability_certificate) fn replay(
     witness: &crate::ProbabilisticCounterexample,
     limits: document::ProbabilityDocumentLimits,
     cancel: &crate::Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
         return Err(crate::ProbabilityWitnessError::CertificateRejected(
@@ -375,7 +375,7 @@ pub(in crate::probability_certificate) fn replay(
     let mut budget = Budget {
         limits,
         cancel,
-        meter: &mut meter,
+        meter: meter,
         storage: &mut storage,
     };
     let (offered, graph, bound) = match checked_subject(
@@ -462,12 +462,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
         limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter: meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

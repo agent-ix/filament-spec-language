@@ -170,7 +170,7 @@ mod tests {
             let mut meter = filament_exact::Meter::new(scalar);
             let cancel = filament_exact::Cancel::new();
             expected_elapsed(&retry_loop(ratio(49, 25)), 0, |units| {
-                super::super::charge_work(&mut meter, &cancel, units)
+                super::super::charge_work(meter, &cancel, units)
             })
         };
         assert!(matches!(solve(10), Ok(value) if value == ratio(98, 25)));

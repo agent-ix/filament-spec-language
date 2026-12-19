@@ -102,7 +102,7 @@ struct Context<'a, 'm, 's> {
     threshold_negative: bool,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
     edges: usize,
     source_clock_identities: Vec<Vec<u8>>,
@@ -2190,7 +2190,7 @@ fn build<'a, 'm, 's>(
     route: TimedProbabilityRoute,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: &'a mut u64,
 ) -> Result<(Context<'a, 'm, 's>, Network, Quotient), Error> {
     if !eligible(system, timed, claim) {
@@ -2269,7 +2269,7 @@ pub(super) fn check(
     route: TimedProbabilityRoute,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
     let (mut ctx, graph, q) = build(
@@ -2483,7 +2483,7 @@ pub(in super::super) fn replay_subsystem(
     witness: &crate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     use crate::{
         ProbabilisticSchedulerChoice, ProbabilityWitnessError as WitnessError,
@@ -2495,14 +2495,16 @@ pub(in super::super) fn replay_subsystem(
     let subsystem = witness.subsystem.as_ref().ok_or(WitnessError::Refused)?;
     let timed =
         TimedSystem::for_subject(system, claim.subject()).map_err(|_| Error::Unsupported)?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let document = super::super::super::read_document_profile(
         subsystem.as_bytes(),
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         false,
         None,
         &mut storage,
@@ -2549,7 +2551,7 @@ pub(in super::super) fn replay_subsystem(
         route,
         document_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
     if document.optimization != self::objective(claim, maximum, &graph) {
@@ -2846,7 +2848,7 @@ pub(super) fn replay_paths(
     witness: &crate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     use crate::{ProbabilityWitnessError as WError, ProbabilityWitnessReplay as Replay};
     use fsl_eval::simulation::model::same_values;
@@ -2859,8 +2861,10 @@ pub(super) fn replay_paths(
             value: limits.max_witness_paths,
         });
     }
-    let doc_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter = doc_limits.accounting_meter_in_scope(cancel, work);
+    let doc_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let own_bounds = ProbabilityBounds::new(&doc_limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
     let route =
         super::super::admission::certificate_route(system, timed, claim, doc_limits, cancel)?;
@@ -2873,7 +2877,7 @@ pub(super) fn replay_paths(
         route,
         doc_limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
     )?;
     if ctx.delays == DelayClass::Given {
@@ -3351,7 +3355,9 @@ mod tests {
             assert_eq!(route, TimedProbabilityRoute::Region);
             let scale =
                 certificate_scale(&system, &timed, claim, route).expect("independent exact LCD");
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let (mut ctx, _, quotient) = build(
                 &system,
@@ -3361,7 +3367,7 @@ mod tests {
                 route,
                 limits,
                 &cancel,
-                &mut meter,
+                meter,
                 &mut storage,
             )
             .expect("real independent source/objective graphs and quotient");
