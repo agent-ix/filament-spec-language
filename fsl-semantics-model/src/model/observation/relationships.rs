@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_exact::{EffectiveId, ObjectReference, UniverseId};
+use filament_exact::{Bounds, EffectiveId, ObjectReference, StorageBudget, UniverseId};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::relationship_extent::{
     EndSide, NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd,
@@ -23,7 +23,7 @@ use fsl_foundation::diagnostic::Code;
 
 use super::document::{find_declaration, RawPopulation};
 use super::extents::{
-    build_population_catalog, end_name, PopulationEnumerationFailure, RelationshipExtents,
+    build_population_rows, end_name, PopulationEnumerationFailure, RelationshipExtents,
 };
 use super::helpers::object_reference;
 use super::tree::{Json, Object};
@@ -371,9 +371,6 @@ pub struct ModelFacts {
     navigation: Vec<NavigationRelationship<DeclarationKey>>,
     populations: Vec<PopulationDeclaration>,
     object_types: BTreeMap<DeclarationKey, ObjectObservationFacts>,
-    catalog: Arc<
-        filament_semantic_value::relationship_extent::PopulationCatalog<'static, DeclarationKey>,
-    >,
     static_rows: Arc<Vec<PopulationEntry<DeclarationKey>>>,
 }
 
@@ -386,95 +383,92 @@ pub(super) struct ObjectObservationFacts {
 }
 
 /// The navigation relationships (both ends object types of the model) and the
-/// population declarations of every admitted domain package.
+/// population declarations of every admitted domain package, with each
+/// object type's fields read from the views.
 #[implements("FR-120-AC-29")]
 pub(super) fn model_facts(
     views: &[ModelView],
     types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ModelFacts, AdmissionFailure> {
-    model_facts_using(
+    model_facts_from(
         views,
         types,
-        &mut super::initial::provision::Legacy,
-        &mut |key, _| super::state_fields(views, types, key).map(|fields| fields.map(Arc::new)),
+        &mut |key| {
+            super::state_fields(views, types, key, bounds, storage)
+                .map(|fields| fields.map(Arc::new))
+        },
+        bounds,
+        storage,
     )
 }
 
+/// [`model_facts`] with each object type's fields shared from `owner`'s
+/// prepared field cache.
 #[implements("FR-120-AC-29")]
-
 pub(super) fn model_facts_for_state(
     owner: &crate::model::state::StateModel,
     views: &[ModelView],
     types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ModelFacts, AdmissionFailure> {
-    model_facts_using(
+    model_facts_from(
         views,
         types,
-        &mut super::initial::provision::Legacy,
-        &mut |key, _| owner.fields_shared(key),
+        &mut |key| owner.fields_shared(key),
+        bounds,
+        storage,
     )
 }
 
-/// The ORIGINAL facts derivation for an actual already-constructed ModelSystem.
-/// Its original exhaustive field-getter call set has populated the same native
-/// StateModel cache. This is not a general standalone StateModel cold fallback.
-#[implements("FR-120-AC-29")]
-#[implements("FR-226-AC-13")]
-pub(super) fn model_facts_with_budget<B>(
-    owner: &crate::model::state::StateModel,
-    views: &[ModelView],
-    types: &TypeEnvironment,
-    budget: &mut B,
-) -> Result<ModelFacts, super::ObservationPreparationError>
-where
-    B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::model::footprint::FootprintBudget
-        + ?Sized,
-{
-    model_facts_using(
-        views,
-        types,
-        &mut super::initial::provision::Caller { budget },
-        &mut |key, provision| owner.prepared_fields_with_budget(key, provision.budget),
-    )
+type FieldsOf<'f> =
+    dyn FnMut(&DeclarationKey) -> Result<Option<Arc<Vec<StateField>>>, AdmissionFailure> + 'f;
+
+/// The identity of an admitted universe: a universe normalization
+/// admitted always names one, so a missing or malformed root is a fault.
+fn universe_identity(
+    universe: &crate::model::normalize::ObjectUniverse,
+    invariant: &'static str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<UniverseId, AdmissionFailure> {
+    use crate::model::normalize::UniverseIdentityError;
+    universe
+        .identity(bounds, storage)
+        .map_err(|error| match error {
+            UniverseIdentityError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+            UniverseIdentityError::NoRootType | UniverseIdentityError::Key(_) => fault(invariant),
+        })
 }
 
 #[implements("FR-120-AC-29")]
-#[implements("FR-226-AC-13")]
-
-fn model_facts_using<P: super::initial::provision::Provision>(
+fn model_facts_from(
     views: &[ModelView],
     types: &TypeEnvironment,
-    provision: &mut P,
-    fields: &mut impl FnMut(&DeclarationKey, &mut P) -> Result<Option<Arc<Vec<StateField>>>, P::Error>,
-) -> Result<ModelFacts, P::Error> {
+    fields: &mut FieldsOf<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelFacts, AdmissionFailure> {
     let mut navigation = Vec::new();
     let mut populations = Vec::new();
-    provision.step()?;
     for view in views {
-        provision.step()?;
+        bounds.poll()?;
         let identities = view.view.type_identities();
-        let object =
-            |key: &DeclarationKey, provision: &mut P| -> Result<Option<EffectiveId>, P::Error> {
-                provision.key_map(identities, key)?;
-                let Some(id) = identities.get(key) else {
-                    return Ok(None);
-                };
-                let id = provision.effective(id)?;
-                if provision.is_object_type(types, &id)? {
-                    Ok(Some(id))
-                } else {
-                    Ok(None)
-                }
-            };
-        provision.step()?;
+        let object = |key: &DeclarationKey| -> Option<EffectiveId> {
+            identities
+                .get(key)
+                .filter(|id| types.object_type_ref(id).is_some())
+                .cloned()
+        };
         for record in &view.view.domain_package().records {
-            provision.step()?;
+            bounds.poll()?;
             match record {
                 DomainPackageRecord::Relationship(relationship) => {
                     let (Some(source), Some(target)) = (
-                        object(&relationship.source.type_identity, provision)?,
-                        object(&relationship.target.type_identity, provision)?,
+                        object(&relationship.source.type_identity),
+                        object(&relationship.target.type_identity),
                     ) else {
                         continue;
                     };
@@ -490,47 +484,34 @@ fn model_facts_using<P: super::initial::provision::Provision>(
                                 .multiplicity
                                 .is_some_and(|bound| bound.upper.is_none_or(|upper| upper > 1)),
                         };
-                    provision.slot(&mut navigation)?;
                     navigation.push(NavigationRelationship {
-                        key: provision.key(&relationship.key)?,
+                        key: relationship.key.clone(),
                         source: end(&relationship.source, source),
                         target: end(&relationship.target, target),
                     });
                 }
                 DomainPackageRecord::Population(population) => {
                     let mut member_types = Vec::new();
-                    provision.step()?;
+                    let mut covered = Vec::new();
                     for member in &population.member_types {
-                        provision.step()?;
-                        provision.key_map(identities, member)?;
+                        bounds.poll()?;
                         let Some(effective) = identities.get(member) else {
                             continue;
                         };
-                        let Some(universe) =
-                            view.view.object_universe_with_work(member, &mut |units| {
-                                provision.units(units)
-                            })?
-                        else {
+                        covered.push(effective.clone());
+                        let Some(universe) = view.view.object_universe_of(member) else {
                             continue;
                         };
-                        let universe = provision
-                            .new_universe(universe, "population-member-universe-identity")?;
-                        provision.slot(&mut member_types)?;
-                        member_types.push((provision.effective(effective)?, universe));
+                        let universe = universe_identity(
+                            universe,
+                            "population-member-universe-identity",
+                            bounds,
+                            storage,
+                        )?;
+                        member_types.push((effective.clone(), universe));
                     }
-                    let mut covered = Vec::new();
-                    provision.step()?;
-                    for member in &population.member_types {
-                        provision.step()?;
-                        provision.key_map(identities, member)?;
-                        if let Some(effective) = identities.get(member) {
-                            provision.slot(&mut covered)?;
-                            covered.push(provision.effective(effective)?);
-                        }
-                    }
-                    provision.slot(&mut populations)?;
                     populations.push(PopulationDeclaration {
-                        key: provision.key(&population.key)?,
+                        key: population.key.clone(),
                         covered,
                         member_types,
                     });
@@ -539,33 +520,22 @@ fn model_facts_using<P: super::initial::provision::Provision>(
             }
         }
     }
-    provision.sort_keyed(&mut populations, |population| &population.key)?;
+    populations.sort_by(|left, right| left.key.cmp(&right.key));
     let mut object_types = BTreeMap::new();
-    provision.step()?;
     for view in views {
-        provision.step()?;
-        provision.step()?;
         for (key, effective) in view.view.type_identities() {
-            provision.step()?;
-            let Some(universe) = view
-                .view
-                .object_universe_with_work(key, &mut |units| provision.units(units))?
-            else {
+            bounds.poll()?;
+            let Some(universe) = view.view.object_universe_of(key) else {
                 continue;
             };
-            let fields = fields(key, provision)?.ok_or_else(|| {
-                P::Error::from(fault("state-object-type-has-no-checked-attributes"))
-            })?;
-            let universe = provision.new_universe(universe, "object-universe-unresolved")?;
-            provision.key_map(&object_types, key)?;
-            if !object_types.contains_key(key) {
-                provision.entry()?;
-            }
-            provision.key_map(&object_types, key)?;
+            let fields =
+                fields(key)?.ok_or_else(|| fault("state-object-type-has-no-checked-attributes"))?;
+            let universe =
+                universe_identity(universe, "object-universe-unresolved", bounds, storage)?;
             object_types.insert(
-                provision.key(key)?,
+                key.clone(),
                 ObjectObservationFacts {
-                    effective: provision.effective(effective)?,
+                    effective: effective.clone(),
                     universe,
                     fields,
                 },
@@ -576,15 +546,15 @@ fn model_facts_using<P: super::initial::provision::Provision>(
     let mut enumerator = PackagePopulations {
         rows: populations.iter(),
         completeness: &completeness,
+        bounds,
+        storage,
     };
-    let (catalog, static_rows) =
-        build_population_catalog(types, &mut enumerator, populations.len())
-            .map_err(P::Error::from)?;
+    let static_rows =
+        build_population_rows(types, &mut enumerator, populations.len(), bounds, storage)?;
     Ok(ModelFacts {
         navigation,
         populations,
         object_types,
-        catalog,
         static_rows,
     })
 }
@@ -636,15 +606,6 @@ impl ModelFacts {
         }
     }
 
-    #[implements("FR-226-AC-13")]
-    pub(super) fn admit_object_type_lookup<P: super::initial::provision::Provision>(
-        &self,
-        key: &DeclarationKey,
-        provision: &mut P,
-    ) -> Result<(), P::Error> {
-        provision.key_map(&self.object_types, key)
-    }
-
     pub(super) fn object_type(&self, key: &DeclarationKey) -> Option<&ObjectObservationFacts> {
         self.object_types.get(key)
     }
@@ -657,12 +618,14 @@ impl ModelFacts {
 
     pub(super) fn population_provenance(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<crate::model::object_environment::PopulationProvenance>, AdmissionFailure> {
         self.populations
             .iter()
             .map(|population| {
-                let node = crate::model::key::population_node_key(&population.key)
-                    .map_err(|_| super::fault("population-declaration-node-key"))?;
+                let node =
+                    crate::model::key::population_node_key(&population.key, bounds, storage)?;
                 Ok(crate::model::object_environment::PopulationProvenance::new(
                     population.key.clone(),
                     node,
@@ -701,6 +664,8 @@ pub(super) fn related_population_ids(extents: &[CheckedExtent], population: &str
 struct PackagePopulations<'a> {
     rows: std::slice::Iter<'a, PopulationDeclaration>,
     completeness: &'a BTreeMap<String, bool>,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl PopulationEnumerator<DeclarationKey> for PackagePopulations<'_> {
@@ -717,6 +682,8 @@ impl PopulationEnumerator<DeclarationKey> for PackagePopulations<'_> {
             declaration.key.clone(),
             declaration.covered.iter().cloned(),
             complete,
+            self.bounds,
+            self.storage,
         )
         .map(Some)
         .map_err(|_| PopulationEnumerationFailure {
@@ -779,6 +746,8 @@ pub(super) fn check_entries(
     facts: &ModelFacts,
     entries: &[RawEntry],
     listed: &Listed,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<CheckedExtent>, AdmissionFailure> {
     let mut admitted: Vec<CheckedExtent> = Vec::with_capacity(entries.len());
     let declared_populations: BTreeSet<&str> = facts
@@ -865,13 +834,18 @@ pub(super) fn check_entries(
             let source = checked_end(&instance.source, listed);
             let target = checked_end(&instance.target, listed);
             for (side, end, declared_end) in [
-                (EndSide::Source, &source, declared.source.clone()),
-                (EndSide::Target, &target, declared.target.clone()),
+                (EndSide::Source, &source, &declared.source),
+                (EndSide::Target, &target, &declared.target),
             ] {
                 let Some(reference) = &end.reference else {
                     continue;
                 };
-                if !types.conforms(reference.object_type().clone(), declared_end.object_type) {
+                if !types.conforms(
+                    reference.object_type(),
+                    &declared_end.object_type,
+                    bounds,
+                    storage,
+                )? {
                     return Err(refuse(
                         record("wrong-value-kind", &raw.relationship, index)
                             .with("end", end_name(side))
@@ -1104,6 +1078,8 @@ pub(super) fn build_extents(
     facts: ModelFacts,
     extents: &[CheckedExtent],
     completeness: &BTreeMap<String, bool>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<RelationshipExtents, AdmissionFailure> {
     let complete_populations = facts
         .populations
@@ -1116,6 +1092,8 @@ pub(super) fn build_extents(
         &facts,
         supplied_extents(extents)?,
         complete_populations,
+        bounds,
+        storage,
     )
 }
 
@@ -1155,14 +1133,17 @@ pub(super) fn admit_supplied_extents(
     facts: &ModelFacts,
     supplied: Vec<RelationshipExtent<DeclarationKey>>,
     complete_populations: Vec<DeclarationKey>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<RelationshipExtents, AdmissionFailure> {
-    RelationshipExtents::admit_with_catalog(
+    RelationshipExtents::admit_with_rows(
         types,
         facts.navigation.iter().cloned(),
         supplied,
-        facts.catalog.clone(),
         facts.static_rows.clone(),
         complete_populations,
+        bounds,
+        storage,
     )
 }
 
@@ -1195,6 +1176,8 @@ fn side_extents(
     facts: &ModelFacts,
     populations: &[RawPopulation],
     entries: &[RawEntry],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Extents, AdmissionFailure> {
     let mut listed: BTreeMap<(&str, &str), EffectiveId> = BTreeMap::new();
     for population in populations {
@@ -1221,7 +1204,7 @@ fn side_extents(
             .ok_or_else(|| fault("frame-link-end-unlisted"))?
             .clone();
         Ok((
-            object_reference(views, effective_type, &raw.key)?,
+            object_reference(views, effective_type, &raw.key, bounds, storage)?,
             raw.clone(),
         ))
     };
@@ -1263,14 +1246,16 @@ pub(super) fn first_link_change(
     post: (&[RawPopulation], &[RawEntry]),
     effect: &OperationEffect,
     deleted: &[SelectedObject],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<LinkFinding>, AdmissionFailure> {
     // A pair of snapshots that list no relationship has no link to compare.
     if pre.1.is_empty() && post.1.is_empty() {
         return Ok(None);
     }
-    let facts = model_facts(views, types)?;
-    let pre = side_extents(views, &facts, pre.0, pre.1)?;
-    let post = side_extents(views, &facts, post.0, post.1)?;
+    let facts = model_facts(views, types, bounds, storage)?;
+    let pre = side_extents(views, &facts, pre.0, pre.1, bounds, storage)?;
+    let post = side_extents(views, &facts, post.0, post.1, bounds, storage)?;
     let deleted: BTreeSet<(&str, &str)> = deleted
         .iter()
         .map(|object| (object.population.as_str(), object.key.as_str()))
