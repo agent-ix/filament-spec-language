@@ -133,3 +133,19 @@ pub(crate) fn effective_id(
     filament_exact::EffectiveId::construct(owner, original_key(package, node), bounds(), storage())
         .expect("an admissible fixture effective id")
 }
+
+/// The closed type environment of `composites` and `object_types`, admitted
+/// under the roomy context.
+pub(crate) fn type_environment(
+    composites: impl IntoIterator<Item = filament_semantic_value::declaration::CompositeDeclaration>,
+    object_types: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
+) -> filament_semantic_value::declaration::TypeEnvironment {
+    filament_semantic_value::declaration::TypeEnvironment::bounded(
+        composites,
+        object_types,
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        bounds(),
+        storage(),
+    )
+    .expect("an admissible fixture type environment")
+}
