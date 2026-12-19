@@ -643,6 +643,9 @@ pub mod spine_model;
 mod wide_integer_tests;
 
 #[cfg(test)]
+mod stop_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{compose, CompileRefusal, DependencyInput, ImportRefusal, SpineStage};
     use crate::limits::spine_limits::SpineLimits;

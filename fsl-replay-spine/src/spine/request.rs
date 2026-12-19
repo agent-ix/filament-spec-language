@@ -1320,13 +1320,11 @@ pub enum ClauseReadError {
     Stopped(Box<StopRecord>),
 }
 
-/// A kernel stop met while reading `member`: a value past a bound is the
-/// document's refusal, anything else is the read's stop.
+/// A kernel stop met while reading `member`: a bound, the deadline, a
+/// cancellation or a storage limit stops the read and is never a refusal of
+/// the document; only a semantic refusal is the document's own.
 fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
     match exec.stop_record(stop) {
-        Ok(record) if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit => {
-            invalid(member, "a value exceeds a value limit").into()
-        }
         Ok(record) => ClauseReadError::Stopped(record),
         Err(not_a_stop) => invalid(member, format!("{:?}", not_a_stop.0)).into(),
     }
@@ -2103,6 +2101,9 @@ pub fn canonical_function_arguments(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod stop_tests;
 
 #[cfg(test)]
 mod tests {
