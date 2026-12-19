@@ -5556,17 +5556,18 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             preparation::unit_copy::admit(decision, MapFunding::Native(native))?;
             native.work(1).map_err(BuildError::from)?;
         }
-        // Keep the original native factory. Its actual UnitTable copy is
-        // admitted above without repeating native affine folding. The
-        // actual native enum graph is registered through the same original
-        // owner before its new shallow reference; this does not qualify
-        // allocator recovery of the remaining original owned Clone paths.
-        let equality = CheckedEquality::from_admitted_decision(decision);
+        // The row owns a bounded copy of the admitted equality: operands,
+        // unit table and enum member index are reserved under the caller's
+        // storage budget, and a stop of the copy is this walk's stop. The
+        // IR row holds the equality behind an `Arc`; that one shared
+        // allocation is imposed by the row type and is not reserved here.
+        let equality = CheckedEquality::from_admitted_decision(decision)
+            .checked_copy(self.index.bounds, self.index.storage)?;
         let [left, right] = children.as_slice() else {
             return Err(fault("reader-equality-has-two-operands").into());
         };
         Ok((
-            NodeKind::Equality(operator, Box::new(equality), *left, *right),
+            NodeKind::Equality(operator, std::sync::Arc::new(equality), *left, *right),
             children,
         ))
     }
