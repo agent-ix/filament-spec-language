@@ -23,27 +23,29 @@
 //! positions after it are neither read nor charged. A filter that rejects a
 //! position keeps that position's value from being read.
 //!
-//! **Work and memory.** One work unit is charged at `temporal.visit` for each window position
-//! visited, whether or not its filter admits it, so a filtered scan pays
-//! for every position it reads. The values a window gathers are kept, and a
-//! window that would hold more than the run's `max_window_values` stops the
-//! evaluation. A quantile sorts the gathered values once; that sort is
-//! bounded by `max_window_values` and is not charged separately. A position
+//! **Steps and memory.** Each window position visited is one dispatch of the
+//! context's step counter, whether or not its filter admits it. The values a
+//! window gathers are kept, and a window that would hold more than the run's
+//! `max_window_values` stops the evaluation. A quantile sorts the gathered
+//! values once; the sort is bounded by `max_window_values`, and the spine that
+//! holds them is reserved from the context's pending owner. A position
 //! whose value is undefined holds no value, so the undefined position is
 //! reported and not the overflow it would otherwise have been the last to
 //! reach.
 
+use crate::context::EvalContext;
 use std::cmp::Ordering;
 
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedAggregate;
-use filament_exact::{Charge, ChargePoint, ComparisonOperator, Integer, Meter, Rational};
+use filament_exact::{ComparisonOperator, Integer, OrderingOperator, Rational};
 use filament_semantic_value::catalog::InternalFault;
 
 use super::finite_window::Valuation;
 use super::letters::{AtomReading, LetterStop, UndefinedCause};
+use super::numbers::{sort_by, Numbers};
 use super::plan::fault;
 use super::position::TemporalPosition;
 
@@ -54,7 +56,7 @@ pub const MAX_WINDOW_VALUES_SETTING: &str = "monitor.max_window_values";
 pub const DEFAULT_MAX_WINDOW_VALUES: u64 = 1 << 20;
 
 /// A past window `past[a, b]` with `a <= b` (ADR-024 WA-2).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum PastWindow {
     /// Positions `i - b` to `i - a`, under event-position.
     Positions {
@@ -89,8 +91,30 @@ pub enum TermRefusal {
     ZeroMinCount,
 }
 
+/// Why an [`AggregateTerm`] was not built: it is ill-formed, or a bound or an
+/// interruption stopped its checks.
+#[derive(Debug, PartialEq)]
+pub enum TermError {
+    /// The term is not well formed.
+    Refused(TermRefusal),
+    /// A kernel operation of the checks stopped.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<TermRefusal> for TermError {
+    fn from(refusal: TermRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<filament_exact::Stop> for TermError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 /// One aggregate over one window with its `min_count` (FR-194 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct AggregateTerm {
     kind: AggregateKind,
     window: PastWindow,
@@ -100,30 +124,43 @@ pub struct AggregateTerm {
 impl AggregateTerm {
     /// A term, refused when its window, quantile or `min_count` is
     /// ill-formed.
+    ///
+    /// # Errors
+    ///
+    /// [`TermError::Refused`] for an ill-formed term, [`TermError::Stopped`]
+    /// where a check stops at a bound or an interruption.
     pub fn new(
         kind: AggregateKind,
         window: PastWindow,
         min_count: u64,
-    ) -> Result<Self, TermRefusal> {
-        let zero = Rational::from_integer(Integer::zero());
+        numbers: &Numbers<'_>,
+    ) -> Result<Self, TermError> {
+        let zero = numbers.zero()?;
         match &window {
-            PastWindow::Positions { a, b } if a > b => return Err(TermRefusal::EmptyWindow),
-            PastWindow::Duration { a, b } if a > b => return Err(TermRefusal::EmptyWindow),
-            PastWindow::Duration { a, .. } if *a < zero => {
-                return Err(TermRefusal::NegativeDuration)
+            PastWindow::Positions { a, b } if a > b => return Err(TermRefusal::EmptyWindow.into()),
+            PastWindow::Duration { a, b } if numbers.holds(OrderingOperator::Greater, a, b)? => {
+                return Err(TermRefusal::EmptyWindow.into())
+            }
+            PastWindow::Duration { a, .. }
+                if numbers.holds(OrderingOperator::Less, a, &zero)? =>
+            {
+                return Err(TermRefusal::NegativeDuration.into())
             }
             PastWindow::Positions { .. } | PastWindow::Duration { .. } => {}
         }
         if let AggregateKind::Quantile(q) = &kind {
-            if *q <= zero || *q >= Rational::from_integer(Integer::one()) {
-                return Err(TermRefusal::QuantileOutOfRange);
+            let one = numbers.one()?;
+            if numbers.holds(OrderingOperator::LessOrEqual, q, &zero)?
+                || numbers.holds(OrderingOperator::GreaterOrEqual, q, &one)?
+            {
+                return Err(TermRefusal::QuantileOutOfRange.into());
             }
         }
         // FSpec FR-414: a `count` or `sum` over no values is 0, so its
         // `min_count` may be 0; `min`, `max`, `fraction` and `quantile` have
         // no value over an empty set.
         if min_count == 0 && !matches!(kind, AggregateKind::Count | AggregateKind::Sum) {
-            return Err(TermRefusal::ZeroMinCount);
+            return Err(TermRefusal::ZeroMinCount.into());
         }
         Ok(Self {
             kind,
@@ -169,10 +206,10 @@ impl WindowLimitReached {
 
 /// An observed trace as windows read it: how many positions it has and,
 /// when it is timestamped, each position's time stamp.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct WindowTrace(Stamps);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum Stamps {
     Positions { len: u64 },
     Timed(Vec<Rational>),
@@ -186,9 +223,20 @@ impl WindowTrace {
 
     /// A timestamped trace, one time stamp per position, refused when the
     /// stamps decrease.
-    pub fn timed(stamps: Vec<Rational>) -> Result<Self, WindowRefusal> {
-        if stamps.windows(2).any(|pair| pair[0] > pair[1]) {
-            return Err(WindowRefusal::TimestampsDecrease);
+    ///
+    /// # Errors
+    ///
+    /// [`LetterStop::Window`] where the stamps decrease, and the stop of a
+    /// comparison that stops at a bound or an interruption.
+    pub fn timed(stamps: Vec<Rational>, ctx: &EvalContext<'_>) -> Result<Self, LetterStop> {
+        let numbers = Numbers::of(ctx);
+        for pair in stamps.windows(2) {
+            let decreases = numbers
+                .holds(OrderingOperator::Greater, &pair[0], &pair[1])
+                .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
+            if decreases {
+                return Err(WindowRefusal::TimestampsDecrease.into());
+            }
         }
         Ok(Self(Stamps::Timed(stamps)))
     }
@@ -206,9 +254,10 @@ impl WindowTrace {
         &self,
         window: &PastWindow,
         position: u64,
-    ) -> Result<std::ops::Range<u64>, WindowRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<std::ops::Range<u64>, LetterStop> {
         if position >= self.len() {
-            return Err(WindowRefusal::OutsideTrace { position });
+            return Err(WindowRefusal::OutsideTrace { position }.into());
         }
         match (&self.0, window) {
             (Stamps::Positions { .. }, PastWindow::Positions { a, b }) => {
@@ -225,19 +274,45 @@ impl WindowTrace {
                 let now = upto
                     .last()
                     .ok_or(WindowRefusal::OutsideTrace { position })?;
-                let oldest = now.sub(b);
-                let newest = now.sub(a);
-                let lo = upto.partition_point(|stamp| *stamp < oldest);
-                let hi = upto.partition_point(|stamp| *stamp <= newest);
+                let numbers = Numbers::of(ctx);
+                let stopped = |stop| LetterStop::of_kernel(ctx, stop);
+                let oldest = numbers.sub(now, b).map_err(stopped)?;
+                let newest = numbers.sub(now, a).map_err(stopped)?;
+                let lo = partition_point(upto, |stamp| {
+                    numbers.holds(OrderingOperator::Less, stamp, &oldest)
+                })
+                .map_err(stopped)?;
+                let hi = partition_point(upto, |stamp| {
+                    numbers.holds(OrderingOperator::LessOrEqual, stamp, &newest)
+                })
+                .map_err(stopped)?;
                 let widen = |index: usize| u64::try_from(index).unwrap_or(u64::MAX);
                 Ok(widen(lo)..widen(hi.max(lo)))
             }
             (Stamps::Positions { .. }, PastWindow::Duration { .. })
             | (Stamps::Timed(_), PastWindow::Positions { .. }) => {
-                Err(WindowRefusal::WindowKindMismatch)
+                Err(WindowRefusal::WindowKindMismatch.into())
             }
         }
     }
+}
+
+/// The index of the first element of the partitioned `items` for which
+/// `before` is false, where `before` may stop.
+fn partition_point<T>(
+    items: &[T],
+    mut before: impl FnMut(&T) -> Result<bool, filament_exact::Stop>,
+) -> Result<usize, filament_exact::Stop> {
+    let (mut low, mut high) = (0_usize, items.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if before(&items[middle])? {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    Ok(low)
 }
 
 /// Why a window cannot be read on a trace.
@@ -260,7 +335,7 @@ pub enum WindowRefusal {
 
 /// What a [`WindowSource`] read at one position: the value, or the cause
 /// for which the filter, value or predicate there is undefined.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum WindowRead<T> {
     /// The read is defined.
     Defined(T),
@@ -271,8 +346,8 @@ pub enum WindowRead<T> {
 }
 
 /// Reads what an aggregate gathers at a trace position. The caller owns the
-/// observations and their expressions (FR-107); each method charges the
-/// meter for its own work. A run stop is `Err`; an undefined read is
+/// observations and their expressions (FR-107); each method does its own work
+/// under the context. A run stop is `Err`; an undefined read is
 /// [`WindowRead::Undefined`] and stops only the atom.
 pub trait WindowSource {
     /// Whether the term's filter holds at `position`; `true` when the term
@@ -280,7 +355,7 @@ pub trait WindowSource {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop>;
 
     /// The value expression at `position`. Read for `sum`, `min`, `max` and
@@ -288,21 +363,21 @@ pub trait WindowSource {
     fn value(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Rational>, LetterStop>;
 
     /// Whether the predicate of `fraction holds(P)` holds at `position`.
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop>;
 }
 
 /// What the observation owner supplies for an aggregate atom at one
 /// position (FR-516 "Window aggregate atoms"): the filter, value and predicate
 /// are the owner's, so the evaluator is handed their result.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum AggregateSample {
     /// The filter is false at the position, or the position is not admitted.
     Excluded,
@@ -342,20 +417,17 @@ impl AggregateSample {
 ///
 /// Nothing outside tests builds one yet: the package route's request carries
 /// no `aggregate_samples` until the package-route aggregates land (FR-516).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SampledWindow<'a> {
     samples: &'a [AggregateSample],
-    kind: AggregateKind,
+    kind: &'a AggregateKind,
 }
 
 impl<'a> SampledWindow<'a> {
     /// A source over `samples`, `samples[i]` being the sample at position
     /// `i`, for a term of `kind`.
-    pub fn new(samples: &'a [AggregateSample], kind: &AggregateKind) -> Self {
-        Self {
-            samples,
-            kind: kind.clone(),
-        }
+    pub fn new(samples: &'a [AggregateSample], kind: &'a AggregateKind) -> Self {
+        Self { samples, kind }
     }
 
     fn at(&self, position: TemporalPosition) -> Result<&'a AggregateSample, LetterStop> {
@@ -363,7 +435,7 @@ impl<'a> SampledWindow<'a> {
             .ok()
             .and_then(|index| self.samples.get(index))
             .ok_or_else(|| fault("aggregate-sample-unsupplied-position"))?;
-        if sample.is_taken_by(&self.kind) {
+        if sample.is_taken_by(self.kind) {
             Ok(sample)
         } else {
             Err(fault("aggregate-sample-kind").into())
@@ -375,7 +447,7 @@ impl WindowSource for SampledWindow<'_> {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         Ok(match self.at(position)? {
             AggregateSample::Excluded => WindowRead::Defined(false),
@@ -389,10 +461,13 @@ impl WindowSource for SampledWindow<'_> {
     fn value(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Rational>, LetterStop> {
         match self.at(position)? {
-            AggregateSample::Value(value) => Ok(WindowRead::Defined(value.clone())),
+            AggregateSample::Value(value) => Numbers::of(&*ctx)
+                .copy(value)
+                .map(WindowRead::Defined)
+                .map_err(|stop| LetterStop::of_kernel(&*ctx, stop)),
             AggregateSample::Undefined(cause) => Ok(WindowRead::Undefined(cause.clone())),
             AggregateSample::Excluded | AggregateSample::Holds(_) | AggregateSample::Counted => {
                 Err(fault("aggregate-sample-kind").into())
@@ -403,7 +478,7 @@ impl WindowSource for SampledWindow<'_> {
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         match self.at(position)? {
             AggregateSample::Holds(held) => Ok(WindowRead::Defined(*held)),
@@ -417,7 +492,7 @@ impl WindowSource for SampledWindow<'_> {
 
 /// An aggregate compared with a threshold: one atom of a monitor (ADR-024
 /// WA-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct AggregateAtom {
     term: AggregateTerm,
     operator: ComparisonOperator,
@@ -443,20 +518,25 @@ enum Reading {
 
 struct AggregateEvaluationCallbacks<'a> {
     retained: &'a mut dyn FnMut(usize),
-    visit: &'a mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
-    charge_meter: bool,
+    /// Counts the position for the caller's own discrete evidence counters;
+    /// the window steps the context itself.
+    visit: &'a mut dyn FnMut(&mut EvalContext<'_>) -> Result<(), LetterStop>,
 }
 
 impl Gathered {
-    fn new(kind: &AggregateKind) -> Self {
-        match kind {
+    fn new(kind: &AggregateKind, ctx: &EvalContext<'_>) -> Result<Self, LetterStop> {
+        Ok(match kind {
             AggregateKind::Count => Self::Count,
-            AggregateKind::Sum => Self::Sum(Rational::from_integer(Integer::zero())),
+            AggregateKind::Sum => Self::Sum(
+                Numbers::of(ctx)
+                    .zero()
+                    .map_err(|stop| LetterStop::of_kernel(ctx, stop))?,
+            ),
             AggregateKind::Min => Self::Min(None),
             AggregateKind::Max => Self::Max(None),
             AggregateKind::Fraction => Self::Fraction { holding: 0 },
             AggregateKind::Quantile(_) => Self::Quantile(Vec::new()),
-        }
+        })
     }
 
     /// What the aggregate reads at `position`, not yet folded in: the
@@ -465,18 +545,18 @@ impl Gathered {
         &self,
         source: &mut S,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Reading>, LetterStop> {
         Ok(match self {
             Self::Count => WindowRead::Defined(Reading::Nothing),
             Self::Sum(_) | Self::Min(_) | Self::Max(_) | Self::Quantile(_) => {
-                match source.value(position, meter)? {
+                match source.value(position, ctx)? {
                     WindowRead::Defined(value) => WindowRead::Defined(Reading::Value(value)),
                     WindowRead::Undefined(cause) => WindowRead::Undefined(cause),
                     WindowRead::Missing => WindowRead::Missing,
                 }
             }
-            Self::Fraction { .. } => match source.predicate(position, meter)? {
+            Self::Fraction { .. } => match source.predicate(position, ctx)? {
                 WindowRead::Defined(holds) => WindowRead::Defined(Reading::Holds(holds)),
                 WindowRead::Undefined(cause) => WindowRead::Undefined(cause),
                 WindowRead::Missing => WindowRead::Missing,
@@ -494,17 +574,33 @@ impl Gathered {
     }
 
     /// Fold in a reading of the kind [`Self::read`] returned.
-    fn fold(&mut self, reading: Reading) -> Result<(), InternalFault> {
+    fn fold(&mut self, reading: Reading, ctx: &EvalContext<'_>) -> Result<(), LetterStop> {
+        let numbers = Numbers::of(ctx);
+        let stopped = |stop| LetterStop::of_kernel(ctx, stop);
         match (self, reading) {
             (Self::Count, Reading::Nothing) => {}
-            (Self::Sum(total), Reading::Value(value)) => *total = total.add(&value),
+            (Self::Sum(total), Reading::Value(value)) => {
+                *total = numbers.add(total, &value).map_err(stopped)?;
+            }
             (Self::Min(least), Reading::Value(value)) => {
-                if least.as_ref().is_none_or(|held| value < *held) {
+                let smaller = match least.as_ref() {
+                    None => true,
+                    Some(held) => numbers
+                        .holds(OrderingOperator::Less, &value, held)
+                        .map_err(stopped)?,
+                };
+                if smaller {
                     *least = Some(value);
                 }
             }
             (Self::Max(greatest), Reading::Value(value)) => {
-                if greatest.as_ref().is_none_or(|held| value > *held) {
+                let larger = match greatest.as_ref() {
+                    None => true,
+                    Some(held) => numbers
+                        .holds(OrderingOperator::Greater, &value, held)
+                        .map_err(stopped)?,
+                };
+                if larger {
                     *greatest = Some(value);
                 }
             }
@@ -521,55 +617,62 @@ impl Gathered {
                 | Self::Fraction { .. }
                 | Self::Quantile(_),
                 Reading::Nothing | Reading::Value(_) | Reading::Holds(_),
-            ) => return Err(fault("reading-matches-aggregate")),
+            ) => return Err(fault("reading-matches-aggregate").into()),
         }
         Ok(())
     }
 
     /// The aggregate over `count >= 1` gathered values.
-    fn finish(self, kind: &AggregateKind, count: u64) -> Result<Rational, InternalFault> {
-        let missing = || fault("aggregate-has-a-gathered-value");
+    fn finish(
+        self,
+        kind: &AggregateKind,
+        count: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Rational, LetterStop> {
+        let numbers = Numbers::of(ctx);
+        let stopped = |stop| LetterStop::of_kernel(ctx, stop);
+        let missing = || LetterStop::from(fault("aggregate-has-a-gathered-value"));
         match self {
-            Self::Count => Ok(Rational::from_integer(Integer::from(count))),
+            Self::Count => numbers.from_count(count).map_err(stopped),
             Self::Sum(total) => Ok(total),
             Self::Min(value) | Self::Max(value) => value.ok_or_else(missing),
-            Self::Fraction { holding } => {
-                Rational::new(Integer::from(holding), Integer::from(count)).map_err(|_| missing())
-            }
-            Self::Quantile(mut values) => {
+            Self::Fraction { holding } => numbers
+                .ratio(&Integer::from(holding), &Integer::from(count))
+                .map_err(stopped),
+            Self::Quantile(values) => {
                 let AggregateKind::Quantile(q) = kind else {
-                    return Err(fault("quantile-state-has-a-quantile"));
+                    return Err(fault("quantile-state-has-a-quantile").into());
                 };
-                values.sort();
-                let rank = nearest_rank(q, count).ok_or_else(missing)?;
+                let mut order: Vec<usize> = (0..values.len()).collect();
+                sort_by(&mut order, |left, right| {
+                    numbers.order(&values[left], &values[right])
+                })
+                .map_err(stopped)?;
+                let rank = nearest_rank(q, count, &numbers)
+                    .map_err(stopped)?
+                    .ok_or_else(missing)?;
                 let index = usize::try_from(rank)
                     .ok()
                     .and_then(|rank| rank.checked_sub(1))
-                    .ok_or_else(missing)?;
-                slot_cloned(&values, index)
+                    .and_then(|index| order.get(index).copied())
+                    .ok_or_else(|| LetterStop::from(fault("quantile-rank-in-window")))?;
+                let value = values
+                    .get(index)
+                    .ok_or_else(|| LetterStop::from(fault("quantile-rank-in-window")))?;
+                numbers.copy(value).map_err(stopped)
             }
         }
     }
 }
 
-fn slot_cloned(values: &[Rational], index: usize) -> Result<Rational, InternalFault> {
-    values
-        .get(index)
-        .cloned()
-        .ok_or_else(|| fault("quantile-rank-in-window"))
-}
-
 /// `ceil(q * n)`, the 1-based rank of the nearest-rank quantile.
-fn nearest_rank(q: &Rational, n: u64) -> Option<u64> {
-    let scaled = q.mul(&Rational::from_integer(Integer::from(n)));
-    let denominator = filament_exact::NonZeroInteger::try_from(scaled.denominator()).ok()?;
-    let (floor, remainder) = scaled.numerator().div_mod_floor(denominator);
-    let rank = if remainder.is_zero() {
-        floor
-    } else {
-        floor.add(&Integer::one())
-    };
-    rank.to_u64()
+fn nearest_rank(
+    q: &Rational,
+    n: u64,
+    numbers: &Numbers<'_>,
+) -> Result<Option<u64>, filament_exact::Stop> {
+    let scaled = numbers.mul(q, &numbers.from_count(n)?)?;
+    Ok(numbers.ceiling(&scaled)?.to_u64())
 }
 
 impl AggregateAtom {
@@ -577,19 +680,31 @@ impl AggregateAtom {
     /// `threshold`: its kind, past window, `min_count` and comparison are the
     /// checked term's (FR-337-AC-15). No production caller yet: the package
     /// route that will build it from a package entry is a follow-up.
+    ///
+    /// # Errors
+    ///
+    /// The term's refusal or the stop of a copy or a check.
     pub fn of_checked(
         checked: &CheckedAggregate,
         threshold: Rational,
-    ) -> Result<Self, TermRefusal> {
-        let kind = checked.kind().clone();
+        numbers: &Numbers<'_>,
+    ) -> Result<Self, TermError> {
+        let kind = match checked.kind() {
+            AggregateKind::Count => AggregateKind::Count,
+            AggregateKind::Sum => AggregateKind::Sum,
+            AggregateKind::Min => AggregateKind::Min,
+            AggregateKind::Max => AggregateKind::Max,
+            AggregateKind::Fraction => AggregateKind::Fraction,
+            AggregateKind::Quantile(q) => AggregateKind::Quantile(numbers.copy(q)?),
+        };
         let window = match &checked.window() {
             AggregateWindow::Positions { lower, upper } => PastWindow::Positions {
                 a: *lower,
                 b: *upper,
             },
             AggregateWindow::Duration(window) => PastWindow::Duration {
-                a: window.lower().clone(),
-                b: window.upper().clone(),
+                a: numbers.copy(window.lower())?,
+                b: numbers.copy(window.upper())?,
             },
         };
         let operator = match checked.comparison() {
@@ -600,7 +715,7 @@ impl AggregateAtom {
             ClockOp::Greater => ComparisonOperator::Greater,
         };
         Ok(Self::new(
-            AggregateTerm::new(kind, window, checked.min_count())?,
+            AggregateTerm::new(kind, window, checked.min_count(), numbers)?,
             operator,
             threshold,
         ))
@@ -636,9 +751,9 @@ impl AggregateAtom {
         source: &mut S,
         max_window_values: u64,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
-        match self.evaluate_valuation(trace, source, max_window_values, position, meter)? {
+        match self.evaluate_valuation(trace, source, max_window_values, position, ctx)? {
             Valuation::True => Ok(AtomReading::True),
             Valuation::False => Ok(AtomReading::False),
             Valuation::Undefined(cause) => Ok(AtomReading::Undefined(cause)),
@@ -654,16 +769,9 @@ impl AggregateAtom {
         source: &mut S,
         max_window_values: u64,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Valuation, LetterStop> {
-        self.evaluate_observed(
-            trace,
-            source,
-            max_window_values,
-            position,
-            meter,
-            &mut |_| {},
-        )
+        self.evaluate_observed(trace, source, max_window_values, position, ctx, &mut |_| {})
     }
 
     /// [`Self::evaluate_valuation`] with a callback charged once for every
@@ -674,21 +782,20 @@ impl AggregateAtom {
         source: &mut S,
         max_window_values: u64,
         position: TemporalPosition,
-        meter: &mut Meter,
-        visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut dyn FnMut(&mut EvalContext<'_>) -> Result<(), LetterStop>,
     ) -> Result<Valuation, LetterStop> {
         let mut retained = |_| {};
         let mut callbacks = AggregateEvaluationCallbacks {
             retained: &mut retained,
             visit,
-            charge_meter: false,
         };
         self.evaluate_observed_with_visits(
             trace,
             source,
             max_window_values,
             position,
-            meter,
+            ctx,
             &mut callbacks,
         )
     }
@@ -701,29 +808,28 @@ impl AggregateAtom {
     /// read is the one evaluation a window pays for the value past the
     /// limit; it is held apart and folded in only once admitted, so the
     /// window never retains more than `max_window_values` values. If that
-    /// read exhausts the work budget the run stops `Incomplete` on the
-    /// budget, not on the limit.
+    /// read stops at a bound or an interruption the run stops `Incomplete`
+    /// on that stop, not on the limit.
     fn evaluate_observed<S: WindowSource>(
         &self,
         trace: &WindowTrace,
         source: &mut S,
         max_window_values: u64,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         retained: &mut dyn FnMut(usize),
     ) -> Result<Valuation, LetterStop> {
-        let mut visit = |_meter: &mut Meter| Ok(());
+        let mut visit = |_ctx: &mut EvalContext<'_>| Ok(());
         let mut callbacks = AggregateEvaluationCallbacks {
             retained,
             visit: &mut visit,
-            charge_meter: true,
         };
         self.evaluate_observed_with_visits(
             trace,
             source,
             max_window_values,
             position,
-            meter,
+            ctx,
             &mut callbacks,
         )
     }
@@ -734,25 +840,46 @@ impl AggregateAtom {
         source: &mut S,
         max_window_values: u64,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         callbacks: &mut AggregateEvaluationCallbacks<'_>,
     ) -> Result<Valuation, LetterStop> {
-        let window = trace.window(&self.term.window, position.index())?;
-        let mut gathered = Gathered::new(&self.term.kind);
+        let window = trace.window(&self.term.window, position.index(), &*ctx)?;
+        let mut gathered = Gathered::new(&self.term.kind, &*ctx)?;
+        // A quantile keeps every value it gathers, up to the limit and one
+        // read past it: the spine holding them is reserved up front.
+        let _spine = match gathered {
+            Gathered::Quantile(_) => {
+                let slots = window
+                    .end
+                    .saturating_sub(window.start)
+                    .min(max_window_values.saturating_add(1));
+                let bytes = slots.saturating_mul(
+                    u64::try_from(std::mem::size_of::<Rational>()).unwrap_or(u64::MAX),
+                );
+                Some(
+                    ctx.pending()
+                        .reserve(bytes)
+                        .map_err(|stop| LetterStop::of_kernel(&*ctx, stop))?,
+                )
+            }
+            Gathered::Count
+            | Gathered::Sum(_)
+            | Gathered::Min(_)
+            | Gathered::Max(_)
+            | Gathered::Fraction { .. } => None,
+        };
         let mut count = 0_u64;
         for index in window {
-            (callbacks.visit)(meter)?;
-            if callbacks.charge_meter {
-                meter.charge(Charge::new(ChargePoint::TemporalVisit))?;
-            }
+            (callbacks.visit)(ctx)?;
+            super::visit::visit(ctx)?;
             let at = TemporalPosition::new(index);
-            match source.admits(at, meter)? {
+            match source.admits(at, ctx)? {
                 WindowRead::Defined(true) => {}
                 WindowRead::Defined(false) => continue,
                 WindowRead::Undefined(cause) => return Ok(Valuation::Undefined(cause)),
                 WindowRead::Missing => return Ok(Valuation::Missing),
             }
-            let reading = match gathered.read(source, at, meter)? {
+            let reading = match gathered.read(source, at, ctx)? {
                 WindowRead::Defined(reading) => reading,
                 WindowRead::Undefined(cause) => return Ok(Valuation::Undefined(cause)),
                 WindowRead::Missing => return Ok(Valuation::Missing),
@@ -764,7 +891,7 @@ impl AggregateAtom {
                     position,
                 )));
             }
-            gathered.fold(reading)?;
+            gathered.fold(reading, &*ctx)?;
             (callbacks.retained)(gathered.retained());
             count += 1;
         }
@@ -776,8 +903,10 @@ impl AggregateAtom {
                 },
             )));
         }
-        let aggregate = gathered.finish(&self.term.kind, count)?;
-        let ordering: Ordering = aggregate.cmp(&self.threshold);
+        let aggregate = gathered.finish(&self.term.kind, count, &*ctx)?;
+        let ordering: Ordering = Numbers::of(&*ctx)
+            .order(&aggregate, &self.threshold)
+            .map_err(|stop| LetterStop::of_kernel(&*ctx, stop))?;
         Ok(if self.operator.holds(ordering) {
             Valuation::True
         } else {
@@ -788,10 +917,23 @@ impl AggregateAtom {
 
 #[cfg(test)]
 mod tests {
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+    use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::temporal::testing::{bounds, with_context};
+
+    fn ratio(numerator: i64, denominator: i64) -> Rational {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("a ratio")
+    }
 
     struct OneMissing;
 
@@ -799,7 +941,7 @@ mod tests {
         fn admits(
             &mut self,
             position: TemporalPosition,
-            _meter: &mut Meter,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<WindowRead<bool>, LetterStop> {
             Ok(if position.index() == 0 {
                 WindowRead::Missing
@@ -811,15 +953,15 @@ mod tests {
         fn value(
             &mut self,
             _position: TemporalPosition,
-            _meter: &mut Meter,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<WindowRead<Rational>, LetterStop> {
-            Ok(WindowRead::Defined(Rational::from_integer(Integer::one())))
+            Ok(WindowRead::Defined(ratio(1, 1)))
         }
 
         fn predicate(
             &mut self,
             _position: TemporalPosition,
-            _meter: &mut Meter,
+            _ctx: &mut EvalContext<'_>,
         ) -> Result<WindowRead<bool>, LetterStop> {
             Ok(WindowRead::Defined(true))
         }
@@ -827,23 +969,28 @@ mod tests {
 
     #[test]
     fn an_unlisted_aggregate_window_position_stays_missing() {
-        let term = AggregateTerm::new(AggregateKind::Sum, PastWindow::Positions { a: 0, b: 1 }, 1)
-            .expect("valid sum term");
-        let aggregate = AggregateAtom::new(
-            term,
-            ComparisonOperator::GreaterOrEqual,
-            Rational::from_integer(Integer::one()),
-        );
-        let value = aggregate
-            .evaluate_valuation(
-                &WindowTrace::positions(2),
-                &mut OneMissing,
-                DEFAULT_MAX_WINDOW_VALUES,
-                TemporalPosition::new(1),
-                &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        let bounds = bounds();
+        with_context(&bounds, |ctx| {
+            let term = AggregateTerm::new(
+                AggregateKind::Sum,
+                PastWindow::Positions { a: 0, b: 1 },
+                1,
+                &Numbers::of(&*ctx),
             )
-            .expect("missing is a valuation, not a fault");
-        assert_eq!(value, Valuation::Missing);
+            .expect("valid sum term");
+            let aggregate =
+                AggregateAtom::new(term, ComparisonOperator::GreaterOrEqual, ratio(1, 1));
+            let value = aggregate
+                .evaluate_valuation(
+                    &WindowTrace::positions(2),
+                    &mut OneMissing,
+                    DEFAULT_MAX_WINDOW_VALUES,
+                    TemporalPosition::new(1),
+                    ctx,
+                )
+                .expect("missing is a valuation, not a fault");
+            assert_eq!(value, Valuation::Missing);
+        });
     }
 
     /// Every position holds the value 1 and every filter admits.
@@ -853,7 +1000,7 @@ mod tests {
         fn admits(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut EvalContext<'_>,
         ) -> Result<WindowRead<bool>, LetterStop> {
             Ok(WindowRead::Defined(true))
         }
@@ -861,15 +1008,15 @@ mod tests {
         fn value(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut EvalContext<'_>,
         ) -> Result<WindowRead<Rational>, LetterStop> {
-            Ok(WindowRead::Defined(Rational::from_integer(Integer::one())))
+            Ok(WindowRead::Defined(ratio(1, 1)))
         }
 
         fn predicate(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut EvalContext<'_>,
         ) -> Result<WindowRead<bool>, LetterStop> {
             Ok(WindowRead::Defined(true))
         }
@@ -880,47 +1027,33 @@ mod tests {
     #[trace("TC-629")]
     #[test]
     fn a_quantile_window_never_retains_more_than_the_limit() {
-        let half = Rational::new(Integer::one(), Integer::from(2_i64)).expect("nonzero");
-        let term = AggregateTerm::new(
-            AggregateKind::Quantile(half),
-            PastWindow::Positions { a: 0, b: 3 },
-            1,
-        )
-        .expect("a well-formed term");
-        let atom = AggregateAtom::new(
-            term,
-            ComparisonOperator::GreaterOrEqual,
-            Rational::from_integer(Integer::zero()),
-        );
-        let mut retained = Vec::new();
-        let mut meter = Meter::new(filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
+        let bounds = bounds();
+        with_context(&bounds, |ctx| {
+            let term = AggregateTerm::new(
+                AggregateKind::Quantile(ratio(1, 2)),
+                PastWindow::Positions { a: 0, b: 3 },
+                1,
+                &Numbers::of(&*ctx),
+            )
+            .expect("a well-formed term");
+            let atom = AggregateAtom::new(term, ComparisonOperator::GreaterOrEqual, ratio(0, 1));
+            let mut retained = Vec::new();
+            let stop = atom.evaluate_observed(
+                &WindowTrace::positions(4),
+                &mut Ones,
+                2,
+                TemporalPosition::new(3),
+                ctx,
+                &mut |held| retained.push(held),
+            );
+            let Err(LetterStop::WindowLimit(limit)) = stop else {
+                panic!("the window stops at its retained position limit");
+            };
+            assert_eq!(
+                limit,
+                WindowLimitReached::at(2, 3, TemporalPosition::new(3))
+            );
+            assert_eq!(retained, vec![1, 2]);
         });
-        let stop = atom.evaluate_observed(
-            &WindowTrace::positions(4),
-            &mut Ones,
-            2,
-            TemporalPosition::new(3),
-            &mut meter,
-            &mut |held| retained.push(held),
-        );
-        let Err(LetterStop::WindowLimit(limit)) = stop else {
-            panic!("the window stops at its retained position limit");
-        };
-        assert_eq!(
-            limit,
-            WindowLimitReached::at(2, 3, TemporalPosition::new(3))
-        );
-        assert_eq!(retained, vec![1, 2]);
     }
 }
