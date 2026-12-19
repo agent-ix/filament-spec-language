@@ -211,7 +211,7 @@ impl Lowering<'_> {
         // option an enum member is inline too, its node being an
         // `enum_value`; any other payload is a node the `option_value` names.
         let mut term = if option_types.is_empty() || matches!(current_value, Value::Enum(_)) {
-            let literal = Self::literal_value(location, current_value, None)?;
+            let literal = Self::literal_value(self.exact(), location, current_value, None)?;
             let ty = self
                 .type_ref(current_type, location)?
                 .admitted()

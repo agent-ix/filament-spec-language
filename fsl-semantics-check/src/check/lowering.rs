@@ -3199,7 +3199,7 @@ impl<'a> Lowering<'a> {
             Some(Owner::Model(owner)) => owner.identity().to_owned(),
             _ => self.package_name.clone(),
         };
-        let mut operands = derived_operands(content);
+        let mut operands = derived_operands(content, self.exact()).map_err(stopped(location))?;
         if (content.node_tag, content.semantic_form) == (NodeTag::TimedModel, "clock_constraint") {
             for operand in &mut operands {
                 if let filament_exact::PathSegment::Node(key) = operand {
@@ -6804,7 +6804,7 @@ impl<'a> Lowering<'a> {
             // value it is the domain of its live slots.
             if let ValueType::Reference(owner_type) = node.at(*operand).value_type() {
                 if self
-                    .timed_place_slot(owner_type.clone(), field.name())
+                    .timed_place_slot(owner_type, field.name(), node.location())?
                     .is_some()
                 {
                     let owner = node.at(*operand);
@@ -7961,7 +7961,7 @@ impl<'a> Lowering<'a> {
                 None => {
                     let location = frame.node.location();
                     let element = element_type(frame.source.value_type(), location)?;
-                    let element = self.type_ref(&element, location)?;
+                    let element = self.type_ref(element, location)?;
                     let name = self.bind(binders, frame.slot, element, location)?;
                     frame.bound = Some((term, name));
                     let body = frame.body;
@@ -8207,12 +8207,10 @@ impl<'a> Lowering<'a> {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
         let (place, shape) = self
-            .timed_place_slot(owner_type.clone(), field)
+            .timed_place_slot(owner_type, field, location)?
             .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
         let selector_type = if shape.is_map() {
-            self.models
-                .iter()
-                .find_map(|model| model.clock_map_key_type(owner_type.clone(), field))
+            self.clock_map_key_type(owner_type, field, location)?
                 .ok_or_else(|| {
                     refuse(
                         location,
@@ -8441,7 +8439,7 @@ impl<'a> Lowering<'a> {
         // element, then lower the step under them.
         let node = frame.node;
         let element = element_type(frame.source.value_type(), node.location())?;
-        let element = self.type_ref(&element, node.location())?;
+        let element = self.type_ref(element, node.location())?;
         let accumulator_type = self.type_ref(node.value_type(), node.location())?;
         let accumulator = self.bind(
             binders,
@@ -8481,9 +8479,12 @@ impl<'a> Lowering<'a> {
         bound: CheckedNode<'n>,
     ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         if let NodeKind::Literal(CheckedLiteral(value @ Value::Integer(integer))) = bound.kind() {
-            let interval =
-                filament_exact::IntegerInterval::new(integer.clone(), integer.clone())
-                    .map_err(|_| refuse(bound.location(), CheckCause::UnrepresentableBound))?;
+            let exact = self.exact();
+            let interval = exact
+                .copy(integer)
+                .and_then(|lower| Ok((lower, exact.copy(integer)?)))
+                .and_then(|(lower, upper)| exact.interval(lower, upper))
+                .map_err(stopped(bound.location()))?;
             let term = self.literal_as(bound, value, &ValueType::Int(interval), None)?;
             self.retain_checked_node(bound, &term);
             return Ok(LowerStep::Lowered(CapturedLeaf::atomic(term)));
@@ -8555,17 +8556,14 @@ impl<'a> Lowering<'a> {
                 &self.package_name,
                 variant.owner(),
                 variant.case(),
+                self.exec.bounds(),
+                self.exec.storage(),
             )
-            .map_err(|_| {
-                fault(
-                    location,
-                    KeyFault::InvalidMemberKey(variant.owner().clone()),
-                )
-            })?;
+            .map_err(stopped(location))?;
             self.record(key.clone(), OccurrenceRole::Expression, location.clone());
             return Ok(LeafTerm::reference_node(key.into()));
         }
-        let literal = Self::literal_value(location, value, scalar)?;
+        let literal = Self::literal_value(self.exact(), location, value, scalar)?;
         let semantic_type = match scalar {
             Some(form) => NodeRef::from(self.scalar(form, location)?),
             None => self.type_ref(declared, location)?,
@@ -8583,14 +8581,19 @@ impl<'a> Lowering<'a> {
     /// both use.
     #[implements("FR-093-AC-33", "FR-093-AC-50")]
     pub(super) fn literal_value(
+        exact: super::exact_ops::Exact<'_>,
         location: &Location,
         value: &Value,
         scalar: Option<&'static str>,
     ) -> Result<LiteralValue, SemanticCheckRefusal> {
         Ok(match value {
             Value::Boolean(value) => LiteralValue::Boolean(*value),
-            Value::Integer(value) => LiteralValue::Integer(value.clone()),
-            Value::Rational(value) => LiteralValue::Rational(value.clone()),
+            Value::Integer(value) => {
+                LiteralValue::Integer(exact.copy(value).map_err(stopped(location))?)
+            }
+            Value::Rational(value) => {
+                LiteralValue::Rational(exact.copy_rational(value).map_err(stopped(location))?)
+            }
             Value::Decimal(value) => LiteralValue::decimal(value),
             Value::Float(value) => match value.width() {
                 filament_exact::IeeeWidth::Binary32 => {
@@ -8601,7 +8604,11 @@ impl<'a> Lowering<'a> {
             Value::Enum(member) => LiteralValue::Enum(member.variant().case().to_owned()),
             // FR-093-AC-33: a quantity literal is a `quantity` literal typed
             // by its unit's node; the magnitude is already reduced.
-            Value::Quantity(quantity) => LiteralValue::Quantity(quantity.magnitude().clone()),
+            Value::Quantity(quantity) => LiteralValue::Quantity(
+                exact
+                    .copy_rational(quantity.magnitude())
+                    .map_err(stopped(location))?,
+            ),
             // `absent` (STD-493 ruling): FSpec FR-322's `none` literal,
             // typed by its option node.
             Value::Option(option) if option.payload().is_none() => LiteralValue::None,
@@ -8627,8 +8634,10 @@ impl<'a> Lowering<'a> {
             Value::JsonObject(value) => LiteralValue::JsonObject(value.canonical_text().to_owned()),
             // A string written for a `Text` clause is a text literal of the
             // bare `text` scalar (IR joins the two).
-            Value::String(value) if scalar == Some("text") => LiteralValue::Text(value.clone()),
-            Value::String(value) => LiteralValue::String(value.clone()),
+            Value::String(value) if scalar == Some("text") => {
+                LiteralValue::Text(value.as_str().to_owned())
+            }
+            Value::String(value) => LiteralValue::String(value.as_str().to_owned()),
         })
     }
 
@@ -8771,12 +8780,12 @@ fn text_profile(value_type: &ValueType) -> Option<TextProfile> {
 }
 
 /// The element type of a collection type.
-fn element_type(
-    value_type: &ValueType,
+fn element_type<'v>(
+    value_type: &'v ValueType,
     location: &Location,
-) -> Result<ValueType, SemanticCheckRefusal> {
+) -> Result<&'v ValueType, SemanticCheckRefusal> {
     match value_type {
-        ValueType::Collection(collection) => Ok(collection.element().clone()),
+        ValueType::Collection(collection) => Ok(collection.element()),
         _ => Err(refuse(
             location,
             CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
@@ -9113,7 +9122,10 @@ fn copy_operands(
         .collect()
 }
 
-fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
+fn derived_operands(
+    content: &NodeContent,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
     use filament_exact::PathSegment;
     // The carrier is keyed by the protocol it names, not just by the
     // reference expression's source path (FR-092-AC-17).
@@ -9121,7 +9133,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     // an identity type by its kind (FSpec FR-322 "Protocol step identity
     // reads").
     if let BodyTerm::StepRead(term) = &content.body {
-        return match term.target() {
+        return Ok(match term.target() {
             Some(NodeRef::Admitted(target)) => vec![
                 PathSegment::Text(crate::check::step_read::field_wire(term.field()).to_owned()),
                 PathSegment::Node(target.clone()),
@@ -9130,14 +9142,14 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             None => vec![PathSegment::Text(
                 crate::check::step_read::identity_spelling(term.field()).to_owned(),
             )],
-        };
+        });
     }
     if content.node_tag == NodeTag::Protocol && content.semantic_form == "protocol_reference" {
         if let BodyTerm::Leaf(LeafTerm::Reference {
             target: NodeRef::Admitted(target),
         }) = &content.body
         {
-            return vec![PathSegment::Node(target.clone())];
+            return Ok(vec![PathSegment::Node(target.clone())]);
         }
     }
     match (content.node_tag, content.semantic_form) {
@@ -9156,16 +9168,16 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                     .cloned()
                     .map(PathSegment::Node)
             }));
-            return operands;
+            return Ok(operands);
         }
         (NodeTag::Expression, "clock_predicate") => {
             if let Some(operands) = clock_predicate_body_operands(&content.body) {
-                return operands;
+                return Ok(operands);
             }
         }
         (NodeTag::TimedModel, "clock_constraint") => {
-            if let Some(operands) = timed_body_operands(&content.body) {
-                return operands;
+            if let Some(operands) = timed_body_operands(&content.body, exact)? {
+                return Ok(operands);
             }
         }
         _ => {}
@@ -9192,7 +9204,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                         operands.push(PathSegment::Node(key.clone()));
                     }
                 }
-                return operands;
+                return Ok(operands);
             }
             // An operation's anchor is keyed by its declaring type and its
             // name, one node per operation whatever clause names it first.
@@ -9210,12 +9222,12 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                             }),
                         ) => operands.push(PathSegment::Node(key.clone())),
                         ("operation", BindingValue::Leaf(LeafTerm::Literal { value, .. })) => {
-                            operands.push(PathSegment::Text(literal_operand_text(value)));
+                            operands.push(PathSegment::Text(literal_operand_text(value, exact)?));
                         }
                         _ => {}
                     }
                 }
-                return operands;
+                return Ok(operands);
             }
             // A state transition's path has its named operands before the
             // operation identity, selected profile, member operator,
@@ -9267,7 +9279,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 if let NodeRef::Admitted(result_type) = &application.result_type {
                     operands.push(PathSegment::Node(result_type.clone()));
                 }
-                return operands;
+                return Ok(operands);
             }
             _ => {}
         }
@@ -9280,12 +9292,12 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             | NodeTag::Hybrid
             | NodeTag::BoundedDomain
     ) {
-        return walked_operands(content);
+        return walked_operands(content, exact);
     }
     let BodyTerm::Aggregate(aggregate) = &content.body else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    match content.node_tag {
+    Ok(match content.node_tag {
         NodeTag::CompositeType => aggregate
             .members
             .iter()
@@ -9326,7 +9338,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                             },
                         ) => unit = Some(key),
                         ("exponent", LeafTerm::Literal { value, .. }) => {
-                            exponent = Some(literal_operand_text(value));
+                            exponent = Some(literal_operand_text(value, exact)?);
                         }
                         _ => {}
                     }
@@ -9343,10 +9355,10 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 })
                 .collect()
         }
-        NodeTag::ScalarType if is_carried_quantity(content) => carried_quantity_operands(aggregate),
-        NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate),
+        NodeTag::ScalarType if is_carried_quantity(content) => carried_quantity_operands(aggregate, exact)?,
+        NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate, exact)?,
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The key operands of a `clock_predicate` body (FSpec FR-322 "Clock-reading
@@ -9411,10 +9423,19 @@ fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::
 /// the `clock_place` it names are their content, so a claim that names them
 /// holds the key the writer gives them.
 #[implements("FR-254-AC-14")]
-fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+fn timed_body_operands(
+    body: &BodyTerm,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<Vec<filament_exact::PathSegment>>, filament_exact::Stop> {
     use filament_exact::PathSegment;
 
-    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+    /// The bounds literal texts are spelled under, and the first stop met.
+    struct Spell<'e> {
+        exact: super::exact_ops::Exact<'e>,
+        stop: Option<filament_exact::Stop>,
+    }
+
+    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>, spell: &mut Spell<'_>) -> Option<()> {
         match term {
             LeafTerm::Reference {
                 target: NodeRef::Admitted(key),
@@ -9422,44 +9443,54 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
             LeafTerm::Literal {
                 ty: NodeRef::Admitted(ty),
                 value,
-            } => super::push_timed_literal(out, ty, &literal_operand_text(value)),
+            } => match literal_operand_text(value, spell.exact) {
+                Ok(text) => super::push_timed_literal(out, ty, &text),
+                Err(stop) => {
+                    spell.stop = Some(stop);
+                    return None;
+                }
+            },
             _ => return None,
         }
         Some(())
     }
-    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>, spell: &mut Spell<'_>) -> Option<()> {
         for member in &term.members {
             match member {
-                GroupMember::Leaf(term) => leaf(term, out)?,
+                GroupMember::Leaf(term) => leaf(term, out, spell)?,
                 GroupMember::Binding(binding) => {
                     super::push_timed_binding(out, &binding.name);
-                    leaf(&binding.value, out)?;
+                    leaf(&binding.value, out, spell)?;
                 }
             }
         }
         Some(())
     }
-    fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+    fn aggregate(
+        term: &AggregateTerm,
+        out: &mut Vec<PathSegment>,
+        spell: &mut Spell<'_>,
+    ) -> Option<()> {
         // A pending stack of members: a nested aggregate's members are pushed
         // in reverse, so they come before the members that follow it.
         let mut pending: Vec<&MemberTerm> = term.members.iter().rev().collect();
         while let Some(member) = pending.pop() {
             match member {
-                MemberTerm::Leaf(term) => leaf(term, out)?,
-                MemberTerm::Group(term) => group(term, out)?,
+                MemberTerm::Leaf(term) => leaf(term, out, spell)?,
+                MemberTerm::Group(term) => group(term, out, spell)?,
                 MemberTerm::Binding(binding) => {
                     super::push_timed_binding(out, &binding.name);
                     match &binding.value {
-                        BindingValue::Leaf(term) => leaf(term, out)?,
-                        BindingValue::Group(term) => group(term, out)?,
+                        BindingValue::Leaf(term) => leaf(term, out, spell)?,
+                        BindingValue::Group(term) => group(term, out, spell)?,
                         BindingValue::Aggregate(term) => {
                             pending.extend(term.members.iter().rev());
                         }
                         BindingValue::Tuple(tuple) => {
                             for member in &tuple.members {
                                 match member {
-                                    TupleMember::Leaf(term) => leaf(term, out)?,
-                                    TupleMember::Group(term) => group(term, out)?,
+                                    TupleMember::Leaf(term) => leaf(term, out, spell)?,
+                                    TupleMember::Group(term) => group(term, out, spell)?,
                                 }
                             }
                         }
@@ -9471,11 +9502,15 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
         Some(())
     }
     let BodyTerm::Aggregate(term) = body else {
-        return None;
+        return Ok(None);
     };
     let mut operands = Vec::new();
-    aggregate(term, &mut operands)?;
-    Some(operands)
+    let mut spell = Spell { exact, stop: None };
+    let closed = aggregate(term, &mut operands, &mut spell);
+    match spell.stop {
+        Some(stop) => Err(stop),
+        None => Ok(closed.map(|()| operands)),
+    }
 }
 
 /// Whether `content` is an integer or decimal range, whose path retains both
@@ -9499,7 +9534,10 @@ fn is_bounded_quantity(content: &NodeContent) -> bool {
 }
 
 /// The unit occurs once and each named endpoint retains its rational type.
-fn bounded_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::PathSegment> {
+fn bounded_quantity_operands(
+    aggregate: &AggregateTerm,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
     use filament_exact::PathSegment;
     let mut operands = Vec::with_capacity(7);
     for member in &aggregate.members {
@@ -9518,12 +9556,12 @@ fn bounded_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
             }) => {
                 operands.push(PathSegment::Text(binding.name.clone()));
                 operands.push(PathSegment::Node(ty.clone()));
-                operands.push(PathSegment::Text(literal_operand_text(value)));
+                operands.push(PathSegment::Text(literal_operand_text(value, exact)?));
             }
             _ => {}
         }
     }
-    operands
+    Ok(operands)
 }
 
 /// FSpec FR-322 "Derived type forms and forwarding": the operands of a
@@ -9532,7 +9570,10 @@ fn bounded_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
 /// `carrier` and `rounding` bindings, `T` the text type of the `rounding`
 /// literal. A binding the body lacks contributes no operand, so a truncated
 /// body gives the truncated path the strict reader refuses.
-fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::PathSegment> {
+fn carried_quantity_operands(
+    aggregate: &AggregateTerm,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
     use filament_exact::PathSegment;
     let mut unit = None;
     let mut carrier = None;
@@ -9563,7 +9604,7 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
                     ty: NodeRef::Admitted(text),
                     value,
                 },
-            ) => rounding = Some((text, literal_operand_text(value))),
+            ) => rounding = Some((text, literal_operand_text(value, exact)?)),
             _ => {}
         }
     }
@@ -9575,7 +9616,7 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
         operands.push(PathSegment::Node(text.clone()));
         operands.push(PathSegment::Text(mode));
     }
-    operands
+    Ok(operands)
 }
 
 /// An integer interval in canonical text (FSpec FR-322 "Formula intervals"):
@@ -9593,54 +9634,53 @@ fn interval_spelling(interval: filament_semantic_value::bound::TemporalInterval)
 /// `time:` then `[` or `(`, `<lo>..<hi>`, and `]` or `)`; each bound is its
 /// exact decimal when the expansion terminates and `numerator/denominator`
 /// otherwise; an open upper bound is `inf`.
-fn timed_interval_spelling(timed: &crate::value::member::TimedMember) -> String {
+fn timed_interval_spelling(
+    timed: &crate::value::member::TimedMember,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
     let lower = if timed.lower_closed { '[' } else { '(' };
     let close = if timed.upper_closed { ']' } else { ')' };
-    let upper = timed
-        .upper
-        .as_ref()
-        .map_or_else(|| "inf".to_owned(), exact_decimal_or_ratio);
-    format!(
+    let upper = match &timed.upper {
+        Some(upper) => exact_decimal_or_ratio(upper, exact)?,
+        None => "inf".to_owned(),
+    };
+    Ok(format!(
         "time:{lower}{}..{upper}{close}",
-        exact_decimal_or_ratio(&timed.lower)
-    )
+        exact_decimal_or_ratio(&timed.lower, exact)?
+    ))
 }
 
 /// `value` as its terminating decimal (no exponent, no trailing zero after
 /// the point, `0` for zero), else as `numerator/denominator` in lowest terms.
-fn exact_decimal_or_ratio(value: &filament_exact::Rational) -> String {
-    use filament_exact::Integer;
-    let ratio = || value.to_string();
-    let Ok(denominator) = filament_exact::NonZeroInteger::try_from(value.denominator()) else {
-        return ratio();
-    };
+fn exact_decimal_or_ratio(
+    value: &filament_exact::Rational,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
+    use filament_exact::{DivisionProfile, Integer};
+    let law = DivisionProfile::Truncating;
+    let denominator = value.denominator();
     // Strip the factors 2 and 5; the expansion terminates exactly when 1 remains.
-    let mut rest = denominator.get().clone();
+    let mut rest = exact.copy(denominator)?;
     let (mut twos, mut fives) = (0_u64, 0_u64);
     for (factor, count) in [(2_i64, &mut twos), (5_i64, &mut fives)] {
         let factor = Integer::from(factor);
-        let Ok(divisor) = filament_exact::NonZeroInteger::try_from(&factor) else {
-            return ratio();
-        };
-        loop {
-            let (quotient, remainder) = rest.div_rem_truncating(divisor);
-            if !remainder.is_zero() {
-                break;
-            }
-            rest = quotient;
+        while exact.remainder(law, &rest, &factor)?.is_zero() {
+            rest = exact.quotient(law, &rest, &factor)?;
             *count += 1;
         }
     }
     if rest != Integer::one() {
-        return ratio();
+        return exact.rational_text(value);
     }
     let places = twos.max(fives);
-    let scaled = value
-        .numerator()
-        .mul(&Integer::from(10_i64).pow(&Integer::from(places)));
-    let (digits, _) = scaled.div_rem_truncating(denominator);
+    let ten = Integer::from(10_i64);
+    let mut scaled = exact.copy(value.numerator())?;
+    for _ in 0..places {
+        scaled = exact.mul(&scaled, &ten)?;
+    }
+    let digits = exact.quotient(law, &scaled, denominator)?;
     let negative = digits.is_negative();
-    let mut text = digits.abs().to_string();
+    let mut text = exact.text(&exact.abs(&digits)?)?;
     let places = usize::try_from(places).unwrap_or(usize::MAX);
     if places > 0 {
         if text.len() <= places {
@@ -9651,15 +9691,22 @@ fn exact_decimal_or_ratio(value: &filament_exact::Rational) -> String {
     if negative {
         text.insert(0, '-');
     }
-    text
+    Ok(text)
 }
 
 /// The body-walk operands of [`derived_operands`].
 #[implements("FR-093-AC-78")]
-fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
-    use filament_exact::PathSegment;
-    struct Walk {
-        seen: HashSet<PathSegment>,
+fn walked_operands(
+    content: &NodeContent,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
+    use filament_exact::{PathSegment, PathSegmentView, Stop};
+    struct Walk<'e> {
+        exact: super::exact_ops::Exact<'e>,
+        /// The first stop a step met; the walk ends refused with it.
+        stop: Option<Stop>,
+        seen_text: HashSet<String>,
+        seen_nodes: HashSet<NodeKey>,
         operands: Vec<PathSegment>,
         /// Whether a repeated text operand is kept: integer and decimal ranges
         /// retain each named bound even when its text equals another bound's,
@@ -9668,12 +9715,27 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         /// Whether every operand position is kept (a computation node).
         keep_repeats: bool,
     }
-    impl Walk {
+    impl Walk<'_> {
+        fn fail(&mut self, stop: Stop) {
+            self.stop.get_or_insert(stop);
+        }
+        fn first_sight(&mut self, segment: &PathSegment) -> bool {
+            match segment {
+                PathSegment::Text(text) => self.seen_text.insert(text.clone()),
+                PathSegment::Node(key) => self.seen_nodes.insert(key.clone()),
+            }
+        }
         fn push(&mut self, segment: PathSegment) {
             let repeatable = self.keep_repeats
                 || (self.keep_text_repeats && matches!(segment, PathSegment::Text(_)));
-            if repeatable || self.seen.insert(segment.clone()) {
+            if repeatable || self.first_sight(&segment) {
                 self.operands.push(segment);
+            }
+        }
+        fn spelled(&mut self, text: Result<String, Stop>) {
+            match text {
+                Ok(text) => self.text(&text),
+                Err(stop) => self.fail(stop),
             }
         }
         fn text(&mut self, text: &str) {
@@ -9692,18 +9754,28 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             let NodeRef::Admitted(key) = node else {
                 return;
             };
-            if !self.keep_repeats && !self.seen.insert(PathSegment::Node(key.clone())) {
+            if !self.keep_repeats && !self.seen_nodes.insert(key.clone()) {
                 return;
             }
             self.operands
                 .push(PathSegment::Text(key.package().to_owned()));
-            self.operands.extend(key.path());
+            for segment in key.view().path() {
+                let segment = match segment {
+                    PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+                    PathSegmentView::Node(nested) => match owned_key(nested, self.exact) {
+                        Ok(nested) => PathSegment::Node(nested),
+                        Err(stop) => return self.fail(stop),
+                    },
+                };
+                self.operands.push(segment);
+            }
         }
         fn leaf(&mut self, leaf: &LeafTerm) {
             match leaf {
                 LeafTerm::Literal { ty, value } => {
                     self.node(ty);
-                    self.text(&literal_operand_text(value));
+                    let text = literal_operand_text(value, self.exact);
+                    self.spelled(text);
                 }
                 LeafTerm::Reference { target } => self.node(target),
                 LeafTerm::DependencyReference { node } => self.dependency(node),
@@ -9757,7 +9829,10 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         }
     }
     let mut walk = Walk {
-        seen: HashSet::new(),
+        exact,
+        stop: None,
+        seen_text: HashSet::new(),
+        seen_nodes: HashSet::new(),
         operands: Vec::new(),
         keep_text_repeats: retains_bound_text(content),
         keep_repeats: matches!(content.node_tag, NodeTag::Expression | NodeTag::Temporal),
@@ -9813,7 +9888,10 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 Some(Member::TemporalInterval {
                     interval: Some(interval),
                 }) => walk.text(&interval_spelling(*interval)),
-                Some(Member::TimedInterval(timed)) => walk.text(&timed_interval_spelling(timed)),
+                Some(Member::TimedInterval(timed)) => {
+                    let spelling = timed_interval_spelling(timed, walk.exact);
+                    walk.spelled(spelling);
+                }
                 // FSpec FR-322 "Named type arguments": the declaration is the
                 // member's operand, and an alias follows it.
                 Some(Member::TypeArgument { declaration, alias }) => {
@@ -9916,18 +9994,49 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             walk.node(semantic_type);
         }
     }
-    walk.operands
+    match walk.stop {
+        Some(stop) => Err(stop),
+        None => Ok(walk.operands),
+    }
+}
+
+/// An owned key equal to the one `view` borrows, admitted under `exact`'s
+/// bounds.
+fn owned_key(
+    view: filament_exact::NodeKeyView<'_>,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<NodeKey, filament_exact::Stop> {
+    use filament_exact::{PathSegment, PathSegmentView};
+    let path = view
+        .path()
+        .map(|segment| {
+            Ok(match segment {
+                PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+                PathSegmentView::Node(nested) => PathSegment::Node(owned_key(nested, exact)?),
+            })
+        })
+        .collect::<Result<Vec<_>, filament_exact::Stop>>()?;
+    NodeKey::construct(
+        view.package().to_owned(),
+        path,
+        view.ordinal(),
+        exact.bounds(),
+        exact.storage(),
+    )
 }
 
 /// A literal's text as a path operand.
-fn literal_operand_text(value: &LiteralValue) -> String {
-    match value {
+fn literal_operand_text(
+    value: &LiteralValue,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
+    Ok(match value {
         LiteralValue::Boolean(value) => value.to_string(),
-        LiteralValue::Integer(value) => value.to_string(),
+        LiteralValue::Integer(value) => exact.text(value)?,
         LiteralValue::Count(value) => value.to_string(),
         LiteralValue::Rational(value) | LiteralValue::Quantity(value) => {
             // A whole rational reads as its integer, as the wire writes it.
-            let text = value.to_string();
+            let text = exact.rational_text(value)?;
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
@@ -9943,7 +10052,7 @@ fn literal_operand_text(value: &LiteralValue) -> String {
         LiteralValue::Timestamp(value) => value.to_string(),
         LiteralValue::Bytes(value) | LiteralValue::JsonObject(value) => value.clone(),
         LiteralValue::None => "none".to_owned(),
-    }
+    })
 }
 
 /// The location of the `declaration` occurrence of the type declared as

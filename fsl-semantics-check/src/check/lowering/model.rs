@@ -177,7 +177,8 @@ fn collection_type(shape: ClockCollectionShape, inner: &str) -> String {
 pub(crate) fn clock_type_identity(
     value_type: &ValueType,
     nominal: impl Fn(&NodeKey) -> Option<String>,
-) -> Option<String> {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
     enum Part<'a> {
         Value(&'a ValueType),
         Text(&'static str),
@@ -194,7 +195,10 @@ pub(crate) fn clock_type_identity(
         };
         match value_type {
             ValueType::Composite(key) => {
-                output.push_str(&nominal(key).unwrap_or_else(|| key.to_string()))
+                match nominal(key) {
+                    Some(name) => output.push_str(&name),
+                    None => output.push_str(&exact.key_text(key)?),
+                }
             }
             ValueType::Option(inner) => {
                 output.push_str("Option<");
@@ -233,10 +237,10 @@ pub(crate) fn clock_type_identity(
             ValueType::String => output.push_str("ix://filament/native/String"),
             ValueType::Uuid => output.push_str("ix://filament/native/UUID"),
             ValueType::Timestamp => output.push_str("ix://filament/native/Timestamp"),
-            _ => return None,
+            _ => return Ok(None),
         }
     }
-    Some(output)
+    Ok(Some(output))
 }
 
 /// The element type of the rendered collection type `rendered`, read
@@ -915,9 +919,32 @@ impl AdmittedModel {
     /// its slot-presence binder even though the field is not ordinary data.
     pub(crate) fn clock_map_key_type(
         &self,
-        object: EffectiveId,
+        object: &EffectiveId,
         field_name: &str,
-    ) -> Option<ValueType> {
+        exact: crate::check::exact_ops::Exact<'_>,
+    ) -> Result<Option<ValueType>, filament_exact::Stop> {
+        let Some(key) = self.clock_map_key(object, field_name) else {
+            return Ok(None);
+        };
+        Ok(match key {
+            ValueTypeRef::Native(NativeValueType::Boolean) => Some(ValueType::Boolean),
+            ValueTypeRef::Native(NativeValueType::Text | NativeValueType::String) => {
+                Some(ValueType::String)
+            }
+            ValueTypeRef::Native(NativeValueType::Integer) => Some(ValueType::Integer),
+            ValueTypeRef::Native(NativeValueType::Uuid) => Some(ValueType::Uuid),
+            ValueTypeRef::Native(NativeValueType::Timestamp) => Some(ValueType::Timestamp),
+            ValueTypeRef::Native(NativeValueType::Bytes) => Some(ValueType::Bytes),
+            ValueTypeRef::Resolved(value_type) => {
+                Some(value_type.checked_copy(exact.bounds(), exact.storage())?)
+            }
+            _ => None,
+        })
+    }
+
+    /// The declared key type reference of the map-valued clock place field
+    /// `field_name` of `object`, through its aliases.
+    fn clock_map_key(&self, object: &EffectiveId, field_name: &str) -> Option<&ValueTypeRef> {
         let place = self.places.iter().find(|place| {
             self.conforms(object.clone(), place.owner.clone())
                 && matches!(
@@ -949,18 +976,7 @@ impl AdmittedModel {
             };
             key = &alias.target;
         }
-        match key {
-            ValueTypeRef::Native(NativeValueType::Boolean) => Some(ValueType::Boolean),
-            ValueTypeRef::Native(NativeValueType::Text | NativeValueType::String) => {
-                Some(ValueType::String)
-            }
-            ValueTypeRef::Native(NativeValueType::Integer) => Some(ValueType::Integer),
-            ValueTypeRef::Native(NativeValueType::Uuid) => Some(ValueType::Uuid),
-            ValueTypeRef::Native(NativeValueType::Timestamp) => Some(ValueType::Timestamp),
-            ValueTypeRef::Native(NativeValueType::Bytes) => Some(ValueType::Bytes),
-            ValueTypeRef::Resolved(value_type) => Some((**value_type).clone()),
-            _ => None,
-        }
+        Some(key)
     }
 
     /// The effective identity of the object type declared under `key`.
