@@ -15,10 +15,10 @@
 
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_exact::{
-    admit_text, form_collection, AdmittedCharge, CardinalityBound, Charge, ChargePoint,
+    admit_text, form_collection, AdmittedCharge, Cancel, CardinalityBound, Charge, ChargePoint,
     CollectionKind, CollectionType, Decimal, Incomplete, InjectedDenial, Integer, IntegerInterval,
-    LimitKind, Meter, Outcome, ScalarLimits, Text, TextPayload, TextProfile, TextType, Value,
-    ValueType,
+    LimitKind, Meter, Outcome, Rational, ScalarLimits, Text, TextPayload, TextProfile, TextType,
+    Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -29,9 +29,30 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::num::NonZeroU64;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// FR-255: the published default of `accounting.work_units`.
 const DEFAULT_WORK_UNITS: u64 = 1_000_000;
+
+/// The measurement pass runs ordinary successes with deliberately finite
+/// ceilings, far above the admitted fixture values. This keeps the baseline
+/// independent of `u64::MAX` while leaving room for future fixture growth.
+const HIGH_FINITE: u64 = 1 << 40;
+
+const HIGH_FINITE_LIMITS: ScalarLimits = ScalarLimits {
+    integer_bits: HIGH_FINITE,
+    decimal_digits: HIGH_FINITE,
+    scale_expansion: HIGH_FINITE,
+    text_input_bytes: HIGH_FINITE,
+    text_scalars: HIGH_FINITE,
+    normalized_scalars: HIGH_FINITE,
+    unit_edges: HIGH_FINITE,
+    value_occurrences: HIGH_FINITE,
+    work_units: HIGH_FINITE,
+    result_units: HIGH_FINITE,
+    projection_bytes: HIGH_FINITE,
+};
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
@@ -73,6 +94,7 @@ const UNIT: &str = "dimension Time;\n\
  record Chain { head: Int[0, 9]; tail: Chain?; }\n\
  function integer_sum using v(a: Integer, b: Integer): Integer pure { a + b }\n\
  function decimal_sum using v(a: Decimal[0, 2000000; 0, 3; exact], b: Decimal[0, 2000000; 0, 3; exact]): Decimal[0, 2000000; 0, 3; exact] pure { a + b }\n\
+ function rational_sum using v(a: Rational[0, 1; 1, 100], b: Rational[0, 1; 1, 100]): Rational[0, 2; 1, 100] pure { a + b }\n\
  function text_order using v(a: Text[0, 16; nfd], b: Text[0, 16; nfd]): Boolean pure { a < b }\n\
  function unit_chain using v(): Boolean pure { convert<Quantity<s>>(5 us) = 5 s }\n\
  function two_elements using v(): Sequence<Integer>[0, 16] pure { sequence[1, 2] }\n\
@@ -535,7 +557,33 @@ fn exercise(package: &CheckedPackage, case: &Case) {
     let kind = case.counter;
     let arguments = (case.arguments)();
     let rendered_arguments = format!("{arguments:?}");
-    let full = call(package, case.function, arguments.clone(), UNLIMITED);
+    // Count allocations on the route call itself. This is process-allocation
+    // evidence, not a replacement for the storage owner's reservation count:
+    // the package and arguments are prepared before the measured closure.
+    let poll_times = Arc::new(Mutex::new(Vec::new()));
+    let observed_polls = Arc::clone(&poll_times);
+    let cancel = Cancel::observing(move || {
+        observed_polls
+            .lock()
+            .expect("cancel poll timestamp lock")
+            .push(Instant::now());
+    });
+    let mut measured = None;
+    let allocations = allocation_counter::measure(|| {
+        measured = Some(call_on(
+            package,
+            case.function,
+            arguments.clone(),
+            Meter::new(HIGH_FINITE_LIMITS).with_cancel(cancel),
+        ));
+    });
+    let full = measured.expect("the route call ran while measuring allocations");
+    let poll_times = poll_times.lock().expect("cancel poll timestamps");
+    let max_poll_gap_ns = poll_times
+        .windows(2)
+        .map(|pair| pair[1].saturating_duration_since(pair[0]).as_nanos())
+        .max()
+        .unwrap_or(0);
     assert!(
         matches!(full.outcome, Outcome::Completed(_)),
         "{kind:?}: a sufficient meter completes: {:?}",
@@ -543,6 +591,32 @@ fn exercise(package: &CheckedPackage, case: &Case) {
     );
     let log = full.log();
     let used = case.expected_usage;
+    let route_peaks = case
+        .expected_sizes
+        .iter()
+        .map(|(point, _)| {
+            let peak = log
+                .iter()
+                .filter(|charge| charge.point == *point)
+                .filter_map(|charge| requested(charge, kind))
+                .max();
+            format!("{point:?}={peak:?}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    eprintln!(
+        "QSL4938 value-measure route=fsl-eval function={} setting={} peak={} charge_points=[{}] allocated_bytes={} peak_live_bytes={} live_bytes_after_call={} cancel_polls={} max_poll_gap_ns={} location=fsl-eval/tests/it/accounting_boundaries.rs::{}",
+        case.function,
+        kind.as_str(),
+        full.meter.consumed(kind),
+        route_peaks,
+        allocations.bytes_total,
+        allocations.bytes_max,
+        allocations.bytes_current,
+        poll_times.len(),
+        max_poll_gap_ns,
+        case.function,
+    );
     assert_eq!(
         full.meter.consumed(kind),
         used,
@@ -738,6 +812,44 @@ fn every_accounting_counter_has_zero_exact_and_one_short_evidence() {
     for case in &cases {
         exercise(&package, case);
     }
+    let rational = call(
+        &package,
+        "rational_sum",
+        vec![
+            Value::Rational(
+                Rational::new(Integer::from(1_i64), Integer::from(2_i64))
+                    .expect("a nonzero denominator"),
+            ),
+            Value::Rational(
+                Rational::new(Integer::from(1_i64), Integer::from(4_i64))
+                    .expect("a nonzero denominator"),
+            ),
+        ],
+        HIGH_FINITE_LIMITS,
+    );
+    assert!(matches!(rational.outcome, Outcome::Completed(_)));
+    let rational_log = rational.log();
+    let integer_bits = rational.meter.consumed(LimitKind::IntegerBits);
+    let points = [
+        ChargePoint::RationalArithmeticOperands,
+        ChargePoint::RationalArithmeticArithmetic,
+        ChargePoint::RationalArithmeticNormalize,
+        ChargePoint::RationalArithmeticResultRetain,
+    ]
+    .into_iter()
+    .map(|point| {
+        let peak = rational_log
+            .iter()
+            .filter(|charge| charge.point == point)
+            .filter_map(|charge| requested(charge, LimitKind::IntegerBits))
+            .max();
+        format!("{point:?}={peak:?}")
+    })
+    .collect::<Vec<_>>()
+    .join(",");
+    eprintln!(
+        "QSL4938 value-measure route=fsl-eval function=rational_sum setting=integer_bits peak={integer_bits} charge_points=[{points}] location=fsl-eval/tests/it/accounting_boundaries.rs::rational_sum"
+    );
 }
 
 /// TC-137 / FR-049-AC-7: a fixture that charges none of nine counters
@@ -935,6 +1047,36 @@ fn a_work_units_overflow_is_the_meters_incomplete_record() {
             retry.meter.consumed(kind),
             "{kind:?}: fresh retry usage"
         );
+    }
+}
+
+/// A size request beyond `u64::MAX` is incomplete for every value dimension;
+/// the exact needed amount is preserved instead of wrapping or saturating.
+#[trace("TC-137", "NFR-009-AC-3")]
+#[test]
+fn value_size_overflow_is_exact_for_every_size_dimension() {
+    let size_dimensions = [
+        LimitKind::IntegerBits,
+        LimitKind::DecimalDigits,
+        LimitKind::ScaleExpansion,
+        LimitKind::TextInputBytes,
+        LimitKind::TextScalars,
+        LimitKind::NormalizedScalars,
+        LimitKind::UnitEdges,
+        LimitKind::ValueOccurrences,
+    ];
+    let needed = Integer::from(u64::MAX).add(&Integer::from(1_u64));
+    for kind in size_dimensions {
+        let mut meter = Meter::new(UNLIMITED);
+        let stop = meter
+            .charge(Charge::new(ChargePoint::FunctionCall).exact_size(kind, needed.clone()))
+            .expect_err("the exact size is above the representable bound");
+        assert_eq!(stop.limit_kind, kind);
+        assert_eq!(stop.limit, u64::MAX);
+        assert_eq!(stop.consumed, 0);
+        assert_eq!(stop.next_charge, needed);
+        assert_eq!(stop.charge_point, ChargePoint::FunctionCall);
+        assert_eq!(meter.consumed(kind), 0, "{kind:?}: denied before admission");
     }
 }
 

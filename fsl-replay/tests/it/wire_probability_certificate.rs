@@ -189,7 +189,8 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
 }
 
 fn admitted_request(wire: ReplayRequestWire) -> ReplayRequest {
-    fsl_replay::decode_replay_request(wire, ReplayLimits::default()).expect("the replay request admits")
+    fsl_replay::decode_replay_request(wire, ReplayLimits::default())
+        .expect("the replay request admits")
 }
 
 fn conflicting_identity_wire(
@@ -371,6 +372,8 @@ fn conflicting_identity_wire(
 fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
     let cancel = Cancel::new();
     let (wire, item) = wire_and_item(&cancel, 0, None);
+    let package_bytes = wire.package.bytes().len();
+    let document_bytes = wire.documents.iter().map(Vec::len).sum::<usize>();
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: item,
@@ -389,6 +392,7 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
             .expect("the certificate document is well formed");
 
     let packages = package_input([MODEL]).expect("the model package admits");
+    let _ = fsl_replay_certificate_check::test_support::take_retained_bytes_measurement();
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -396,6 +400,14 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
         &certificate,
         limits(),
         &cancel,
+    );
+    let retained = fsl_replay_certificate_check::test_support::take_retained_bytes_measurement();
+    eprintln!(
+        "QSL4938 checker-measure route=wire-probability-certificate outcome=no-initial-state package_input_bytes={} decoded_document_bytes={} checker_retained_bytes={} checker_retained_peak_bytes={} location=fsl-replay/tests/it/wire_probability_certificate.rs::wire_facade_returns_no_initial_state_for_a_well_formed_claim_document",
+        package_bytes,
+        document_bytes,
+        retained.total,
+        retained.peak,
     );
     assert_eq!(
         result.expect("the wire request checks"),

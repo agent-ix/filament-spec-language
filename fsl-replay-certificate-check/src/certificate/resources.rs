@@ -91,7 +91,10 @@ impl<'m, 'c> Scope<'m, 'c> {
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), CheckerResourceRefusal> {
         let bytes = u64::try_from(bytes).map_err(|_| CheckerResourceRefusal::SizeOverflow)?;
-        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))
+        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))?;
+        #[cfg(feature = "test-support")]
+        crate::test_support::record_retained_bytes(bytes);
+        Ok(())
     }
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
@@ -459,6 +462,28 @@ mod tests {
             result_units: 1000,
             projection_bytes: 1000,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn retained_measurement_tracks_only_successful_owner_charges() {
+        let _ = crate::test_support::take_retained_bytes_measurement();
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
+        let mut resources = CheckerResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+        };
+        assert_eq!(resources.retain(37), Ok(()));
+        assert_eq!(resources.retain(19), Ok(()));
+        assert_eq!(
+            crate::test_support::take_retained_bytes_measurement(),
+            crate::test_support::RetainedBytesMeasurement {
+                total: 56,
+                peak: 56,
+            }
+        );
     }
 
     // Resource component control; full product/trace acceptance is exercised

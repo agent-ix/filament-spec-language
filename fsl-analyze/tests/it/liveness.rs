@@ -987,7 +987,30 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             "{printed}"
         );
     }
-    assert!(!matches!(run(None).value(), TerminalValue::Incomplete(_)));
+    // QSL-4938 measurement: find the minimum finite retained-byte grant that
+    // completes this four-state search. This reports the existing owner
+    // accounting directly, rather than substituting process RSS or allocation
+    // totals for the model-check storage reservation.
+    let mut denied = 1_024_u64;
+    let mut admitted = 1 << 30;
+    assert!(!matches!(
+        run(Some(admitted)).value(),
+        TerminalValue::Incomplete(_)
+    ));
+    while admitted - denied > 1 {
+        let middle = denied + (admitted - denied) / 2;
+        if matches!(run(Some(middle)).value(), TerminalValue::Incomplete(_)) {
+            denied = middle;
+        } else {
+            admitted = middle;
+        }
+    }
+    eprintln!(
+        "QSL4938 storage-measure route=fsl-analyze owner=AnalysisRetainedBytes four_product_states={} minimum_admitted_bytes={} previous_denial_bytes={} location=fsl-analyze/tests/it/liveness.rs::a_liveness_run_charges_each_product_state_to_retained_bytes",
+        4,
+        admitted,
+        denied,
+    );
 }
 
 /// FR-126-AC-3: monitor states and bindings that share a canonical model key

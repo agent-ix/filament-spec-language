@@ -57,6 +57,9 @@ pub mod probability_certificate_wire;
 pub mod refinement;
 pub mod request;
 pub mod settlement_diagnostics;
+/// Test-only counters for owner-retained bytes during one checker call.
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod task_candidates;
 /// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {
