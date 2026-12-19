@@ -114,10 +114,9 @@ fn malformed_entry_text(entry: &MalformedEntry) -> String {
             second.as_str(),
             rust.as_str()
         ),
-        MalformedEntry::UnknownValueMember(member) => format!(
-            "the value type declares no member `{}`",
-            member.as_str()
-        ),
+        MalformedEntry::UnknownValueMember(member) => {
+            format!("the value type declares no member `{}`", member.as_str())
+        }
         MalformedEntry::DuplicateValueMember(member) => {
             format!("value member `{}` is mapped twice", member.as_str())
         }
@@ -127,9 +126,7 @@ fn malformed_entry_text(entry: &MalformedEntry) -> String {
         MalformedEntry::UnknownTuplePosition(position) => {
             format!("the tuple declares no position `{position}`")
         }
-        MalformedEntry::ResultViewForUnit => {
-            "the operation has no result value to view".to_owned()
-        }
+        MalformedEntry::ResultViewForUnit => "the operation has no result value to view".to_owned(),
     }
 }
 

@@ -2,13 +2,13 @@
 //! Native source identity, effective certification, and byte-read cap refusal.
 
 use super::*;
-#[cfg(test)]
-use crate::proof_result::TerminalRecord;
 use crate::model_check::outcome::AppliedReduction;
 #[cfg(test)]
 use crate::proof_result::retention::RetainedUncertifiedProofExt as _;
 #[cfg(test)]
 use crate::proof_result::InconclusiveCause;
+#[cfg(test)]
+use crate::proof_result::TerminalRecord;
 #[cfg(test)]
 use crate::result::terminal_data::IncompleteCause;
 #[cfg(test)]
@@ -46,7 +46,9 @@ pub fn basis_buffer(value: &TerminalValue) -> *const AppliedReduction {
 }
 
 /// Attach the fixture's original diagnostic stream to the record.
-pub fn with_stream<A>(record: crate::proof_result::TerminalStorage<A>) -> crate::proof_result::TerminalStorage<A> {
+pub fn with_stream<A>(
+    record: crate::proof_result::TerminalStorage<A>,
+) -> crate::proof_result::TerminalStorage<A> {
     use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
     let grant = DiagnosticGrant {
         retained_bytes: 4096,

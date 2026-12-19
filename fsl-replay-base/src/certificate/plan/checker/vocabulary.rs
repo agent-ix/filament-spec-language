@@ -182,7 +182,11 @@ impl<'a> SourcePlanSelection<'a> {
         declaration: &'a CheckedSynthesis,
         policies: &'a [&'a TemporalClauseNode],
     ) -> Self {
-        Self { package, declaration, policies }
+        Self {
+            package,
+            declaration,
+            policies,
+        }
     }
 
     /// Source authority of the already bound identities.

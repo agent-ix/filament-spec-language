@@ -1443,9 +1443,11 @@ pub fn finish_summary<'a>(
     match (transition.get("step").and_then(Json::as_str), summary) {
         (Some("finish"), None) => Err(WireDefectKind::Missing),
         (Some("finish"), Some(value)) => match value.as_str() {
-            Some(text) => super::recording_vocabulary::ConformanceRecoveryOutcome::from_summary(text)
-                .map(|_| Some(text))
-                .ok_or(WireDefectKind::Invalid),
+            Some(text) => {
+                super::recording_vocabulary::ConformanceRecoveryOutcome::from_summary(text)
+                    .map(|_| Some(text))
+                    .ok_or(WireDefectKind::Invalid)
+            }
             None => Err(WireDefectKind::WrongKind),
         },
         (_, Some(_)) => Err(WireDefectKind::UnknownMember),
@@ -3276,22 +3278,23 @@ pub fn package_graph_undefined_occurrence(
         return claim.cloned();
     };
     let expression = filament_exact::Role::new("expression");
-    let at = |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
-        projection
-            .located_applications()
-            .find(|(found, occurrence)| {
-                *found == location && *occurrence.origin().role() == expression
-            })
-            .map(|(_, occurrence)| occurrence.clone())
-            .or_else(|| {
-                // A clause body's root is the location the evaluator reports
-                // for the clause as a whole.
-                let root = projection.root();
-                (projection.location(root) == Some(location))
-                    .then(|| projection.occurrence(root).cloned())
-                    .flatten()
-            })
-    };
+    let at =
+        |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
+            projection
+                .located_applications()
+                .find(|(found, occurrence)| {
+                    *found == location && *occurrence.origin().role() == expression
+                })
+                .map(|(_, occurrence)| occurrence.clone())
+                .or_else(|| {
+                    // A clause body's root is the location the evaluator reports
+                    // for the clause as a whole.
+                    let root = projection.root();
+                    (projection.location(root) == Some(location))
+                        .then(|| projection.occurrence(root).cloned())
+                        .flatten()
+                })
+        };
     if let Some(claim) = claim {
         for role in [
             filament_checked::model::state_graph::PredicateRole::From,

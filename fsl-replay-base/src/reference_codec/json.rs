@@ -291,9 +291,11 @@ impl<'d> NumberHints<'d> {
                     admission.reserve(digits)?;
                     let mut text = String::new();
                     text.try_reserve_exact(digits).map_err(|_| {
-                        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested: digits,
-                        })
+                        ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: digits,
+                            },
+                        )
                     })?;
                     write!(&mut text, "{index}").expect("admitted String formatting succeeds");
                     index_text = text;
@@ -308,9 +310,11 @@ impl<'d> NumberHints<'d> {
                     admission.reserve(bytes)?;
                     let mut text = String::new();
                     text.try_reserve_exact(bytes).map_err(|_| {
-                        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested: bytes,
-                        })
+                        ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: bytes,
+                            },
+                        )
                     })?;
                     Ok(text)
                 },
@@ -480,11 +484,9 @@ impl Admission<'_> {
         let document =
             filament_canonical::read_with_reservation(bytes, u64::MAX, &mut Provision(self))
                 .map_err(|error| match error {
-                    ReadError::Allocation { requested } => {
-                        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested,
-                        })
-                    }
+                    ReadError::Allocation { requested } => ModelKeyError::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                    ),
                     ReadError::ReservationDenied { .. } => self
                         .failure
                         .borrow_mut()

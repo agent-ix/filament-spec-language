@@ -93,7 +93,6 @@ impl WireLocus {
             .saturating_add(u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX)))
     }
 
-
     #[implements("FSpec-FR-331-AC-80")]
     pub(crate) fn of_parts(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
         Self {

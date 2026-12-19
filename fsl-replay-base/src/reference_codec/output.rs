@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend conversion at the typed slots of existing analysis carriers.
 
-use crate::reference_codec::ReferenceScopeExt as _;
 use super::{ReferenceCodecError, ReferenceFailure, ReferencePurpose, ReferenceScope};
+use crate::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use std::sync::Arc;
@@ -155,7 +155,11 @@ pub fn with_model_output_context<T>(
             .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(
+                source,
+                model,
+                &mut budget,
+            )?
         } else {
             let owner =
                 system
@@ -165,7 +169,11 @@ pub fn with_model_output_context<T>(
                         reason: ReferenceFailure::ForeignCatalog,
                         pointer: String::new(),
                     })?;
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(owner.package(), model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(
+                owner.package(),
+                model,
+                &mut budget,
+            )?
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;

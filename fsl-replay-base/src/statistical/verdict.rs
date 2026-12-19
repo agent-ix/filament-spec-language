@@ -9,8 +9,8 @@ use fsl_eval::simulation::{Draw, SampleEnd, SampledStep};
 use ix_trace_rs::implements;
 
 use super::claim::{Coverage, MeasureValue, StatisticalMethod, VerdictBound};
-use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::bound::verdict::{Decision, SampledUndefined};
+use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::shared_wire::encoded_bytes;
 
 /// A claim's confidence parameters (ADR-024 PF-10): the error bounds `α`

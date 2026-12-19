@@ -171,7 +171,6 @@ impl ExactReal {
         Ok(Self::Root(root))
     }
 
-
     /// The rational value, when `self` is rational.
     pub fn as_rational(&self) -> Option<&Rational> {
         match self {
@@ -179,8 +178,6 @@ impl ExactReal {
             Self::Root(_) => None,
         }
     }
-
-
 }
 
 /// Internal operations on [`ExactReal`] used by higher replay layers.

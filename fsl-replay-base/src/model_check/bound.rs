@@ -9,12 +9,12 @@ use serde::de::{Deserialize, Deserializer, Error as _};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
 
+use crate::model_check::bound::verdict::BoundComparison;
 use crate::shared_wire::{
     closed_object, member, unique_object, RationalObject, WireDefect, WireDefectKind,
 };
 use crate::statistical::claim::{ClaimForm, VerdictBound};
 use ix_trace_rs::implements;
-use crate::model_check::bound::verdict::BoundComparison;
 
 pub mod verdict;
 

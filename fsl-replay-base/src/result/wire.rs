@@ -44,9 +44,9 @@ pub mod fairness;
 mod refinement;
 use refinement::FailureObject;
 pub mod temporal;
-pub mod witness_record;
 #[cfg(test)]
 mod value;
+pub mod witness_record;
 use crate::result::wire::witness_record::{present, ElementSlot, Elements, RecordWire};
 use fsl_foundation::value_wire::{decode_element, ValueWireContext};
 
@@ -78,11 +78,14 @@ impl DisagreementCause {
             elements: RefCell::new(Vec::new()),
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
-        let wire: CauseWire<ElementSlot> = serde_json::from_slice(&bytes)
-            .map_err(|_| CauseCodecError::Shape("/disagreement"))?;
+        let wire: CauseWire<ElementSlot> =
+            serde_json::from_slice(&bytes).map_err(|_| CauseCodecError::Shape("/disagreement"))?;
         match wire {
             CauseWire::Verdicts { .. } | CauseWire::NoValue { .. } => Ok(()),
-            CauseWire::Failure { expected, recomputed } if family == CauseFamily::Refinement => {
+            CauseWire::Failure {
+                expected,
+                recomputed,
+            } if family == CauseFamily::Refinement => {
                 FailureObject::pair(*expected, *recomputed).map(drop)
             }
             CauseWire::Failure { .. } => Err(CauseCodecError::Shape("/disagreement")),
@@ -277,13 +280,19 @@ impl CauseWire<Box<RawValue>> {
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<Self, CauseCodecError> {
         Ok(match cause {
-            DisagreementCause::Failure { expected, recomputed } => {
+            DisagreementCause::Failure {
+                expected,
+                recomputed,
+            } => {
                 let expected = FailureObject::of(expected)?;
                 let recomputed = FailureObject::of(recomputed)?;
                 if expected == recomputed {
                     return Err(CauseCodecError::Shape("/disagreement"));
                 }
-                Self::Failure { expected: Box::new(expected), recomputed: Box::new(recomputed) }
+                Self::Failure {
+                    expected: Box::new(expected),
+                    recomputed: Box::new(recomputed),
+                }
             }
             DisagreementCause::Verdicts { proved, replayed } => Self::Verdicts {
                 proved: VerdictWire::of(*proved),
@@ -333,7 +342,10 @@ impl CauseWire<ElementSlot> {
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<DisagreementCause, CauseCodecError> {
         Ok(match self {
-            Self::Failure { expected, recomputed } => FailureObject::pair(*expected, *recomputed)?,
+            Self::Failure {
+                expected,
+                recomputed,
+            } => FailureObject::pair(*expected, *recomputed)?,
             Self::Verdicts { proved, replayed } => DisagreementCause::Verdicts {
                 proved: proved.read(),
                 replayed: replayed.read(),

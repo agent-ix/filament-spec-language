@@ -4,9 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::{AccountingSetting, Setting, SettingName};
+use fsl_foundation::Setting;
 use fsl_semantics::check::AssemblyLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::implements;
@@ -45,7 +45,6 @@ pub struct SpineLimits {
     /// caller settings and evidence route expose them, outside compile stages.
     pub evidence: EvidenceLimits,
 }
-
 
 /// `i2.native_join_storage` default, in logical ownership units (FR-255,
 /// FR-358). The outer compile entry supplies this finite ceiling; lower layers
@@ -336,25 +335,11 @@ impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     }
 }
 
-/// FR-100: the default `work_units` limit when a request omits it.
-pub const DEFAULT_WORK_UNITS: u64 = 1_000_000;
-
-/// FR-100's default `work_units` with every other accounting counter at
-/// `u64::MAX`.
-pub fn default_accounting(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
+/// The value limits a call runs under when a request names none: the
+/// published `value.*` defaults of FR-255.
+#[must_use]
+pub fn default_accounting() -> ValueLimits {
+    fsl_foundation::default_value_limits()
 }
 
 /// The S1 limit a request names that is above this executor's reader
@@ -431,13 +416,11 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
 /// name (FR-255) to the bound the proving run configured, so a request never
 /// silently substitutes FSL's own compiled-in defaults for the proving run's
 /// actual limits (TC-185). A setting with no entry runs at its published
-/// default. Decode admits only settings replay can consume. An entry named for
-/// an accounting counter replaces the request's accounting limit for that
-/// counter (FR-255 Behavior 10).
+/// default. Decode admits only settings replay can consume. A `value.*` entry
+/// replaces the request's value limit of that name (FR-255 Behavior 10).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StageLimits {
     stages: BTreeMap<Setting, u64>,
-    accounting: BTreeMap<AccountingSetting, u64>,
 }
 
 impl StageLimits {
@@ -448,20 +431,13 @@ impl StageLimits {
             .map(|(setting, bound)| (*setting, *bound))
     }
 
-    /// The accounting-counter entries as `(setting, bound)`, in table order.
-    pub fn accounting_entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> + '_ {
-        self.accounting
-            .iter()
-            .map(|(setting, bound)| (*setting, *bound))
-    }
-
     /// The bound the request gives the stage `setting`, if it carries an
     /// entry.
     pub fn bound(&self, setting: Setting) -> Option<u64> {
         self.stages.get(&setting).copied()
     }
 
-    /// These limits with the stage or accounting limit named `name` (FR-255's
+    /// These limits with the limit named `name` (FR-255's
     /// dotted name, such as `s1.input_bytes`) set to `bound`, replacing an
     /// earlier entry of that name (FR-399). Refuses, returning no limits, a
     /// name that is no setting of FR-255's tables, and a setting a request
@@ -480,12 +456,9 @@ impl StageLimits {
     /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
     #[implements("FR-255-AC-24", "FR-255-AC-59")]
     pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
-        match SettingName::from_name(name) {
-            Some(SettingName::Stage(setting)) if is_replay_wire_stage_setting(setting) => {
+        match Setting::from_name(name) {
+            Some(setting) if is_replay_wire_stage_setting(setting) => {
                 self.stages.insert(setting, bound);
-            }
-            Some(SettingName::Accounting(setting)) => {
-                self.accounting.insert(setting, bound);
             }
             _ => {
                 return Err(StageLimitNameRefusal {
@@ -495,7 +468,6 @@ impl StageLimits {
         }
         Ok(self)
     }
-
 }
 
 /// Internal operations on [`StageLimits`] used by higher replay layers.
@@ -520,20 +492,12 @@ impl StageLimitsExt for StageLimits {
         entries
             .into_iter()
             .try_fold(Self::default(), |limits, (name, bound)| {
-                if model_graph_certificate
-                    && matches!(
-                        SettingName::from_name(&name),
-                        Some(SettingName::Stage(
-                            Setting::CertificateCheckMaxCertificateEdges
-                                | Setting::CertificateCheckMaxCertificateBytes
-                                | Setting::ZoneCheckMaxCheckWork
-                        ))
-                    )
+                if let Some(
+                    setting @ (Setting::CertificateCheckMaxCertificateEdges
+                    | Setting::CertificateCheckMaxCertificateBytes
+                    | Setting::ZoneCheckMaxCheckWork),
+                ) = Setting::from_name(&name).filter(|_| model_graph_certificate)
                 {
-                    let setting = match SettingName::from_name(&name) {
-                        Some(SettingName::Stage(setting)) => setting,
-                        _ => return Err(StageLimitNameRefusal { name }),
-                    };
                     let mut limits = limits;
                     limits.stages.insert(setting, bound);
                     Ok(limits)
@@ -543,15 +507,10 @@ impl StageLimitsExt for StageLimits {
             })
     }
     fn to_wire(&self) -> BTreeMap<String, u64> {
-        let stages = self
-            .stages
+        self.stages
             .iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), *bound));
-        let accounting = self
-            .accounting
-            .iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), *bound));
-        stages.chain(accounting).collect()
+            .map(|(setting, bound)| (setting.name().to_owned(), *bound))
+            .collect()
     }
 }
 
@@ -568,7 +527,6 @@ impl FromIterator<(Setting, u64)> for StageLimits {
     fn from_iter<T: IntoIterator<Item = (Setting, u64)>>(entries: T) -> Self {
         Self {
             stages: entries.into_iter().collect(),
-            accounting: BTreeMap::new(),
         }
     }
 }
@@ -601,7 +559,6 @@ mod tests {
         assert!(limits.set_bound(Setting::I2WorkUnits, 1_000_000));
         assert_eq!(limits.imports.work, 1_000_000);
         assert_eq!(limits.imports.storage, 4096);
-        assert_eq!(super::DEFAULT_WORK_UNITS, 1_000_000);
     }
 
     /// FR-255-AC-51: strict-read heap bytes have an independent setting.

@@ -12,9 +12,9 @@ pub use super::zone_data::{
 use crate::certificate::zone_certificate::vocabulary::{NonZeno, StoredZoneCertificate};
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::AppliedReduction;
-use crate::result::terminal_data::ReachedLimit;
 use crate::proof_result::refinement_values::Undetermined;
 use crate::proof_result::SymmetryRefusal;
+use crate::result::terminal_data::ReachedLimit;
 use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
 

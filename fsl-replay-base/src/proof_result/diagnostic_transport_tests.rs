@@ -2,11 +2,11 @@
 use super::*;
 #[cfg(test)]
 use crate::NativeProtocolPrefixRefusal;
+#[cfg(test)]
+use fsl_foundation::budget::DiagnosticUsage;
 use fsl_foundation::budget::{
     DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
 };
-#[cfg(test)]
-use fsl_foundation::budget::DiagnosticUsage;
 use ix_trace_rs::{implements, trace};
 
 #[trace("FR-226-AC-6", "FR-226-AC-16")]
@@ -436,14 +436,14 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let fields = fields.unwrap();
         let mut expected = json!({"kind":kind,"setting":setting,"bound":"5","actual":"6"});
         assert_eq!(serde_json::to_value(&fields).unwrap(), expected);
-        let record = with_stop(DiagnosticStop::AdmissionIncomplete(
-            Box::new(AdmissionRecord {
+        let record = with_stop(DiagnosticStop::AdmissionIncomplete(Box::new(
+            AdmissionRecord {
                 catalog: pair,
                 fields,
                 path: vec![],
                 kernel: None,
-            }),
-        ));
+            },
+        )));
         let stream = record.load_buffering_diagnostics().unwrap();
         let mut wire = serde_json::to_value(stream).expect("the native writer accepts the pair");
         // The stream records the admission path alongside the four native fields.

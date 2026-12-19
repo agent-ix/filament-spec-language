@@ -451,7 +451,6 @@ impl HybridTrace {
     ) -> Result<Self, HybridWireRefusal> {
         Self::from_wire_at(wire, &JsonPointer::root(), model)
     }
-
 }
 
 /// Internal operations on [`HybridTrace`] used by higher replay layers.
