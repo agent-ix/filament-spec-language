@@ -101,7 +101,8 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
         ClauseKind::Body,
     );
     let ty = option_of(ValueType::Reference(
-        crate::model::clock_reference::clock_reference_target(),
+        crate::model::clock_reference::clock_reference_target(bounds(), storage())
+            .expect("within the fixture limits"),
     ));
     let location = Location::at(Origin::Expression, &[3, 2]);
 
@@ -154,7 +155,7 @@ fn owner_storage_classes_survive_conversion() {
         ] {
             let refusal = SemanticCheckRefusal::from_type_check(
                 &location,
-                TypeCheckError::Stopped(Stop::Physical(request)),
+                TypeCheckError::Stopped(Stop::Physical(request.clone())),
             );
             assert_eq!(refusal.location, location);
             assert!(matches!(
