@@ -32,7 +32,7 @@ fn replay_composite_parity_with_input(
 ) -> CompositeParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::composite::replay_composite_parity(wire, &packages, claim, evidence, limits, &mut owner)
+    crate::composite::replay_composite_parity(wire, &packages, claim, evidence, limits, &filament_exact::Cancel::new(), &mut owner)
 }
 
 fn settle_verified_shadow_with_input(
@@ -43,7 +43,7 @@ fn settle_verified_shadow_with_input(
 ) -> VerifiedShadowReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::composite::settle_verified_shadow(wire, &packages, claim, evidence, limits, &mut owner)
+    crate::composite::settle_verified_shadow(wire, &packages, claim, evidence, limits, &filament_exact::Cancel::new(), &mut owner)
 }
 
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\

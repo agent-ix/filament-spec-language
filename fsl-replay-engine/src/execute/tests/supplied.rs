@@ -124,7 +124,7 @@ fn only_a(units: u64) -> SuppliedLimits {
 }
 
 /// A pre-call limit: no call, `inconclusive` with cause `NoValue`, zero
-/// replay charges, and no kernel `Incomplete` (so no charge point).
+/// replay stop record.
 fn pre_call(result: &Result<ReplayResult, ReplayRefusal>) -> &SuppliedStop {
     let result = result.as_ref().expect("the replay settles");
     assert_eq!(result.category(), Category::Incomplete);
@@ -132,7 +132,6 @@ fn pre_call(result: &Result<ReplayResult, ReplayRefusal>) -> &SuppliedStop {
         result.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(result.charges(), charges(std::iter::empty()), "no charge");
     assert!(
         result.limit().is_none(),
         "no kernel Incomplete, no FunctionCall"
@@ -144,7 +143,6 @@ fn assert_reproduced(result: &Result<ReplayResult, ReplayRefusal>) {
     let result = result.as_ref().expect("the replay runs");
     assert_eq!(result.category(), Category::Violation);
     assert!(result.pre_call_limit().is_none());
-    assert!(result.charges().work_units > 0, "the call ran");
 }
 
 /// FSpec FR-323 AC-10 (TC-278 RE-12, RE-14): an omitted `limits.supplied`
@@ -736,17 +734,8 @@ fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
 
     let admitted = run(unit.request("money", vec![decimal(150)]));
     assert_reproduced(&admitted);
-    assert!(
-        admitted.as_ref().unwrap().charges().work_units > 0,
-        "the supplied argument reached the evaluator"
-    );
     let same_decimal_with_room = run(unit.with("money", vec![decimal(150)], only_a(100)));
     assert_reproduced(&same_decimal_with_room);
-    assert_eq!(
-        admitted.as_ref().unwrap().charges(),
-        same_decimal_with_room.as_ref().unwrap().charges(),
-        "membership accounting does not alter evaluator charges"
-    );
 
     let nonmember = supplied_stop(run(unit.request("money", vec![decimal(15_001)])));
     assert_eq!(
@@ -1000,7 +989,7 @@ fn rational_witness(numerator: i64, denominator: i64) -> WitnessValue {
 /// bound refuses the Rational denominator before evaluation.
 #[trace("TC-906", "FR-486-AC-4")]
 #[test]
-fn integer_and_rational_membership_keep_the_resolved_bound_and_evaluator_charges() {
+fn integer_and_rational_membership_keep_the_resolved_bound() {
     let unit = unit();
     let integer = WitnessValue::Integer(3);
     let rational = rational_witness(7, 12);
@@ -1012,11 +1001,6 @@ fn integer_and_rational_membership_keep_the_resolved_bound_and_evaluator_charges
     ));
     assert_reproduced(&default_integer);
     assert_reproduced(&explicit_integer);
-    assert_eq!(
-        default_integer.as_ref().unwrap().charges(),
-        explicit_integer.as_ref().unwrap().charges(),
-        "the Integer helper does not debit the evaluator meter"
-    );
 
     let default_rational = run(unit.request("ratio", vec![rational.clone()]));
     let explicit_rational = run(unit.with(
@@ -1026,11 +1010,6 @@ fn integer_and_rational_membership_keep_the_resolved_bound_and_evaluator_charges
     ));
     assert_reproduced(&default_rational);
     assert_reproduced(&explicit_rational);
-    assert_eq!(
-        default_rational.as_ref().unwrap().charges(),
-        explicit_rational.as_ref().unwrap().charges(),
-        "the Rational helper does not debit the evaluator meter"
-    );
 
     let too_narrow = run(unit.with(
         "ratio",

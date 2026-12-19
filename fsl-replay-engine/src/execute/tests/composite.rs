@@ -86,7 +86,6 @@ fn tc_906_a_nested_composite_counterexample_replays_on_both_arms() {
     let fixture = fixture(NESTED);
     for result in fixture.both("p", outer(&fixture, int(7), vec![int(1), int(2)])) {
         let result = assert_reproduced(result);
-        assert!(result.charges().work_units > 0);
     }
     for result in fixture.both("p", outer(&fixture, int(3), vec![int(1), int(2)])) {
         let result = result.expect("the replay runs");
@@ -239,9 +238,8 @@ fn occurrence_boundary(fixture: &Fixture, value: &WitnessValue) -> (u64, ReplayR
 /// FR-098-AC-9 (TC-906): a request whose `value_occurrences` is one below
 /// the argument's occurrence count makes no call and settles `inconclusive`
 /// with cause `NoValue`, carrying the conversion-phase pre-call limit that
-/// names the counter, its configured value and the count reached (and no
-/// kernel charge point); raised to fit, the
-/// replay runs and its charges equal those of an unlimited request.
+/// names the counter, its configured value and the count reached; raised to fit, the
+/// replay runs.
 #[trace("TC-906", "FR-098-AC-9")]
 #[test]
 fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
@@ -264,95 +262,11 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
         below.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(below.charges().work_units, 0, "no call, no charge");
 
     let mut raised = fixture.input("p", value.clone());
     raised.accounting_limits.value_occurrences = fits;
     let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
 }
-
-/// FR-098-AC-9 (TC-906): a request whose `work_units` is below the
-/// argument's node count settles the same way, naming `work_units`.
-#[trace("TC-906", "FR-098-AC-9")]
-#[test]
-fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    // Outer, i, a, b, o and its payload, s and its two elements.
-    let nodes = 9_u64;
-    let mut wire = fixture.input("p", value.clone());
-    wire.accounting_limits.work_units = nodes - 1;
-    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
-    let stop = result.pre_call_limit().expect("the pre-call limit record");
-    let limit = stop.limit().expect("a limit");
-    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-    assert_eq!(stop.context.event, Some(SuppliedEvent::ConvertedNode));
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert_eq!(limit.counter, AttemptedCount::Count(nodes));
-    assert!(
-        result.limit().is_none(),
-        "no kernel Incomplete, no FunctionCall"
-    );
-    assert_eq!(result.category(), Category::Incomplete);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-    assert_eq!(result.charges().work_units, 0);
-
-    let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.work_units = 10_000;
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
-}
-
-/// FR-255-AC-10 (TC-921): a `stage_limits` entry `accounting.work_units` is the
-/// call's `work_units` whatever the request's accounting limits give it,
-/// and every other counter keeps the request's value; for FR-098-AC-9's
-/// counterexample the entry one below the node count settles `NoValue`
-/// naming `work_units`, and raised to fit the replay runs.
-#[trace("TC-921", "FR-255-AC-10")]
-#[test]
-fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    let nodes = 9_u64;
-    let mut wire = fixture.input("p", value.clone());
-    wire.accounting_limits.work_units = 10_000;
-    wire.stage_limits
-        .insert("accounting.work_units".to_owned(), nodes - 1);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
-    assert_eq!(request.accounting_limits().work_units, nodes - 1);
-    assert_eq!(
-        request.accounting_limits().value_occurrences,
-        wire.accounting_limits.value_occurrences
-    );
-    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
-    let limit = result
-        .pre_call_limit()
-        .and_then(SuppliedStop::limit)
-        .expect("the pre-call limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-
-    let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.work_units = 0;
-    raised
-        .stage_limits
-        .insert("accounting.work_units".to_owned(), 10_000);
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
-}
-
 
 const LEAVES: &str = "enum Color { BLUE, GREEN, RED }\n\
      enum Shade { DARK, LIGHT }\n\

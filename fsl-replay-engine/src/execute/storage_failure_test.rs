@@ -6,6 +6,8 @@
 fn storage_failure_settles_resource_exhausted_with_its_cause() {
     use filament_semantic_value::declaration::{EnvironmentFailure, StorageRequest, StorageUnit};
     let request = StorageRequest::new(6, StorageUnit::Bytes);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     for (failure, cause) in [
         (EnvironmentFailure::Allocation(request), "allocation-failed"),
         (
@@ -13,10 +15,13 @@ fn storage_failure_settles_resource_exhausted_with_its_cause() {
             "reservation-size-overflow",
         ),
     ] {
-        let refusal = call_failure_to_replay_refusal(CallFailure::Storage {
-            parameter: 3,
-            failure: failure.clone(),
-        });
+        let refusal = call_failure_to_replay_refusal(
+            CallFailure::Storage {
+                parameter: 3,
+                failure: failure.clone(),
+            },
+            &exec,
+        );
         assert_eq!(refusal.code(), Code::ResourceExhausted);
         assert_eq!(refusal.cause(), Some(cause));
         let ReplayRefusal::Storage {
