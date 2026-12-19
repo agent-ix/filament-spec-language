@@ -849,6 +849,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     failure.refusal.cause()
                 }
             }
+            RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => {
+                refusal.execution_cause()
+            }
             RunCause::SpineRun(refusal) => match refusal.as_ref() {
                 fsl_replay::spine::RunRefusal::Unsupported(_)
                 | fsl_replay::spine::RunRefusal::PrepareLimit(_)
