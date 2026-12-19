@@ -33,12 +33,12 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause, Integer, Meter, Rational, ScalarLimits};
+use filament_exact::{Bounds, Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, SampleEnd, SampledStep};
+use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
@@ -667,13 +667,11 @@ impl Run {
 /// The per-test constants of one run (FR-189 "Tests").
 struct Plan<'r> {
     request: SampledRequest<'r>,
-    /// The run's cancellation handle, polled before each draw.
-    cancel: &'r Cancel,
+    /// The run's value bounds and cancellation handle, polled before each draw.
+    bounds: &'r Bounds,
     tests: u32,
     alpha: Rational,
     beta: Rational,
-    /// The clause's scalar meter, also charged for exact CP tail work.
-    clause_meter: Meter,
 }
 
 #[derive(Clone, Debug)]
@@ -752,29 +750,14 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
     })
 }
 
-/// The test's end when an exact Clopper–Pearson tail stops. The clause
-/// meter denies a tail charge both when its handle is cancelled and when
-/// its budget is spent, so the cause the handle tripped with decides: a
-/// cancellation keeps its existing `cancelled` cause, and only a genuine
-/// shortage is the meter budget's `limit-reached` (FSpec FR-408-AC-8,
-/// FR-192-AC-8). A broken invariant stays a refusal.
+/// The test's end when an exact Clopper–Pearson tail stops. A cancellation or
+/// deadline keeps its `cancelled` cause and is never a verdict; a broken
+/// invariant stays a refusal (FSpec FR-408-AC-8, FR-192-AC-8).
 #[implements("FR-741-AC-6", "FR-192-AC-8", "FSpec-FR-408-AC-8")]
-fn tail_stop(stop: TailStop, cancel: &Cancel) -> Result<TestEnd, StatisticalRefusal> {
-    match (stop, cancel.tripped()) {
-        (TailStop::Meter(_), Some(cause)) => {
-            Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)))
-        }
-        (TailStop::Meter(incomplete), None) => Ok(TestEnd::Stopped(StatisticalStop::Expansion(
-            ExpansionStop {
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
-                limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                allocation_requested: None,
-            },
-        ))),
-        (TailStop::Fault(fault), _) => Err(StatisticalRefusal::Internal(fault)),
+fn tail_stop(stop: TailStop) -> Result<TestEnd, StatisticalRefusal> {
+    match stop {
+        TailStop::Cancelled(cause) => Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause))),
+        TailStop::Fault(fault) => Err(StatisticalRefusal::Internal(fault)),
     }
 }
 
@@ -887,7 +870,7 @@ impl Plan<'_> {
                 self.request.timed_sampling.max_sample_steps,
             ));
         }
-        Budget::from_settings(&limits, *self.clause_meter.limits(), self.cancel)
+        Budget::from_settings(&limits, self.bounds.cancel())
     }
 
     fn budget_stop(
@@ -983,7 +966,7 @@ impl Plan<'_> {
                             tally.counted,
                             &self.alpha,
                             &self.beta,
-                            &mut self.clause_meter,
+                            self.bounds,
                         )
                         .and_then(|decision| {
                             clopper_pearson_interval(
@@ -991,13 +974,13 @@ impl Plan<'_> {
                                 tally.counted,
                                 &self.alpha,
                                 &self.beta,
-                                &mut self.clause_meter,
+                                self.bounds,
                             )
                             .map(|interval| (decision, Some(interval)))
                         });
                         match decided {
                             Ok(decided) => decided,
-                            Err(stop) => return tail_stop(stop, self.cancel),
+                            Err(stop) => return tail_stop(stop),
                         }
                     }
                     StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
@@ -1030,7 +1013,7 @@ impl Plan<'_> {
             {
                 return self.budget_stop(stop, StatisticalLimit::MaxDraws);
             }
-            if let Some(cause) = cancelled(self.cancel) {
+            if let Some(cause) = cancelled(self.bounds.cancel()) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
             }
             {
@@ -1066,7 +1049,7 @@ impl Plan<'_> {
                     subject,
                     self.request.seed,
                     &traces,
-                    self.cancel,
+                    self.bounds.cancel(),
                     &mut |sample_trace, drawn| {
                         if traces.get(expected_index) != Some(&sample_trace) {
                             failure = Some(StatisticalRefusal::Internal(InternalFault::new(
@@ -1179,7 +1162,7 @@ impl Plan<'_> {
                         fixed != Some(tally.counted)
                             && tally.counted < limits.max_samples
                             && tally.draws < limits.max_draws
-                            && cancelled(self.cancel).is_none()
+                            && cancelled(self.bounds.cancel()).is_none()
                     },
                 );
                 if end.is_none()
@@ -1188,7 +1171,7 @@ impl Plan<'_> {
                     && fixed != Some(tally.counted)
                     && tally.counted < limits.max_samples
                     && tally.draws < limits.max_draws
-                    && cancelled(self.cancel).is_none()
+                    && cancelled(self.bounds.cancel()).is_none()
                 {
                     return Err(StatisticalRefusal::Internal(InternalFault::new(
                         "statistical",
@@ -1201,7 +1184,7 @@ impl Plan<'_> {
                 if let Some(sample_end) = end {
                     return Ok(sample_end);
                 }
-                if let Some(cause) = cancelled(self.cancel) {
+                if let Some(cause) = cancelled(self.bounds.cancel()) {
                     return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
                 }
             }
@@ -1247,7 +1230,7 @@ impl Plan<'_> {
             ) {
                 return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
             }
-            if let Some(cause) = cancelled(self.cancel) {
+            if let Some(cause) = cancelled(self.bounds.cancel()) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
             }
             let step = walk.step();
@@ -1389,7 +1372,7 @@ impl Plan<'_> {
                 ) {
                     return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
                 }
-                if let Some(cause) = cancelled(self.cancel) {
+                if let Some(cause) = cancelled(self.bounds.cancel()) {
                     return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
                 }
                 let step = walk.step();
@@ -1576,35 +1559,16 @@ fn claim_decision(tests: &[TestResult]) -> Decision {
 pub fn check_sampled<S: BehaviourSampler>(
     request: SampledRequest<'_>,
     sampler: &mut S,
-    cancel: &Cancel,
+    bounds: &Bounds,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_sampled_with_meter(
-        request,
-        sampler,
-        cancel,
-        Meter::new(ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        })
-        .with_cancel(cancel.clone()),
-    )
+    check_sampled_inner(request, sampler, bounds)
 }
 
 #[implements("FR-621-AC-15")]
-fn check_sampled_with_meter<S: BehaviourSampler>(
+fn check_sampled_inner<S: BehaviourSampler>(
     request: SampledRequest<'_>,
     sampler: &mut S,
-    cancel: &Cancel,
-    clause_meter: Meter,
+    bounds: &Bounds,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     if request.workers == 0 {
         return Err(StatisticalRefusal::Workers);
@@ -1642,11 +1606,10 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
     let confidence = request.claim.confidence();
     let mut plan = Plan {
         request,
-        cancel,
+        bounds,
         tests,
         alpha: quotient(confidence.alpha(), &m).map_err(StatisticalRefusal::Internal)?,
         beta: quotient(confidence.beta(), &m).map_err(StatisticalRefusal::Internal)?,
-        clause_meter,
     };
     let regenerative = match request.method {
         StatisticalMethod::Regenerative { min_cycles } => {

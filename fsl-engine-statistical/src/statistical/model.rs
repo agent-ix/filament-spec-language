@@ -34,7 +34,9 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
+use filament_exact::{
+    Bounds, Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType,
+};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
@@ -50,6 +52,7 @@ use fsl_eval::simulation::{
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::exec::Exec;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES;
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimits, TimedSampling};
@@ -72,9 +75,9 @@ use ix_trace_rs::implements;
 
 use super::claim::{reduce_quantile, ClaimBound, Comparison, MeasureEvent, QuantileComparison};
 use super::{
-    check_sampled_with_meter, require_statistical, violating, BehaviourSampler, Drawn,
-    RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject,
-    UnitFraction, WalkStep, Weight,
+    check_sampled, require_statistical, violating, BehaviourSampler, Drawn, RegenerationWalk,
+    Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject, UnitFraction, WalkStep,
+    Weight,
 };
 use fsl_engine_kernel::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use fsl_engine_kernel::model_check::false_extension::false_extension_rejects;
@@ -174,9 +177,9 @@ fn read_on_each(
 #[implements("FR-191-AC-8")]
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, cancel, None, None)
+    check_statistical_inner(request, exec, None, None)
 }
 
 /// The references written for one statistical run.
@@ -204,9 +207,10 @@ pub enum StatisticalOutputRefusal {
 #[implements("FR-940-AC-61", "FR-741-AC-1")]
 pub fn check_statistical_with_references(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(StatisticalOutcome, StatisticalOutput), StatisticalOutputRefusal> {
     use fsl_replay_base::reference_codec::ReferenceOutputKind;
+    let cancel = exec.bounds().cancel();
     let mut converted = Ok(StatisticalOutput::default());
     let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
         let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
@@ -249,7 +253,7 @@ pub fn check_statistical_with_references(
         .map(Option::unwrap_or_default)
         .map_err(StatisticalOutputRefusal::Reference);
     };
-    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+    let outcome = check_statistical_inner(request, exec, None, Some(&mut write))
         .map_err(StatisticalOutputRefusal::Statistical)?;
     converted.map(|output| (outcome, output))
 }
@@ -261,7 +265,7 @@ pub fn check_statistical_with_references(
 pub enum ModelSampleEvent {
     /// A worker began processing the named trace.
     Started,
-    /// The model route entered the sample's evaluator before ordered charges.
+    /// The model route entered the sample's evaluator.
     Evaluating,
     /// A worker finished drawing the named trace.
     Finished,
@@ -283,7 +287,7 @@ type WorkerSampleObserver = Arc<dyn Fn(u64, WorkerSampleEvent) + Send + Sync>;
 #[cfg(feature = "test-support")]
 pub fn check_statistical_with_worker_observer<F>(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     observer: F,
 ) -> Result<StatisticalOutcome, StatisticalRefusal>
 where
@@ -300,7 +304,7 @@ where
             },
         )
     });
-    check_statistical_inner(request, cancel, Some(adapter), None)
+    check_statistical_inner(request, exec, Some(adapter), None)
 }
 
 type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
@@ -308,7 +312,7 @@ type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut Statistica
 #[implements("FR-191-AC-8")]
 fn check_statistical_inner(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     worker_observer: Option<WorkerSampleObserver>,
     output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
@@ -324,6 +328,8 @@ fn check_statistical_inner(
         symmetry,
         timed_sampling,
     } = request;
+    let bounds = exec.bounds();
+    let cancel = bounds.cancel();
     // The one gate for an `on each` claim, before any check that assumes a
     // claim a sample can decide.
     if claim.activation().is_each() {
@@ -335,7 +341,6 @@ fn check_statistical_inner(
     }
     require_statistical(claim)?;
     let (statistical, reading) = reduce(claim)?;
-    let scalar_limits = subject.simulation.limits.meter;
     let form = statistical.form();
     if !form.admits(method) {
         return Err(StatisticalRefusal::NotStatistical { method, form });
@@ -343,32 +348,23 @@ fn check_statistical_inner(
     let package = subject.simulation.source_package().ok_or_else(|| {
         crate::statistical::internal_refusal("the-statistical-check-reads-source-forms")
     })?;
-    let scope = filament_exact::WorkScope::new(scalar_limits);
     let worker_reading = reading.worker_copy();
     let worker_factory = WorkerFactory {
         simulation: subject.simulation.clone(),
-        scope: scope.clone(),
         claim,
         reading: worker_reading.into_reading(),
         sampler: sampler.clone(),
         timed_sampling,
         cancel: cancel.clone(),
     };
-    let system =
-        ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
-            .map_err(|failure| match failure {
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
-                    stop,
-                ) => StatisticalRefusal::NativeConstruction(stop),
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                    StatisticalRefusal::Admission(Box::new(failure))
-                }
-                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(
-                    incomplete,
-                ) => StatisticalRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
-                ),
-            })?;
+    let system = ModelSystem::new_in(subject.simulation.clone(), exec).map_err(|failure| {
+        use fsl_eval::simulation::model::ProbabilityAdmissionFailure as Failure;
+        match failure {
+            Failure::NativeConstruction(stop) => StatisticalRefusal::NativeConstruction(stop),
+            Failure::Admission(failure) => StatisticalRefusal::Admission(Box::new(failure)),
+            Failure::Stopped(record) => StatisticalRefusal::Stopped(record),
+        }
+    })?;
     let group = if symmetry.is_empty() {
         None
     } else {
@@ -381,12 +377,11 @@ fn check_statistical_inner(
         reading,
         &sampler,
         timed_sampling,
-        cancel,
+        bounds,
     )?;
     if let Some(group) = group {
         tests = orbit_representatives(&system, &group, &shared.initial, tests)?;
     }
-    let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
     let request = SampledRequest {
         claim: &statistical,
         tests: &tests,
@@ -406,7 +401,7 @@ fn check_statistical_inner(
             worker_factory,
             worker_pool: None,
         };
-        check_sampled_with_meter(request, &mut model, cancel, clause_meter)?
+        check_sampled(request, &mut model, bounds)?
     } else {
         std::thread::scope(|thread_scope| {
             let mut worker_senders = Vec::new();
@@ -421,21 +416,21 @@ fn check_statistical_inner(
                 worker_senders.push(worker_sender);
                 worker_results.push(result_receiver);
                 let simulation = worker_factory.simulation.clone();
-                let scope = worker_factory.scope.clone();
                 let claim = worker_factory.claim;
                 let reading = worker_factory.reading.worker_copy();
                 let sampler = worker_factory.sampler.clone();
                 let timed_sampling = worker_factory.timed_sampling;
-                let worker_cancel = worker_factory.cancel.clone();
+                let worker_bounds = bounds.clone();
+                let worker_storage = exec.storage().clone();
                 let observer = worker_observer.clone();
                 let initial = initial.clone();
                 let bindings = bindings.clone();
                 let sample_truths = Arc::clone(&sample_truths);
                 thread_scope.spawn(move || {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let worker_exec = Exec::route_root(&worker_bounds, worker_storage);
                         let system =
-                            ModelSystem::new_probability_worker(simulation, scope, &worker_cancel)
-                                .ok();
+                            ModelSystem::new_probability_worker(simulation, &worker_exec).ok();
                         let mut shared = system.as_ref().and_then(|system| {
                             open_worker(
                                 system,
@@ -443,7 +438,7 @@ fn check_statistical_inner(
                                 reading.into_reading(),
                                 &sampler,
                                 timed_sampling,
-                                &worker_cancel,
+                                &worker_bounds,
                                 initial,
                                 bindings,
                                 sample_truths,
@@ -456,11 +451,7 @@ fn check_statistical_inner(
                                 test,
                                 seed,
                                 trace,
-                                admission,
                             } = command;
-                            if let Some(system) = &system {
-                                system.set_probability_admission(Some(admission));
-                            }
                             if let Some(observer) = &observer {
                                 observer(trace, WorkerSampleEvent::Started);
                             }
@@ -473,7 +464,7 @@ fn check_statistical_inner(
                                 Some(shared) => shared.sample(&test, seed, trace, &mut evaluating),
                                 None => Err(broken()),
                             };
-                            let result = match (result, worker_cancel.cause()) {
+                            let result = match (result, worker_bounds.cancel().cause()) {
                                 (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
                                 (result, _) => result,
                             };
@@ -498,9 +489,6 @@ fn check_statistical_inner(
                             // test), so a worker leaves only when the run
                             // drops its sender or stops listening.
                             let listening = acknowledged.recv().is_ok();
-                            if let Some(system) = &system {
-                                system.set_probability_admission(None);
-                            }
                             if !listening {
                                 break;
                             }
@@ -518,7 +506,7 @@ fn check_statistical_inner(
                     results: worker_results,
                 }),
             };
-            check_sampled_with_meter(request, &mut model, cancel, clause_meter)
+            check_sampled(request, &mut model, bounds)
         })?
     };
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
@@ -553,7 +541,7 @@ fn open<'s, 'a, 'c>(
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
-    cancel: &'s Cancel,
+    bounds: &'s Bounds,
 ) -> Result<(Shared<'s, 'a, 'c>, Vec<TestSubject>), StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(crate::statistical::internal_refusal(
@@ -610,7 +598,8 @@ fn open<'s, 'a, 'c>(
         bindings,
         truths: BTreeMap::new(),
         sample_truths: Arc::new(Mutex::new(BTreeMap::new())),
-        cancel,
+        bounds,
+        cancel: bounds.cancel(),
     };
     Ok((shared, tests))
 }
@@ -626,7 +615,7 @@ fn open_worker<'s, 'a, 'c>(
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
-    cancel: &'s Cancel,
+    bounds: &'s Bounds,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
     sample_truths: SampleTruths,
@@ -671,7 +660,8 @@ fn open_worker<'s, 'a, 'c>(
         bindings,
         truths: BTreeMap::new(),
         sample_truths,
-        cancel,
+        bounds,
+        cancel: bounds.cancel(),
     })
 }
 
@@ -787,7 +777,7 @@ fn orbit_representatives(
 /// Cached predicate readings keyed by binding index and canonical state bytes.
 type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
 
-/// A cache hit needs no ordered work admission, but it still observes
+/// A cache hit evaluates nothing, but it still observes
 /// cancellation before returning the cached readings.
 #[implements("FR-191-AC-7", "FR-191-AC-8")]
 fn cached_predicate_readings(
@@ -1021,7 +1011,7 @@ fn plan_halt(fault: PlanFault) -> SampleHalt {
 fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
-    meter: filament_exact::Meter,
+    bounds: &Bounds,
 ) -> Result<Compiled<'c>, SampleHalt> {
     let evaluator_formula = formula.formula();
     let evaluator_profile = profile;
@@ -1029,7 +1019,7 @@ fn compile<'c>(
         evaluator_formula,
         evaluator_profile,
         DEFAULT_MAX_AUTOMATON_STATES,
-        meter,
+        bounds,
     )
     .map_err(automaton_halt)?;
     let reads = automaton
@@ -1070,9 +1060,9 @@ fn compile<'c>(
 ///   (`Amount::AboveBound`), which keeps the exact product finite, while a
 ///   sample reports the exact value, which a quantile tallies and a witness
 ///   keeps (FR-193);
-/// - the shared operations charge a meter for each position and each
-///   addition, which an untimed sample does not, so sharing them would add
-///   stops to a run;
+/// - the shared operations poll and bound each position and each addition,
+///   which an untimed sample does not, so sharing them would add stops to a
+///   run;
 /// - the shared plan is untimed, while this also describes a dense-time
 ///   measure, which the timed readers of [`fsl_eval::temporal`] sum.
 struct Measure<'c> {
@@ -1305,9 +1295,10 @@ struct Shared<'s, 'a, 'c> {
     /// memory cost over a large reachable space.
     truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
     /// One sample cache for the run, shared by parallel model workers. Cache
-    /// misses acquire ordered work admission before taking the lock again.
+    /// misses evaluate under the lock.
     /// Reading an existing entry does not perform predicate evaluation.
     sample_truths: SampleTruths,
+    bounds: &'s Bounds,
     cancel: &'s Cancel,
 }
 
@@ -1328,34 +1319,23 @@ struct WorkerPool {
 
 impl WorkerPool {
     #[implements("FR-191-AC-6", "FR-191-AC-8")]
-    fn send_chunk(
-        &self,
-        test: &TestSubject,
-        seed: u64,
-        first: usize,
-        chunk: &[u64],
-        ordered: &filament_exact::WorkScopeBatch,
-    ) -> Vec<Option<filament_exact::WorkScopeTicket>> {
-        let mut tickets = Vec::with_capacity(chunk.len());
+    fn send_chunk(&self, test: &TestSubject, seed: u64, first: usize, chunk: &[u64]) -> usize {
+        let mut sent = 0;
         for (local, trace) in chunk.iter().copied().enumerate() {
-            let index = first + local;
-            let ticket = ordered.ticket(index);
             let command = WorkerCommand::Sample {
-                index,
+                index: first + local,
                 test: test.clone(),
                 seed,
                 trace,
-                admission: ticket.admission(),
             };
             if self.senders[local].send(command).is_err() {
-                drop(ticket);
-                // The failure belongs to this trace. Leave earlier tickets
-                // open until their results reach the ordered merger.
+                // The failure belongs to this trace. Earlier traces stay in
+                // flight until their results reach the ordered merger.
                 break;
             }
-            tickets.push(Some(ticket));
+            sent += 1;
         }
-        tickets
+        sent
     }
 }
 
@@ -1365,7 +1345,6 @@ enum WorkerCommand {
         test: TestSubject,
         seed: u64,
         trace: u64,
-        admission: filament_exact::WorkScopeAdmission,
     },
 }
 
@@ -1383,7 +1362,6 @@ fn model_worker_ceiling() -> usize {
 
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
-    scope: filament_exact::WorkScope,
     claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: DefinitionRef,
@@ -1544,12 +1522,10 @@ impl Shared<'_, '_, '_> {
             trace: cursor.trace,
             step,
         };
-        let system = self.system;
-        let generator = &mut self.generator;
-        let step = system
-            .with_probability_admission(|| generator.step(&cursor.position, at).map_err(Box::new))
-            .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
-        let (position, taken) = step.map_err(|stop| *stop)?;
+        let (position, taken) = self
+            .generator
+            .step(&cursor.position, at)
+            .map_err(|stop| *stop)?;
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())
@@ -1580,21 +1556,19 @@ impl Shared<'_, '_, '_> {
                 .map(|(_, predicate)| (*predicate, over))
                 .collect();
             let system = self.system;
-            system
-                .with_probability_admission(|| {
-                    let mut cache = self
-                        .sample_truths
-                        .lock()
-                        .expect("sample truth cache lock is not poisoned");
-                    if let Some(known) = cache.get(&key) {
-                        return Ok(known.clone());
-                    }
-                    let readings = system.state_predicates(position.state(), &predicates)?;
-                    cache.insert(key, readings.clone());
-                    Ok(readings)
-                })
-                .map_err(SampleHalt::Expansion)?
-                .map_err(SampleHalt::Expansion)?
+            let mut cache = self
+                .sample_truths
+                .lock()
+                .expect("sample truth cache lock is not poisoned");
+            if let Some(known) = cache.get(&key) {
+                known.clone()
+            } else {
+                let readings = system
+                    .state_predicates(position.state(), &predicates)
+                    .map_err(SampleHalt::Expansion)?;
+                cache.insert(key, readings.clone());
+                readings
+            }
         };
         let mut truths = Vec::with_capacity(readings.len());
         for ((locus, _), reading) in reads.iter().zip(readings) {
@@ -1813,14 +1787,7 @@ impl<'c> Shared<'_, '_, 'c> {
         };
         let horizon = *horizon;
         if compiled.is_none() {
-            *compiled = Some(compile(
-                formula,
-                *profile,
-                filament_exact::Meter::new(
-                    fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
-                )
-                .with_cancel(self.cancel.clone()),
-            )?);
+            *compiled = Some(compile(formula, *profile, self.bounds)?);
         }
         let reads = compiled.as_ref().ok_or_else(broken)?.reads.clone();
         let mut state: Option<StateId> = None;
@@ -2043,18 +2010,12 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
             return;
         }
         let workers = self.sample_batch_width().min(traces.len());
-        let ordered = self.worker_factory.scope.ordered_batch(traces.len());
         if workers == 1 {
-            for (index, trace) in traces.iter().copied().enumerate() {
+            for trace in traces.iter().copied() {
                 if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
-                    ordered.cancel();
                     break;
                 }
-                let ticket = ordered.ticket(index);
                 let mut shared = self.shared.borrow_mut();
-                shared
-                    .system
-                    .set_probability_admission(Some(ticket.admission()));
                 if let Some(observer) = &self.worker_observer {
                     observer(trace, WorkerSampleEvent::Started);
                 }
@@ -2073,18 +2034,14 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     observer(trace, WorkerSampleEvent::Finished);
                 }
                 let keep_going = receive(trace, result);
-                shared.system.set_probability_admission(None);
                 drop(shared);
-                drop(ticket);
                 if !keep_going {
-                    ordered.cancel();
                     break;
                 }
             }
             return;
         }
         let Some(pool) = &self.worker_pool else {
-            ordered.cancel();
             for trace in traces {
                 if !receive(*trace, Err(broken())) {
                     break;
@@ -2094,26 +2051,19 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         };
         let worker_count = pool.senders.len();
         if worker_count == 0 {
-            ordered.cancel();
             return;
         }
         for (chunk_index, chunk) in traces.chunks(worker_count).enumerate() {
             if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
-                ordered.cancel();
                 return;
             }
             let first = chunk_index * worker_count;
-            let mut tickets = pool.send_chunk(test, seed, first, chunk, &ordered);
-            let sent_count = tickets.len();
+            let sent_count = pool.send_chunk(test, seed, first, chunk);
             for local in 0..sent_count {
                 let index = first + local;
                 let response = match pool.results[local].recv() {
                     Ok(response) => response,
                     Err(_) => {
-                        ordered.cancel();
-                        for ticket in &mut tickets[local..] {
-                            ticket.take();
-                        }
                         let _ = receive(chunk[local], Err(broken()));
                         for results in &pool.results[local + 1..sent_count] {
                             if let Ok(response) = results.recv() {
@@ -2125,10 +2075,6 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 };
                 if response.index != index || traces.get(index) != Some(&response.trace) {
                     let _ = response.acknowledge.send(());
-                    ordered.cancel();
-                    for ticket in &mut tickets[local..] {
-                        ticket.take();
-                    }
                     let _ = receive(chunk[local], Err(broken()));
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
@@ -2139,12 +2085,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 }
                 let keep_going = receive(response.trace, response.result);
                 let acknowledged = response.acknowledge.send(()).is_ok();
-                tickets[local].take();
                 if !keep_going || !acknowledged {
-                    ordered.cancel();
-                    for ticket in &mut tickets[local + 1..] {
-                        ticket.take();
-                    }
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
                             let _ = response.acknowledge.send(());
@@ -2161,12 +2102,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
             if let Some(&trace) = chunk.get(sent_count) {
                 // All successfully dispatched traces have reached the merger.
                 // Report the disconnected worker only if the merger still
-                // needs its trace, then end admission for this batch.
-                ordered.cancel();
+                // needs its trace.
                 let _ = receive(trace, Err(broken()));
-                for ticket in &mut tickets {
-                    ticket.take();
-                }
                 return;
             }
         }
@@ -2301,10 +2238,7 @@ impl ModelWalk<'_, '_, '_> {
                     .get(walk.binding)
                     .and_then(|(_, over)| over.as_ref());
                 let readings = system
-                    .with_probability_admission(|| {
-                        system.state_predicates(walk.state.discrete(), &[(predicate, over)])
-                    })
-                    .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
+                    .state_predicates(walk.state.discrete(), &[(predicate, over)])
                     .map_err(SampleHalt::Expansion)?;
                 truths.insert(key, readings.clone());
                 readings
@@ -2351,11 +2285,7 @@ impl ModelWalk<'_, '_, '_> {
                 step: u64::try_from(walk.steps.len()).map_err(|_| broken())?,
                 choice: 0,
             };
-            let advance = system
-                .with_probability_admission(|| {
-                    advance_timed(timed, &walk.state, workload, at, timed_sampling.q)
-                })
-                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
+            let advance = advance_timed(timed, &walk.state, workload, at, timed_sampling.q);
             let advance = match advance {
                 Ok(advance) => advance,
                 // The behaviour ends in a time-lock and counts 0 (FR-420-AC-19).
@@ -2379,11 +2309,7 @@ impl ModelWalk<'_, '_, '_> {
         // Every weighting walks the timed run, so that it meets a time-lock
         // (FR-420-AC-19); an unweighted position weighs 1.
         let rewards = match &weighting {
-            Some(Weighting::Reward(_)) => system
-                .with_probability_admission(|| {
-                    step_rewards(timed, &walk.state, &leaving.transition)
-                })
-                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
+            Some(Weighting::Reward(_)) => step_rewards(timed, &walk.state, &leaving.transition)
                 .map_err(|stop| match stop {
                     TimedSampleStop::Step(stop) => Ended::from(*stop),
                     other => timed_halt(other),
@@ -2539,7 +2465,7 @@ pub fn witness_reader<'s, 'a, 'c>(
     package: &'s CheckedPackage,
     claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
-    cancel: &'s Cancel,
+    bounds: &'s Bounds,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
     witness_reader_with_timed_sampling(
         system,
@@ -2547,7 +2473,7 @@ pub fn witness_reader<'s, 'a, 'c>(
         claim,
         sampler,
         TimedSampling::default(),
-        cancel,
+        bounds,
     )
 }
 
@@ -2560,7 +2486,7 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
-    cancel: &'s Cancel,
+    bounds: &'s Bounds,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
     require_statistical(claim)?;
     let (statistical, reading) = reduce(claim)?;
@@ -2572,7 +2498,7 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
         reading,
         sampler,
         timed_sampling,
-        cancel,
+        bounds,
     )?;
     Ok(ModelWitnessReader {
         shared: Rc::new(RefCell::new(shared)),
@@ -2735,22 +2661,19 @@ mod worker_pool_tests {
             senders: vec![first_sender, failed_sender],
             results: Vec::new(),
         };
-        let scope = filament_exact::WorkScope::new(
-            fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
-        );
-        let ordered = scope.ordered_batch(2);
         let test = TestSubject {
             initial: 0,
             binding: None,
             reference: None,
         };
 
-        let tickets = pool.send_chunk(&test, 7, 0, &[0, 1], &ordered);
-        assert_eq!(tickets.len(), 1, "the second worker has disconnected");
-        let WorkerCommand::Sample { admission, .. } = first_worker.recv().expect("sent sample");
-        assert!(
-            admission.try_enter().is_ok(),
-            "the earlier in-flight trace can still complete after the second worker disconnects"
+        let sent = pool.send_chunk(&test, 7, 0, &[0, 1]);
+        assert_eq!(sent, 1, "the second worker has disconnected");
+        let WorkerCommand::Sample { index, trace, .. } = first_worker.recv().expect("sent sample");
+        assert_eq!(
+            (index, trace),
+            (0, 0),
+            "the earlier in-flight trace is still dispatched after the second worker disconnects"
         );
     }
 }

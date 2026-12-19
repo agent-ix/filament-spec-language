@@ -11,7 +11,7 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Cancel, Integer, Meter, ObjectReference, Rational};
+use filament_exact::{Bounds, Cancel, Integer, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
     sample_timed_from, ClockValuation, ModelSystem, PredicateReading, TimedRaceStop, TimedReading,
@@ -87,7 +87,7 @@ impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for
         &mut self,
         atom: EvaluatorFormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _bounds: &Bounds,
     ) -> Result<AtomReading, LetterStop> {
         // An index past `usize` names no position of the run.
         let position = usize::try_from(position.index()).unwrap_or(usize::MAX);
@@ -97,7 +97,7 @@ impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _bounds: &Bounds,
     ) -> Result<AtomReading, LetterStop> {
         // A claim's formula carries no activation of its own.
         Err(LetterStop::Fault(InternalFault::new(
@@ -118,7 +118,6 @@ pub(super) struct TimedWindow<'c> {
 /// its start predicate under its `over` binding, read at each position's
 /// clocks, and the first stop a reading met, which ends the sample.
 struct ClaimStart<'r, 's, 'a> {
-    system: &'r ModelSystem<'s>,
     timed: &'r TimedSystem<'s, 'a>,
     predicate: Option<&'r CheckedPredicate>,
     over: Option<&'r ObjectReference>,
@@ -132,11 +131,9 @@ impl ClaimStart<'_, '_, '_> {
         predicate: &CheckedPredicate,
         state: &TimedState,
     ) -> Option<TimedReading> {
-        match self.system.with_probability_admission(|| {
-            self.timed.claim_readings(state, &[(predicate, self.over)])
-        }) {
-            Ok(Ok(mut readings)) => readings.pop(),
-            Ok(Err(stop)) | Err(stop) => {
+        match self.timed.claim_readings(state, &[(predicate, self.over)]) {
+            Ok(mut readings) => readings.pop(),
+            Err(stop) => {
                 self.stopped.get_or_insert(stop);
                 None
             }
@@ -245,7 +242,6 @@ impl Shared<'_, '_, '_> {
     ) -> Result<R, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         let mut start = ClaimStart {
-            system: self.system,
             timed,
             predicate: window.starts,
             over: self.over(binding),
@@ -279,9 +275,8 @@ impl Shared<'_, '_, '_> {
             .iter()
             .map(|predicate| (*predicate, over))
             .collect();
-        self.system
-            .with_probability_admission(|| timed.claim_readings(state, &predicates))
-            .map_err(SampleHalt::Expansion)?
+        timed
+            .claim_readings(state, &predicates)
             .map_err(SampleHalt::Expansion)
     }
 
@@ -402,15 +397,6 @@ impl Shared<'_, '_, '_> {
             Reading::Fraction { .. } => self.timed_fraction(run, binding, horizon),
             Reading::LongRun { .. } => Err(broken()),
         }
-    }
-
-    /// The meter of a reading: the run's length is bounded by its
-    /// `max_sample_steps`, so the work of one reading is not.
-    fn reading_meter(&self) -> Meter {
-        let mut limits = self.system.meter_limits();
-        limits.work_units = u64::MAX;
-        limits.result_units = u64::MAX;
-        Meter::new(limits)
     }
 
     /// The site of `run`'s position `position`, stamped `stamp`.
@@ -542,15 +528,14 @@ impl Shared<'_, '_, '_> {
             None => Some(run.timed_trace()),
         };
         let origin = TemporalPosition::new(0);
-        let mut meter = self.reading_meter();
         let reading = match timed {
             None => MeasureReading::Pending,
             Some(timed) => {
                 let timed = timed.map_err(|_| broken())?;
                 let read = match (measure.elapsed, measure.reward) {
-                    (true, _) => timed_elapsed(&timed, origin, &from, &until, horizon, &mut meter),
+                    (true, _) => timed_elapsed(&timed, origin, &from, &until, horizon, self.bounds),
                     (false, None) => {
-                        timed_steps(&timed, origin, &from, &until, horizon, &mut meter)
+                        timed_steps(&timed, origin, &from, &until, horizon, self.bounds)
                     }
                     (false, Some(name)) => {
                         // The reward of the step into each position; none
@@ -561,7 +546,13 @@ impl Shared<'_, '_, '_> {
                         }
                         rewards.resize(run.run.positions().len(), zero());
                         timed_accumulate(
-                            &timed, origin, &from, &until, &rewards, horizon, &mut meter,
+                            &timed,
+                            origin,
+                            &from,
+                            &until,
+                            &rewards,
+                            horizon,
+                            self.bounds,
                         )
                     }
                 };
@@ -739,7 +730,6 @@ impl Shared<'_, '_, '_> {
         }
         let timed = run.timed_trace().map_err(|_| broken())?;
         let origin = TemporalPosition::new(0);
-        let mut meter = self.reading_meter();
         // The predicate's one truth on the stutter positions of a dense idle
         // tail inside the window: its truth at the tail's first position for
         // a predicate over the discrete state, its truth after every delay
@@ -782,7 +772,7 @@ impl Shared<'_, '_, '_> {
                     }
                 }
             }
-            None => timed_fraction(&timed, origin, &holds, horizon, &mut meter),
+            None => timed_fraction(&timed, origin, &holds, horizon, self.bounds),
             // The step that leaves a position weighs it, even when it lands
             // after the window; a stutter weighs 0, so every completion of a
             // dense idle tail gives one value.
@@ -799,10 +789,10 @@ impl Shared<'_, '_, '_> {
                     weights.push(magnitude(step, name)?);
                 }
                 weights.resize(run.run.positions().len(), zero());
-                timed_weighted_fraction(&timed, origin, &holds, &weights, horizon, &mut meter)
+                timed_weighted_fraction(&timed, origin, &holds, &weights, horizon, self.bounds)
             }
             Some(Weighting::Delay) => {
-                timed_delay_fraction(&timed, origin, &holds, horizon, &mut meter)
+                timed_delay_fraction(&timed, origin, &holds, horizon, self.bounds)
             }
         };
         let sample = match reading.map_err(|_| broken())? {
@@ -1099,7 +1089,7 @@ impl Shared<'_, '_, '_> {
             &timed,
             TemporalPosition::new(0),
             &mut letters,
-            &mut self.reading_meter(),
+            self.bounds,
         );
         if let Some(failure) = failure {
             return Err(failure);
@@ -1362,9 +1352,9 @@ mod idle_tail_tests {
                 };
                 !left || right
             }
-            FormulaNode::Aggregate
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => return Ok(None),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                return Ok(None)
+            }
         };
         Ok(Some(value))
     }
@@ -1408,9 +1398,9 @@ mod idle_tail_tests {
                     _ => !tail,
                 })
             }
-            FormulaNode::Aggregate
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => Ok(false),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                Ok(false)
+            }
         }
     }
 

@@ -3,7 +3,7 @@
 //! one test's `α'`, `β'` and the claim's `ι` (ADR-024 ST-4, ST-5, ST-9), in
 //! exact rationals with every rounding outward, toward undecided.
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, Rational};
+use filament_exact::{Bounds as ValueBounds, CancelCause, Integer, Rational, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use ix_trace_rs::implements;
@@ -22,11 +22,20 @@ const BINOMIAL_MODE: InternalFault = InternalFault::new("statistical-binomial", 
 /// Why an exact Clopper–Pearson tail computation stopped.
 #[derive(Debug)]
 pub(crate) enum TailStop {
-    /// The clause meter refused the next tail charge: a caller-raisable
-    /// budget, settled as that budget's limit (FSpec FR-408-AC-8).
-    Meter(Incomplete),
+    /// The run's cancellation or deadline was observed during the tail. A
+    /// stop is never a verdict (FSpec FR-408-AC-8).
+    Cancelled(CancelCause),
     /// An invariant of the computation broke.
     Fault(InternalFault),
+}
+
+/// Poll the run's cancellation and deadline.
+fn poll(bounds: &ValueBounds) -> Result<(), TailStop> {
+    match bounds.poll() {
+        Ok(()) => Ok(()),
+        Err(Stop::Cancelled { cause }) => Err(TailStop::Cancelled(cause)),
+        Err(_) => Err(BINOMIAL_SCALE.into()),
+    }
 }
 
 impl From<InternalFault> for TailStop {
@@ -164,14 +173,12 @@ fn binomial_tail(
     n: u64,
     p: &Rational,
     tail_kind: Tail,
-    meter: &mut Meter,
+    bounds: &ValueBounds,
 ) -> Result<BinaryInterval, TailStop> {
     if k > n {
         return Err(BINOMIAL_MODE.into());
     }
-    meter
-        .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(n.saturating_add(1))))
-        .map_err(TailStop::Meter)?;
+    poll(bounds)?;
     let scale = BigInt::one() << binomial_precision(n);
     let zero = int(0);
     let one = int(1);
@@ -233,6 +240,7 @@ fn binomial_tail(
 
     let mut weight = start_weight;
     for index in start..n {
+        poll(bounds)?;
         let numerator = BigInt::from(n - index) * probability_numerator;
         let denominator = BigInt::from(index + 1) * &failure_numerator;
         weight = weight.multiplied_by_ratio(&numerator, &denominator)?;
@@ -241,6 +249,7 @@ fn binomial_tail(
 
     weight = BinaryInterval::one(&scale);
     for index in (1..=start).rev() {
+        poll(bounds)?;
         let numerator = BigInt::from(index) * &failure_numerator;
         let denominator = BigInt::from(n - index + 1) * probability_numerator;
         weight = weight.multiplied_by_ratio(&numerator, &denominator)?;
@@ -283,10 +292,10 @@ pub(crate) fn clopper_pearson_decision(
     samples: u64,
     alpha: &Rational,
     beta: &Rational,
-    meter: &mut Meter,
+    bounds: &ValueBounds,
 ) -> Result<Decision, TailStop> {
-    let lower = binomial_tail(held, samples, &bound.threshold, Tail::Lower, meter)?;
-    let upper = binomial_tail(held, samples, &bound.threshold, Tail::Upper, meter)?;
+    let lower = binomial_tail(held, samples, &bound.threshold, Tail::Lower, bounds)?;
+    let upper = binomial_tail(held, samples, &bound.threshold, Tail::Upper, bounds)?;
     let (accepted, rejected) = match bound.comparison {
         Comparison::AtLeast => (upper.upper_le(beta, false), lower.upper_le(alpha, false)),
         Comparison::AtMost => (lower.upper_le(beta, false), upper.upper_le(alpha, false)),
@@ -312,7 +321,7 @@ pub(crate) fn clopper_pearson_interval(
     samples: u64,
     alpha: &Rational,
     beta: &Rational,
-    meter: &mut Meter,
+    bounds: &ValueBounds,
 ) -> Result<(Rational, Rational), TailStop> {
     if samples == 0 || held > samples {
         return Err(BINOMIAL_MODE.into());
@@ -322,7 +331,7 @@ pub(crate) fn clopper_pearson_interval(
     if held > 0 {
         for _ in 0..64 {
             let middle = lower.add(&upper).divided_by_power_of_two(1);
-            let tail = binomial_tail(held, samples, &middle, Tail::Upper, meter)?;
+            let tail = binomial_tail(held, samples, &middle, Tail::Upper, bounds)?;
             if tail.upper_le(beta, false) {
                 lower = middle;
             } else {
@@ -337,7 +346,7 @@ pub(crate) fn clopper_pearson_interval(
     if held < samples {
         for _ in 0..64 {
             let middle = lower.add(&upper).divided_by_power_of_two(1);
-            let tail = binomial_tail(held, samples, &middle, Tail::Lower, meter)?;
+            let tail = binomial_tail(held, samples, &middle, Tail::Lower, bounds)?;
             if tail.upper_le(alpha, false) {
                 upper = middle;
             } else {
@@ -438,7 +447,7 @@ impl Sprt {
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{LimitKind, ScalarLimits};
+    use filament_exact::{Cancel, CancelCause, ValueLimits};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -452,20 +461,20 @@ mod tests {
         Rational::from_integer(value).divided_by_power_of_ten(scale)
     }
 
-    fn meter(work_units: u64) -> Meter {
-        Meter::new(ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        })
+    fn bounds(cancel: Cancel) -> ValueBounds {
+        ValueBounds::new(
+            ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            cancel,
+        )
     }
 
     /// FR-189-AC-16: the exact binomial tails decide strictly more counts
@@ -488,10 +497,10 @@ mod tests {
             (196, Decision::Rejected),
             (184, Decision::Rejected),
         ];
-        let mut meter = meter(u64::MAX);
+        let bounds = bounds(Cancel::new());
         for (held, expected) in cases {
             assert_eq!(
-                clopper_pearson_decision(&bound, held, 231, &alpha, &beta, &mut meter)
+                clopper_pearson_decision(&bound, held, 231, &alpha, &beta, &bounds)
                     .expect("binomial tails"),
                 expected,
                 "held count {held}"
@@ -508,51 +517,34 @@ mod tests {
         };
         let alpha = ratio(9, 10);
         let beta = ratio(9, 10);
-        let mut meter = meter(u64::MAX);
+        let bounds = bounds(Cancel::new());
         assert_eq!(
-            clopper_pearson_decision(&bound, 3, 6, &alpha, &beta, &mut meter)
-                .expect("binomial tails"),
+            clopper_pearson_decision(&bound, 3, 6, &alpha, &beta, &bounds).expect("binomial tails"),
             Decision::Undecided(UndecidedCause::IndifferenceRegion)
         );
     }
 
-    /// FR-189 charges N+1 work units for each tail, including every
-    /// repeated tail evaluation in the interval bisection.
-    #[test]
-    fn clopper_pearson_charges_each_tail_term() {
-        let alpha = ratio(1, 100);
-        let beta = ratio(1, 100);
-        let mut meter = meter(30_160);
-        let bound = ClaimBound {
-            comparison: Comparison::AtLeast,
-            threshold: ratio(9, 10),
-        };
-        clopper_pearson_decision(&bound, 219, 231, &alpha, &beta, &mut meter)
-            .expect("two N+1 tails");
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 464);
-        clopper_pearson_interval(219, 231, &alpha, &beta, &mut meter).expect("128 bisection tails");
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 30_160);
-    }
-
-    /// FSpec FR-408-AC-8: a tail the clause meter cannot pay stops on the
-    /// meter, naming its counter, rather than as a broken invariant.
+    /// FSpec FR-408-AC-8: a cancelled handle stops a tail as a cancellation,
+    /// never as a verdict or a broken invariant.
     #[trace("FSpec-FR-408-AC-8")]
     #[test]
-    fn clopper_pearson_tail_beyond_the_meter_stops_on_the_meter() {
+    fn clopper_pearson_tail_stops_on_cancellation() {
         let alpha = ratio(1, 100);
         let beta = ratio(1, 100);
-        let mut meter = meter(30_159);
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let bounds = bounds(cancel);
         let bound = ClaimBound {
             comparison: Comparison::AtLeast,
             threshold: ratio(9, 10),
         };
-        clopper_pearson_decision(&bound, 219, 231, &alpha, &beta, &mut meter)
-            .expect("two N+1 tails");
-        match clopper_pearson_interval(219, 231, &alpha, &beta, &mut meter) {
-            Err(TailStop::Meter(incomplete)) => {
-                assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-            }
-            other => panic!("expected a meter stop, got {other:?}"),
+        match clopper_pearson_decision(&bound, 219, 231, &alpha, &beta, &bounds) {
+            Err(TailStop::Cancelled(CancelCause::Deadline)) => {}
+            other => panic!("expected a cancellation stop, got {other:?}"),
+        }
+        match clopper_pearson_interval(219, 231, &alpha, &beta, &bounds) {
+            Err(TailStop::Cancelled(CancelCause::Deadline)) => {}
+            other => panic!("expected a cancellation stop, got {other:?}"),
         }
     }
 
@@ -563,9 +555,9 @@ mod tests {
     fn clopper_pearson_known_intervals() {
         let alpha = ratio(1, 100);
         let beta = ratio(1, 100);
-        let mut meter = meter(u64::MAX);
+        let bounds = bounds(Cancel::new());
         let (lower, upper) =
-            clopper_pearson_interval(219, 231, &alpha, &beta, &mut meter).expect("interval");
+            clopper_pearson_interval(219, 231, &alpha, &beta, &bounds).expect("interval");
         let published_lower = decimal("90351472792271070929", 20);
         let published_upper = decimal("97621175445884490995", 20);
         let printed_unit = int(1).divided_by_power_of_ten(20);

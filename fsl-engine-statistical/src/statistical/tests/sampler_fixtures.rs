@@ -117,7 +117,7 @@ fn request<'a>(
 }
 
 fn run<S: BehaviourSampler>(request: SampledRequest<'_>, sampler: &mut S) -> StatisticalOutcome {
-    check_sampled(request, sampler, &Cancel::new()).expect("a statistical outcome")
+    check_sampled(request, sampler, &unbounded(Cancel::new())).expect("a statistical outcome")
 }
 
 /// No walk: the Bernoulli samplers never run the regenerative method.
