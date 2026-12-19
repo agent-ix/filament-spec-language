@@ -6721,6 +6721,7 @@ pub(crate) fn node_value_type(
             declaration,
             index.preparation,
             index.native_preparation,
+            index.exact,
         );
     }
     if unresolved
@@ -6793,6 +6794,11 @@ pub(crate) fn node_value_type(
                 index.graph,
                 index.preparation,
                 index.native_preparation,
+                |terms| {
+                    index.exact(|bounds, storage| {
+                        filament_exact::UnitId::from_compound_terms(terms, bounds, storage)
+                    })
+                },
             )?
             .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?;
             Ok(ValueType::Quantity(unit))
@@ -7122,6 +7128,7 @@ pub(crate) fn declared_value_type(
                 &leaf.node_id,
                 index.preparation,
                 index.native_preparation,
+                index.exact,
             )?
         }
         // Bounds no layer took are a map's.
@@ -7143,6 +7150,11 @@ pub(crate) fn declared_value_type(
                 index.graph,
                 index.preparation,
                 index.native_preparation,
+                |terms| {
+                    index.exact(|bounds, storage| {
+                        filament_exact::UnitId::from_compound_terms(terms, bounds, storage)
+                    })
+                },
             )?
             .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?,
         ),
@@ -7989,6 +8001,7 @@ fn literal_value_using(
                     index
                         .native
                         .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
+                    Some((bounds, storage)),
                 )
                 .ok()?
             else {

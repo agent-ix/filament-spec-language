@@ -95,6 +95,9 @@ pub(crate) fn compound_unit_with_native(
     native: Option<
         &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
     >,
+    construct: impl FnOnce(
+        Vec<(filament_exact::NodeKey, filament_exact::Integer)>,
+    ) -> Result<filament_exact::UnitId, crate::reader_protocol_projection::TypeError>,
 ) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
     use crate::reader_protocol_projection::TypeError;
     use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
@@ -225,7 +228,7 @@ pub(crate) fn compound_unit_with_native(
         }
         terms.push((unit, exponent));
     }
-    Ok(Some(filament_exact::UnitId::compound(terms)))
+    construct(terms).map(Some)
 }
 
 /// The native identity witness a reader-backed evaluation view projects over

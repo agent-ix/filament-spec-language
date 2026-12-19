@@ -460,31 +460,30 @@ impl TaskFunding<'_, '_> {
         read: filament_contract_model::CheckedLiteralRead<'_>,
     ) -> Result<filament_exact::Rational, TaskInputRefusal> {
         use filament_contract_model::CheckedLiteralValue;
-        match read.value {
+        let (numerator, denominator) = match read.value {
             CheckedLiteralValue::Integer(value) => {
                 self.0.work(1)?;
-                self.0.storage(1, 0)?;
-                Ok(filament_exact::Rational::from_integer(value))
+                (value, filament_exact::Integer::one())
             }
             CheckedLiteralValue::Rational {
                 numerator,
                 denominator,
-            } => self
-                .0
-                .rational(&numerator, &denominator)
-                .map_err(|error| match error {
-                    crate::input_preparation::InputPreparationFailure::Stop(original) => {
-                        TaskInputRefusal::Preparation(original)
-                    }
-                    crate::input_preparation::InputPreparationFailure::Graph(original) => {
-                        TaskInputRefusal::Graph(original)
-                    }
-                    crate::input_preparation::InputPreparationFailure::Codec(original) => {
-                        TaskInputRefusal::Codec(original)
-                    }
-                })?
-                .ok_or_else(|| PackageTaskRefusal::Time.into()),
-            _ => Err(PackageTaskRefusal::Time.into()),
-        }
+            } => (numerator, denominator),
+            _ => return Err(PackageTaskRefusal::Time.into()),
+        };
+        self.0
+            .rational(&numerator, &denominator)
+            .map_err(|error| match error {
+                crate::input_preparation::InputPreparationFailure::Stop(original) => {
+                    TaskInputRefusal::Preparation(original)
+                }
+                crate::input_preparation::InputPreparationFailure::Graph(original) => {
+                    TaskInputRefusal::Graph(original)
+                }
+                crate::input_preparation::InputPreparationFailure::Codec(original) => {
+                    TaskInputRefusal::Codec(original)
+                }
+            })?
+            .ok_or_else(|| PackageTaskRefusal::Time.into())
     }
 }
