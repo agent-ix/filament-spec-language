@@ -1750,6 +1750,13 @@ impl State {
             .ok()
     }
 
+    pub(crate) fn option_type(&mut self, payload: ValueType) -> Option<ValueType> {
+        if self.stopped() {
+            return None;
+        }
+        ValueType::option(payload, self.values.bounds(), self.values.storage()).ok()
+    }
+
     pub(crate) fn copy_object(&mut self, object: &EffectiveId) -> Option<EffectiveId> {
         if self.stopped() {
             return None;
