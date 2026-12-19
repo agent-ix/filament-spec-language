@@ -563,36 +563,6 @@ fn select_and_admit_refusals_classify_at_their_stage() {
     assert_run(&unknown_parameter, Refused, ClauseRunStage::Admit);
 }
 
-/// FR-342-AC-3: an exhausted work budget is `incomplete` at `evaluate`,
-/// naming `work_units` and the value zero.
-#[trace("TC-862", "FR-342-AC-3")]
-#[test]
-fn an_exhausted_budget_is_incomplete_naming_work_units() {
-    let label = config_version_document_ref("current-snap");
-    let bytes = config_version_snapshot(&label, 1, Some(2));
-    let selection = config_version_current_selection("ParentOrder", label, "child");
-    let mut request = config_version_request(ClauseRunSelection::Clause(selection));
-    request.snapshots.insert(
-        fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself"),
-        bytes,
-    );
-    request.accounting = default_accounting(0);
-    let report = run_clause(request).unwrap();
-    let classified = assert_run(
-        &report,
-        RefinementClass::Incomplete,
-        ClauseRunStage::Evaluate,
-    );
-    assert_eq!(
-        classified.classification.limits(),
-        [ReachedLimit {
-            name: "accounting.work_units",
-            bound: 0
-        }]
-    );
-}
-
 /// FR-342-AC-4: dispositions the gate never produces classify `tool failure`.
 #[trace("TC-862", "FR-342-AC-4")]
 #[test]

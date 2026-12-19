@@ -12,7 +12,7 @@ use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use super::wire::{
-    AdmissionUsage, AdmittedWire, ClauseRunDocument, CounterUsage, Disposition, FrameWitnessRecord,
+    AdmissionUsage, AdmittedWire, ClauseRunDocument, Disposition, FrameWitnessRecord,
     LateWire, RunResultFormat, SupportWire, Usage,
 };
 use super::{
@@ -284,16 +284,6 @@ fn write_document(
                 objects: report.usage.admission_consumed.objects,
                 values: report.usage.admission_consumed.values,
             },
-            evaluation_admissions: report.usage.evaluation_admissions,
-            evaluation_consumed: report
-                .usage
-                .evaluation_consumed
-                .iter()
-                .map(|(kind, consumed)| CounterUsage {
-                    kind: kind.as_str().to_owned(),
-                    consumed: *consumed,
-                })
-                .collect(),
         },
         basis: report.basis,
         package_id: binding.map(|binding| binding.package_id.clone()),

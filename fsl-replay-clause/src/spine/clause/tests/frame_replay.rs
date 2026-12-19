@@ -374,7 +374,7 @@ pub(super) fn packet<P: FamilyPayload>(
             "filament.profile.v1".to_owned(),
             "finite-state".to_owned(),
         )]),
-        run_limits: Some(default_accounting(1_000_000)),
+        run_limits: Some(fsl_replay_spine::route::test_limits()),
         declared_domains: Some(Vec::new()),
         backend: Some("kani-backend-1".to_owned()),
         trace_position: Some(None),

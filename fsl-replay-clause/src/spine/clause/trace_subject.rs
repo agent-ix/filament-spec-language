@@ -908,9 +908,8 @@ mod tests {
             subject,
             samples,
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(
-                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
-            ),
+            accounting: fsl_replay_spine::route::test_limits(),
+            cancel: filament_exact::Cancel::new(),
         }
     }
 
@@ -1113,7 +1112,6 @@ mod tests {
                 report.disposition
             );
             assert_eq!(report.disposition.category().as_str(), "refusal");
-            assert_eq!(report.usage.evaluation_admissions, 0);
         }
         let missing = run_trace_subject_clause(request("Absent", counter, valid))
             .expect("well-formed request reports");
@@ -1178,9 +1176,8 @@ mod tests {
             subject,
             samples: vec![Value::Boolean(true)],
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(
-                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
-            ),
+            accounting: fsl_replay_spine::route::test_limits(),
+            cancel: filament_exact::Cancel::new(),
         };
         let report = run_trace_subject_clause(request).expect("request reports");
         assert_eq!(
@@ -1188,7 +1185,6 @@ mod tests {
             super::super::ClauseRunStage::Admit
         );
         assert_eq!(report.disposition.category().as_str(), "refusal");
-        assert_eq!(report.usage.evaluation_admissions, 0);
     }
 }
 

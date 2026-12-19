@@ -13,8 +13,6 @@ use filament_semantic_value::value_path::{
 };
 use fsl_eval::value::ClauseEvaluation;
 
-const UNLIMITED: u64 = 1_000_000;
-
 /// The identity of the document `name` (`config_version_document_ref`).
 fn identity(name: &str) -> ObservationIdentity {
     ObservationIdentity {
@@ -43,14 +41,24 @@ fn evaluate(
     unit: &Unit,
     clause: &str,
     observations: &AdmittedObservations,
-    work_units: u64,
 ) -> ClauseEvaluation {
+    evaluate_under(unit, clause, observations, &filament_exact::Cancel::new())
+}
+
+fn evaluate_under(
+    unit: &Unit,
+    clause: &str,
+    observations: &AdmittedObservations,
+    cancel: &filament_exact::Cancel,
+) -> ClauseEvaluation {
+    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     unit.compiled
         .package
         .evaluate_clause(
             &QualifiedName::unqualified(clause).unwrap(),
             observations,
-            &mut Meter::new(default_accounting(work_units)),
+            &exec,
         )
         .expect("the clause evaluates")
 }
@@ -94,7 +102,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     let root = over(&docs, &h, "root");
     let (child, root) = (object(&child), object(&root));
 
-    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"), UNLIMITED);
+    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"));
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("H", &child, vec![])),
@@ -128,15 +136,17 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
 
     // Over `A`, `implies` skips its right operand.
     let absent = over(&docs, &a, "root");
-    let evaluation = evaluate(&unit, "ParentOrder", &absent, UNLIMITED);
+    let evaluation = evaluate(&unit, "ParentOrder", &absent);
     assert_path_list(
         &(read_paths(&evaluation)),
         &[Some(path("A", &object(&absent), vec![member("parent")]))],
         &mut comparison_owner,
     );
 
-    // A zero work budget denies a charge before any read.
-    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"), 0);
+    // A cancelled handle stops the clause before any read.
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let evaluation = evaluate_under(&unit, "ParentOrder", &over(&docs, &h, "child"), &cancel);
     assert!(evaluation.reads().is_empty());
 }
 
@@ -160,7 +170,7 @@ fn a_read_under_pre_is_located_in_the_pre_observation() {
         config_version_invocation_selection("VersionUnchanged", invocation),
     );
     let child = object(&observations);
-    let evaluation = evaluate(&unit, "VersionUnchanged", &observations, UNLIMITED);
+    let evaluation = evaluate(&unit, "VersionUnchanged", &observations);
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
@@ -248,7 +258,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     };
     let own = path("W", &a, vec![member("versionNumber")]);
 
-    let evaluation = evaluate(&unit, "ProbeOrdered", &by_invocation, UNLIMITED);
+    let evaluation = evaluate(&unit, "ProbeOrdered", &by_invocation);
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("W", &a, vec![])),
@@ -275,7 +285,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
         &mut comparison_owner,
     );
 
-    let evaluation = evaluate(&unit, "ProbeOrdered", &by_pre_call, UNLIMITED);
+    let evaluation = evaluate(&unit, "ProbeOrdered", &by_pre_call);
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("W", &a, vec![])),
