@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_checked::model::temporal::CaptureSite;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
@@ -1396,15 +1396,13 @@ impl Run<'_, '_, '_> {
             .claim()
             .ok_or(ZoneCheckRefusal::Fault("liveness-claim"))?;
         let letters = claim.letters;
-        let limits = self.timed.system().meter_limits();
         let atom_stop = |stop| ZoneCheckRefusal::Atom(format!("{stop:?}"));
         let mut letter = Letter::default();
         let mut reading = None;
         let when = live.when();
         if let Some(when) = when {
-            let mut meter = Meter::new(limits);
             match letters
-                .activation(live.instance, state, &mut meter)
+                .activation(live.instance, state, self.exec)
                 .map_err(atom_stop)?
             {
                 AtomReading::True => letter = letter.with(when),
@@ -1420,9 +1418,8 @@ impl Run<'_, '_, '_> {
             CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
         };
         if capturing && reading.is_none() {
-            let mut meter = Meter::new(limits);
             if let CaptureReading::Undefined { capture, cause } = letters
-                .captures(live.instance, state, &mut meter)
+                .captures(live.instance, state, self.exec)
                 .map_err(atom_stop)?
             {
                 reading = Some(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
@@ -1433,9 +1430,8 @@ impl Run<'_, '_, '_> {
                 break;
             }
             self.poll()?;
-            let mut meter = Meter::new(limits);
             match letters
-                .atom(atom, live.instance, state, &mut meter)
+                .atom(atom, live.instance, state, self.exec)
                 .map_err(atom_stop)?
             {
                 AtomReading::True => {
@@ -1982,7 +1978,7 @@ mod tests {
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::automaton::position_automaton;
     use fsl_eval::simulation::model::TimedSystem;
-    use fsl_foundation::budget::Budget;
+    use fsl_foundation::exec::Exec;
     use ix_trace_rs::trace;
 
     use super::super::search::{Judged, Searched};
@@ -2035,20 +2031,12 @@ mod tests {
                 max_check_work: Some(if cause.is_some() { 4 } else { 2 }),
                 ..ZoneCheckLimits::default()
             };
-            let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
-            let mut automaton =
-                position_automaton(clause, limits.max_automaton_states, budget.meter())
-                    .expect("clocked automaton");
+            let bounds = crate::zone_check::test_exec::bounds(cancel.clone());
+            let exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+            let mut automaton = position_automaton(clause, limits.max_automaton_states, &exec)
+                .expect("clocked automaton");
             let q = automaton.initial().expect("initial claim state");
-            let mut run = Run::new(
-                &timed,
-                Judged::StateGraph,
-                None,
-                &[],
-                limits,
-                &cancel,
-                budget,
-            );
+            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &exec);
             let Ok(Some(state)) =
                 run.visit_starts(|_, _, state| Ok(Some(state.discrete().clone())))
             else {

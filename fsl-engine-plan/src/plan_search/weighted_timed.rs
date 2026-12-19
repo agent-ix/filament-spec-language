@@ -80,7 +80,7 @@ impl Timing {
                 system,
                 state.discrete(),
                 discrete,
-                &mut system.evaluation_meter(),
+                system.exec().bounds(), system.exec().storage().budget(),
             )? {
                 matched = Some(state);
                 break;
@@ -294,7 +294,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let Some(actions) = self.actions_at(state)? else {
                 return Ok(());
             };
-            grow_policy_storage(&mut action_sets, 1, &mut system.evaluation_meter())
+            grow_policy_storage(&mut action_sets, 1, system.exec().bounds(), system.exec().storage().budget())
                 .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop.into())))?;
             action_sets.push(actions);
         }
@@ -308,7 +308,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             grow_policy_storage(
                 &mut scheduled,
                 action_sets.len(),
-                &mut system.evaluation_meter(),
+                system.exec().bounds(), system.exec().storage().budget(),
             )
             .map_err(|stop| translated(stop.into()))?;
             for candidates in &action_sets {
@@ -406,11 +406,11 @@ pub(super) fn project_support(
     grow_policy_storage(
         &mut scenarios,
         histories.len(),
-        &mut system.evaluation_meter(),
+        system.exec().bounds(), system.exec().storage().budget(),
     )?;
     for support in histories {
         let mut outcomes = Vec::new();
-        grow_policy_storage(&mut outcomes, support.len(), &mut system.evaluation_meter())?;
+        grow_policy_storage(&mut outcomes, support.len(), system.exec().bounds(), system.exec().storage().budget())?;
         for actual in support {
             let (prior, outcome) = actual.predecessor.ok_or_else(broken)?;
             let parent = parent
@@ -423,10 +423,10 @@ pub(super) fn project_support(
             })?
             .map_err(PolicyStateError::NativeKey)?;
             let probability =
-                copy_policy_delay(system, &actual.probability, &mut system.evaluation_meter())?;
+                copy_policy_delay(system, &actual.probability, system.exec().bounds(), system.exec().storage().budget())?;
             let monitors = fsl_eval::automaton::StepPolicy::copy_states(
                 &parent.monitors,
-                &mut system.evaluation_meter(),
+                system.exec().bounds(), system.exec().storage().budget(),
             )?;
             outcomes.push(PlanOutcome {
                 state,
@@ -453,7 +453,7 @@ pub(super) fn representative_states(
     grow_policy_storage(
         &mut states,
         history.states.len(),
-        &mut system.evaluation_meter(),
+        system.exec().bounds(), system.exec().storage().budget(),
     )?;
     for state in &history.states {
         let state = fund_plan_matrix(system, |budget, cancel| {

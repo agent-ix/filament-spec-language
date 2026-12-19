@@ -4,7 +4,7 @@
 //! operation; the tuple product is enumerated in execution and edge order.
 
 use filament_checked::model::hyper::CheckedModelRelation;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -32,6 +32,7 @@ use super::graph::{
     retain_reduced_admitting_with_accounting, RetainConfig, RetainedEdge, RetainedGraph,
     RetainedTransitionSystem, StateRebuildError,
 };
+use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
@@ -121,8 +122,8 @@ pub struct ModelRelationCheckRequest<'a> {
     pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
-    /// The S6a budget for each relation-body evaluation.
-    pub meter: ScalarLimits,
+    /// The value limits of each relation-body evaluation.
+    pub value: ValueLimits,
 }
 
 /// Source-free inputs to the same EN-1 relation engine.
@@ -141,8 +142,8 @@ pub struct ModelRelationInput<'a> {
     pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
-    /// A fresh S6a budget for each body evaluation.
-    pub meter: ScalarLimits,
+    /// The value limits of each body evaluation.
+    pub value: ValueLimits,
 }
 
 /// Counts for one relation check.
@@ -264,7 +265,7 @@ pub fn check_model_relation(
             subjects: request.subjects,
             limits: request.limits,
             max_depth: request.max_depth,
-            meter: request.meter,
+            value: request.value,
         },
         cancel,
     )
@@ -590,6 +591,8 @@ pub fn check_model_relation_input_with_accounting(
         stats.relation_tuples = stats.relation_tuples.checked_add(1).ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
         })?;
+        let bounds = exec::bounds(request.value, cancel);
+        let mut eval = request.evaluator.exec(&bounds);
         let evaluation = request
             .evaluator
             .evaluate_model_relation(
@@ -600,7 +603,7 @@ pub fn check_model_relation_input_with_accounting(
                     pre: &pre,
                     post: &post,
                 },
-                &mut Meter::new(request.meter),
+                &mut eval,
             )
             .map_err(ModelRelationRefusal::Fault)?;
         match evaluation {

@@ -31,13 +31,14 @@ mod reduction;
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
-use filament_exact::{LimitKind, Meter};
+use filament_exact::LimitKind;
 use fsl_eval::hyper::{
     closed_executions, horizon, judge_closed_tuple, match_closed_step, search_partner,
     ClosedExecution, ClosedInputs, ClosedLocus, ClosedStop, ClosedUndefined, ClosedVerdict,
     MatchPart, MatchReading, ParameterBinding, PartnerSearch, Tuples,
 };
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::instance_records::vocabulary::InstanceVerdict;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -52,6 +53,7 @@ use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
 use super::{combined, exhausted, fault, instance_verdict, stopped, widen, Ending, Run, Totals};
+use crate::model_check::exec;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 
@@ -131,7 +133,7 @@ impl Run<'_, '_> {
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
-                meter: self.request.meter,
+                value: self.request.value,
                 cancel: self.cancel,
             };
             let mut lens = Vec::with_capacity(universals);
@@ -248,7 +250,8 @@ impl Run<'_, '_> {
         totals.depth = depth;
         let source_clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
-        let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let bounds = exec::bounds(self.request.value, self.cancel);
+        let route = exec::route(&bounds);
         let mut matched = false;
         let mut reductions = Vec::new();
         let count = NonZeroUsize::new(instances.len())
@@ -265,14 +268,14 @@ impl Run<'_, '_> {
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
-                meter: self.request.meter,
+                value: self.request.value,
                 cancel: self.cancel,
             };
             let scope = match self.enumerate_closed_joint(
                 &inputs,
                 depth,
                 &mut totals,
-                &mut meter,
+                &route,
                 &mut matched,
             ) {
                 Ok(scope) => scope,
@@ -344,8 +347,7 @@ impl Run<'_, '_> {
         totals: &Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match stop {
-            reduction::Stop::Cancelled => self.cancelled(totals),
-            reduction::Stop::Meter(counter) => Ok(self.meter_stop(counter, totals)),
+            reduction::Stop::Stopped(record) => self.record_stop(&record, totals),
             reduction::Stop::Limit(limit, value) => Ok(exhausted(limit, value, totals)),
             reduction::Stop::Refused(refusal) => Err(*refusal),
             reduction::Stop::Outcome(outcome) => Ok(*outcome),
@@ -537,7 +539,7 @@ impl Run<'_, '_> {
                         totals,
                     )));
                 }
-                Ok(Reading::Ended(self.meter_stop(counter, totals)))
+                Ok(Reading::Ended(self.value_limit_stop(counter, totals)))
             }
             ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
                 IncompleteCause::FamilySemanticIncomplete(cause),
@@ -562,13 +564,30 @@ impl Run<'_, '_> {
             }
         }
     }
-
-    fn meter_stop(&self, counter: LimitKind, totals: &Totals) -> HyperOutcome {
+    fn value_limit_stop(&self, counter: LimitKind, totals: &Totals) -> HyperOutcome {
         exhausted(
-            ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
+            ModelCheckLimit::ValueLimit { counter },
+            fsl_replay_base::model_check::limits::value_bound(&self.request.value, counter),
             totals,
         )
+    }
+
+    /// The outcome of a stop record: an interruption, a named bound or a
+    /// bound with no limit name.
+    pub(super) fn record_stop(
+        &self,
+        record: &StopRecord,
+        totals: &Totals,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        Ok(match exec::reached(record) {
+            exec::Reached::Interrupted(source) => {
+                stopped(IncompleteCause::Cancelled { source }, None, None, totals)
+            }
+            exec::Reached::Limit(limit, value) => exhausted(limit, value, totals),
+            exec::Reached::Unnamed => {
+                stopped(IncompleteCause::ResourceExhausted, None, None, totals)
+            }
+        })
     }
 
     /// The outcome a stopped enumeration of subject `index`'s executions
@@ -660,7 +679,7 @@ impl Run<'_, '_> {
             instance,
             letters: self.request.letters,
             matcher: self.request.matcher,
-            meter: self.request.meter,
+            value: self.request.value,
             cancel: self.cancel,
         };
         let systems = self

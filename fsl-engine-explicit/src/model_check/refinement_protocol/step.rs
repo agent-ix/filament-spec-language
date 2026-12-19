@@ -18,20 +18,28 @@ use fsl_engine_kernel::model_check::refinement_kernel::{
     },
 };
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
-use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading};
+use fsl_eval::simulation::model::{
+    ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading,
+};
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, ProtocolCandidate, ProtocolTrace, Taken};
+use fsl_replay_base::certificate::simulation::vocabulary::{
+    CandidateStep, ProtocolCandidate, ProtocolTrace, Taken,
+};
 use fsl_replay_base::model_check::counterexample::{
-    MappingRowRef, MappingSite, RefinementFailure, StepArgument, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+    MappingRowRef, MappingSite, RefinementFailure, StepArgument, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::model_check::refusal::ModelCheckRefusal;
-use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined, Undetermined};
+use fsl_replay_base::proof_result::refinement_values::{
+    EvalFailure, MappingUndetermined, Undetermined,
+};
 use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
 use fsl_replay_base::refinement::map::vocabulary::Lifting;
-use fsl_replay_base::refinement::read::vocabulary::{MappingTarget as StepTarget, RefinementRead, StepMapping};
+use fsl_replay_base::refinement::read::vocabulary::{
+    MappingTarget as StepTarget, RefinementRead, StepMapping,
+};
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_semantics::model::state::ModelState;
@@ -164,8 +172,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
     let row = step
         .transition
         .and_then(|transition| step_row(refinement, transition));
-    let protocol_node =
-        row.is_some_and(|row| matches!(step_target(row), StepTarget::Node { .. }));
+    let protocol_node = row.is_some_and(|row| matches!(step_target(row), StepTarget::Node { .. }));
     let model_result = check_step_inner(
         refinement,
         concrete_system,
@@ -1052,23 +1059,18 @@ pub(crate) fn check_protocol_state_relations(
             continue;
         };
         let row = step_row(refinement, transition);
-        if row.is_some_and(|row| {
-            matches!(
-                step_target(row),
-                StepTarget::Stutter | StepTarget::Any
-            )
-        }) {
+        if row.is_some_and(|row| matches!(step_target(row), StepTarget::Stutter | StepTarget::Any))
+        {
             concrete_stable = false;
         }
         let mut record_visible =
             |transition: &fsl_eval::simulation::protocol::ProtocolTransition| {
-                let class =
-                    protocol_transition_class(protocol, transition).ok_or_else(|| {
-                        ProtocolRelationError::Fault(InternalFault::new(
-                            "refinement-relation",
-                            "protocol-transition-has-class",
-                        ))
-                    })?;
+                let class = protocol_transition_class(protocol, transition).ok_or_else(|| {
+                    ProtocolRelationError::Fault(InternalFault::new(
+                        "refinement-relation",
+                        "protocol-transition-has-class",
+                    ))
+                })?;
                 if internal.contains(class.as_str())
                     || transition.kind() == fsl_eval::simulation::protocol::StepKind::Finish
                 {

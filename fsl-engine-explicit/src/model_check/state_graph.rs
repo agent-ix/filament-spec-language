@@ -58,10 +58,12 @@ use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
 
 use super::check::BOUND_POSITIONS;
+use crate::model_check::exec;
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::{Budget, OutputAdmission};
+use fsl_foundation::stop_record::StopRecord;
 
 #[implements("FR-621-AC-37")]
 pub(super) fn capture_accounting(
@@ -578,6 +580,22 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
     }
 }
 
+/// The stop a stop record settles: an interruption, a named bound, or a
+/// bound with no limit name.
+pub(super) fn halt_of(record: &StopRecord) -> Halt {
+    match exec::reached(record) {
+        exec::Reached::Interrupted(source) => Halt {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+        },
+        exec::Reached::Limit(limit, value) => stopped(limit, value),
+        exec::Reached::Unnamed => Halt {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: None,
+        },
+    }
+}
+
 /// The one generator phase 0 samples with (FR-101).
 pub(super) fn sampler() -> Result<DefinitionRef, ModelCheckRefusal> {
     DefinitionRef::new("filament", "filament.simulation.sampler/v1")
@@ -626,7 +644,7 @@ pub(super) fn budget_is_ceiling(limits: &ModelCheckLimits, horizon: Option<usize
 /// The budgets the run's stops name.
 #[derive(Clone, Copy)]
 pub(super) struct Budgets {
-    pub(super) meter: filament_exact::ScalarLimits,
+    pub(super) value: filament_exact::ValueLimits,
     pub(super) max_candidates: u64,
 }
 
@@ -641,9 +659,9 @@ pub(super) fn expansion_stop(
         return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
     }
     match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(stopped(
-            ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay_base::model_check::limits::meter_bound(&budgets.meter, counter),
+        Some(ExpansionLimit::ValueLimit(counter)) => Ok(stopped(
+            ModelCheckLimit::ValueLimit { counter },
+            fsl_replay_base::model_check::limits::value_bound(&budgets.value, counter),
         )),
         Some(ExpansionLimit::MaxCandidates) => Ok(stopped(
             ModelCheckLimit::MaxCandidates,
@@ -708,7 +726,7 @@ pub fn check_state_graph_with_accounting(
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
-        meter: request.subject.simulation.limits.meter,
+        value: request.subject.simulation.limits.value,
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -922,7 +940,7 @@ pub fn check_state_graph_with_accounting(
     let retained = request
         .retained
         .cloned()
-        .unwrap_or_else(|| published_item_budget(budgets.meter, cancel));
+        .unwrap_or_else(|| published_item_budget(budgets.value, cancel));
     let explored = explore::Exploration {
         system: &system,
         limits: &request.limits,
@@ -1105,7 +1123,6 @@ fn non_preserving(
             fsl_foundation::ReductionKind::StateConstraint => false,
         })
 }
-
 
 /// A clean proof from fingerprint coalescing is only a collision-risk bound,
 /// not an exhaustive exact-key proof (FR-126-AC-33).

@@ -94,7 +94,10 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Incomplete, Meter};
+use filament_exact::{Bounds, Cancel};
+use fsl_foundation::stop_record::StopRecord;
+
+use crate::model_check::exec;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -140,7 +143,6 @@ use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
 };
 #[cfg(feature = "test-support")]
-use fsl_replay_base::limits::spine_limits::default_accounting;
 use fsl_replay_base::limits::{model_check_limits::ModelCheckLimits, SmtRunLimits};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
@@ -150,7 +152,7 @@ use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{
     CheckItem, Instance, ItemRefusal, ModelCheckItem, Translation,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
@@ -738,12 +740,12 @@ impl From<EncodingRefusal> for Halt {
 }
 
 /// What a `holds` atom that gave no reading refuses the check with
-/// (QSL-1039); the exhausted meter, which stops the check with a limit
+/// (QSL-1039); the exhausted bound, which stops the check with a limit
 /// instead, is returned as the `Err`.
-pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomplete> {
+pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Box<StopRecord>> {
     match stop {
         AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
-        AtomStop::Incomplete(incomplete) => Err(incomplete),
+        AtomStop::Incomplete(record) => Err(record),
         AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(*outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
@@ -858,7 +860,7 @@ pub fn check_model_with_probe_counters(
 
 /// The allowance of a run whose caller set no engine setting.
 fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
-    published_item_budget(subject.simulation.limits.meter, cancel)
+    published_item_budget(subject.simulation.limits.value, cancel)
 }
 
 /// A model outcome paired with the actual runtime selected by the instance
@@ -1254,17 +1256,18 @@ fn check_safety<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
+    let bounds = exec::bounds(request.subject.simulation.limits.value, cancel);
     let (mut item, automaton, certified) = match prepare(
         request.item,
         max_automaton_states,
         Counting::Every,
         false,
-        Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
+        &bounds,
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
     };
-    let meter = request.subject.simulation.limits.meter;
+    let value_limits = request.subject.simulation.limits.value;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
@@ -1356,7 +1359,7 @@ fn check_safety<'a>(
             state_keys: None,
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
-            meter,
+            value_limits,
             max_candidates,
             #[cfg(feature = "engine-probe")]
             probe,
@@ -1831,7 +1834,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     let max_automaton_states = request.limits.max_automaton_states;
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
-    let meter = simulation.limits.meter;
+    let value_limits = simulation.limits.value;
     let max_candidates = simulation.limits.expansion.max_candidates;
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
@@ -1852,12 +1855,13 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         .simulation
         .input
         .protocol_activates_on_each(&definition);
+    let bounds = exec::bounds(request.subject.model.simulation.limits.value, cancel);
     let (mut item, automaton, certified) = match prepare(
         request.item,
         max_automaton_states,
         Counting::ByKind,
         on_each,
-        Meter::new(request.subject.model.simulation.limits.meter).with_cancel(cancel.clone()),
+        &bounds,
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => {
@@ -1979,7 +1983,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         max_depth: request.max_depth,
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-        meter,
+        value_limits,
         max_candidates,
         cancel,
         retained,
@@ -2002,7 +2006,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             loop_proof_target,
             ProtocolFinalization {
                 finalizer,
-                policy: (&meter, max_candidates, live_instances),
+                policy: (&value_limits, max_candidates, live_instances),
                 accounting,
             },
             |system, finalizer, mut accounting| {
@@ -2033,7 +2037,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 loop_proof_target,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (&value_limits, max_candidates, live_instances),
                     accounting,
                 },
                 |system, finalizer, mut accounting| {
@@ -2066,7 +2070,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 loop_proof_target,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (&value_limits, max_candidates, live_instances),
                     accounting,
                 },
                 |system, finalizer, mut accounting| {
@@ -2090,7 +2094,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
 
 struct ProtocolFinalization<'f, 'm, 'a, F> {
     finalizer: &'f mut F,
-    policy: (&'m filament_exact::ScalarLimits, u64, u64),
+    policy: (&'m filament_exact::ValueLimits, u64, u64),
     accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
 }
 
@@ -2112,7 +2116,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
         policy,
         accounting,
     } = finalization;
-    let (meter, max_candidates, live_instances) = policy;
+    let (value_limits, max_candidates, live_instances) = policy;
     let Some(definition) = subject
         .model
         .simulation
@@ -2124,7 +2128,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                 ProtocolRefusal::UnknownProtocol {
                     protocol: subject.protocol.clone(),
                 },
-                meter,
+                value_limits,
                 max_candidates,
             ),
             model,
@@ -2137,7 +2141,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
         {
             Ok(system) => success(system, finalizer, accounting),
             Err(refusal) => finalizer.construction_prepared(
-                construction_refusal(refusal, meter, max_candidates),
+                construction_refusal(refusal, value_limits, max_candidates),
                 recovered.expect("failed construction retains its same original model owner"),
                 live_instances,
                 accounting,
@@ -2166,7 +2170,7 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                       recovered: Option<ModelSystem<'a>>| match result {
             Ok(system) => success(system, finalizer, accounting),
             Err(refusal) => finalizer.model_prepared(
-                construction_refusal(refusal, meter, max_candidates),
+                construction_refusal(refusal, value_limits, max_candidates),
                 recovered.expect("failed construction retains its original admitted model"),
                 accounting,
             ),
@@ -2216,7 +2220,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
 ) -> Result<F::Output, ModelCheckRefusal> {
     let SearchControl { cancel, retained } = control;
     let subject = &request.subject;
-    let meter = subject.model.simulation.limits.meter;
+    let value_limits = subject.model.simulation.limits.value;
     let max_candidates = subject.model.simulation.limits.expansion.max_candidates;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
@@ -2287,7 +2291,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 None,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (&value_limits, max_candidates, live_instances),
                     accounting: accounting.as_deref_mut(),
                 },
                 |system, finalizer, mut accounting| {
@@ -2319,7 +2323,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     let outcome = match outcome {
                         Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
                             refusal,
-                            &subject.model.simulation.limits.meter,
+                            &subject.model.simulation.limits.value,
                             subject.model.simulation.limits.expansion.max_candidates,
                         ),
                         outcome => outcome,
@@ -2340,7 +2344,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 None,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (&value_limits, max_candidates, live_instances),
                     accounting: accounting.as_deref_mut(),
                 },
                 |system, finalizer, mut accounting| {
@@ -2372,7 +2376,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     let outcome = match outcome {
                         Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
                             refusal,
-                            &subject.model.simulation.limits.meter,
+                            &subject.model.simulation.limits.value,
                             subject.model.simulation.limits.expansion.max_candidates,
                         ),
                         outcome => outcome,
@@ -2388,7 +2392,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             None,
             ProtocolFinalization {
                 finalizer,
-                policy: (&meter, max_candidates, live_instances),
+                policy: (&value_limits, max_candidates, live_instances),
                 accounting,
             },
             |system, finalizer, mut accounting| {
@@ -2420,7 +2424,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 let outcome = match outcome {
                     Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
                         refusal,
-                        &subject.model.simulation.limits.meter,
+                        &subject.model.simulation.limits.value,
                         subject.model.simulation.limits.expansion.max_candidates,
                     ),
                     outcome => outcome,
@@ -2440,7 +2444,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
 /// ([`expansion_stopped`]); every other refusal refuses.
 fn construction_refusal(
     refusal: ProtocolRefusal,
-    meter: &filament_exact::ScalarLimits,
+    value_limits: &filament_exact::ValueLimits,
     max_candidates: u64,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     match refusal {
@@ -2448,13 +2452,15 @@ fn construction_refusal(
             cause: MemoryCause::WeakAccessShape(shape),
             stats: RunStats::default(),
         }),
-        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop, meter, max_candidates)?
-            .map(|(cause, limit)| ModelCheckOutcome::Stopped {
-                cause,
-                limit,
-                stats: RunStats::default(),
-            })
-            .ok_or(ModelCheckRefusal::Protocol(refusal)),
+        ProtocolRefusal::InitialStop(stop) => {
+            expansion_stopped(stop, value_limits, max_candidates)?
+                .map(|(cause, limit)| ModelCheckOutcome::Stopped {
+                    cause,
+                    limit,
+                    stats: RunStats::default(),
+                })
+                .ok_or(ModelCheckRefusal::Protocol(refusal))
+        }
         refusal => Err(ModelCheckRefusal::Protocol(refusal)),
     }
 }
@@ -2474,7 +2480,7 @@ struct ProtocolRun<'r> {
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    meter: filament_exact::ScalarLimits,
+    value_limits: filament_exact::ValueLimits,
     max_candidates: u64,
     cancel: &'r Cancel,
     retained: &'r Budget,
@@ -2561,7 +2567,7 @@ impl ProtocolRun<'_> {
             state_keys: None,
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
-            meter: self.meter,
+            value_limits: self.value_limits,
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
@@ -2627,7 +2633,7 @@ impl ProtocolRun<'_> {
         }
         match run.decide(self.instances) {
             Err(ModelCheckRefusal::Protocol(refusal)) => {
-                construction_refusal(refusal, &self.meter, self.max_candidates)
+                construction_refusal(refusal, &self.value_limits, self.max_candidates)
             }
             outcome => outcome,
         }
@@ -2636,20 +2642,20 @@ impl ProtocolRun<'_> {
 
 /// FR-126: the `Stopped` cause and limit an expansion stop ends a run
 /// with, naming the limit it reached and that limit's configured value (the
-/// counter's bound in `meter`, or `max_candidates`); `None` for a stop that
+/// counter's bound in `value_limits`, or `max_candidates`); `None` for a stop that
 /// broke an invariant.
 pub(super) fn expansion_stopped(
     stop: ExpansionStop,
-    meter: &filament_exact::ScalarLimits,
+    value_limits: &filament_exact::ValueLimits,
     max_candidates: u64,
 ) -> Result<Option<(IncompleteCause, Option<ReachedLimit>)>, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
         return Err(EncodingRefusal::Allocation { requested }.into());
     }
     let limit = match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: meter_bound(meter, counter),
+        Some(ExpansionLimit::ValueLimit(counter)) => ReachedLimit {
+            limit: ModelCheckLimit::ValueLimit { counter },
+            value: value_bound(value_limits, counter),
         },
         Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
@@ -2760,14 +2766,15 @@ fn check_reduced<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
-    let meter = request.subject.simulation.limits.meter;
+    let value_limits = request.subject.simulation.limits.value;
+    let bounds = exec::bounds(value_limits, cancel);
     let prepare_item = || {
         prepare(
             request.item,
             max_automaton_states,
             Counting::Every,
             false,
-            Meter::new(meter).with_cancel(cancel.clone()),
+            &bounds,
         )
     };
     // The form is refused before admission reads any snapshot.
@@ -2879,7 +2886,7 @@ fn check_reduced<'a>(
                 state_keys: None,
                 product_identity: product::Identity::default(),
                 fingerprint_key_inputs: 0,
-                meter,
+                value_limits,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe: None,
@@ -3638,8 +3645,9 @@ pub(super) fn precheck(
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
-            let (cause, limit) = expansion_stopped(stop, &system.meter(), system.max_candidates())?
-                .ok_or_else(|| fault("model-expansion-invariant"))?;
+            let (cause, limit) =
+                expansion_stopped(stop, &system.value_limits(), system.max_candidates())?
+                    .ok_or_else(|| fault("model-expansion-invariant"))?;
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
                 cause,
                 limit,
@@ -3722,14 +3730,14 @@ fn prepare_stop<T: SubjectTransition>(
                 stats: RunStats::default(),
             })
         }
-        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit })
-        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+        ModelCheckRefusal::Translation(AutomatonError::ValueLimit { limit_kind, limit })
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::ValueLimit {
             limit_kind,
             limit,
         })) => Ok(ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::EvaluationMeter {
+                limit: ModelCheckLimit::ValueLimit {
                     counter: limit_kind,
                 },
                 value: limit,
@@ -3743,13 +3751,13 @@ fn prepare_stop<T: SubjectTransition>(
 /// Read the item: a TP-1, TP-2 or TP-3 clause's translation, or the
 /// deadlock-freedom item's monitor of `always holds(not deadlocked)`.
 #[implements("FR-337-AC-12", "FR-338-AC-27")]
-fn prepare(
-    item: ModelCheckItem<'_>,
+fn prepare<'a>(
+    item: ModelCheckItem<'a>,
     max_automaton_states: u64,
     counting: Counting,
     on_each: bool,
-    meter: Meter,
-) -> Result<Prepared<'_>, ModelCheckRefusal> {
+    bounds: &Bounds,
+) -> Result<Prepared<'a>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         // The derived items read one atom, true at every position, so they
         // share an automaton.
@@ -3786,8 +3794,8 @@ fn prepare(
         }
     };
     let evaluator_clause = clause;
-    // Translate once, retaining one work ledger. Rebuilding after `prepare`
-    // would give the lane automaton a fresh WorkUnits allowance.
+    // Translate once. Rebuilding after `prepare` would translate the lane
+    // automaton a second time.
     let lanes = !letters.captured_reads().is_empty() || on_each && letters.step_reads().reads_any();
     let automaton =
         if lanes && matches!(clause.activation(), Activation::Each { guarded: false }) {
@@ -3795,13 +3803,13 @@ fn prepare(
                 evaluator_clause,
                 counting == Counting::ByKind,
                 max_automaton_states,
-                meter,
+                bounds,
             )
         } else {
             match counting {
-                Counting::Every => translate(evaluator_clause, max_automaton_states, meter),
+                Counting::Every => translate(evaluator_clause, max_automaton_states, bounds),
                 Counting::ByKind => {
-                    translate_counted(evaluator_clause, max_automaton_states, meter)
+                    translate_counted(evaluator_clause, max_automaton_states, bounds)
                 }
             }
         }
@@ -3983,7 +3991,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     state_keys: Option<StateKeyStore>,
     product_identity: product::Identity,
     fingerprint_key_inputs: u64,
-    meter: filament_exact::ScalarLimits,
+    value_limits: filament_exact::ValueLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
@@ -4647,6 +4655,20 @@ where
         )
     }
 
+    /// The finish a stop record settles: an interruption, a named bound, or a
+    /// bound with no limit name.
+    fn stopped_by(record: &StopRecord) -> Finish {
+        match exec::reached(record) {
+            exec::Reached::Interrupted(source) => {
+                Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None)
+            }
+            exec::Reached::Limit(limit, value) => Self::stopped(limit, value),
+            exec::Reached::Unnamed => {
+                Finish::Stopped(Box::new(IncompleteCause::ResourceExhausted), None)
+            }
+        }
+    }
+
     /// Retain an atom reading only after charging its key, map nodes, slot
     /// vector, and owned undefined cause to the run's shared byte budget.
     #[implements("FR-126-AC-7", "FR-255-AC-40")]
@@ -4690,8 +4712,8 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
-            AutomatonError::Work { limit_kind, limit } => Self::stopped(
-                ModelCheckLimit::EvaluationMeter {
+            AutomatonError::ValueLimit { limit_kind, limit } => Self::stopped(
+                ModelCheckLimit::ValueLimit {
                     counter: limit_kind,
                 },
                 limit,
@@ -6305,19 +6327,14 @@ where
                 .begin_position(&self.system.atom_state(state))
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
+                    Err(record) => Self::stopped_by(&record).into(),
                 })?;
         }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = letters.exec(&bounds);
             let reading = letters
                 .activation(
                     binding,
@@ -6326,17 +6343,11 @@ where
                             .as_ref()
                             .expect("new nodes retain their state while read"),
                     ),
-                    &mut meter,
+                    &mut eval,
                 )
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
+                    Err(record) => Self::stopped_by(&record).into(),
                 })?;
             match reading {
                 AtomReading::True => letter = letter.with(when),
@@ -6361,7 +6372,8 @@ where
         };
         if capturing && reads_position {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = letters.exec(&bounds);
             let reading = letters
                 .captures(
                     binding,
@@ -6370,17 +6382,11 @@ where
                             .as_ref()
                             .expect("new nodes retain their state while read"),
                     ),
-                    &mut meter,
+                    &mut eval,
                 )
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
+                    Err(record) => Self::stopped_by(&record).into(),
                 })?;
             if let CaptureReading::Undefined { capture, cause } = reading {
                 let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
@@ -6413,7 +6419,8 @@ where
             let reading = match cached {
                 Some(reading) => reading,
                 None => {
-                    let mut meter = Meter::new(self.meter);
+                    let bounds = exec::bounds(self.value_limits, self.cancel);
+                    let mut eval = letters.exec(&bounds);
                     #[cfg(feature = "engine-probe")]
                     if let Some(probe) = self.probe {
                         probe.safety_atom();
@@ -6427,17 +6434,11 @@ where
                                     .as_ref()
                                     .expect("new nodes retain their state while read"),
                             ),
-                            &mut meter,
+                            &mut eval,
                         )
                         .map_err(|stop| match atom_refusal(stop) {
                             Ok(refusal) => Halt::Refusal(refusal),
-                            Err(incomplete) => Self::stopped(
-                                ModelCheckLimit::EvaluationMeter {
-                                    counter: incomplete.limit_kind,
-                                },
-                                incomplete.limit,
-                            )
-                            .into(),
+                            Err(record) => Self::stopped_by(&record).into(),
                         })?;
                     // A step read depends on the step into the node, which the
                     // state-keyed cache does not hold.
@@ -6741,7 +6742,7 @@ where
     fn expansion_stop(&self, stop: ExpansionStop) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
-        match expansion_stopped(stop, &self.meter, self.max_candidates) {
+        match expansion_stopped(stop, &self.value_limits, self.max_candidates) {
             Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
@@ -7001,8 +7002,8 @@ impl Run<'_, '_, ModelSystem<'_>> {
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let meter = Meter::new(default_accounting(u64::MAX));
-    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
+    let bounds = exec::unlimited();
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, &bounds)?;
     Ok(matches!(
         prepared,
         Item::Clause {

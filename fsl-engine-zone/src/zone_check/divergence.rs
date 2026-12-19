@@ -355,7 +355,7 @@ mod component_tests {
     /// readers compare component membership only for equality.
     fn partition(out: &[Vec<usize>]) -> Vec<Vec<usize>> {
         let numbers = component_numbers(out, &mut || Ok::<(), Infallible>(()))
-            .expect("an unmetered walk cannot stop");
+            .expect("an unbounded walk cannot stop");
         let mut components = BTreeMap::<usize, Vec<usize>>::new();
         for (node, number) in numbers.into_iter().enumerate() {
             components.entry(number).or_default().push(node);
@@ -432,20 +432,12 @@ mod component_tests {
             });
             slot.set(cancel.clone()).expect("initialize once");
             let limits = super::super::ZoneCheckLimits::default();
-            let budget = fsl_foundation::budget::Budget::from_settings(
-                &limits,
-                system.meter_limits(),
-                &cancel,
+            let bounds = crate::zone_check::test_exec::bounds(cancel.clone());
+            let exec = fsl_foundation::exec::Exec::route_root(
+                &bounds,
+                crate::zone_check::test_exec::owner(),
             );
-            let mut run = Run::new(
-                &timed,
-                Judged::StateGraph,
-                None,
-                &[],
-                limits,
-                &cancel,
-                budget,
-            );
+            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &exec);
             assert!(run.search().is_ok(), "the search completes");
             let before = polls.load(Ordering::Relaxed);
             let searched = format!("{:?}", run.spent());

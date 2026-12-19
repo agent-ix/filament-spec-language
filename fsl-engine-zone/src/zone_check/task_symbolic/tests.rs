@@ -280,41 +280,14 @@ impl RegionWalk<'_> {
     }
 }
 
-/// A `zone_check.max_check_work` bound for a test budget.
-struct CheckWork(u64);
-
-impl fsl_foundation::SettingLimits for CheckWork {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![(Setting::ZoneCheckMaxCheckWork, self.0)]
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        if setting == Setting::ZoneCheckMaxCheckWork {
-            self.0 = bound;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-fn budget(work: u64) -> Budget {
-    Budget::from_settings(
-        &CheckWork(work),
-        filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
+/// A ledger over `exec` whose `zone_check.max_check_work` is `work`.
+fn ledger<'e>(exec: &'e Exec<'e>, work: u64) -> Ledger<'e> {
+    Ledger::new(
+        exec,
+        ZoneCheckLimits {
+            max_check_work: Some(work),
+            ..ZoneCheckLimits::default()
         },
-        &filament_exact::Cancel::new(),
     )
 }
 
@@ -402,10 +375,14 @@ fn the_region_walk_matches_the_recursive_walk() {
         } else {
             u64::MAX
         };
-        let (expected_budget, actual_budget) = (budget(work), budget(work));
+        let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
+        let expected_exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+        let actual_exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+        let (expected_ledger, actual_ledger) =
+            (ledger(&expected_exec, work), ledger(&actual_exec, work));
         let expected = outcome(
             RegionWalk {
-                budget: &expected_budget,
+                ledger: &expected_ledger,
                 dim,
                 ceilings: &ceilings,
                 diagonals: &diagonals,
@@ -414,7 +391,7 @@ fn the_region_walk_matches_the_recursive_walk() {
         );
         let actual = outcome(
             RegionWalk {
-                budget: &actual_budget,
+                ledger: &actual_ledger,
                 dim,
                 ceilings: &ceilings,
                 diagonals: &diagonals,
@@ -422,10 +399,7 @@ fn the_region_walk_matches_the_recursive_walk() {
             .regions(&zone),
         );
         assert_eq!(actual, expected);
-        assert_eq!(
-            actual_budget.consumed(Setting::ZoneCheckMaxCheckWork),
-            expected_budget.consumed(Setting::ZoneCheckMaxCheckWork)
-        );
+        assert_eq!(actual_ledger.work(), expected_ledger.work());
         stopped += usize::from(expected.is_err());
         regions += expected.map_or(0, |found| found.len());
     }
@@ -468,20 +442,17 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
         let many: Vec<Diagonal> = (0..DEPTH).map(|_| diagonal()).collect();
         let zone = Dbm::universe(3);
         let walk = |diagonals: &[Diagonal], work| {
-            let budget = budget(work);
+            let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
+            let exec = Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+            let ledger = ledger(&exec, work);
             let found = RegionWalk {
-                budget: &budget,
+                ledger: &ledger,
                 dim: 3,
                 ceilings: &ceilings,
                 diagonals,
             }
             .regions(&zone);
-            (
-                outcome(found),
-                budget
-                    .consumed(Setting::ZoneCheckMaxCheckWork)
-                    .expect("zone_check.max_check_work is a Budget row"),
-            )
+            (outcome(found), ledger.work())
         };
         let (expected, _) = walk(&one, u64::MAX);
         let (found, spent) = walk(&many, u64::MAX);
@@ -496,7 +467,7 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
         let Err(stop) = stopped else {
             panic!("a 50,000-unit bound stops a walk that needs more");
         };
-        assert!(stop.starts_with("Budget("), "{stop}");
+        assert!(stop.starts_with("Stopped("), "{stop}");
         assert_eq!(charged, 50_000);
     });
 }

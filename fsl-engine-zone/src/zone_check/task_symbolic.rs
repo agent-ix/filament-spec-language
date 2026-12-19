@@ -19,23 +19,24 @@
 //! lowering itself.
 //!
 //! Every symbolic state, edge, stored zone byte, retained byte and unit of
-//! work is charged to the item's [`Budget`] before it is stored or taken
+//! work is charged to the item's `Ledger` before it is stored or taken
 //! (FR-239).
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
 
 use crate::task_admission::key::TaskProductKey;
-use filament_exact::Rational;
+use filament_exact::{Rational, Stop, StorageBudget, StorageClass, StorageLease};
 use fsl_eval::simulation::model::{
     AllowancePhase, CertificationRefusal, ClockAtom, EdgeKind, JobPhase, LiveJob, LocationInfo,
     TaskAutomaton, TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::task_product::key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl,
@@ -47,7 +48,8 @@ use num_integer::Integer as _;
 use num_traits::{One, Zero};
 
 use super::dbm::{Bound, ConstraintEffect, Dbm};
-use super::search::{widen, zone_bytes};
+use super::search::{counted, widen, zone_bytes};
+use super::ZoneCheckLimits;
 
 /// A clock bounded below and above and the position of the lower bound's
 /// guard, as a cycle's advance rule reads it.
@@ -145,8 +147,9 @@ pub struct SymbolicGraph {
 /// Why the symbolic pass produced no quotient.
 #[derive(Debug)]
 pub enum SymbolicStop {
-    /// A `zone_check.*` or `analysis.retained_bytes` bound, or a cancel.
-    Budget(BudgetStop),
+    /// A `zone_check.*` or `analysis.retained_bytes` bound, a cancel or a
+    /// deadline, with the search position it stopped at.
+    Stopped(Box<StopRecord>),
     /// The lowering cannot certify the set, or an allocation past a task's
     /// slot bound or a subtraction outside its guarded range is reachable.
     Uncertified,
@@ -176,6 +179,104 @@ impl From<super::dbm::DbmError> for SymbolicStop {
     }
 }
 
+/// What the pass counts and holds against the route: discrete visits on the
+/// route's keyed counters, zone and retained bytes as leases that live as
+/// long as the pass, and the tally of check-work visits it reports.
+struct Ledger<'e> {
+    exec: &'e Exec<'e>,
+    limits: ZoneCheckLimits,
+    work_bound: u64,
+    work: Cell<u64>,
+    zones: StorageBudget,
+    zone_lease: RefCell<Option<StorageLease>>,
+    retained_lease: RefCell<Option<StorageLease>>,
+}
+
+impl<'e> Ledger<'e> {
+    fn new(exec: &'e Exec<'e>, limits: ZoneCheckLimits) -> Self {
+        Self {
+            exec,
+            work_bound: limits
+                .max_check_work
+                .unwrap_or_else(|| Setting::ZoneCheckMaxCheckWork.default_bound().unwrap_or(0)),
+            limits,
+            work: Cell::new(0),
+            zones: StorageBudget::new(StorageClass::Retained, limits.max_zone_bytes),
+            zone_lease: RefCell::new(None),
+            retained_lease: RefCell::new(None),
+        }
+    }
+
+    /// The check-work visits taken so far.
+    fn work(&self) -> u64 {
+        self.work.get()
+    }
+
+    /// Take `amount` of `setting` before the step it pays for: one visit of a
+    /// counted setting, or `amount` more bytes of a stored-bytes setting.
+    fn charge(&self, setting: Setting, amount: u64) -> Done<()> {
+        let bound = match setting {
+            Setting::ZoneCheckMaxCheckWork => self.work_bound,
+            Setting::ZoneCheckMaxAutomatonStates => self.limits.max_automaton_states,
+            Setting::ZoneCheckMaxSymbolicStates => self.limits.max_symbolic_states,
+            Setting::ZoneCheckMaxSymbolicTransitions => self.limits.max_symbolic_transitions,
+            Setting::ZoneCheckMaxZoneBytes => {
+                return self.reserve(&self.zone_lease, &self.zones, setting, amount);
+            }
+            Setting::AnalysisRetainedBytes => {
+                return self.reserve(
+                    &self.retained_lease,
+                    self.exec.storage().budget(),
+                    setting,
+                    amount,
+                );
+            }
+            _ => return Err(Failure::Stop(SymbolicStop::Fault("ledger-setting"))),
+        };
+        counted(self.exec, setting, bound)
+            .map_err(|record| Failure::Stop(SymbolicStop::Stopped(record)))?;
+        if setting == Setting::ZoneCheckMaxCheckWork {
+            self.work.set(self.work.get().saturating_add(1));
+        }
+        Ok(())
+    }
+
+    /// Grow the lease in `slot` by `amount` bytes of `owner`, before the
+    /// bytes are stored.
+    fn reserve(
+        &self,
+        slot: &RefCell<Option<StorageLease>>,
+        owner: &StorageBudget,
+        setting: Setting,
+        amount: u64,
+    ) -> Done<()> {
+        self.exec
+            .poll()
+            .map_err(|record| Failure::Stop(SymbolicStop::Stopped(record)))?;
+        let mut slot = slot.borrow_mut();
+        let grown = if let Some(lease) = slot.as_mut() {
+            lease.resize(lease.bytes().saturating_add(amount))
+        } else {
+            owner.reserve(amount).map(|lease| {
+                *slot = Some(lease);
+            })
+        };
+        grown.map_err(|stop| Failure::Stop(self.storage_stop(stop, setting)))
+    }
+
+    /// The record of a refused reservation, naming the setting whose bound
+    /// it reached.
+    fn storage_stop(&self, stop: Stop, setting: Setting) -> SymbolicStop {
+        match self.exec.stop_record(stop) {
+            Ok(mut record) => {
+                record.setting = Some(setting.name());
+                SymbolicStop::Stopped(record)
+            }
+            Err(_) => SymbolicStop::Fault("storage"),
+        }
+    }
+}
+
 /// A constant that is not an integer at the current scale.
 struct Rescale(BigInt);
 
@@ -193,7 +294,7 @@ impl<T: Into<SymbolicStop>> From<T> for Failure {
 type Done<T> = Result<T, Failure>;
 
 /// Explores `automaton` into its closed refined-region quotient, charging
-/// `budget` and choosing the least scale that makes every constant an
+/// `exec` under `limits` and choosing the least scale that makes every constant an
 /// integer. A rescaled attempt starts over; what the dropped attempt charged
 /// stays charged.
 /// `same_identity` compares finite transition templates for subtraction-row
@@ -201,12 +302,13 @@ type Done<T> = Result<T, Failure>;
 ///
 /// # Errors
 ///
-/// [`SymbolicStop`] when the set is not certifiable, a bound of `budget` or a
+/// [`SymbolicStop`] when the set is not certifiable, a bound of `limits` or a
 /// cancel stops the pass, or the lowering refuses.
 #[implements("FR-239-AC-8")]
 pub fn explore(
     automaton: &TaskAutomaton<'_, '_, '_>,
-    budget: &Budget,
+    limits: ZoneCheckLimits,
+    exec: &Exec<'_>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
 ) -> Result<SymbolicGraph, SymbolicStop> {
     match automaton.certification() {
@@ -218,9 +320,10 @@ pub fn explore(
             | CertificationRefusal::Jitter,
         ) => return Err(SymbolicStop::Uncertified),
     }
+    let ledger = Ledger::new(exec, limits);
     let mut scale = BigInt::one();
     loop {
-        match Explorer::run(automaton, &scale, budget, same_identity) {
+        match Explorer::run(automaton, &scale, &ledger, same_identity) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -305,7 +408,7 @@ fn narrowed_views<'r, 'm>(
 struct Explorer<'t, 's, 'a, 'c> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
-    budget: &'c Budget,
+    ledger: &'c Ledger<'c>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
@@ -390,7 +493,7 @@ fn fingerprint(zone: &Dbm) -> Fingerprint {
 /// budget each narrowing charges, and the clock ceilings and diagonals it
 /// cuts by.
 struct RegionWalk<'w> {
-    budget: &'w Budget,
+    ledger: &'w Ledger<'w>,
     dim: usize,
     ceilings: &'w [BigInt],
     diagonals: &'w [Diagonal],
@@ -542,9 +645,7 @@ impl RegionWalk<'_> {
         meet: &'m Dbm,
         cuts: &[Cut],
     ) -> Done<Option<RegionViews<'r, 'm>>> {
-        self.budget
-            .charge(Setting::ZoneCheckMaxCheckWork, 1)
-            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
+        self.ledger.charge(Setting::ZoneCheckMaxCheckWork, 1)?;
         narrowed_views(region, meet, cuts).map_err(Failure::from)
     }
 
@@ -800,7 +901,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     fn run(
         automaton: &'t TaskAutomaton<'t, 's, 'a>,
         scale: &'c BigInt,
-        budget: &'c Budget,
+        ledger: &'c Ledger<'c>,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
@@ -821,7 +922,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         let mut explorer = Explorer {
             automaton,
             scale,
-            budget,
+            ledger,
             same_identity,
             dim: automaton.clocks().len() + 1,
             ceilings: ceilings.clone(),
@@ -852,9 +953,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         graph.discrete.dedup();
         graph.time.sort_unstable();
         graph.time.dedup();
-        graph.work = budget.held_consumed(fsl_foundation::held_setting!(
-            Setting::ZoneCheckMaxCheckWork
-        ));
+        graph.work = ledger.work();
         Ok(graph)
     }
 
@@ -864,9 +963,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     }
 
     fn charge(&self, setting: Setting, amount: u64) -> Done<()> {
-        self.budget
-            .charge(setting, amount)
-            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))
+        self.ledger.charge(setting, amount)
     }
 
     fn sc(&self, value: &Rational) -> Done<BigInt> {
@@ -895,7 +992,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     #[implements("FR-249-AC-8")]
     fn regions(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
         RegionWalk {
-            budget: self.budget,
+            ledger: self.ledger,
             dim: self.dim,
             ceilings: &self.ceilings,
             diagonals: &self.diagonals,

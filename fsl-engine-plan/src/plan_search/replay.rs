@@ -166,7 +166,7 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
     }
     for state in &plan.states {
         match super::admission(system, state)
-            .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+            .map_err(|stop| native_failure::<R, O>(ops, stop))?
         {
             super::Admission::Admitted => {}
             super::Admission::Violated => {
@@ -227,7 +227,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     let cancel = system.plan_cancel_handle().unwrap_or_default();
     let Some(start) = system
         .try_initial()
-        .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+        .map_err(|stop| native_failure::<R, O>(ops, stop))?
         .into_iter()
         .next()
     else {
@@ -240,7 +240,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             .map_err(PlanSearchError::rule_stopped)?,
     );
     match super::admission(system, &start)
-        .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+        .map_err(|stop| native_failure::<R, O>(ops, stop))?
     {
         super::Admission::Admitted => {}
         super::Admission::Violated => return Err(rejected()),
@@ -288,7 +288,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 .unwrap_or(ops.invocation(recorded).operation())
                 .to_owned(),
         };
-        let map_distribution = |error| distribution_replay_stop(system, ops, error);
+        let map_distribution = |error| distribution_replay_stop(ops, error);
         let (mut reached, prepared, symbolic_step) = if let Some((timing, current, stamps)) =
             &mut weighted
         {
@@ -314,7 +314,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 fsl_eval::automaton::grow_policy_storage(
                     &mut action_sets,
                     1,
-                    &mut system.evaluation_meter(),
+                    system.exec().bounds(), system.exec().storage().budget(),
                 )
                 .map_err(storage)?;
                 action_sets.push(action);
@@ -327,7 +327,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             let delay = fsl_eval::automaton::copy_policy_delay(
                 system,
                 ops.delay(recorded),
-                &mut system.evaluation_meter(),
+                system.exec().bounds(), system.exec().storage().budget(),
             )
             .map_err(storage)?;
             let prepared = ops.with_delay(&candidate, delay);
@@ -338,7 +338,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             fsl_eval::automaton::grow_policy_storage(
                 &mut selected,
                 action_sets.len(),
-                &mut system.evaluation_meter(),
+                system.exec().bounds(), system.exec().storage().budget(),
             )
             .map_err(storage)?;
             selected.extend(action_sets.iter());
@@ -401,7 +401,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         for scenario in &mut reached {
             for outcome in &mut scenario.outcomes {
                 match super::admission(system, &outcome.state)
-                    .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+                    .map_err(|stop| native_failure::<R, O>(ops, stop))?
                 {
                     super::Admission::Admitted => {}
                     super::Admission::Violated => return Err(rejected()),
@@ -487,13 +487,12 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 fn distribution_replay_stop<R, O: PlanOperations<R>>(
-    system: &ModelSystem<'_>,
     ops: &O,
     error: super::distribution::AdvanceError<O::Retained>,
 ) -> PlanSearchError<O::Stop> {
     use super::distribution::AdvanceError;
     match error {
-        AdvanceError::Expansion(stop) => native_failure::<R, O>(system, ops, stop),
+        AdvanceError::Expansion(stop) => native_failure::<R, O>(ops, stop),
         AdvanceError::Invocation(original) => PlanSearchError::rule_stopped(original.into()),
         AdvanceError::Preparation(original) => PlanSearchError::PackageInput(Box::new(original)),
         AdvanceError::RetainedNativeEvaluation(original) => {
@@ -648,9 +647,9 @@ fn selected_outcome<R, O: PlanOperations<R>>(
             ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                 Control::Continue
             }
-            ClauseOutcome::Incomplete(incomplete) => {
+            ClauseOutcome::Limit(stop) => {
                 failure = Some(PlanSearchError::rule_stopped(
-                    fsl_eval::automaton::PolicyStateError::Accounting(incomplete.clone()).into(),
+                    fsl_eval::automaton::PolicyStateError::Stopped(stop.clone()).into(),
                 ));
                 Control::Stop
             }
@@ -689,32 +688,31 @@ fn selected_outcome<R, O: PlanOperations<R>>(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             PlanSearchError::rule_stopped(original.into())
         }
-        fsl_eval::simulation::model::NativeCandidateError::ContractAccounting(original) => {
-            let stop = fsl_eval::automaton::PolicyStateError::Accounting(original);
-            PlanSearchError::rule_stopped(stop.into())
-        }
-        fsl_eval::simulation::model::NativeCandidateError::Cancelled(original) => {
-            let stop = fsl_eval::automaton::PolicyStateError::Cancelled(original);
+        fsl_eval::simulation::model::NativeCandidateError::Stopped(original) => {
+            let stop = fsl_eval::automaton::PolicyStateError::Stopped(original);
             PlanSearchError::rule_stopped(stop.into())
         }
         fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
-            native_failure::<R, O>(system, ops, original)
+            native_failure::<R, O>(ops, original)
         }
     })?;
     Ok(selected)
 }
 
 fn native_failure<R, O: PlanOperations<R>>(
-    system: &ModelSystem<'_>,
     ops: &O,
     stop: fsl_eval::simulation::ExpansionStop,
 ) -> PlanSearchError<O::Stop> {
     match stop.limit {
-        Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(kind)) => {
-            PlanSearchError::rule_stopped(
-                ops.accounting_stop(kind.as_str(), super::accounting_limit(system, kind)),
-            )
-        }
+        Some(fsl_eval::simulation::ExpansionLimit::Kernel(kernel)) => match kernel {
+            filament_exact::Stop::ValueLimit { limit, bound, .. } => {
+                PlanSearchError::rule_stopped(ops.accounting_stop(limit.as_str(), bound))
+            }
+            filament_exact::Stop::Cancelled { .. } => PlanSearchError::rule_stopped(
+                fsl_eval::automaton::PolicyStateError::Stopped(kernel).into(),
+            ),
+            other => PlanSearchError::Kernel(Box::new(other)),
+        },
         Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates) | None => {
             PlanSearchError::expansion(stop)
         }

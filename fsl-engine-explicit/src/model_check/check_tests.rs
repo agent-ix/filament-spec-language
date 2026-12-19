@@ -78,7 +78,7 @@ mod worker_determinism_tests {
         let cancel = Cancel::new();
         let retained = fsl_foundation::budget::Budget::from_settings(
             &RetainedLimit(allowance),
-            subject.simulation.limits.meter,
+            subject.simulation.limits.value,
             &cancel,
         );
         let result = check_model_with_probe(
@@ -615,7 +615,7 @@ mod worker_determinism_tests {
 #[cfg(test)]
 mod atom_reading_cache_tests {
     use super::{retain_atom_reading, AtomReadingCacheStop, AtomReadings, StateKey};
-    use filament_exact::{Cancel, ScalarLimits};
+    use filament_exact::Cancel;
     use fsl_eval::temporal::AtomReading;
     use fsl_foundation::budget::{Budget, BudgetStop};
     use fsl_foundation::{Setting, SettingLimits};
@@ -644,19 +644,7 @@ mod atom_reading_cache_tests {
         let cancel = Cancel::new();
         let budget = Budget::from_settings(
             &RetainedLimit(0),
-            ScalarLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-                work_units: u64::MAX,
-                result_units: u64::MAX,
-                projection_bytes: u64::MAX,
-            },
+            *crate::model_check::exec::unlimited().limits(),
             &cancel,
         );
         let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
@@ -686,7 +674,7 @@ mod atom_reading_cache_tests {
 mod prepare_stop_tests {
     use super::*;
 
-    /// QSL-4271 FND-007: a cancel or work stop of a TP-4 instance translation
+    /// QSL-4271 FND-007: a cancel or value-limit stop of a TP-4 instance translation
     /// settles as the run's own stop, like `prepare`'s. No owning AC.
     #[test]
     fn an_instance_translation_stop_settles_as_the_runs_stop() {
@@ -700,12 +688,12 @@ mod prepare_stop_tests {
                 ..
             })
         ));
-        let work = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
+        let limit = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::ValueLimit {
+            limit_kind: filament_exact::LimitKind::IntegerBits,
             limit: 3,
         }));
         assert!(matches!(
-            prepare_stop::<ModelTransition>(work),
+            prepare_stop::<ModelTransition>(limit),
             Ok(ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 ..

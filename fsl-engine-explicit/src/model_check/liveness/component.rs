@@ -29,8 +29,7 @@ use ix_trace_rs::implements;
 type Refs = Vec<ProductStateRef>;
 
 /// The instances of a certified run, or the cancellation that stopped their
-/// translation, which stops the run as one in the search does. (The translation
-/// meter bounds no work, so no work stop reaches here.)
+/// translation, which stops the run as one in the search does.
 fn certified_instances(
     instances: Result<Vec<Instance>, ItemRefusal>,
 ) -> Result<Result<Vec<Instance>, CancelCause>, ModelCheckRefusal> {

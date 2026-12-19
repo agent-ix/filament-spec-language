@@ -43,7 +43,7 @@ pub fn no_release_task_product_certificate(
     product: &TaskProductSystem<'_, '_>,
     obligation: OccurrenceKey,
     limits: super::ZoneCheckLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
     use super::search::{Halt, Judged, Run, Searched};
     let mut run = Run::new(
@@ -52,12 +52,7 @@ pub fn no_release_task_product_certificate(
         None,
         &[],
         limits,
-        cancel,
-        fsl_foundation::budget::Budget::from_settings(
-            &limits,
-            product.source().system().meter_limits(),
-            cancel,
-        ),
+        exec,
     );
     let searched = match run.search() {
         Ok(searched) => searched,
@@ -73,7 +68,7 @@ pub fn no_release_task_product_certificate(
         }
     };
     for index in 0..run.edges.len() {
-        if cancel.poll() {
+        if exec.bounds().cancel().poll() {
             return Err(super::ZoneCheckRefusal::Stopped(super::ZoneStop::Cancelled));
         }
         let edge = run.edges[index].clone();

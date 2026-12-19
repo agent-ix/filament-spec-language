@@ -39,7 +39,7 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_exact::{Cancel, Integer, Meter, Rational, ScalarLimits};
+use filament_exact::{Cancel, Integer, Rational, StorageBudget, StorageClass, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -48,10 +48,11 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::{RoutePosition, StopCause, StopClass, StopRecord};
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
 use fsl_replay_base::instance_records::vocabulary::{
@@ -61,10 +62,8 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::ReductionCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use num_bigint::BigInt;
 
@@ -285,18 +284,9 @@ impl SymbolicEdge {
 pub fn explore_timed_state_graph(
     subject: &TimedSystem<'_, '_>,
     limits: ZoneCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedStateGraph, ZoneCheckRefusal> {
-    let budget = Budget::from_settings(&limits, subject.system().meter_limits(), cancel);
-    let mut run = Run::new(
-        subject,
-        Judged::StateGraph,
-        None,
-        &[],
-        limits,
-        cancel,
-        budget,
-    );
+    let mut run = Run::new(subject, Judged::StateGraph, None, &[], limits, exec);
     let (initials, stats) = match run.search() {
         Ok(Searched::Graph { initials, stats }) => (initials, stats),
         Ok(Searched::Stopped { cause, .. }) => return Err(ZoneCheckRefusal::Stopped(cause)),
@@ -568,8 +558,9 @@ impl From<DbmError> for Halt {
 #[implements("FR-230-AC-78")]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    let cancel = exec.bounds().cancel();
     // FR-337 "Capture observation" (QSL-4251): the timed routes keep no
     // capture lanes, so a clause whose `holds` condition reads a capture is
     // refused before any state is read.
@@ -609,13 +600,12 @@ pub fn check_timed_model<S: Clone>(
     // FR-239's bound check ran when the timed subject was built.
     let system = request.subject.system();
     let symmetric = !reductions.symmetry.is_empty();
-    let budget = Budget::from_settings(&request.limits, system.meter_limits(), cancel);
     // The time-lock search and the liveness product read the unreduced
     // graph's edges. A time-lock item, or a TT-3 or TT-4 clause, settles
     // V-8 naming symmetry, as an unapplied reduction does, before its
     // declarations are admitted; a TT-1 or TT-2 clause under a fairness is
     // reduced to one instance per orbit.
-    if symmetric && reads_unreduced_graph(&request, &budget)? {
+    if symmetric && reads_unreduced_graph(&request)? {
         return Ok(reduced(ZoneReduction::Unsupported {
             reduction: ReductionKind::Symmetry,
         }));
@@ -652,36 +642,32 @@ pub fn check_timed_model<S: Clone>(
     let plans = match request.item {
         ZoneCheckItem::Clause { clause, .. } => {
             let over = system.claim_instances(&clause.over().1);
-            let initial_count =
-                match request
-                    .subject
-                    .visit_initials(&mut budget.meter(), cancel, |_| Err(()))
-                {
-                    Ok(result) => usize::from(result.is_err()),
-                    Err(TimedStop::MaxClocks { max_clocks }) => {
-                        return Ok(ZoneCheckOutcome::Stopped {
-                            cause: ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(max_clocks)),
-                            stats: ZoneStats::default(),
-                        })
-                    }
-                    Err(_) if cancel.cause().is_some() => {
-                        return Ok(ZoneCheckOutcome::Stopped {
-                            cause: ZoneStop::Cancelled,
-                            stats: ZoneStats::default(),
-                        })
-                    }
-                    Err(TimedStop::Expansion(stop)) if stop.limit.is_some() => {
-                        let cause = ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop));
-                        return Ok(ZoneCheckOutcome::Undecided {
-                            limit_reached: evaluation_limit(&cause, &system.meter_limits()),
-                            cause,
-                            non_zeno: None,
-                            stats: ZoneStats::default(),
-                        });
-                    }
-                    Err(TimedStop::Expansion(stop)) => return Err(stop.into()),
-                    Err(_) => return Err(ZoneCheckRefusal::Fault("timed-initial")),
-                };
+            let initial_count = match request.subject.visit_initials(exec, |_| Err(())) {
+                Ok(result) => usize::from(result.is_err()),
+                Err(TimedStop::MaxClocks { max_clocks }) => {
+                    return Ok(ZoneCheckOutcome::Stopped {
+                        cause: ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(max_clocks)),
+                        stats: ZoneStats::default(),
+                    })
+                }
+                Err(_) if cancel.cause().is_some() => {
+                    return Ok(ZoneCheckOutcome::Stopped {
+                        cause: ZoneStop::Cancelled,
+                        stats: ZoneStats::default(),
+                    })
+                }
+                Err(TimedStop::Expansion(stop)) if stop.limit.is_some() => {
+                    let cause = ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop));
+                    return Ok(ZoneCheckOutcome::Undecided {
+                        limit_reached: None,
+                        cause,
+                        non_zeno: None,
+                        stats: ZoneStats::default(),
+                    });
+                }
+                Err(TimedStop::Expansion(stop)) => return Err(stop.into()),
+                Err(_) => return Err(ZoneCheckRefusal::Fault("timed-initial")),
+            };
             let started = claim_start(initial_count, over);
             let instances = match started.map_err(not_simulated)? {
                 Ok(instances) => instances.as_slice().to_vec(),
@@ -726,7 +712,7 @@ pub fn check_timed_model<S: Clone>(
     let mut total = ZoneStats::default();
     let mut spent = Spent::default();
     for plan in plans {
-        let (judged, window, live) = match judge_plan(&request, plan.instances, cancel, &budget) {
+        let (judged, window, live) = match judge_plan(&request, plan.instances, exec) {
             Ok(judged) => judged,
             // A cancel that fires while the claim's automaton is translated stops
             // the run, as one that fires in the search does.
@@ -748,8 +734,7 @@ pub fn check_timed_model<S: Clone>(
             window,
             &automaton_constants,
             request.limits,
-            cancel,
-            budget.clone(),
+            exec,
         );
         run.live = live;
         run.group = plan.group.clone();
@@ -820,13 +805,7 @@ pub fn check_timed_model<S: Clone>(
     let combined = fold
         .finish()
         .map_err(|_| ZoneCheckRefusal::Fault("instance-fold"))?;
-    settle_plans(
-        combined,
-        total,
-        request.obligation,
-        symmetric,
-        system.meter_limits(),
-    )
+    settle_plans(combined, total, request.obligation, symmetric)
 }
 
 /// What an item's searches have charged against `max_symbolic_states`,
@@ -882,7 +861,6 @@ fn settle_plans<S>(
     stats: ZoneStats,
     obligation: ItemObligation<S>,
     symmetric: bool,
-    meter: ScalarLimits,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
     match combined {
         Combined::Refuted { outcome, .. }
@@ -897,7 +875,7 @@ fn settle_plans<S>(
                 stats,
             }),
             PlanEnd::Undecided { cause, non_zeno } => Ok(ZoneCheckOutcome::Undecided {
-                limit_reached: evaluation_limit(&cause, &meter),
+                limit_reached: None,
                 cause,
                 non_zeno,
                 stats,
@@ -936,22 +914,6 @@ fn settle_plans<S>(
     }
 }
 
-/// Keep a denied evaluation counter's original configured allowance while
-/// the timed member's no-value result remains inconclusive.
-#[implements("FR-235-AC-10")]
-fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<ReachedLimit> {
-    let ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)) = cause else {
-        return None;
-    };
-    let Some(ExpansionLimit::EvaluationMeter(counter)) = stop.limit else {
-        return None;
-    };
-    Some(ReachedLimit {
-        limit: ModelCheckLimit::EvaluationMeter { counter },
-        value: meter_bound(meter, counter),
-    })
-}
-
 /// Whether `request`'s item admits no symmetry: the time-lock-freedom item,
 /// or a TT-3 or TT-4 clause the liveness product decides (FR-240). A TT-1
 /// or TT-2 clause under a fairness is decided on the product too, and keeps
@@ -959,7 +921,6 @@ fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<Reach
 /// explored unreduced, and the product reads no canonical state.
 fn reads_unreduced_graph<S>(
     request: &ZoneCheckRequest<'_, '_, '_, S>,
-    budget: &Budget,
 ) -> Result<bool, ZoneCheckRefusal> {
     Ok(match request.item {
         ZoneCheckItem::TimeLockFreedom => true,
@@ -982,9 +943,7 @@ fn reads_unreduced_graph<S>(
                     clause,
                     instances,
                     request.subject.tick_period().cloned(),
-                    budget.held_bound(fsl_foundation::held_setting!(
-                        Setting::ZoneCheckMaxAutomatonStates
-                    )),
+                    request.limits.max_automaton_states,
                 )?
                 .is_none()
             }
@@ -1013,14 +972,11 @@ fn reduced<S>(cause: ZoneReduction) -> ZoneCheckOutcome<S> {
 fn judge_plan<'r, S>(
     request: &ZoneCheckRequest<'r, '_, '_, S>,
     instances: Vec<ModelInstance>,
-    _cancel: &Cancel,
-    budget: &Budget,
+    exec: &Exec<'_>,
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
     let mut live = None;
-    let max_automaton_states = budget.held_bound(fsl_foundation::held_setting!(
-        Setting::ZoneCheckMaxAutomatonStates
-    ));
+    let max_automaton_states = request.limits.max_automaton_states;
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
             let evaluator_clause = clause;
@@ -1072,16 +1028,13 @@ fn judge_plan<'r, S>(
                 // more clocks than the construction builds is no form EN-6
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
-                let automaton =
-                    position_automaton(evaluator_clause, max_automaton_states, budget.meter())
-                        .map_err(|error| match error {
-                            AutomatonError::ProfileNotTranslated { .. }
-                            | AutomatonError::RepeatedPunctualInterval
-                            | AutomatonError::ClockLimit { .. } => {
-                                ZoneCheckRefusal::UnsupportedForm
-                            }
-                            other => ZoneCheckRefusal::Automaton(other),
-                        })?;
+                let automaton = position_automaton(evaluator_clause, max_automaton_states, exec)
+                    .map_err(|error| match error {
+                        AutomatonError::ProfileNotTranslated { .. }
+                        | AutomatonError::RepeatedPunctualInterval
+                        | AutomatonError::ClockLimit { .. } => ZoneCheckRefusal::UnsupportedForm,
+                        other => ZoneCheckRefusal::Automaton(other),
+                    })?;
                 live = Some(automaton);
                 Judged::Liveness(Claim {
                     clause,
@@ -1213,8 +1166,11 @@ pub(super) struct Run<'r, 's, 'a> {
     /// once: under a tick source, one, since the automaton keeps the stamp.
     pub(super) pieces: Vec<(Vec<PlaceConstraint>, Rational)>,
     pub(super) limits: ZoneCheckLimits,
-    pub(super) budget: Budget,
+    pub(super) exec: &'r Exec<'r>,
     pub(super) cancel: &'r Cancel,
+    /// The byte owner of every zone the run stores, bounded by `max_zone_bytes`.
+    zone_storage: StorageBudget,
+    zone_lease: Option<StorageLease>,
     pub(super) scale: BigInt,
     pub(super) lower: Vec<Option<BigInt>>,
     pub(super) upper: Vec<Option<BigInt>>,
@@ -1259,8 +1215,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         window: Option<WindowClaim>,
         automaton_constants: &[Rational],
         limits: ZoneCheckLimits,
-        cancel: &'r Cancel,
-        budget: Budget,
+        exec: &'r Exec<'r>,
     ) -> Self {
         let (scale, mut lower, mut upper) =
             scaled_bounds(timed, window.as_ref(), automaton_constants);
@@ -1292,8 +1247,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             live: None,
             pieces,
             limits,
-            budget,
-            cancel,
+            exec,
+            cancel: exec.bounds().cancel(),
+            zone_storage: StorageBudget::new(StorageClass::Retained, limits.max_zone_bytes),
+            zone_lease: None,
             scale,
             lower,
             upper,
@@ -1395,6 +1352,15 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }))
     }
 
+    /// Record the search position a stop reports: a state, step or
+    /// candidate index.
+    pub(super) fn at(&self, kind: &'static str, index: usize) {
+        self.exec.set_position(RoutePosition {
+            kind,
+            index: widen(index),
+        });
+    }
+
     pub(super) fn poll(&self) -> Result<(), Halt> {
         if self.cancel.poll() {
             return Err(self.stop(ZoneStop::Cancelled));
@@ -1409,17 +1375,32 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let Some(bound) = self.limits.max_check_work else {
             return self.poll();
         };
-        self.budget
-            .charge(Setting::ZoneCheckMaxCheckWork, 1)
-            .map_err(|stop| match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => {
-                    self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxCheckWork(bound)))
-                }
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            })
+        self.visited(
+            Setting::ZoneCheckMaxCheckWork,
+            bound,
+            ZoneCheckLimit::MaxCheckWork(bound),
+        )
+    }
+
+    /// Count one discrete visit of `setting` against `bound`, on the route's
+    /// shared counters; an interruption is a cancel stop and a refused visit
+    /// is `limit`.
+    pub(super) fn visited(
+        &self,
+        setting: Setting,
+        bound: u64,
+        limit: ZoneCheckLimit,
+    ) -> Result<(), Halt> {
+        match counted(self.exec, setting, bound) {
+            Ok(()) => Ok(()),
+            Err(record) if record.cause.class() == StopClass::Interrupted => {
+                Err(self.stop(ZoneStop::Cancelled))
+            }
+            Err(record) if record.cause == StopCause::SearchLimit => {
+                Err(self.stop(ZoneStop::LimitReached(limit)))
+            }
+            Err(_) => Err(ZoneCheckRefusal::Fault("zone-search-stop").into()),
+        }
     }
 
     #[implements("FR-230-AC-78")]
@@ -1447,9 +1428,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         ) -> Result<Option<T>, Halt>,
     ) -> Result<Option<T>, Halt> {
         let mut index = 0usize;
-        let mut meter = self.budget.meter();
-        let result = self.timed.visit_initials(&mut meter, self.cancel, |state| {
-            match visit(self, index, state) {
+        let exec = self.exec;
+        let result = self
+            .timed
+            .visit_initials(exec, |state| match visit(self, index, state) {
                 Ok(None) => {
                     index = index
                         .checked_add(1)
@@ -1457,8 +1439,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     Ok(())
                 }
                 outcome => Err(outcome),
-            }
-        });
+            });
         match result {
             Ok(Ok(())) => Ok(None),
             Ok(Err(outcome)) => outcome,
@@ -1617,10 +1598,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     ) -> Result<(), Halt> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
             let mask = self.timed(fsl_eval::simulation::model::TimedSystem::live_mask(
-                self.timed,
-                state,
-                &mut self.budget.meter(),
-                self.cancel,
+                self.timed, state, self.exec,
             ))?;
             for (i, live) in mask.into_iter().enumerate() {
                 if self.timed.bank_start(i).is_some() && !live {
@@ -1675,11 +1653,13 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     ) -> Result<Vec<Successor>, Halt> {
         let mut found = Vec::new();
         for (index, step) in self.steps_for(state)?.iter().enumerate() {
+            self.at("step", index);
             let target = self.timed(self.timed.invariants(step.post()))?;
             let tick = self.timed.tick_of(step.operation())
                 > Rational::from_integer(filament_exact::Integer::zero());
             for (part_index, part) in step.parts().iter().enumerate() {
                 self.poll()?;
+                self.at("candidate", part_index);
                 let mut next = zone.clone();
                 constrain_at(&mut next, part, factor)?;
                 if next.is_empty() {
@@ -1759,6 +1739,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             return Err(self.undecided(TimedVacuity::NoInitialState.into()));
         }
         while let Some(node) = queue.pop_front() {
+            self.at("state", node);
             self.poll()?;
             let mut created = Vec::new();
             if let Err(halt) = self.expand(node, &mut created) {
@@ -1904,12 +1885,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // (FR-230 "Presence bit"): its dimension is free, so nodes differing
         // only in a dead clock are one.
         let mask = if self.timed.has_nested_banks() {
-            Some(
-                self.timed(
-                    self.timed
-                        .live_mask(&state, &mut self.budget.meter(), self.cancel),
-                )?,
-            )
+            Some(self.timed(self.timed.live_mask(&state, self.exec))?)
         } else {
             None
         };
@@ -2012,34 +1988,34 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// `max_symbolic_states` and `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
-        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxSymbolicStates, 1) {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
+        self.visited(
+            Setting::ZoneCheckMaxSymbolicStates,
+            self.limits.max_symbolic_states,
+            ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
+        )?;
         self.charge_bytes(bytes)
     }
 
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
-        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxZoneBytes, bytes) {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxZoneBytes(self.limits.max_zone_bytes),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
+        self.poll()?;
+        let total = self
+            .zone_bytes
+            .saturating_add(self.carried.bytes)
+            .saturating_add(bytes);
+        let reserved = if let Some(lease) = self.zone_lease.as_mut() {
+            lease.resize(total)
+        } else {
+            self.zone_storage.reserve(total).map(|lease| {
+                self.zone_lease = Some(lease);
+            })
+        };
+        reserved.map_err(|_| {
+            self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(
+                self.limits.max_zone_bytes,
+            )))
+        })?;
         self.zone_bytes += bytes;
         Ok(())
     }
@@ -2048,30 +2024,19 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// the search's and every divergence check's together.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_edge(&mut self) -> Result<(), Halt> {
-        if let Err(stop) = self
-            .budget
-            .charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)
-        {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
-        Ok(())
+        self.visited(
+            Setting::ZoneCheckMaxSymbolicTransitions,
+            self.limits.max_symbolic_transitions,
+            ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
+        )
     }
 
     /// The symbolic transitions `max_symbolic_transitions` leaves, which
     /// FR-241's loop elimination may keep as constraints at once.
     pub(super) fn transitions_left(&self) -> u64 {
-        let transitions = fsl_foundation::held_setting!(Setting::ZoneCheckMaxSymbolicTransitions);
-        self.budget
-            .held_bound(transitions)
-            .saturating_sub(self.budget.held_consumed(transitions))
+        self.limits
+            .max_symbolic_transitions
+            .saturating_sub(self.spent().edges)
     }
 
     /// Charge against the shared budgets what the item's earlier searches
@@ -2367,7 +2332,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             .window
             .as_mut()
             .ok_or(ZoneCheckRefusal::Fault("window"))?;
-        let limits = self.timed.system().meter_limits();
+        let exec = self.exec;
         let mut atoms = |instance: usize, atom| {
             let instance = claim
                 .instances
@@ -2375,7 +2340,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
-                .atom(atom, instance, state, &mut Meter::new(limits))
+                .atom(atom, instance, state, exec)
                 .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let read = match from {
@@ -2557,10 +2522,9 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let evaluator_atom = EvaluatorFormulaNodeId::from_arena_index(atom.index());
         let state = &self.nodes[node].state;
         for instance in &claim.instances {
-            let mut meter = Meter::new(self.timed.system().meter_limits());
             let reading = claim
                 .letters
-                .atom(evaluator_atom, instance, state, &mut meter)
+                .atom(evaluator_atom, instance, state, self.exec)
                 .map_err(|stop| ZoneCheckRefusal::Atom(format!("{stop:?}")))?;
             match reading {
                 AtomReading::True => {}
@@ -3284,13 +3248,13 @@ pub(super) enum Split {
 /// `zone` without the union of `covers`, as [`uncovered`] gives it, over the
 /// covers as listed. A cover that holds all of a piece drops it, and one
 /// disjoint from it is skipped. The pieces still to be read are held in a
-/// list, not on the call stack, so any number of covers can be read; `meter`
+/// list, not on the call stack, so any number of covers can be read; `admit`
 /// stops the subtraction by returning an error.
 #[implements("FR-852-AC-33")]
 pub(super) fn subtract<E>(
     zone: &Dbm,
     covers: &[Dbm],
-    meter: &mut impl FnMut(Split) -> Result<(), E>,
+    admit: &mut impl FnMut(Split) -> Result<(), E>,
     dbm_fault: impl Fn(DbmError) -> E,
 ) -> Result<Vec<Dbm>, E> {
     let mut parts = Vec::new();
@@ -3305,7 +3269,7 @@ pub(super) fn subtract<E>(
             parts.push(piece);
             continue;
         };
-        meter(Split::Read)?;
+        admit(Split::Read)?;
         if cover.includes(&piece).map_err(&dbm_fault)? {
             continue;
         }
@@ -3340,7 +3304,7 @@ pub(super) fn subtract<E>(
                 if outside.is_empty() {
                     continue;
                 }
-                meter(Split::Piece(pending.len() + parts.len() + made.len() + 1))?;
+                admit(Split::Piece(pending.len() + parts.len() + made.len() + 1))?;
                 made.push((outside, next + 1));
             }
         }
@@ -3525,3 +3489,18 @@ fn flat_window(
 
 #[cfg(test)]
 mod tests;
+
+/// Poll the route, then count one discrete visit of `setting` against
+/// `bound` on the route's keyed counters.
+///
+/// # Errors
+///
+/// The stop record of a cancel, a deadline or a refused visit.
+pub(super) fn counted(
+    exec: &Exec<'_>,
+    setting: Setting,
+    bound: u64,
+) -> Result<(), Box<StopRecord>> {
+    exec.poll()?;
+    exec.visit(setting.name(), bound)
+}

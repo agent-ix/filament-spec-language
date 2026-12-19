@@ -38,7 +38,6 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, PlaceConstraint};
-use fsl_eval::simulation::ExpansionLimit;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
 use fsl_replay_base::model_check::counterexample::refinement::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
@@ -904,19 +903,11 @@ impl Product<'_, '_> {
                         stats: run.stats(),
                     }));
                 }
-                Err(stop) => {
-                    let reached = match stop.limit {
-                        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-                            limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: fsl_replay_base::model_check::limits::meter_bound(
-                                &self.abstract_system.meter(),
-                                counter,
-                            ),
-                        },
-                        Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: self.abstract_system.max_candidates(),
-                        },
+                Err(_) => {
+                    run.poll()?;
+                    let reached = ReachedLimit {
+                        limit: ModelCheckLimit::MaxCandidates,
+                        value: self.abstract_system.max_candidates(),
                     };
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
@@ -1094,19 +1085,11 @@ impl Product<'_, '_> {
                 Err(stop) if stop.is_internal_failure() => {
                     return Err(ZoneCheckRefusal::Fault("candidate-loop-expansion").into());
                 }
-                Err(stop) => {
-                    let reached = match stop.limit {
-                        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-                            limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: fsl_replay_base::model_check::limits::meter_bound(
-                                &self.abstract_system.meter(),
-                                counter,
-                            ),
-                        },
-                        Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: self.abstract_system.max_candidates(),
-                        },
+                Err(_) => {
+                    run.poll()?;
+                    let reached = ReachedLimit {
+                        limit: ModelCheckLimit::MaxCandidates,
+                        value: self.abstract_system.max_candidates(),
                     };
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),

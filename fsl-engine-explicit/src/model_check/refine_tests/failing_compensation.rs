@@ -98,7 +98,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         abstract_protocol: Some(protocol),
         limits: ModelCheckLimits::default(),
         max_depth: None,
-        meter: UNLIMITED,
+        value_limits: UNLIMITED,
         max_candidates: systems.abstract_system.max_candidates(),
         cancel: &cancel,
         retained: published_item_budget(UNLIMITED, &cancel),
