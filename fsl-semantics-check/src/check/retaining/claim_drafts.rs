@@ -114,7 +114,7 @@ pub(in crate::check) fn check(
         clauses,
         protocols,
     } = earlier;
-    let environment = claim_scope(unit, environment, protocols)?;
+    let environment = claim_scope(unit, environment, protocols, &budget.contract_exec)?;
     let time_units = time_units::TimeUnits::new(
         &unit.units,
         &unit.nominal_spans,
@@ -217,6 +217,7 @@ fn claim_scope(
     unit: &Declarations,
     environment: Environment,
     protocols: &Protocols,
+    exec: &crate::check::stage_exec::StageExec,
 ) -> Result<Environment<ClaimScope>, Vec<SemanticCheckRefusal>> {
     let reads_steps = !protocols.checked_protocols.is_empty() && !unit.temporal_clauses.is_empty();
     let package_name = environment.package_name.clone();
@@ -224,12 +225,14 @@ fn claim_scope(
         if !reads_steps {
             return Ok(ClaimScope(scope));
         }
+        let location = root(Origin::Expression);
         scope
-            .with_step_identity_types(&package_name)
+            .with_step_identity_types(&package_name, exec.bounds(), exec.storage())
+            .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?
             .map(ClaimScope)
             .ok_or_else(|| {
                 vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
+                    location,
                     cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                         filament_semantic_value::catalog::InternalFault::new(
                             "step-identity",

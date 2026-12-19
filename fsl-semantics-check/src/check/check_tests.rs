@@ -126,16 +126,16 @@ mod tests {
         )
     }
 
-    /// QSL-821: `type_admission` and `pending_refusal` keep the reached
-    /// ceiling, so the refinement classifier can name it; a failure that is
-    /// no ceiling keeps none.
+    /// QSL-821: `type_admission` keeps the reached ceiling, so the
+    /// refinement classifier can name it; a failure that is no ceiling keeps
+    /// none.
     #[test]
     fn a_type_admission_ceiling_keeps_its_limit() {
         use filament_semantic_value::declaration::{
-            EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind, PendingFieldFailure,
-            StorageRequest, StorageUnit,
+            DeclarationCause, EnvironmentError, EnvironmentFailure, EnvironmentLimit,
+            EnvironmentLimitKind, InvalidDeclaration,
         };
-        let ceiling = || EnvironmentLimit::new(EnvironmentLimitKind::AncestorSteps, 5, 6);
+        let ceiling = EnvironmentLimit::new(EnvironmentLimitKind::AncestorSteps, 5, 6);
         let expected = Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
             fsl_foundation::Setting::EnvironmentAncestorSteps,
             5,
@@ -143,23 +143,20 @@ mod tests {
         )));
 
         let CheckCause::TypeAdmission { code, limit, .. } =
-            type_admission(EnvironmentFailure::Limit(ceiling()))
+            type_admission(EnvironmentError::Failure(EnvironmentFailure::Limit(ceiling)))
         else {
             panic!("expected a type admission cause");
         };
         assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
         assert_eq!(limit, expected);
 
+        let refused = EnvironmentFailure::Refused(InvalidDeclaration {
+            declaration: "Duplicate".to_owned(),
+            cause: DeclarationCause::DuplicateKey,
+        });
         let CheckCause::TypeAdmission { limit, .. } =
-            pending_refusal(PendingFieldFailure::Limit(ceiling()))
+            type_admission(EnvironmentError::Failure(refused))
         else {
-            panic!("expected a type admission cause");
-        };
-        assert_eq!(limit, expected);
-
-        let CheckCause::TypeAdmission { limit, .. } = type_admission(
-            EnvironmentFailure::Allocation(StorageRequest::new(8, StorageUnit::Bytes)),
-        ) else {
             panic!("expected a type admission cause");
         };
         assert_eq!(limit, None);
@@ -399,6 +396,8 @@ mod tests {
         use filament_exact::{NodeKey, PathSegment};
         use serde_json::json;
 
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let (bounds, storage) = (exec.bounds(), exec.storage());
         let owners = OwnerSelection::new([NodeOwner::Definition(OwnerSubject::new(
             "agent-ix",
             "example-model",
@@ -411,25 +410,34 @@ mod tests {
             "ordered": false,
             "members": ["Active", "Closed"],
         });
-        let declaration_preimage = EnumDeclarationPreimage::from_json(declaration_json).unwrap();
-        let declaration_key = NodeKey::new(
+        let declaration_preimage =
+            EnumDeclarationPreimage::from_json(declaration_json, bounds, storage).unwrap();
+        let declaration_key = NodeKey::construct(
             "example-model".to_owned(),
             vec![
                 PathSegment::Text("Example".to_owned()),
                 PathSegment::Text("Status".to_owned()),
             ],
             0,
+            bounds,
+            storage,
         )
         .unwrap();
-        let declaration =
-            AdmittedEnumDeclaration::admit(declaration_preimage, declaration_key.clone(), &owners)
-                .unwrap();
+        let declaration = AdmittedEnumDeclaration::admit(
+            declaration_preimage,
+            declaration_key.clone(),
+            &owners,
+            bounds,
+            storage,
+        )
+        .unwrap();
 
         let members = ["Active", "Closed"]
             .into_iter()
             .map(|case| {
-                let member_preimage = EnumMemberPreimage::new(declaration.key(), case).unwrap();
-                let member_key = NodeKey::new(
+                let member_preimage =
+                    EnumMemberPreimage::new(declaration.key(), case, bounds, storage).unwrap();
+                let member_key = NodeKey::construct(
                     "example-model".to_owned(),
                     vec![
                         PathSegment::Text("Example".to_owned()),
@@ -437,19 +445,19 @@ mod tests {
                         PathSegment::Text(case.to_owned()),
                     ],
                     0,
+                    bounds,
+                    storage,
                 )
                 .unwrap();
                 declaration
-                    .admit_member(&member_preimage, member_key)
+                    .admit_member(&member_preimage, member_key, bounds, storage)
                     .unwrap()
             })
             .collect();
 
-        let enums = vec![EnumBinding {
-            name: "Status".to_owned(),
-            declaration,
-            members,
-        }];
+        let enums = vec![
+            EnumBinding::new("Status".to_owned(), declaration, members, bounds, storage).unwrap(),
+        ];
         let graph = PackageDeclarations {
             enums,
             ..PackageDeclarations::new(

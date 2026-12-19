@@ -1878,15 +1878,44 @@ pub(crate) fn refuses_after_activation(
 pub fn check_clauses(
     package: &crate::check::PackageDeclarations,
 ) -> Vec<Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>> {
+    let scope_exec = crate::check::stage_exec::StageExec::roomy();
+    let (bounds, storage) = (scope_exec.bounds(), scope_exec.storage());
+    let types = package
+        .types
+        .extended(
+            [],
+            [],
+            filament_semantic_value::quantity::UnitTable::default(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        )
+        .expect("the package's own environment is admitted again");
+    let aliases = package
+        .aliases
+        .iter()
+        .map(|(name, value_type)| {
+            let value_type = value_type
+                .checked_copy(bounds, storage)
+                .expect("a roomy context copies an alias type");
+            (name.clone(), value_type)
+        })
+        .collect();
     let scope = Scope::new(
-        package.types.clone(),
-        package.operations.clone(),
+        types,
+        package
+            .operations
+            .checked_copy(bounds, storage)
+            .expect("a roomy context copies the operation table"),
         package.enums.clone(),
-        package.aliases.clone(),
+        aliases,
         Vec::new(),
         None,
         Vec::new(),
-    );
+        bounds,
+        storage,
+    )
+    .expect("a roomy context indexes the scope");
     let units = super::time_units::TimeUnits::new(
         &package.units,
         &package.nominal_spans,

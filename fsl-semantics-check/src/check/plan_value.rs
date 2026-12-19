@@ -174,6 +174,7 @@ pub(crate) fn declare(
         source,
         package_name,
         location,
+        exact,
     } = context;
     let pending_time_source = time_source.map(|(index, _)| index);
     let time_source = time_source.map(|(_, source)| source);
@@ -412,7 +413,8 @@ pub(crate) fn declare(
         Some(alias) => format!("{alias}::Op"),
         None => "Op".to_owned(),
     };
-    let operation_enum = operation_enum(&enum_name, synthesis, cases, source, package_name)
+    let operation_enum = operation_enum(&enum_name, synthesis, cases, source, package_name, exact)
+        .map_err(|stop| stopped(location, &stop))?
         .ok_or_else(|| unsupported(location))?;
 
     let receiver_cases = receiver_cases(&operations);
@@ -566,7 +568,13 @@ pub(crate) fn declare(
     ));
 
     let scope = scope
-        .with_plan_types(composites, operation_enum.clone())
+        .with_plan_types(
+            composites,
+            operation_enum.clone(),
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(|stop| stopped(location, &stop))?
         .ok_or_else(|| unsupported(location))?;
     let shape = construct::plan_shape(
         plan,
@@ -607,6 +615,8 @@ pub(crate) struct PlanValueContext<'a> {
     pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
     pub(crate) package_name: &'a str,
     pub(crate) location: &'a Location,
+    /// The bounds and storage the plan's declarations are admitted under.
+    pub(crate) exact: super::exact_ops::Exact<'a>,
 }
 
 /// Declare the generated plan record for a hybrid grammar (FSpec FR-819).
@@ -622,6 +632,7 @@ pub(crate) fn declare_hybrid(
     source: &fsl_foundation::source::provenance::RawSourceRef,
     package_name: &str,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<(CheckedPlan, PlanFacts), SemanticCheckRefusal> {
     let synthesis = form.name.name.as_str();
     let mut cases = hybrid
@@ -632,7 +643,8 @@ pub(crate) fn declare_hybrid(
     cases.sort();
     cases.dedup();
     let mode_name = format!("{}::Mode", hybrid.name.name);
-    let mode_enum = operation_enum(&mode_name, synthesis, cases, source, package_name)
+    let mode_enum = operation_enum(&mode_name, synthesis, cases, source, package_name, exact)
+        .map_err(|stop| stopped(location, &stop))?
         .ok_or_else(|| unsupported(location))?;
 
     let state = key(&[synthesis, "hybrid", "state"]).ok_or_else(|| unsupported(location))?;
@@ -700,7 +712,13 @@ pub(crate) fn declare_hybrid(
         ),
     ];
     let scope = scope
-        .with_plan_types(composites, mode_enum.clone())
+        .with_plan_types(
+            composites,
+            mode_enum.clone(),
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(|stop| stopped(location, &stop))?
         .ok_or_else(|| unsupported(location))?;
     let shape = construct::plan_shape(
         plan,
@@ -745,13 +763,15 @@ fn operation_enum(
     mut cases: Vec<String>,
     source: &fsl_foundation::source::provenance::RawSourceRef,
     package_name: &str,
-) -> Option<EnumBinding> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<EnumBinding>, filament_exact::Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
     // FR141: unordered nominal enum members are case-sorted. Invocation
     // order remains the separate PlanShape.operations declaration order.
     cases.sort();
     let subject = OwnerSubject::new(source.authority(), source.identity(), package_name);
     let owners = OwnerSelection::new([NodeOwner::Source(subject.clone())]);
-    let preimage = EnumDeclarationPreimage::new(
+    let Some(preimage) = admitted(EnumDeclarationPreimage::new(
         NodeOwner::Source(subject),
         std::iter::once(synthesis)
             .chain(name.split("::"))
@@ -759,21 +779,55 @@ fn operation_enum(
             .collect(),
         false,
         cases.clone(),
-    )
-    .ok()?;
-    let key = preimage.key().ok()?;
-    let declaration = AdmittedEnumDeclaration::admit(preimage, key.clone(), &owners).ok()?;
+        bounds,
+        storage,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let key = preimage.key(bounds, storage)?;
+    let Some(declaration) = admitted(AdmittedEnumDeclaration::admit(
+        preimage,
+        key.clone(),
+        &owners,
+        bounds,
+        storage,
+    ))?
+    else {
+        return Ok(None);
+    };
     let mut members = Vec::with_capacity(cases.len());
     for case in cases {
-        let member = EnumMemberPreimage::new(key.clone(), case).ok()?;
-        let member_key = member.key().ok()?;
-        members.push(declaration.admit_member(&member, member_key).ok()?);
+        let Some(member) = admitted(EnumMemberPreimage::new(key.clone(), case, bounds, storage))?
+        else {
+            return Ok(None);
+        };
+        let member_key = member.key(bounds, storage)?;
+        let Some(value) =
+            admitted(declaration.admit_member(&member, member_key, bounds, storage))?
+        else {
+            return Ok(None);
+        };
+        members.push(value);
     }
-    Some(EnumBinding {
-        name: name.to_owned(),
-        declaration,
-        members,
-    })
+    EnumBinding::new(name.to_owned(), declaration, members, bounds, storage).map(Some)
+}
+
+/// An admitted nominal value, `None` for a refused preimage, or the kernel's
+/// stop.
+fn admitted<T>(
+    admission: Result<T, crate::value::semantic_node::NominalRefusal>,
+) -> Result<Option<T>, filament_exact::Stop> {
+    match admission {
+        Ok(value) => Ok(Some(value)),
+        Err(crate::value::semantic_node::NominalRefusal::Graph(_)) => Ok(None),
+        Err(crate::value::semantic_node::NominalRefusal::Stopped(stop)) => Err(stop),
+    }
+}
+
+/// The refusal of a kernel stop met while declaring a plan value.
+fn stopped(location: &Location, stop: &filament_exact::Stop) -> SemanticCheckRefusal {
+    super::stage_exec::stop_refusal(location, stop)
 }
 
 #[cfg(test)]

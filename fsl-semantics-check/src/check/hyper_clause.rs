@@ -4115,15 +4115,53 @@ pub fn check_hyper_clauses(
             .state_clauses
             .iter()
             .any(|clause| super::state_clause::is_complete_value(&clause.selection));
+    let scope_exec = crate::check::stage_exec::StageExec::roomy();
+    let (bounds, storage) = (scope_exec.bounds(), scope_exec.storage());
+    let types = package
+        .types
+        .extended(
+            [],
+            [],
+            filament_semantic_value::quantity::UnitTable::default(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        )
+        .expect("the package's own environment is admitted again");
+    let aliases = package
+        .aliases
+        .iter()
+        .map(|(name, value_type)| {
+            let value_type = value_type
+                .checked_copy(bounds, storage)
+                .expect("a roomy context copies an alias type");
+            (name.clone(), value_type)
+        })
+        .collect();
+    let dispatch_operations = package
+        .dispatch_operations
+        .iter()
+        .map(|operation| {
+            operation
+                .checked_copy(bounds, storage)
+                .expect("a roomy context copies a dispatch operation")
+        })
+        .collect();
     let mut scope = Scope::new(
-        package.types.clone(),
-        package.operations.clone(),
+        types,
+        package
+            .operations
+            .checked_copy(bounds, storage)
+            .expect("a roomy context copies the operation table"),
         package.enums.clone(),
-        package.aliases.clone(),
+        aliases,
         package.model_operations.clone(),
         package.ieee_profile.clone(),
-        package.dispatch_operations.clone(),
+        dispatch_operations,
+        bounds,
+        storage,
     )
+    .expect("a roomy context indexes the scope")
     .with_integer_division(package.integer_division)
     .with_complete_value(complete_value)
     .with_known_populations(super::refinement::population_names(&package.models))
@@ -4137,7 +4175,8 @@ pub fn check_hyper_clauses(
     .with_model_spellings(package.model_spellings.clone())
     .with_source_owners(package.source_owners.clone())
     .with_untyped_members(package.untyped_members.clone())
-    .with_declared_units(&package.units);
+    .with_declared_units(&package.units, bounds, storage)
+    .expect("the package's declared units join its environment");
     // The declared functions' signatures, which a body's calls resolve
     // against; a function that does not resolve is left out.
     let signatures = Signatures::new(

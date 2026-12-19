@@ -348,6 +348,7 @@ pub(crate) fn check_forms(
                     source_owners.get(&form.name.name).unwrap_or(source),
                     package_name,
                     &location,
+                    super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
                 )
                 .map_err(|refusal| vec![refusal])?,
             )
@@ -382,6 +383,10 @@ pub(crate) fn check_forms(
                                 source: source_owners.get(&form.name.name).unwrap_or(source),
                                 package_name,
                                 location: &location,
+                                exact: super::exact_ops::Exact::new(
+                                    sealing_exec.bounds(),
+                                    sealing_exec.storage(),
+                                ),
                             },
                         )
                         .map_err(|refusal| vec![refusal])?,

@@ -247,7 +247,16 @@ pub(in crate::check) fn check(
                         .into_iter()
                         .map(|claim| claim.owned_by(&function.name)),
                 );
-                drafts.push((signatures.as_slice()[index].clone(), checked.body, kind));
+                let signature = match signatures.as_slice()[index]
+                    .checked_copy(budget.contract_exec.bounds(), budget.contract_exec.storage())
+                {
+                    Ok(signature) => signature,
+                    Err(stop) => {
+                        refusals.push(crate::check::stage_exec::stop_refusal(&location, &stop));
+                        return Err(refusals);
+                    }
+                };
+                drafts.push((signature, checked.body, kind));
             }
             // NFR-011: a reached stage limit stops checking.
             Err(StageFailure::Limit(limit)) => {
@@ -395,7 +404,7 @@ fn seal_unions(
     if !sealed_refusals.is_empty() {
         return Err(sealed_refusals);
     }
-    if let Err(refusal) = environment.scope.seal_unions(&nodes) {
+    if let Err(refusal) = environment.scope.seal_unions(&nodes, &sealing_exec) {
         return Err(vec![refusal]);
     }
     if let Some(query) = &environment.scope.authoring {

@@ -3067,7 +3067,7 @@ impl<'c, 'a> Checker<'c, 'a> {
             .with_cancel(declarations.cancel)
             .with_context(cx.reborrow(declarations.scope))
             .with_populations(populations.clone())
-            .with_history(self.history.clone());
+            .with_history(&self.history);
             bind_parameters(&mut typer, &parameters, &location)?;
             typer.enter_state_clause(StateContext {
                 parent_projections: BTreeMap::new(),

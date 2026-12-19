@@ -1352,6 +1352,35 @@ pub struct UntypedMember {
 }
 
 impl ScopeIndex {
+    /// This index copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut types = BTreeMap::new();
+        for (name, bound) in &self.types {
+            let mut copies = Vec::with_capacity(bound.len());
+            for value_type in bound {
+                copies.push(value_type.checked_copy(bounds, storage)?);
+            }
+            types.insert(name.clone(), copies);
+        }
+        Ok(Self {
+            types,
+            enum_members: self.enum_members.clone(),
+            model_operations: self.model_operations.clone(),
+            enum_shapes: self.enum_shapes.clone(),
+            object_types: self.object_types.clone(),
+            enum_member_index: self.enum_member_index.clone(),
+            variant_cases: self.variant_cases.clone(),
+            variant_shapes: self.variant_shapes.clone(),
+            bare_cases: self.bare_cases.clone(),
+            protocols: self.protocols.clone(),
+            units: self.units.clone(),
+        })
+    }
+
     fn new(
         types: &TypeEnvironment,
         enums: &[EnumBinding],
@@ -1579,7 +1608,7 @@ impl Scope {
     /// The kernel stop of copying the environment or indexing the enum
     /// under `bounds` and `storage`.
     pub(crate) fn with_plan_types(
-        mut self,
+        &self,
         composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
         operations: EnumBinding,
         bounds: &filament_exact::Bounds,
@@ -1589,7 +1618,67 @@ impl Scope {
         let Some(types) = self.extended_types(composites, units, bounds, storage)? else {
             return Ok(None);
         };
-        self.types = types;
+        let mut scope = self.copied_over(types, bounds, storage)?;
+        scope.add_plan_operations(operations, bounds, storage)?;
+        Ok(Some(scope))
+    }
+
+    /// This scope over `types`, every other part copied under `bounds` and
+    /// `storage`.
+    fn copied_over(
+        &self,
+        types: TypeEnvironment,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            authoring: self.authoring.clone(),
+            decimal_literal_limits: self.decimal_literal_limits,
+            decimal_literal_total: self.decimal_literal_total.clone(),
+            types,
+            model_records: self.model_records.clone(),
+            unit_bounds: self.unit_bounds.clone(),
+            signature_bounds: self.signature_bounds.clone(),
+            relationships: self.relationships.clone(),
+            enums: self.enums.clone(),
+            variant_types: self.variant_types.clone(),
+            operations: self.operations.checked_copy(bounds, storage)?,
+            ieee_profile: self.ieee_profile.clone(),
+            ieee_operation: self.ieee_operation,
+            integer_division: self.integer_division.clone(),
+            complete_value: self.complete_value,
+            facts: self.facts.clone(),
+            known_populations: self.known_populations.clone(),
+            clock_places: self.clock_places.clone(),
+            clock_presence_places: self.clock_presence_places.clone(),
+            clock_reading: self.clock_reading.clone(),
+            history_names: self.history_names.clone(),
+            complete_model: self.complete_model,
+            model_spellings: self.model_spellings.clone(),
+            untyped_members: self.untyped_members.clone(),
+            source_owners: self.source_owners.clone(),
+            primary_source: self.primary_source.clone(),
+            own_aliases: self.own_aliases.clone(),
+            model_aliases: self.model_aliases.clone(),
+            model_ports: self.model_ports.clone(),
+            dispatch_operations: self
+                .dispatch_operations
+                .iter()
+                .map(|operation| operation.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            symmetric_objects: self.symmetric_objects.clone(),
+            index: self.index.checked_copy(bounds, storage)?,
+            imports: self.imports.clone(),
+        })
+    }
+
+    /// Declare a plan synthesis's `operations` enum in this scope.
+    fn add_plan_operations(
+        &mut self,
+        operations: EnumBinding,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), filament_exact::Stop> {
         let position = self.enums.len();
         for member in &operations.members {
             self.index
@@ -1617,7 +1706,7 @@ impl Scope {
             self.index.enum_shapes.insert(shape, (position, members));
         }
         self.enums.push(operations);
-        Ok(Some(self))
+        Ok(())
     }
 
     /// Seal one generated plan union with the actual lowered declaration id
@@ -2884,6 +2973,29 @@ pub(crate) struct Signature {
     pub(crate) callable_by_name: bool,
 }
 
+impl Signature {
+    /// This signature copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop of copying a declared type.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut parameters = Vec::with_capacity(self.parameters.len());
+        for (name, value_type) in &self.parameters {
+            parameters.push((name.clone(), value_type.checked_copy(bounds, storage)?));
+        }
+        Ok(Self {
+            name: self.name.clone(),
+            parameters,
+            result: self.result.checked_copy(bounds, storage)?,
+            callable_by_name: self.callable_by_name,
+        })
+    }
+}
+
 /// Whether a [`Local`] is an operation/function parameter (bound once, for
 /// the whole declaration, never re-bound) or an ordinary bound local (a
 /// `let`, or a query/count/sum/accumulate binder) -- the distinction
@@ -2968,7 +3080,7 @@ pub(crate) struct Typer<'a> {
     named: Option<NamedScope>,
     /// The history fields a refinement row reads (FR-138); empty outside a
     /// refinement declaration, where the name of one is a missing field.
-    history: Vec<ScopedHistory>,
+    history: &'a [ScopedHistory],
     /// What a `hyper` clause's condition reads beyond a state clause's
     /// (FR-487); `None` everywhere else.
     hyper: Option<HyperTyping>,
@@ -3642,7 +3754,7 @@ impl<'a> Typer<'a> {
             body: BodyBuilder::default(),
             populations: None,
             named: None,
-            history: Vec::new(),
+            history: &[],
             hyper: None,
             presence_places: Vec::new(),
             step_targets: None,
@@ -3842,7 +3954,7 @@ impl<'a> Typer<'a> {
     /// This pass reading the history fields `history` as a refinement row
     /// does (FR-138).
     #[must_use]
-    pub(crate) fn with_history(mut self, history: Vec<ScopedHistory>) -> Self {
+    pub(crate) fn with_history(mut self, history: &'a [ScopedHistory]) -> Self {
         self.history = history;
         self
     }
@@ -6533,7 +6645,7 @@ impl<'a> Typer<'a> {
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let ValueType::Reference(object) = &reference.value_type {
             let mut found = None;
-            for history in &self.history {
+            for history in self.history {
                 if history.name == field
                     && self.conforms_to(object, &history.object_type, location)?
                 {
