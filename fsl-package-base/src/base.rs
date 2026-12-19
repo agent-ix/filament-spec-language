@@ -6,8 +6,8 @@ use alloc::{string::String, vec::Vec};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedCapability, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedPackageEvidence, CheckedPackageRefusal,
-    CheckedPackageRefusalCode, CheckedRational, CheckedSourceMapEntry,
+    CheckedPackageEvidence, CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedRational,
+    CheckedSourceMapEntry,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
@@ -611,8 +611,7 @@ impl From<filament_canonical::Error> for EmitRefusal {
                 Self::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::EmitOutputBytes,
                     limit.bound,
-                    u128::from(limit.required)
-                        .min(u128::from(limit.bound).saturating_add(1)),
+                    u128::from(limit.required).min(u128::from(limit.bound).saturating_add(1)),
                 ))
             }
             other => Self::Encoding {
@@ -1182,12 +1181,8 @@ impl EmitRefusal {
             return None;
         };
         let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
-                crate::NativeChargeKind::Work
-            }
-            fsl_foundation::Setting::EmitUseLocationStorage => {
-                crate::NativeChargeKind::Storage
-            }
+            fsl_foundation::Setting::EmitUseLocationWorkUnits => crate::NativeChargeKind::Work,
+            fsl_foundation::Setting::EmitUseLocationStorage => crate::NativeChargeKind::Storage,
             _ => return None,
         };
         Some((

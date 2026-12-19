@@ -172,9 +172,9 @@ impl NativeJoinFailure {
             Self::Equality(error) => error.stop.as_ref(),
             Self::Rows(error) | Self::RowsLimit { row: error, .. } => error.stop(),
             Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => error.stop(),
-            Self::SourceEnum(_)
-            | Self::UnitDefinitions { .. }
-            | Self::PopulationCatalog { .. } => None,
+            Self::SourceEnum(_) | Self::UnitDefinitions { .. } | Self::PopulationCatalog { .. } => {
+                None
+            }
         }
     }
 
@@ -221,9 +221,9 @@ impl From<crate::SourceEnumCatalogError> for NativeJoinFailure {
 /// The FR-255 setting a live-storage refusal names; other stops name none.
 pub(crate) fn stop_setting(stop: &filament_exact::Stop) -> Option<Setting> {
     match stop {
-        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-            ..
-        }) => Some(Setting::I2NativeJoinStorage),
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }) => {
+            Some(Setting::I2NativeJoinStorage)
+        }
         _ => None,
     }
 }

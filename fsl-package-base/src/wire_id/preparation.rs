@@ -657,10 +657,10 @@ impl GraphProvision for CallerKey<'_> {
         self.work()?;
         let hash = graph_index_hash(key);
         if let Some(bucket) = index.get_mut(&hash) {
-            for at in 0..bucket.len() {
-                if self.compare_keys(&bucket[at].0, key)?.is_eq() {
+            for entry in bucket.iter_mut() {
+                if self.compare_keys(&entry.0, key)?.is_eq() {
                     self.work()?;
-                    bucket[at].1 = position;
+                    entry.1 = position;
                     return Ok(());
                 }
             }

@@ -25,12 +25,12 @@ use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use crate::native_row::{NativeChargeKind, NativeLedger};
 use filament_contract_model::{
     resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
     CheckedOperandEntry, HeldIdRefusal, HeldIn, NativeJoinBudget, NativeJoinLocus,
 };
 use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop};
-use crate::native_row::{NativeChargeKind, NativeLedger};
 
 /// Bytes charged for one retained entry or container header of a structural
 /// identity whose true size the conversion does not measure.
@@ -572,7 +572,9 @@ impl MeteredKey<'_, '_> {
         }
     }
     fn storage(&mut self, amount: u128) -> Result<(), StructuralKeyMaterializationError> {
-        self.ledger.charge_bytes(amount).map_err(|stop| self.stopped(stop))
+        self.ledger
+            .charge_bytes(amount)
+            .map_err(|stop| self.stopped(stop))
     }
 }
 
@@ -1316,76 +1318,6 @@ pub fn key_holds_index_segment(value: &serde_json::Value) -> bool {
     false
 }
 
-/// One step of an RFC 6901 pointer, ordered as the document's canonical
-/// bytes order it: array positions numerically, member names bytewise.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Step {
-    Position(usize),
-    Name(String),
-}
-
-fn pointer_of(steps: &[Step]) -> String {
-    steps
-        .iter()
-        .map(|step| match step {
-            Step::Position(at) => format!("/{at}"),
-            Step::Name(name) => format!("/{}", name.replace('~', "~0").replace('/', "~1")),
-        })
-        .collect()
-}
-
-/// The RFC 6901 pointer, relative to `value`, of the `node` member of the
-/// first index segment (`{"node": i}`, `i` not below `len`) in a node id's
-/// `path` anywhere under `value`, in the order of the document's canonical
-/// bytes, with that index.
-fn out_of_range_segment(value: &serde_json::Value, len: usize) -> Option<(String, u64)> {
-    let mut pending: Vec<(Vec<Step>, &serde_json::Value)> = vec![(Vec::new(), value)];
-    let mut found: Option<(Vec<Step>, u64)> = None;
-    while let Some((steps, current)) = pending.pop() {
-        match current {
-            serde_json::Value::Object(members) => {
-                if let Some(path) = members.get("path").and_then(serde_json::Value::as_array) {
-                    for (at, segment) in path.iter().enumerate() {
-                        let Some(index) = segment
-                            .as_object()
-                            .filter(|segment| segment.len() == 1)
-                            .and_then(|segment| segment.get("node"))
-                            .and_then(serde_json::Value::as_u64)
-                        else {
-                            continue;
-                        };
-                        if usize::try_from(index).map_or(true, |index| index >= len) {
-                            let mut here = steps.clone();
-                            here.extend([
-                                Step::Name("path".to_owned()),
-                                Step::Position(at),
-                                Step::Name("node".to_owned()),
-                            ]);
-                            if found.as_ref().is_none_or(|(best, _)| here < *best) {
-                                found = Some((here, index));
-                            }
-                        }
-                    }
-                }
-                for (name, member) in members {
-                    let mut here = steps.clone();
-                    here.push(Step::Name(name.clone()));
-                    pending.push((here, member));
-                }
-            }
-            serde_json::Value::Array(items) => {
-                for (at, item) in items.iter().enumerate() {
-                    let mut here = steps.clone();
-                    here.push(Step::Position(at));
-                    pending.push((here, item));
-                }
-            }
-            _ => {}
-        }
-    }
-    found.map(|(steps, index)| (pointer_of(&steps), index))
-}
-
 /// FSpec FR-322 "Scope" (NI-28): the key of a `component-guarantee` slot
 /// carries the subject identity of the package of the slot's component
 /// (`package`, `None` when the guarantee names no `components` entry), or,
@@ -1547,8 +1479,7 @@ impl SlotIndex {
             Self::Caller(slots) => {
                 for (candidate, position) in slots {
                     provision.work()?;
-                    let compared =
-                        compare_node_ids_with(candidate, id, &mut provision.ledger);
+                    let compared = compare_node_ids_with(candidate, id, &mut provision.ledger);
                     match compared {
                         Ok(std::cmp::Ordering::Equal) => return Ok(*position),
                         Ok(_) => {}
@@ -2005,7 +1936,10 @@ impl KeyProvision for AccountedGraph<'_> {
         self.poll()?;
         if list.len() == list.capacity() {
             let additional = list.len().max(1);
-            self.retain((1 + list.len() as u128 + additional as u128).saturating_mul(size_of::<T>() as u128))?;
+            self.retain(
+                (1 + list.len() as u128 + additional as u128)
+                    .saturating_mul(size_of::<T>() as u128),
+            )?;
             list.try_reserve_exact(additional)
                 .map_err(StructuralKeyMaterializationError::Allocation)?;
         }
@@ -2053,11 +1987,11 @@ impl KeyProvision for AccountedGraph<'_> {
         self.work()?;
         let hash = graph_index_hash(key);
         if let Some(bucket) = index.get_mut(&hash) {
-            for at in 0..bucket.len() {
+            for entry in bucket.iter_mut() {
                 self.work()?;
-                if bucket[at].0 == *key {
+                if entry.0 == *key {
                     self.work()?;
-                    bucket[at].1 = position;
+                    entry.1 = position;
                     return Ok(());
                 }
             }

@@ -307,21 +307,20 @@ fn node_from_wire(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    NodeKey::construct(wire.package, path, wire.ordinal, bounds, storage).map_err(|stop| {
-        match stop {
-            filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
-                ObligationIdentityCodecError {
-                    code: ObligationIdentityCodecErrorCode::InvalidNode,
-                    detail: error.to_string(),
-                    source: Some(error),
-                }
+    NodeKey::construct(wire.package, path, wire.ordinal, bounds, storage).map_err(|stop| match stop
+    {
+        filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
+            ObligationIdentityCodecError {
+                code: ObligationIdentityCodecErrorCode::InvalidNode,
+                detail: error.to_string(),
+                source: Some(error),
             }
-            stop => ObligationIdentityCodecError {
-                code: ObligationIdentityCodecErrorCode::Stopped,
-                detail: alloc::format!("{stop:?}"),
-                source: None,
-            },
         }
+        stop => ObligationIdentityCodecError {
+            code: ObligationIdentityCodecErrorCode::Stopped,
+            detail: alloc::format!("{stop:?}"),
+            source: None,
+        },
     })
 }
 
@@ -371,20 +370,21 @@ struct NodeSegmentView<'a> {
 impl Serialize for NodeSegmentsView<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let path = filament_exact::RankedNode::segments(self.key);
-        let mut sequence = serializer.serialize_seq(Some(
-            filament_exact::RankedNode::segments(self.key).count(),
-        ))?;
+        let mut sequence = serializer
+            .serialize_seq(Some(filament_exact::RankedNode::segments(self.key).count()))?;
         for segment in path {
             match segment {
                 filament_exact::RankedSegment::Leaf { text, .. } => {
                     sequence.serialize_element(&TextSegmentView { text })?;
                 }
-                filament_exact::RankedSegment::Child(key) => sequence.serialize_element(&NodeSegmentView {
-                    node: NodeIdentityView {
-                        key,
-                        depth: self.depth + 1,
-                    },
-                })?,
+                filament_exact::RankedSegment::Child(key) => {
+                    sequence.serialize_element(&NodeSegmentView {
+                        node: NodeIdentityView {
+                            key,
+                            depth: self.depth + 1,
+                        },
+                    })?
+                }
             }
         }
         sequence.end()

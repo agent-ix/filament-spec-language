@@ -109,7 +109,8 @@ pub fn selected_source_collection_row_to_ir(
     // Convert this already-selected collection row to IR's native row type.
     // Other retained collections in the emission are neither inspected nor
     // materialized. A map retains its original key before its value node.
-    let mut ledger = NativeLedger::of(&*budget).map_err(|stop| NativeRowError::stopped(stop, locus))?;
+    let mut ledger =
+        NativeLedger::of(&*budget).map_err(|stop| NativeRowError::stopped(stop, locus))?;
     let locus = start(&mut ledger, locus.form)?;
     work(&mut ledger, locus, 1)?;
     let (structural_node, base_node, key_node, element_node, row_value_type) =
@@ -634,4 +635,3 @@ pub fn value_type<B: NativeRowFunding + ?Sized>(
         | ValueType::Population(_) => Ok(()),
     }
 }
-

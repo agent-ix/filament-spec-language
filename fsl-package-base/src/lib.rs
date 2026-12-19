@@ -96,10 +96,10 @@ pub use use_emission_budget::UseEmissionBudgetState;
 mod verification_plan;
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
-    VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod,
-    VerificationPlanNode, VerificationPlanNodeIdentity, VerificationPlanPathSegment,
-    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanSource,
+    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]

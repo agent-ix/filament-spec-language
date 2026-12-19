@@ -120,18 +120,20 @@ impl NativeJoinLimits {
         budget: &filament_contract_model::NativeJoinBudget,
     ) -> Option<LimitExceeded> {
         let setting = native.setting()?;
-        if let Some(filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-            bound,
-            requested,
-            ..
-        })) = native.stop()
+        if let Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit {
+                bound, requested, ..
+            },
+        )) = native.stop()
         {
-            return Some(LimitExceeded::new(setting, *bound, crate::native_join_failure::needed_amount(*requested)));
+            return Some(LimitExceeded::new(
+                setting,
+                *bound,
+                crate::native_join_failure::needed_amount(*requested),
+            ));
         }
         let visits = budget.visits();
-        let attempted = budget
-            .visit_denial()
-            .map_or(1, |denial| denial.visits);
+        let attempted = budget.visit_denial().map_or(1, |denial| denial.visits);
         Some(LimitExceeded::new(
             setting,
             self.work,
