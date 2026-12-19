@@ -30,7 +30,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use failure::observation_admission as fault;
 use filament_exact::{
-    CollectionKind, EffectiveId, Identifier, NodeKey, ObjectId, ObjectReference, UniverseId, Value,
+    Bounds, CollectionKind, EffectiveId, Identifier, NodeKey, ObjectId, ObjectReference, Stop,
+    StorageBudget, UniverseId, Value,
 };
 pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
@@ -165,10 +166,10 @@ pub struct OutOfRange {
     /// The position of the offending element when the field is a
     /// sequence, `None` for a scalar field.
     pub index: Option<usize>,
-    /// The field's declared range.
-    pub range: filament_exact::IntegerInterval,
-    /// The value observed.
-    pub observed: filament_exact::Integer,
+    /// The field's declared range, shared by clones.
+    pub range: filament_exact::StorageBox<filament_exact::IntegerInterval>,
+    /// The value observed, shared by clones.
+    pub observed: filament_exact::StorageBox<filament_exact::Integer>,
     /// For an integer inside a record value, the record field names from the
     /// field (or sequence element) down to it, outermost first; empty
     /// otherwise.
@@ -478,6 +479,16 @@ pub enum AdmissionFailure {
     /// already-compiled package did.
     #[error("internal fault in admission: {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+    /// The caller's bounds or storage stopped admission, or the caller
+    /// cancelled it: no verdict about the document.
+    #[error("admission stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for AdmissionFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 fn refuse(record: AdmissionRecord) -> AdmissionFailure {
@@ -486,6 +497,77 @@ fn refuse(record: AdmissionRecord) -> AdmissionFailure {
 
 fn incomplete(record: AdmissionRecord) -> AdmissionFailure {
     AdmissionFailure::Incomplete(Box::new(record))
+}
+
+/// A refused document value with its record, or a kernel stop of the
+/// caller's bounds and storage met while admitting it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RecordFailure {
+    /// The value is refused; the record names why.
+    Record(AdmissionRecord),
+    /// The kernel stopped the admission.
+    Stopped(Stop),
+}
+
+impl RecordFailure {
+    /// This failure as a refusal of the admission, or its stop.
+    pub(crate) fn refused(self) -> AdmissionFailure {
+        self.into_failure(refuse)
+    }
+
+    /// The record classified by `classify`, or the stop unchanged.
+    pub(crate) fn into_failure(
+        self,
+        classify: impl FnOnce(AdmissionRecord) -> AdmissionFailure,
+    ) -> AdmissionFailure {
+        match self {
+            Self::Record(record) => classify(record),
+            Self::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        }
+    }
+}
+
+impl From<AdmissionRecord> for RecordFailure {
+    fn from(record: AdmissionRecord) -> Self {
+        Self::Record(record)
+    }
+}
+
+impl From<Stop> for RecordFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl AdmissionRecordExt for RecordFailure {
+    fn with(self, key: &'static str, value: impl Into<String>) -> Self {
+        match self {
+            Self::Record(record) => Self::Record(record.with(key, value)),
+            stopped @ Self::Stopped(_) => stopped,
+        }
+    }
+
+    fn at(self, path: Vec<PathStep>) -> Self {
+        match self {
+            Self::Record(record) => Self::Record(record.at(path)),
+            stopped @ Self::Stopped(_) => stopped,
+        }
+    }
+
+    fn kernel_class(self, class: filament_exact::ConstructionCause) -> Self {
+        match self {
+            Self::Record(record) => Self::Record(record.kernel_class(class)),
+            stopped @ Self::Stopped(_) => stopped,
+        }
+    }
+}
+
+/// The completed value of a kernel operation, or its stop.
+pub(crate) fn completed<T>(outcome: filament_exact::Outcome<T>) -> Result<T, Stop> {
+    match outcome {
+        filament_exact::Outcome::Completed(value) => Ok(value),
+        filament_exact::Outcome::Stopped(stop) => Err(stop),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -521,7 +603,7 @@ pub(super) fn typed_population_map<T>(values: BTreeMap<String, T>) -> BTreeMap<P
 /// FR-652's no-clause value-invariant input: a current snapshot and, when
 /// requested, the values admitted from one invocation. This deliberately
 /// carries no clause identity or synthetic receiver.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ValueInvariantObservations {
     /// The explicitly selected current snapshot.
     pub current: Observation,
@@ -558,6 +640,8 @@ pub fn admit_protocol_reference_seeds(
         &super::clock_reference::normalization::ClockDeclarationTable,
         filament_semantic_value::identity_limits::IdentityLimits,
     )>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), AdmissionFailure> {
     let environment = &observation.environment;
     let mut required: Vec<(PopulationKey, Vec<PathStep>)> = Vec::new();
@@ -569,10 +653,15 @@ pub fn admit_protocol_reference_seeds(
             return Err(refuse(record));
         };
         if !super::clock_reference::is_clock_type(reference.object_type()) {
-            let compatible = provenance.member_types().iter().any(|(member, universe)| {
-                reference.universe() == universe
-                    && types.conforms(reference.object_type().clone(), member.clone())
-            });
+            let mut compatible = false;
+            for (member, universe) in provenance.member_types() {
+                if reference.universe() == universe
+                    && types.conforms(reference.object_type(), member, bounds, storage)?
+                {
+                    compatible = true;
+                    break;
+                }
+            }
             if !compatible {
                 let mut record = admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
                     .with("population", provenance.declaration().node.clone());
@@ -627,8 +716,10 @@ pub fn admit_protocol_reference_seeds(
                 node,
                 provenance,
                 clock_context,
+                bounds,
+                storage,
             )
-            .map_err(|record| refuse(record.at(path.clone())))?;
+            .map_err(|failure| failure.at(path.clone()).refused())?;
             continue;
         }
         let population = PopulationKey::from_declaration(provenance.declaration());
@@ -655,7 +746,7 @@ pub fn admit_protocol_reference_seeds(
 pub(super) fn decode_clock_identity(
     text: &str,
     limits: filament_semantic_value::identity_limits::IdentityLimits,
-) -> Result<super::clock_reference::identity::PlaceIdentity, AdmissionRecord> {
+) -> Result<super::clock_reference::identity::PlaceIdentity, RecordFailure> {
     use super::clock_reference::identity::{IdentityError, PlaceIdentity};
     PlaceIdentity::decode(text, filament_canonical::Limits::new(limits.input_bytes)).map_err(
         |error| match error {
@@ -666,14 +757,15 @@ pub(super) fn decode_clock_identity(
                     limit.bound,
                     u128::from(limit.required),
                 ))
+                .into()
             }
             IdentityError::Canonical(filament_canonical::Error::Allocation { requested })
             | IdentityError::Read(filament_canonical::ReadError::Allocation { requested }) => {
-                allocation_failed_record(requested)
+                allocation_failed_record(requested).into()
             }
-            IdentityError::Preparation(never) => match never {},
+            IdentityError::Stopped(stop) => RecordFailure::Stopped(stop),
             IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
-                admission_record(Code::InvalidRuntimeInput, "invalid-value")
+                admission_record(Code::InvalidRuntimeInput, "invalid-value").into()
             }
         },
     )
@@ -690,11 +782,14 @@ fn admit_protocol_clock_seed(
         &super::clock_reference::normalization::ClockDeclarationTable,
         filament_semantic_value::identity_limits::IdentityLimits,
     )>,
-) -> Result<(), AdmissionRecord> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), RecordFailure> {
     let Some((table, limits)) = context else {
         return Err(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
-                .with("reason", "clock-reference-binder-authority"),
+                .with("reason", "clock-reference-binder-authority")
+                .into(),
         );
     };
     let identity = decode_clock_identity(reference.object().as_str(), limits)?;
@@ -703,8 +798,10 @@ fn admit_protocol_clock_seed(
         .declaration_scope_for_node(node)
         .or_else(|| declarations.catalog_scope(provenance.declaration()))
         .ok_or_else(|| {
-            admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
-                .with("reason", "missing-type-representation")
+            RecordFailure::from(
+                admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
+                    .with("reason", "missing-type-representation"),
+            )
         })?;
     let dangling = || {
         admission_record(
@@ -730,12 +827,16 @@ fn admit_protocol_clock_seed(
             owner,
             table,
             types,
-        )
+            bounds,
+            storage,
+        )?
     {
-        return Err(admission_record(Code::InvalidRuntimeInput, "invalid-value"));
+        return Err(admission_record(Code::InvalidRuntimeInput, "invalid-value").into());
     }
-    if !super::clock_reference::is_declared_identity(&identity, scope, owner, table, types) {
-        return Err(dangling());
+    if !super::clock_reference::is_declared_identity(
+        &identity, scope, owner, table, types, bounds, storage,
+    )? {
+        return Err(dangling().into());
     }
     Ok(())
 }
@@ -796,56 +897,8 @@ pub struct AdmittedValueOrigins {
     pub result: ReferenceOrigins,
 }
 
-impl AdmittedValueOrigins {
-    /// Copy the original sparse map after admitting each actual name/entry
-    /// and the native backing/locus references owned by its immutable views.
-    /// This neither traverses selected paths nor changes unavailable markers.
-    #[implements("FR-226-AC-13")]
-    pub fn try_clone_with_budget(
-        &self,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
-    ) -> Result<Self, super::object_environment::ReferenceOriginProjectionError> {
-        use super::object_environment::ReferenceOriginProjectionError as Error;
-        let mut parameters = BTreeMap::<String, ReferenceOrigins>::new();
-        for (name, origins) in &self.parameters {
-            budget
-                .work(u64::try_from(name.len()).map_err(|_| Error::SizeOverflow)?)
-                .map_err(|_| Error::Denied)?;
-            let bytes = name.len().checked_add(256).ok_or(Error::SizeOverflow)?;
-            budget.reserve(bytes).map_err(|_| Error::Denied)?;
-            let mut copied = String::new();
-            copied
-                .try_reserve_exact(name.len())
-                .map_err(|_| Error::Allocation {
-                    requested: name.len(),
-                })?;
-            copied.push_str(name);
-            let origins = origins
-                .try_clone_with_budget(budget)
-                .map_err(|_| Error::Denied)?;
-            // Each existing key is visited at most once by the native tree
-            // search; fund its original byte comparisons before insertion.
-            for key in parameters.keys() {
-                let units = key
-                    .len()
-                    .checked_add(name.len())
-                    .and_then(|n| n.checked_add(1))
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or(Error::SizeOverflow)?;
-                budget.work(units).map_err(|_| Error::Denied)?;
-            }
-            parameters.insert(copied, origins);
-        }
-        let result = self
-            .result
-            .try_clone_with_budget(budget)
-            .map_err(|_| Error::Denied)?;
-        Ok(Self { parameters, result })
-    }
-}
-
 /// FR-106 Outputs: one typed observation set admitted for S6a.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct AdmittedObservations<O = Observation> {
     /// FR-109 Outputs' admission usage, summed over every document this
     /// call actually read (`current` alone, or `pre` and/or `post`).
@@ -1328,24 +1381,44 @@ impl SnapshotValue {
 
     /// A Quantity object over the unit named `unit` and the normalized
     /// Rational `magnitude` (FR-106 "A Quantity value").
-    #[must_use]
-    pub fn quantity(unit: String, magnitude: &filament_exact::Rational) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of rendering the magnitude under the caller's bounds.
+    pub fn quantity(
+        unit: String,
+        magnitude: &filament_exact::Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let rational = NativeObject {
             kind: RawNativeKind::Known(NativeKind::Rational),
             kind_at: 0,
             members: vec![
                 (
                     "numerator".to_owned(),
-                    Some(magnitude.numerator().to_string()),
+                    Some(
+                        magnitude
+                            .numerator()
+                            .to_decimal_text(bounds, storage)?
+                            .as_str()
+                            .to_owned(),
+                    ),
                 ),
                 (
                     "denominator".to_owned(),
-                    Some(magnitude.denominator().to_string()),
+                    Some(
+                        magnitude
+                            .denominator()
+                            .to_decimal_text(bounds, storage)?
+                            .as_str()
+                            .to_owned(),
+                    ),
                 ),
             ],
             objects: Vec::new(),
         };
-        Self::single(RawNode::Native(NativeObject {
+        Ok(Self::single(RawNode::Native(NativeObject {
             kind: RawNativeKind::Known(NativeKind::Quantity),
             kind_at: 0,
             members: vec![
@@ -1353,7 +1426,7 @@ impl SnapshotValue {
                 ("magnitude".to_owned(), None),
             ],
             objects: vec![("magnitude".to_owned(), rational)],
-        }))
+        })))
     }
 
     /// `{"absent": {}}`.
@@ -1580,32 +1653,61 @@ impl SnapshotValue {
 
 /// Structural equality, compared on an explicit heap stack so a value of any
 /// depth compares in constant native stack, whatever order its arena was
-/// built in.
+/// built in. A set or bag compares in any order; a native payload compares by
+/// its member spellings. Equality by value, which reads exact numbers under
+/// the caller's bounds, is [`SnapshotValue::equals_by`].
 impl PartialEq for SnapshotValue {
     fn eq(&self, other: &Self) -> bool {
-        self.equals_by(other, None, &|_, _| None)
+        let mut interner = HashMap::new();
+        let no_type = |_: &str, _: &str| None;
+        // Without a kernel context the walk reads no exact number and never
+        // stops.
+        let left = structure_identity(&mut interner, None, self.form(), &no_type, None);
+        let right = structure_identity(&mut interner, None, other.form(), &no_type, None);
+        matches!((left, right), (Ok(left), Ok(right)) if left == right)
     }
 }
 
 /// The retained sequence of a Text payload under `declared`'s profile
-/// (FR-141): the payload itself, or its normalization.
+/// (FR-141): the payload itself, or its normalization, as the kernel retains
+/// it for a Text of that profile with no length bound.
 #[ix_trace_rs::string_edge]
-pub(super) fn retained_text(declared: &filament_exact::TextType, payload: &str) -> String {
-    match declared.profile().normalization() {
-        Some(form) => form.apply(payload).collect(),
-        None => payload.to_owned(),
-    }
+fn retained_text(
+    declared: &filament_exact::TextType,
+    payload: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let unbounded = filament_exact::TextType::new(0, u64::MAX, declared.profile())
+        .expect("the length range [0, u64::MAX] is never empty");
+    let text = completed(filament_exact::text_from_str(
+        payload, &unbounded, bounds, storage,
+    ))?;
+    Ok(text.retained().to_owned())
 }
 
 /// A Quantity object's unit text and exact magnitude, or `None` when it is
 /// not one admission reads.
 #[ix_trace_rs::string_edge]
-fn quantity_identity(native: RawNative<'_>) -> Option<(&str, filament_exact::Rational)> {
-    let unit = native
+fn quantity_identity<'v>(
+    native: RawNative<'v>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<(&'v str, filament_exact::Rational)>, Stop> {
+    let Some(unit) = native
         .members()
-        .find_map(|(name, text)| (name == "unit").then_some(text).flatten())?;
-    let magnitude = document::quantity_magnitude(native.object("magnitude")?).ok()?;
-    Some((unit, magnitude))
+        .find_map(|(name, text)| (name == "unit").then_some(text).flatten())
+    else {
+        return Ok(None);
+    };
+    let Some(magnitude) = native.object("magnitude") else {
+        return Ok(None);
+    };
+    match document::quantity_magnitude(magnitude, bounds, storage) {
+        Ok(magnitude) => Ok(Some((unit, magnitude))),
+        Err(RecordFailure::Record(_)) => Ok(None),
+        Err(RecordFailure::Stopped(stop)) => Err(stop),
+    }
 }
 
 /// A Text object's `text` member, if it is a string.
@@ -1629,8 +1731,17 @@ impl SnapshotValue {
         other: &Self,
         declared: Option<&'t filament_exact::ValueType>,
         field_type: &dyn Fn(&str, &str) -> Option<&'t filament_exact::ValueType>,
-    ) -> bool {
-        Self::forms_equal(declared, self.form(), other.form(), field_type)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        Self::forms_equal(
+            declared,
+            self.form(),
+            other.form(),
+            field_type,
+            bounds,
+            storage,
+        )
     }
 
     /// [`Self::equals_by`] over two value forms. Both are reduced to the
@@ -1645,11 +1756,14 @@ impl SnapshotValue {
         left: RawForm<'_>,
         right: RawForm<'_>,
         field_type: &dyn Fn(&str, &str) -> Option<&'t filament_exact::ValueType>,
-    ) -> bool {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let mut interner = HashMap::new();
-        let left = structure_identity(&mut interner, declared, left, field_type);
-        let right = structure_identity(&mut interner, declared, right, field_type);
-        left == right
+        let context = Some((bounds, storage));
+        let left = structure_identity(&mut interner, declared, left, field_type, context)?;
+        let right = structure_identity(&mut interner, declared, right, field_type, context)?;
+        Ok(left == right)
     }
 }
 
@@ -1660,7 +1774,8 @@ fn structure_identity<'t>(
     declared: Option<&'t filament_exact::ValueType>,
     form: RawForm<'_>,
     field_type: &dyn Fn(&str, &str) -> Option<&'t filament_exact::ValueType>,
-) -> u64 {
+    context: Option<(&Bounds, &StorageBudget)>,
+) -> Result<u64, Stop> {
     use filament_exact::ValueType;
     enum Task<'a, 't> {
         Read(Option<&'t ValueType>, RawForm<'a>),
@@ -1681,9 +1796,25 @@ fn structure_identity<'t>(
         let next = u64::try_from(interner.len()).unwrap_or(u64::MAX);
         *interner.entry(bytes).or_insert(next)
     }
+    fn rational(
+        bytes: &mut Vec<u8>,
+        value: &filament_exact::Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        text(bytes, &value.numerator().to_decimal_text(bounds, storage)?);
+        text(
+            bytes,
+            &value.denominator().to_decimal_text(bounds, storage)?,
+        );
+        Ok(())
+    }
     let mut work = vec![Task::Read(declared, form)];
     let mut done: Vec<u64> = Vec::new();
     while let Some(task) = work.pop() {
+        if let Some((bounds, _)) = context {
+            bounds.poll()?;
+        }
         match task {
             Task::Combine {
                 tag,
@@ -1721,14 +1852,18 @@ fn structure_identity<'t>(
                 }
                 RawForm::Native(native) => {
                     let mut bytes = vec![b'n'];
-                    match (declared, native.kind) {
+                    match (declared, native.kind, context) {
                         (
                             Some(ValueType::Text(text_type)),
                             RawNativeKind::Known(NativeKind::Text),
+                            Some((bounds, storage)),
                         ) => match text_member(native) {
                             Some(held) => {
                                 bytes[0] = b't';
-                                text(&mut bytes, &retained_text(text_type, held));
+                                text(
+                                    &mut bytes,
+                                    &retained_text(text_type, held, bounds, storage)?,
+                                );
                             }
                             // A Text with no `text` member equals nothing, not
                             // even another: its identity is unique.
@@ -1737,7 +1872,7 @@ fn structure_identity<'t>(
                                 bytes.extend_from_slice(&interner.len().to_le_bytes());
                             }
                         },
-                        (_, RawNativeKind::Known(NativeKind::Float32 | NativeKind::Float64)) => {
+                        (_, RawNativeKind::Known(NativeKind::Float32 | NativeKind::Float64), _) => {
                             match document::float_payload(native) {
                                 Some(value) => {
                                     bytes[0] = b'f';
@@ -1753,44 +1888,53 @@ fn structure_identity<'t>(
                                 }
                             }
                         }
-                        (_, RawNativeKind::Known(NativeKind::Decimal)) => {
-                            match document::decimal_representation(native) {
+                        (_, RawNativeKind::Known(NativeKind::Decimal), Some((bounds, storage))) => {
+                            match document::decimal_representation(native, bounds, storage) {
                                 Ok(value) => {
-                                    let value = value.normalized();
+                                    // Equal values have one exact rational, whatever
+                                    // their scale.
+                                    let value = value.to_rational(bounds, storage)?;
                                     bytes[0] = b'D';
-                                    text(&mut bytes, &value.coefficient().to_string());
-                                    text(&mut bytes, &value.scale().to_string());
+                                    rational(&mut bytes, &value, bounds, storage)?;
                                 }
-                                Err(_) => {
+                                Err(RecordFailure::Stopped(stop)) => return Err(stop),
+                                Err(RecordFailure::Record(_)) => {
                                     bytes[0] = b'!';
                                     bytes.extend_from_slice(&interner.len().to_le_bytes());
                                 }
                             }
                         }
-                        (_, RawNativeKind::Known(NativeKind::Rational)) => {
-                            match document::rational_payload(native) {
+                        (
+                            _,
+                            RawNativeKind::Known(NativeKind::Rational),
+                            Some((bounds, storage)),
+                        ) => {
+                            match document::rational_payload(native, bounds, storage) {
                                 // One value whatever its spelling (FR-106 "A
                                 // Rational value").
                                 Ok(value) => {
                                     bytes[0] = b'Q';
-                                    text(&mut bytes, &value.numerator().to_string());
-                                    text(&mut bytes, &value.denominator().to_string());
+                                    rational(&mut bytes, &value, bounds, storage)?;
                                 }
-                                Err(_) => {
+                                Err(RecordFailure::Stopped(stop)) => return Err(stop),
+                                Err(RecordFailure::Record(_)) => {
                                     bytes[0] = b'!';
                                     bytes.extend_from_slice(&interner.len().to_le_bytes());
                                 }
                             }
                         }
-                        (_, RawNativeKind::Known(NativeKind::Quantity)) => {
-                            match quantity_identity(native) {
+                        (
+                            _,
+                            RawNativeKind::Known(NativeKind::Quantity),
+                            Some((bounds, storage)),
+                        ) => {
+                            match quantity_identity(native, bounds, storage)? {
                                 // One value whatever its magnitude's spelling
                                 // (FR-106 "A Quantity value").
                                 Some((unit, magnitude)) => {
                                     bytes[0] = b'q';
                                     text(&mut bytes, unit);
-                                    text(&mut bytes, &magnitude.numerator().to_string());
-                                    text(&mut bytes, &magnitude.denominator().to_string());
+                                    rational(&mut bytes, &magnitude, bounds, storage)?;
                                 }
                                 // A Quantity admission refuses equals nothing.
                                 None => {
@@ -1929,7 +2073,7 @@ fn structure_identity<'t>(
     }
     // The walk leaves exactly one identity; a malformed stack identifies as 0
     // on both sides, which only a program error could reach.
-    done.pop().unwrap_or(0)
+    Ok(done.pop().unwrap_or(0))
 }
 
 fn collection_discriminant(kind: CollectionKind) -> u8 {
@@ -2224,8 +2368,17 @@ pub(crate) fn model_views<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<ModelView>, AdmissionFailure> {
-    model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
+    model_views_retaining(
+        model_selections,
+        packages,
+        limits,
+        SnapshotProvenance::Omit,
+        bounds,
+        storage,
+    )
 }
 
 /// Retain the owners produced by ordinary model preparation, without
@@ -2235,12 +2388,16 @@ pub(crate) fn normalized_model_owners<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
     owners_from_views(model_views_retaining(
         model_selections,
         packages,
         limits,
         SnapshotProvenance::Retain,
+        bounds,
+        storage,
     )?)
 }
 
@@ -2275,8 +2432,10 @@ pub fn composite_bounds<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<crate::model::state::CompositeBounds, AdmissionFailure> {
-    let views = model_views(model_selections, packages, limits)?;
+    let views = model_views(model_selections, packages, limits, bounds, storage)?;
     Ok(crate::model::state::CompositeBounds::of(
         views.iter().map(|view| &view.view),
     ))
@@ -2294,6 +2453,8 @@ fn model_views_retaining<'a>(
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
     provenance: SnapshotProvenance,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<ModelView>, AdmissionFailure> {
     let model_selections = model_selections.into();
     let mut views = Vec::with_capacity(model_selections.selections.len());
@@ -2316,7 +2477,7 @@ fn model_views_retaining<'a>(
         if source.is_some() {
             included_sources.insert(selection.identity.as_str());
         }
-        let mut view = normalize_model_view(&domain_package, limits, provenance)?;
+        let mut view = normalize_model_view(&domain_package, limits, provenance, bounds, storage)?;
         view.source = source.is_some();
         views.push(view);
     }
@@ -2328,7 +2489,7 @@ fn model_views_retaining<'a>(
         if !included_sources.insert(source.model_selection.identity.as_str()) {
             continue;
         }
-        let mut view = normalize_model_view(source, limits, provenance)?;
+        let mut view = normalize_model_view(source, limits, provenance, bounds, storage)?;
         view.source = true;
         views.push(view);
     }
@@ -2352,27 +2513,34 @@ fn normalize_model_view(
     package: &DomainPackage,
     limits: ModelNormalizationLimits,
     provenance: SnapshotProvenance,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ModelView, AdmissionFailure> {
     match provenance {
-        SnapshotProvenance::Omit => normalize_view(package, limits).map(ModelView::new),
+        SnapshotProvenance::Omit => {
+            normalize_view(package, limits, bounds, storage).map(ModelView::new)
+        }
         SnapshotProvenance::Retain => {
-            let (view, provenance) =
-                normalize_model_with_provenance(package, limits).map_err(|cause| match cause {
-                    UnitIntakeCause::Limit(incomplete) => {
-                        caller_budget_refusal(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
-                    }
-                    UnitIntakeCause::Invariant => fault("model-reconsistent-normalize"),
-                    UnitIntakeCause::Refused(refusals) => refusals
-                        .iter()
-                        .find_map(|refusal| {
-                            let denial = refusal.cause.denial()?;
-                            Some(caller_budget_refusal(
-                                &denial,
-                                refusal.cause.catalog_code().cause(),
-                            ))
-                        })
-                        .unwrap_or_else(|| fault("model-reconsistent-normalize")),
-                })?;
+            let (view, provenance) = normalize_model_with_provenance(
+                package, limits, bounds, storage,
+            )
+            .map_err(|cause| match cause {
+                UnitIntakeCause::Limit(incomplete) => {
+                    caller_budget_refusal(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
+                }
+                UnitIntakeCause::Invariant => fault("model-reconsistent-normalize"),
+                UnitIntakeCause::Stopped(stop) => AdmissionFailure::Stopped(stop),
+                UnitIntakeCause::Refused(refusals) => refusals
+                    .iter()
+                    .find_map(|refusal| {
+                        let denial = refusal.cause.denial()?;
+                        Some(caller_budget_refusal(
+                            &denial,
+                            refusal.cause.catalog_code().cause(),
+                        ))
+                    })
+                    .unwrap_or_else(|| fault("model-reconsistent-normalize")),
+            })?;
             let mut view = ModelView::new(view);
             view.provenance = Some(provenance);
             Ok(view)
@@ -2389,9 +2557,12 @@ fn normalize_model_view(
 fn normalize_view(
     package: &DomainPackage,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<EffectiveView, AdmissionFailure> {
-    match normalize(package, limits) {
+    match normalize(package, limits, bounds, storage) {
         NormalizeOutcome::Completed(view) => Ok(view),
+        NormalizeOutcome::Stopped(stop) => Err(AdmissionFailure::Stopped(stop)),
         NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(
             &incomplete.denial(),
             INSUFFICIENT_NEXT_CHARGE,
@@ -2689,6 +2860,8 @@ pub fn admit_current_snapshot<'a>(
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
     admit_object_environment(
         model_selections,
@@ -2699,6 +2872,8 @@ pub fn admit_current_snapshot<'a>(
         selected,
         limits,
         &[],
+        bounds,
+        storage,
     )
 }
 
@@ -2713,6 +2888,8 @@ pub fn admit_current_snapshot_with_views<'a>(
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage, Vec<EffectiveView>), AdmissionFailure> {
     admit_current_environment_with_views(
         model_selections,
@@ -2722,6 +2899,8 @@ pub fn admit_current_snapshot_with_views<'a>(
         &[],
         &[],
         SnapshotProvenance::Omit,
+        bounds,
+        storage,
     )
     .and_then(|(environment, usage, views)| {
         Ok((
@@ -2754,6 +2933,8 @@ pub fn admit_current_snapshot_with_provenance<'a>(
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage, Vec<NormalizedModel>), AdmissionFailure> {
     let (environment, usage, views) = admit_current_environment_with_views(
         model_selections,
@@ -2763,6 +2944,8 @@ pub fn admit_current_snapshot_with_provenance<'a>(
         &[],
         &[],
         SnapshotProvenance::Retain,
+        bounds,
+        storage,
     )?;
     let models = owners_from_views(views)?;
     Ok((environment, usage, models))
@@ -2779,8 +2962,10 @@ pub fn admit_value_invariants_snapshot<'a>(
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(Observation, AdmissionUsage), AdmissionFailure> {
-    let views = model_views(model_selections, packages, model_limits)?;
+    let views = model_views(model_selections, packages, model_limits, bounds, storage)?;
     let read = read_document(DocumentKind::Snapshot, provision, selected, limits, &views)?;
     let snapshot = read
         .as_snapshot()
@@ -2826,6 +3011,8 @@ pub fn admit_value_invariant_selection<'a>(
     current_selected: &DocumentRef,
     invocation_selected: Option<&DocumentRef>,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ValueInvariantObservations, AdmissionUsage), AdmissionFailure> {
     let model_selections = model_selections.into();
     let (current, mut usage) = admit_value_invariants_snapshot(
@@ -2836,6 +3023,8 @@ pub fn admit_value_invariant_selection<'a>(
         provisions.snapshots,
         current_selected,
         limits,
+        bounds,
+        storage,
     )?;
     let Some(invocation_selected) = invocation_selected else {
         return Ok((
@@ -2854,7 +3043,7 @@ pub fn admit_value_invariant_selection<'a>(
         ));
     };
 
-    let views = model_views(model_selections, packages, model_limits)?;
+    let views = model_views(model_selections, packages, model_limits, bounds, storage)?;
     let invocation_read = read_document(
         DocumentKind::Invocation,
         provisions.invocations,
@@ -2916,6 +3105,8 @@ pub fn admit_value_invariant_selection<'a>(
         Some(preloaded),
         limits,
         model_limits.ancestor_steps,
+        bounds,
+        storage,
     )?;
 
     // FR-106 check 11: compare the invocation's snapshots against the
@@ -2927,6 +3118,8 @@ pub fn admit_value_invariant_selection<'a>(
         context_view,
         limits: model_limits,
         effect: admitted.operation.effect(),
+        bounds,
+        storage,
     };
     let binding = frame_binding(invocation_document);
     let (created, deleted) = frame::enforce(
@@ -2993,6 +3186,8 @@ pub fn admit_trace_snapshot<'a>(
     selected: &DocumentRef,
     limits: ObservationLimits,
     required: &[String],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
     admit_current_environment(
         model_selections,
@@ -3001,6 +3196,8 @@ pub fn admit_trace_snapshot<'a>(
         (provision, selected, limits),
         &[],
         required,
+        bounds,
+        storage,
     )
 }
 
@@ -3019,6 +3216,8 @@ pub fn admit_object_environment<'a>(
     selected: &DocumentRef,
     limits: ObservationLimits,
     arguments: &[ObjectReference],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
     admit_current_environment(
         model_selections,
@@ -3027,6 +3226,8 @@ pub fn admit_object_environment<'a>(
         (provision, selected, limits),
         arguments,
         &[],
+        bounds,
+        storage,
     )
 }
 
@@ -3043,6 +3244,8 @@ fn admit_current_environment<'a>(
     ),
     arguments: &[ObjectReference],
     required: &[String],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
     admit_current_environment_with_views(
         model_selections,
@@ -3052,6 +3255,8 @@ fn admit_current_environment<'a>(
         arguments,
         required,
         SnapshotProvenance::Omit,
+        bounds,
+        storage,
     )
     .map(|(environment, usage, _)| (environment, usage))
 }
@@ -3070,8 +3275,17 @@ fn admit_current_environment_with_views<'a>(
     arguments: &[ObjectReference],
     required: &[String],
     provenance: SnapshotProvenance,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage, Vec<ModelView>), AdmissionFailure> {
-    let views = model_views_retaining(model_selections, packages, model_limits, provenance)?;
+    let views = model_views_retaining(
+        model_selections,
+        packages,
+        model_limits,
+        provenance,
+        bounds,
+        storage,
+    )?;
     let read = read_document(DocumentKind::Snapshot, provision, selected, limits, &views)?;
     let snapshot = read
         .as_snapshot()
@@ -3198,9 +3412,11 @@ pub fn population_universe_for<'a>(
     packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     type_identity: EffectiveId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<UniverseId, AdmissionFailure> {
-    let views = model_views(model_selections, packages, model_limits)?;
-    population_universe(&views, type_identity)
+    let views = model_views(model_selections, packages, model_limits, bounds, storage)?;
+    population_universe(&views, type_identity, bounds, storage)
 }
 
 /// The effective identity of the declared type `declaration` and its
@@ -3212,15 +3428,17 @@ pub fn declared_type_universe_for<'a>(
     packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     declaration: &DeclarationKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<(EffectiveId, UniverseId)>, AdmissionFailure> {
-    let views = model_views(model_selections, packages, model_limits)?;
+    let views = model_views(model_selections, packages, model_limits, bounds, storage)?;
     let Some(effective) = views
         .iter()
         .find_map(|view| view.view.type_identities().get(declaration).cloned())
     else {
         return Ok(None);
     };
-    let universe = population_universe(&views, effective.clone())?;
+    let universe = population_universe(&views, effective.clone(), bounds, storage)?;
     Ok(Some((effective, universe)))
 }
 
@@ -3244,6 +3462,8 @@ pub fn admit_observations<'a>(
     provisions: &Provisions<'_>,
     selection: &ClauseSelection,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let wrong_observation = || refuse(admission_record(Code::WrongSnapshot, "wrong-observation"));
     // Check 2: selection form.
@@ -3277,7 +3497,7 @@ pub fn admit_observations<'a>(
         ) => return Err(wrong_observation()),
     }
 
-    let views = model_views(model_selections, packages, model_limits)?;
+    let views = model_views(model_selections, packages, model_limits, bounds, storage)?;
     let selection = &selection.resolved(&views);
     let context_view =
         view_of(&views, clause.context.clone()).ok_or_else(|| fault("unresolved-context-type"))?;
@@ -3354,6 +3574,8 @@ pub fn admit_observations<'a>(
             &named.current,
             limits,
             model_limits.ancestor_steps,
+            bounds,
+            storage,
         ),
         ClauseSelectionInput::PreCall {
             snapshot,
@@ -3383,6 +3605,8 @@ pub fn admit_observations<'a>(
                     self_object: self_object.as_ref(),
                     parameters: &parameters,
                 },
+                bounds,
+                storage,
             )
         }
         ClauseSelectionInput::Invocation { invocation } => match clause.kind {
@@ -3391,6 +3615,8 @@ pub fn admit_observations<'a>(
                 provisions,
                 invocation,
                 limits,
+                bounds,
+                storage,
             ),
             StateClauseKind::Postcondition => admit_operation(
                 &views,
@@ -3412,6 +3638,8 @@ pub fn admit_observations<'a>(
                 invocation,
                 limits,
                 model_limits,
+                bounds,
+                storage,
             ),
             // Check 2 above refused an invariant's `Invocation` selection.
             StateClauseKind::Invariant | StateClauseKind::Constraint => {
@@ -3424,6 +3652,8 @@ pub fn admit_observations<'a>(
                 provisions,
                 invocation,
                 limits,
+                bounds,
+                storage,
             ),
             ContextSide::Post => admit_operation(
                 &views,
@@ -3439,6 +3669,8 @@ pub fn admit_observations<'a>(
                 invocation,
                 limits,
                 model_limits,
+                bounds,
+                storage,
             ),
         },
     }?;
@@ -3488,18 +3720,18 @@ mod initial;
 mod preparation;
 pub use preparation::ObservationPreparationError;
 mod relationships;
-mod tree;
-mod write;
 #[cfg(feature = "test-support")]
 mod test_support;
+mod tree;
+mod write;
+pub use relationships::ModelFacts;
 #[cfg(feature = "test-support")]
 pub use test_support::{model_views_for_test, ObservationFixtureRefusal};
-pub use relationships::ModelFacts;
 
 #[cfg(feature = "test-support")]
 pub use document::{
-    admit_leaf_for_test, admit_leaf_using_for_test, admit_parameters_for_test, RawObject,
-    RawPopulation, RawTypeIdentity, References,
+    admit_leaf_for_test, admit_parameters_for_test, RawObject, RawPopulation, RawTypeIdentity,
+    References,
 };
 pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
 use document::{read_document, DocumentKind};
@@ -3508,15 +3740,11 @@ pub use extents::{
     BundleKey, BundlePart, BundleRefusal, Keyed, ObservationOrigin, PopulationEnumerationFailure,
     PopulationManifest, RelationshipExtents, ResolveBundle,
 };
-pub use initial::origins::copy_preparation_text;
-pub(crate) use initial::origins::{
-    field_origin_rows, field_origin_rows_with_budget, install_origins, install_origins_with_budget,
-    origin_shadow_rows_with_budget,
-};
+pub(crate) use initial::origins::{field_origin_rows, install_origins, origin_shadow_rows};
 pub(crate) use initial::{
-    admit_initial_state, admit_initial_state_scoped, admit_initial_state_scoped_with_clock_shapes, admit_initial_state_scoped_with_origins,
-    admit_initial_state_with_origins, observe_state, observe_state_with_budget, state_fields,
-    state_reference,
+    admit_initial_state, admit_initial_state_scoped, admit_initial_state_scoped_with_clock_shapes,
+    admit_initial_state_scoped_with_origins, admit_initial_state_with_origins, observe_state,
+    observe_state_with_budget, state_fields, state_reference,
 };
 
 /// A simulator's closed state with the same population catalog and recursive
@@ -3526,10 +3754,13 @@ pub(crate) fn observe_protocol_state(
     types: &TypeEnvironment,
     state: &crate::model::state::ModelState,
     identity: DocumentRef,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Observation, AdmissionFailure> {
-    let mut observation = observe_state(views, types, state, identity, None)?;
-    let facts = relationships::model_facts(views, types)?;
-    let provenance = facts.population_provenance()?;
+    let facts = relationships::model_facts(views, types, bounds, storage)?;
+    let mut observation =
+        observe_state(views, types, state, identity, Some(&facts), bounds, storage)?;
+    let provenance = facts.population_provenance(bounds, storage)?;
     let mut holders = BTreeMap::new();
     for population in observation.populations.keys() {
         for reference in observation
@@ -3547,18 +3778,23 @@ pub(crate) fn observe_protocol_state(
         let mut targets = Vec::new();
         for object in objects.values() {
             for value in object.fields.values() {
-                for target in population_document::map_references(value, |reference| {
-                    // observe_state authenticated these run-local places above.
-                    // They carry data and create no object-population edge.
-                    if crate::model::clock_reference::is_clock_type(reference.object_type()) {
-                        return Ok(None);
-                    }
-                    holders
-                        .get(reference)
-                        .cloned()
-                        .map(Some)
-                        .ok_or_else(|| fault("closed-state-reference-has-a-population"))
-                })?
+                for target in population_document::map_references(
+                    value,
+                    |reference| {
+                        // observe_state authenticated these run-local places above.
+                        // They carry data and create no object-population edge.
+                        if crate::model::clock_reference::is_clock_type(reference.object_type()) {
+                            return Ok(None);
+                        }
+                        holders
+                            .get(reference)
+                            .cloned()
+                            .map(Some)
+                            .ok_or_else(|| fault("closed-state-reference-has-a-population"))
+                    },
+                    bounds,
+                    storage,
+                )?
                 .into_iter()
                 .flatten()
                 {
@@ -3622,25 +3858,10 @@ pub(crate) fn observation_facts(
     owner: &crate::model::state::StateModel,
     views: &[ModelView],
     types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ModelFacts, AdmissionFailure> {
-    relationships::model_facts_for_state(owner, views, types)
-}
-
-#[implements("FR-120-AC-29")]
-#[implements("FR-226-AC-13")]
-
-pub(crate) fn observation_facts_with_budget<B>(
-    owner: &crate::model::state::StateModel,
-    views: &[ModelView],
-    types: &TypeEnvironment,
-    budget: &mut B,
-) -> Result<ModelFacts, ObservationPreparationError>
-where
-    B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::model::footprint::FootprintBudget
-        + ?Sized,
-{
-    relationships::model_facts_with_budget(owner, views, types, budget)
+    relationships::model_facts_for_state(owner, views, types, bounds, storage)
 }
 
 pub use write::{
@@ -3662,6 +3883,8 @@ fn admit_invariant(
     named: &[String],
     limits: ObservationLimits,
     ancestor_steps: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let read = read_document(
         DocumentKind::Snapshot,
@@ -3723,6 +3946,8 @@ fn admit_invariant(
         context_name,
         &environment.environment,
         self_object,
+        bounds,
+        storage,
     )?;
     let self_population = environment
         .environment
@@ -3925,6 +4150,8 @@ fn admit_invocation_documents<'a>(
     preloaded: Option<InvocationDocuments>,
     limits: ObservationLimits,
     ancestor_steps: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<InvocationAdmission<'a>, AdmissionFailure> {
     // Check 1: read every selected document -- the invocation, then its
     // pre and post snapshots, in that order -- before any of checks 2 to 5
@@ -3998,6 +4225,8 @@ fn admit_invocation_documents<'a>(
             state_machine,
         },
         source,
+        bounds,
+        storage,
     )?;
     document::check_snapshot_invocation(
         pre_snapshot,
@@ -4113,8 +4342,8 @@ fn admit_invocation_documents<'a>(
             } else {
                 None
             };
-            let pre_admitted = document::finish_populations(types, pre_values)?;
-            let post_admitted = document::finish_populations(types, post_values)?;
+            let pre_admitted = document::finish_populations(types, pre_values, bounds, storage)?;
+            let post_admitted = document::finish_populations(types, post_values, bounds, storage)?;
             let self_reference = receiver_post
                 .clone()
                 .unwrap_or_else(|| receiver_pre.clone());
@@ -4126,8 +4355,8 @@ fn admit_invocation_documents<'a>(
                 receiver_post,
             )
         } else {
-            let pre_admitted = document::finish_populations(types, pre_values)?;
-            let post_admitted = document::finish_populations(types, post_values)?;
+            let pre_admitted = document::finish_populations(types, pre_values, bounds, storage)?;
+            let post_admitted = document::finish_populations(types, post_values, bounds, storage)?;
             let self_object = self_object.ok_or_else(wrong_self_kind)?;
             let reference = document::resolve_self(
                 views,
@@ -4136,6 +4365,8 @@ fn admit_invocation_documents<'a>(
                 context_name,
                 &pre_admitted.environment,
                 self_object,
+                bounds,
+                storage,
             )?;
             if post_self {
                 let _ = document::resolve_self(
@@ -4145,6 +4376,8 @@ fn admit_invocation_documents<'a>(
                     context_name,
                     &post_admitted.environment,
                     self_object,
+                    bounds,
+                    storage,
                 )?;
             }
             (pre_admitted, post_admitted, reference, None, None)
@@ -4156,9 +4389,9 @@ fn admit_invocation_documents<'a>(
     // absent from its complete population refuses `dangling_reference`
     // (check 8's closure rule, SR-771 FND-001).
     let mut parameter_references =
-        document::References::over(views, types, &pre_snapshot.populations)?;
+        document::References::over(views, types, &pre_snapshot.populations, bounds, storage)?;
     let mut result_references =
-        document::References::over(views, types, &post_snapshot.populations)?;
+        document::References::over(views, types, &post_snapshot.populations, bounds, storage)?;
     document::check_untyped_parameters(
         views,
         context_name,
@@ -4179,6 +4412,8 @@ fn admit_invocation_documents<'a>(
         operation,
         &parameters,
         result.as_ref(),
+        bounds,
+        storage,
     )?;
 
     let value_origins = AdmittedValueOrigins {
@@ -4215,9 +4450,11 @@ fn check_argument_bounds(
     operation: &OperationDeclaration,
     parameters: &[(String, Value)],
     result: Option<&Value>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), AdmissionFailure> {
-    let bounds = crate::model::state::member_bounds(views);
-    if bounds.is_empty() {
+    let member_bounds = crate::model::state::member_bounds(views);
+    if member_bounds.is_empty() {
         return Ok(());
     }
     for view in views {
@@ -4226,14 +4463,14 @@ fn check_argument_bounds(
             else {
                 continue;
             };
-            let declared =
+            let named =
                 crate::model::intake::member_identity_name(&member.owner.node, &member.key.node)
-                    == Some(operation.name())
-                    && view
-                        .view
-                        .type_identities()
-                        .get(&member.owner)
-                        .is_some_and(|owner| types.conforms(receiver.clone(), owner.clone()));
+                    == Some(operation.name());
+            let declared = named
+                && match view.view.type_identities().get(&member.owner) {
+                    Some(owner) => types.conforms(&receiver, owner, bounds, storage)?,
+                    None => false,
+                };
             if !declared {
                 continue;
             }
@@ -4247,7 +4484,7 @@ fn check_argument_bounds(
                     continue;
                 };
                 if let Some(record) =
-                    document::unit_bound_refusal(&bounds, &parameter.key, value, types)
+                    document::unit_bound_refusal(&member_bounds, &parameter.key, value, types)
                 {
                     return Err(refuse(
                         record
@@ -4257,9 +4494,9 @@ fn check_argument_bounds(
                     ));
                 }
             }
-            if let Some(record) = result
-                .and_then(|value| document::unit_bound_refusal(&bounds, &member.key, value, types))
-            {
+            if let Some(record) = result.and_then(|value| {
+                document::unit_bound_refusal(&member_bounds, &member.key, value, types)
+            }) {
                 return Err(refuse(
                     record
                         .with("result", operation.name().to_owned())
@@ -4305,6 +4542,8 @@ fn check_operation<'a>(
     call: &document::InvocationCall,
     receiver: &Receiver<'_>,
     source: OperationSource<'a>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(EffectiveId, &'a OperationDeclaration), AdmissionFailure> {
     let wrong_invocation = || refuse(admission_record(Code::WrongSnapshot, "wrong-invocation"));
     if !receiver.state_machine {
@@ -4312,14 +4551,18 @@ fn check_operation<'a>(
             return Err(wrong_invocation());
         }
         return match source {
-            OperationSource::Clause(operation)
-                if call.operation == operation.name() =>
-            {
+            OperationSource::Clause(operation) if call.operation == operation.name() => {
                 Ok((receiver.context.clone(), operation))
             }
             OperationSource::Clause(_) => Err(wrong_invocation()),
             OperationSource::Any(table) => {
-                match table.resolve(receiver.types, receiver.context.clone(), &call.operation) {
+                match table.resolve(
+                    receiver.types,
+                    receiver.context.clone(),
+                    &call.operation,
+                    bounds,
+                    storage,
+                )? {
                     OperationLookup::Declared { operation, .. } => {
                         Ok((receiver.context.clone(), operation))
                     }
@@ -4332,19 +4575,26 @@ fn check_operation<'a>(
     }
     let invoked = document::find_declaration(receiver.views, &call.context)
         .and_then(|(view, key)| view.view.type_identities().get(&key).cloned())
-        .filter(|invoked| {
-            receiver
-                .types
-                .conforms(invoked.clone(), receiver.context.clone())
-        })
         .ok_or_else(wrong_invocation)?;
+    if !receiver
+        .types
+        .conforms(&invoked, &receiver.context, bounds, storage)?
+    {
+        return Err(wrong_invocation());
+    }
     match source {
         OperationSource::Clause(operation) if call.operation == operation.name() => {
             Ok((invoked, operation))
         }
         OperationSource::Clause(_) => Err(wrong_invocation()),
         OperationSource::Any(table) => {
-            match table.resolve(receiver.types, invoked.clone(), &call.operation) {
+            match table.resolve(
+                receiver.types,
+                invoked.clone(),
+                &call.operation,
+                bounds,
+                storage,
+            )? {
                 OperationLookup::Declared { operation, .. } => Ok((invoked, operation)),
                 OperationLookup::Missing | OperationLookup::Ambiguous(_) => Err(wrong_invocation()),
             }
@@ -4380,6 +4630,8 @@ fn admit_pre_call_invocation(
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let invocation_read = read_document(
         if context.as_context {
@@ -4413,6 +4665,8 @@ fn admit_pre_call_invocation(
             self_object: call.self_object.as_ref(),
             parameters: &call.parameters,
         },
+        bounds,
+        storage,
     )
 }
 
@@ -4425,6 +4679,8 @@ fn admit_pre_call_invocation(
 fn admit_pre_call(
     context: &PreCallContext<'_>,
     input: PreCallInput<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let call = input.call;
     let views = context.views;
@@ -4459,11 +4715,10 @@ fn admit_pre_call(
                 state_machine: context.state_machine,
             },
             source,
+            bounds,
+            storage,
         )?,
-        (None, OperationSource::Clause(operation)) => (
-            context.clause_context.clone(),
-            operation,
-        ),
+        (None, OperationSource::Clause(operation)) => (context.clause_context.clone(), operation),
         (None, OperationSource::Any(_)) => return Err(fault("context-selection-names-no-call")),
     };
     if let Some(invocation) = input.invocation {
@@ -4530,10 +4785,10 @@ fn admit_pre_call(
             &input.pre.identity,
             &receiver_identity,
         )?;
-        let admitted = document::finish_populations(context.types, values)?;
+        let admitted = document::finish_populations(context.types, values, bounds, storage)?;
         (admitted, reference.clone(), Some(reference))
     } else {
-        let admitted = document::finish_populations(context.types, values)?;
+        let admitted = document::finish_populations(context.types, values, bounds, storage)?;
         let self_object = input.self_object.ok_or_else(wrong_self_kind)?;
         let reference = document::resolve_self(
             context.views,
@@ -4542,6 +4797,8 @@ fn admit_pre_call(
             context.context_name,
             &admitted.environment,
             self_object,
+            bounds,
+            storage,
         )?;
         (admitted, reference, None)
     };
@@ -4552,8 +4809,13 @@ fn admit_pre_call(
     let (parameters, value_origins) = if context.as_context {
         (Vec::new(), AdmittedValueOrigins::default())
     } else {
-        let mut references =
-            document::References::over(context.views, context.types, &snapshot.populations)?;
+        let mut references = document::References::over(
+            context.views,
+            context.types,
+            &snapshot.populations,
+            bounds,
+            storage,
+        )?;
         document::check_untyped_parameters(
             context.views,
             context.context_name,
@@ -4568,6 +4830,8 @@ fn admit_pre_call(
             operation,
             &parameters,
             None,
+            bounds,
+            storage,
         )?;
         (
             parameters,
@@ -4632,6 +4896,8 @@ fn admit_operation(
     selected: &DocumentRef,
     limits: ObservationLimits,
     model_limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let admitted = admit_invocation_documents(
         views,
@@ -4647,6 +4913,8 @@ fn admit_operation(
         None,
         limits,
         model_limits.ancestor_steps,
+        bounds,
+        storage,
     )?;
     let invocation = admitted.documents.invocation()?;
 
@@ -4657,6 +4925,8 @@ fn admit_operation(
         context_view,
         limits: model_limits,
         effect: admitted.operation.effect(),
+        bounds,
+        storage,
     };
     let binding = frame_binding(invocation);
     let (created, deleted) = frame::enforce(
@@ -4811,7 +5081,7 @@ impl FrameModelViews<'_> {
 
 /// The operation bindings admitted with a frame invocation, ready for its
 /// checked `requires` and `ensures` clauses (FR-702).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OperationContractObservations<O = Observation> {
     /// The invocation's pre-state.
     pub pre: O,
@@ -4980,16 +5250,25 @@ impl AdmittedInvocation<'_> {
     /// caller resolved from the compiled package (FSpec FR-013-AC-3: the
     /// request carries no frame), in check 11's order, stopping at the
     /// first finding.
-    pub fn check_frame(&self, effect: &OperationEffect) -> Result<FrameVerdict, InternalFault> {
+    ///
+    /// # Errors
+    ///
+    /// [`AdmissionFailure::Fault`] for a broken admission invariant, or
+    /// [`AdmissionFailure::Stopped`] when the caller's bounds stop the check.
+    pub fn check_frame(
+        &self,
+        effect: &OperationEffect,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<FrameVerdict, AdmissionFailure> {
         let as_fault = |failure: AdmissionFailure| match failure {
-            AdmissionFailure::Fault(fault) => fault,
             AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
-                InternalFault::new("observation-admission", "admitted-invocation-unreadable")
+                fault("admitted-invocation-unreadable")
             }
+            other @ (AdmissionFailure::Fault(_) | AdmissionFailure::Stopped(_)) => other,
         };
-        let context_view = view_of(self.views.as_slice(), self.context.clone()).ok_or_else(|| {
-            InternalFault::new("observation-admission", "unresolved-context-type")
-        })?;
+        let context_view = view_of(self.views.as_slice(), self.context.clone())
+            .ok_or_else(|| fault("unresolved-context-type"))?;
         let invocation = self.documents.invocation().map_err(as_fault)?;
         let frame_context = frame::FrameContext {
             views: self.views.as_slice(),
@@ -4997,6 +5276,8 @@ impl AdmittedInvocation<'_> {
             context_view,
             limits: self.model_limits,
             effect,
+            bounds,
+            storage,
         };
         let binding = frame_binding(invocation);
         frame::verdict(
@@ -5032,10 +5313,20 @@ pub fn admit_frame_invocation<'a, 't>(
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
-    let views = model_views(model_selections, packages, model_limits)?;
+    let views = model_views(model_selections, packages, model_limits, bounds, storage)?;
     admit_frame_documents(
-        FrameModelViews::Owned(views), types, frame.into(), model_limits, provisions, selected, limits,
+        FrameModelViews::Owned(views),
+        types,
+        frame.into(),
+        model_limits,
+        provisions,
+        selected,
+        limits,
+        bounds,
+        storage,
     )
 }
 
@@ -5052,10 +5343,19 @@ pub fn admit_prepared_frame_invocation<'a, 't>(
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
     admit_frame_documents(
         FrameModelViews::Prepared(&model.views),
-        types, frame.into(), model_limits, provisions, selected, limits,
+        types,
+        frame.into(),
+        model_limits,
+        provisions,
+        selected,
+        limits,
+        bounds,
+        storage,
     )
 }
 
@@ -5067,9 +5367,11 @@ fn admit_frame_documents<'t>(
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
     limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
-    let context_view =
-        view_of(views.as_slice(), frame.context.clone()).ok_or_else(|| fault("unresolved-context-type"))?;
+    let context_view = view_of(views.as_slice(), frame.context.clone())
+        .ok_or_else(|| fault("unresolved-context-type"))?;
     let context_name = context_view
         .type_name(frame.context.clone())
         .ok_or_else(|| fault("unresolved-context-name"))?
@@ -5088,6 +5390,8 @@ fn admit_frame_documents<'t>(
         None,
         limits,
         model_limits.ancestor_steps,
+        bounds,
+        storage,
     )?;
     let self_population = admitted
         .documents
@@ -5147,16 +5451,28 @@ fn admit_frame_documents<'t>(
 pub(super) fn population_universe(
     views: &[ModelView],
     type_identity: EffectiveId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<UniverseId, AdmissionFailure> {
     let view =
         view_of(views, type_identity.clone()).ok_or_else(|| fault("object-type-unresolved"))?;
     let key = view
         .declaration_key(type_identity)
         .ok_or_else(|| fault("object-type-unresolved"))?;
-    view.view
+    let universe = view
+        .view
         .object_universe_of(key)
-        .and_then(|universe| universe.identity().ok())
-        .ok_or_else(|| fault("object-universe-unresolved"))
+        .ok_or_else(|| fault("object-universe-unresolved"))?;
+    match universe.identity(bounds, storage) {
+        Ok(identity) => Ok(identity),
+        Err(crate::model::normalize::UniverseIdentityError::Stopped(stop)) => {
+            Err(AdmissionFailure::Stopped(stop))
+        }
+        Err(
+            crate::model::normalize::UniverseIdentityError::NoRootType
+            | crate::model::normalize::UniverseIdentityError::Key(_),
+        ) => Err(fault("object-universe-unresolved")),
+    }
 }
 
 mod helpers {
@@ -5171,73 +5487,37 @@ mod helpers {
         views: &[ModelView],
         type_identity: EffectiveId,
         key: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ObjectReference, AdmissionFailure> {
-        let universe = population_universe(views, type_identity.clone())?;
-        object_reference_with_universe(type_identity, key, universe)
+        let universe = population_universe(views, type_identity.clone(), bounds, storage)?;
+        object_reference_with_universe(type_identity, key, universe, bounds, storage)
     }
 
     /// The reference for `type_identity` and `key` when its already-resolved
-    /// population universe is `universe`.
+    /// population universe is `universe`. The key is copied under the
+    /// caller's bounds and storage.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(crate) fn object_reference_with_universe(
         type_identity: EffectiveId,
         key: &str,
         universe: UniverseId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ObjectReference, AdmissionFailure> {
-        object_reference_from_owned_key(type_identity, key.to_owned(), universe)
-    }
-
-    /// Copy only the original object key under the caller's actual owner.
-    /// The supplied type and universe are already admitted owned copies and
-    /// move into the same native reference recipe without another copy.
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub(crate) fn object_reference_with_universe_with_budget(
-        type_identity: EffectiveId,
-        key: &str,
-        universe: UniverseId,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<ObjectReference, ObservationPreparationError> {
-        // The owned UTF-8 copy and native empty-id check are the reached work.
-        let work = u64::try_from(key.len())
-            .ok()
-            .and_then(|bytes| bytes.checked_add(1))
-            .ok_or(ObservationPreparationError::SizeOverflow)?;
-        budget
-            .work(work)
-            .map_err(|_| ObservationPreparationError::Denied)?;
-        budget
-            .reserve(key.len())
-            .map_err(|_| ObservationPreparationError::Denied)?;
-        let mut owned = String::new();
-        if !key.is_empty() {
-            budget
-                .permit_allocation(key.len())
-                .map_err(|_| ObservationPreparationError::Denied)?;
-            owned.try_reserve_exact(key.len()).map_err(|_| {
-                ObservationPreparationError::Allocation {
-                    requested: key.len(),
-                }
-            })?;
-        }
-        owned.push_str(key);
-        object_reference_from_owned_key(type_identity, owned, universe)
-            .map_err(ObservationPreparationError::Native)
-    }
-
-    // Both routes move the owned String into the ORIGINAL ObjectId factory.
-    // Its native validation and allocator contract remain unchanged.
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn object_reference_from_owned_key(
-        type_identity: EffectiveId,
-        key: String,
-        universe: UniverseId,
-    ) -> Result<ObjectReference, AdmissionFailure> {
-        let object = ObjectId::new(key).map_err(|_| {
-            refuse(
+        if key.is_empty() {
+            return Err(refuse(
                 admission_record(Code::InvalidRuntimeInput, "invalid-value").with("field", "key"),
-            )
-        })?;
-        Ok(ObjectReference::new(universe, type_identity, object))
+            ));
+        }
+        let object = ObjectId::construct(key.to_owned(), bounds, storage)?;
+        Ok(ObjectReference::construct(
+            universe,
+            type_identity,
+            object,
+            bounds,
+            storage,
+        )?)
     }
 
     pub(crate) fn admission_record(code: Code, cause: &'static str) -> AdmissionRecord {
@@ -5247,301 +5527,69 @@ mod helpers {
     #[cfg(test)]
     mod reference_key_tests {
         use super::*;
-        use filament_exact::{
-            Charge, ChargePoint, Integer, IntegerDecimalBudget, NodeKeyConstructionError,
-            OriginalDeclarationKey, PathSegment, Reservation, ReservationDenied, ScalarLimits,
-            UnitId, ValueType,
-        };
-        use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticPreparationBudget};
+        use filament_exact::{Cancel, CancelCause, OriginalDeclarationKey, PathSegment};
+        use fsl_semantics_value::test_context::{context, node_key};
         use ix_trace_rs::trace;
 
-        struct Admission<'a> {
-            owner: &'a DiagnosticBudget,
-            first: Option<BudgetStop>,
-            physical: Option<usize>,
-            fail_allocation: bool,
-        }
-
-        impl Admission<'_> {
-            fn admitted(
-                &mut self,
-                result: Result<(), BudgetStop>,
-            ) -> Result<(), ReservationDenied> {
-                if self.first.is_some() {
-                    return Err(ReservationDenied);
-                }
-                result.map_err(|original| {
-                    self.first = Some(original);
-                    ReservationDenied
-                })
-            }
-        }
-
-        impl Reservation for Admission<'_> {
-            fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-                let bytes = u64::try_from(bytes).expect("finite native key fixture");
-                self.admitted(self.owner.retain(bytes))
-            }
-        }
-
-        impl IntegerDecimalBudget for Admission<'_> {
-            fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-                self.admitted(
-                    self.owner
-                        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-                )
-            }
-        }
-
-        impl DiagnosticPreparationBudget for Admission<'_> {
-            fn construct_type_input(
-                &mut self,
-                _: &mut dyn FnMut(
-                    &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-                ) -> Result<
-                    filament_exact::ValueType,
-                    filament_exact::ReservationDenied,
-                >,
-            ) -> Result<filament_exact::ValueType, filament_exact::ReservationDenied> {
-                unreachable!("this fixture never invokes an original fresh descriptor factory")
-            }
-            fn retain_value_input(&mut self, _: &Value) -> Result<(), ReservationDenied> {
-                unreachable!("only the original key is copied")
-            }
-            fn retain_reference_input(
-                &mut self,
-                _: &ObjectReference,
-            ) -> Result<(), ReservationDenied> {
-                unreachable!("the original reference is constructed, not copied")
-            }
-            fn retain_enum_members_input(
-                &mut self,
-                _: &filament_semantic_value::enumeration::EnumMemberIndex,
-            ) -> Result<(), filament_exact::ReservationDenied> {
-                unreachable!("this exact native component does not copy an equality enum index")
-            }
-
-            fn retain_type_input(&mut self, _: &ValueType) -> Result<(), ReservationDenied> {
-                unreachable!("type identity is moved")
-            }
-            fn retain_node_input(&mut self, _: &NodeKey) -> Result<(), ReservationDenied> {
-                unreachable!("universe is moved")
-            }
-            fn retain_effective_input(&mut self, _: &EffectiveId) -> Result<(), ReservationDenied> {
-                unreachable!("effective identity is moved")
-            }
-            fn retain_unit_input(&mut self, _: &UnitId) -> Result<(), ReservationDenied> {
-                unreachable!("no native unit in an object key")
-            }
-            fn construct_node_input(
-                &mut self,
-                _: &mut dyn FnMut(
-                    &mut dyn FnMut(usize) -> Result<(), ReservationDenied>,
-                )
-                    -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>>,
-            ) -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>> {
-                unreachable!("the original universe is moved")
-            }
-            fn permit_allocation(&mut self, requested: usize) -> Result<(), ReservationDenied> {
-                self.work(0)?;
-                self.physical = Some(requested);
-                if self.fail_allocation {
-                    fsv_failing_allocator::arm(0);
-                }
-                Ok(())
-            }
-        }
-
         fn native_inputs() -> (EffectiveId, UniverseId) {
-            (
-                EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
-                UniverseId::new(
-                    NodeKey::new("fixture", vec![PathSegment::Text("Cell".to_owned())], 0).unwrap(),
-                ),
+            let (bounds, storage) = context();
+            let original = OriginalDeclarationKey::construct(
+                "fixture".to_owned(),
+                "Cell".to_owned(),
+                &bounds,
+                &storage,
             )
-        }
-
-        fn key_limits(work_units: u64) -> ScalarLimits {
-            ScalarLimits {
-                integer_bits: 64,
-                decimal_digits: 64,
-                scale_expansion: 64,
-                text_input_bytes: 64,
-                text_scalars: 64,
-                normalized_scalars: 64,
-                unit_edges: 64,
-                value_occurrences: 64,
-                work_units,
-                result_units: 64,
-                projection_bytes: 1_000_000,
-            }
+            .expect("a test declaration key");
+            let root = node_key("fixture", vec![PathSegment::Text("Cell".to_owned())], 0)
+                .expect("a test node key");
+            (
+                EffectiveId::construct(None, original, &bounds, &storage).expect("a test type"),
+                UniverseId::construct(root, &bounds, &storage).expect("a test universe"),
+            )
         }
 
         #[trace("FR-226-AC-9", "FR-226-AC-13")]
         #[test]
-        fn paid_original_key_matches_ordinary_reference_and_preserves_invalid_id_failure() {
-            for key in ["plain", "kéy🌱", ""] {
+        fn key_is_copied_into_the_reference_and_an_empty_key_is_refused() {
+            let (bounds, storage) = context();
+            for key in ["plain", "kéy🌱"] {
                 let (identity, universe) = native_inputs();
-                let original =
-                    object_reference_with_universe(identity.clone(), key, universe.clone());
-                let owner =
-                    DiagnosticBudget::new(64, key_limits(64), &filament_exact::Cancel::new());
-                let mut budget = Admission {
-                    owner: &owner,
-                    first: None,
-                    physical: None,
-                    fail_allocation: false,
-                };
-                let actual = object_reference_with_universe_with_budget(
-                    identity,
+                let reference = object_reference_with_universe(
+                    identity.clone(),
                     key,
-                    universe,
-                    &mut budget,
-                );
-                match original {
-                    Ok(original) => assert_eq!(actual.unwrap(), original),
-                    Err(original) => match actual {
-                        Err(ObservationPreparationError::Native(actual)) => {
-                            assert_eq!(actual, original)
-                        }
-                        actual => panic!("original native invalid-id failure required: {actual:?}"),
-                    },
-                }
-                assert_eq!(budget.first, None);
-                assert_eq!(
-                    owner.usage().retained_bytes,
-                    u64::try_from(key.len()).unwrap()
-                );
-                assert_eq!(
-                    owner.usage().work_units,
-                    u64::try_from(key.len()).unwrap() + 1
-                );
-                assert_eq!(budget.physical, (!key.is_empty()).then_some(key.len()));
+                    universe.clone(),
+                    &bounds,
+                    &storage,
+                )
+                .expect("a nonempty key is admitted");
+                assert_eq!(reference.object().as_str(), key);
+                assert_eq!(reference.object_type(), &identity);
+                assert_eq!(reference.universe(), &universe);
             }
-        }
-
-        #[trace("FR-226-AC-13")]
-        #[test]
-        fn original_key_copy_admits_initialized_utf8_len_and_preserves_first_work_or_cancel_stop() {
-            let key = "kéy🌱";
-            let bytes = u64::try_from(key.len()).unwrap();
-            let request = filament_exact::Cancel::new();
-            let _polls = request.count_charges();
-            for bound in [0, bytes - 1, bytes, bytes + 1] {
-                let (identity, universe) = native_inputs();
-                let owner = DiagnosticBudget::new(bound, key_limits(64), &request);
-                let mut budget = Admission {
-                    owner: &owner,
-                    first: None,
-                    physical: None,
-                    fail_allocation: false,
-                };
-                let actual = object_reference_with_universe_with_budget(
-                    identity,
-                    key,
-                    universe,
-                    &mut budget,
-                );
-                if bound < bytes {
-                    assert!(matches!(actual, Err(ObservationPreparationError::Denied)));
-                    assert_eq!(
-                        budget.first,
-                        Some(BudgetStop::Limit(
-                            fsl_foundation::diagnostic::LimitExceeded::new(
-                                Setting::AnalysisRetainedBytes,
-                                bound,
-                                u128::from(bytes)
-                            )
-                        ))
-                    );
-                    assert_eq!(budget.physical, None);
-                    assert_eq!(owner.usage().retained_bytes, 0);
-                } else {
-                    assert_eq!(actual.unwrap().object().as_str(), key);
-                    assert_eq!(owner.usage().retained_bytes, bytes);
-                }
-                assert_eq!(owner.usage().work_units, bytes + 1);
-            }
-            for cancel in [false, true] {
-                let (identity, universe) = native_inputs();
-                let owner = DiagnosticBudget::new(64, key_limits(bytes), &request);
-                if cancel {
-                    owner.cancel(filament_exact::CancelCause::Requested);
-                }
-                let mut budget = Admission {
-                    owner: &owner,
-                    first: None,
-                    physical: None,
-                    fail_allocation: false,
-                };
-                assert!(matches!(
-                    object_reference_with_universe_with_budget(
-                        identity,
-                        key,
-                        universe,
-                        &mut budget
-                    ),
-                    Err(ObservationPreparationError::Denied)
-                ));
-                if cancel {
-                    assert_eq!(
-                        budget.first,
-                        Some(BudgetStop::Cancelled(
-                            filament_exact::CancelCause::Requested
-                        ))
-                    );
-                } else {
-                    let Some(BudgetStop::Accounting(original)) = &budget.first else {
-                        panic!("original native work denial");
-                    };
-                    assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                    assert_eq!(original.limit, bytes);
-                    assert_eq!(original.consumed, 0);
-                    assert_eq!(original.next_charge, Integer::from(bytes + 1));
-                }
-                assert_eq!(owner.usage().retained_bytes, 0);
-                assert_eq!(budget.physical, None);
-            }
-            assert_eq!(request.charges(), 0);
-            assert_eq!(request.tripped(), None);
-        }
-
-        #[cfg(not(feature = "allocation-counter-tests"))]
-        #[trace("FR-226-AC-13")]
-        #[test]
-        fn original_key_string_allocation_failure_retains_exact_request_and_admitted_prefix() {
-            let key = "kéy🌱";
             let (identity, universe) = native_inputs();
-            let owner = DiagnosticBudget::new(64, key_limits(64), &filament_exact::Cancel::new());
-            let mut budget = Admission {
-                owner: &owner,
-                first: None,
-                physical: None,
-                fail_allocation: true,
+            let Err(AdmissionFailure::Refused(record)) =
+                object_reference_with_universe(identity, "", universe, &bounds, &storage)
+            else {
+                panic!("an empty key is refused");
             };
-            // The decorator arms the EXISTING fsv allocator only AFTER actual
-            // owner permission. The original String.try_reserve_exact fails;
-            // it does not replace the native constructor or deny a quota.
+            assert_eq!(record.catalog.cause(), "invalid-value");
+            assert_eq!(record.fields.get("field").map(String::as_str), Some("key"));
+        }
+
+        #[trace("FR-226-AC-13")]
+        #[test]
+        fn a_cancelled_caller_stops_the_key_copy_without_a_verdict() {
+            let (identity, universe) = native_inputs();
+            let (_, storage) = context();
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            let bounds = Bounds::new(crate::value::limits::VALUE_LIMITS_UNLIMITED, cancel);
             let actual =
-                object_reference_with_universe_with_budget(identity, key, universe, &mut budget);
-            let measured =
-                fsv_failing_allocator::disarm().expect("real native String allocation failed");
-            assert!(matches!(actual,
-                Err(ObservationPreparationError::Allocation { requested }) if requested == measured
+                object_reference_with_universe(identity, "plain", universe, &bounds, &storage);
+            assert!(matches!(
+                actual,
+                Err(AdmissionFailure::Stopped(Stop::Cancelled { .. }))
             ));
-            assert_eq!(measured, key.len());
-            assert_eq!(budget.physical, Some(measured));
-            assert_eq!(budget.first, None);
-            assert_eq!(
-                owner.usage().retained_bytes,
-                u64::try_from(key.len()).unwrap()
-            );
-            assert_eq!(
-                owner.usage().work_units,
-                u64::try_from(key.len()).unwrap() + 1
-            );
-            // Native ObjectId::new/into_boxed_str and its error construction
-            // retain their original allocator contract beyond this boundary.
         }
     }
 }
