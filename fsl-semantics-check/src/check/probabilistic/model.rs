@@ -1028,6 +1028,7 @@ pub(crate) fn check(
     cx: &mut CheckContext<'_, Scope>,
     nodes: &mut u64,
 ) -> Checked {
+    let exec = StageExec::checking(&input.limits, input.cancel.clone());
     let mut pass = Pass {
         input,
         model: ProbabilisticModelDraft::default(),
@@ -1037,7 +1038,7 @@ pub(crate) fn check(
         delays: Vec::new(),
         formed_units: UnitTable::default(),
         refusals: Vec::new(),
-        exec: StageExec::checking(&input.limits, input.cancel.clone()),
+        exec: &exec,
     };
     if let Err((index, stop)) = pass.declarations(declarations, cx, nodes) {
         pass.stopped(&site_location(index, Site::Declaration), &stop);
@@ -1069,10 +1070,10 @@ pub(super) struct Pass<'i, 'a> {
     formed_units: UnitTable,
     pub(super) refusals: Vec<SemanticCheckRefusal>,
     /// The bounds and storage this pass's exact values are built under.
-    exec: StageExec,
+    exec: &'i StageExec,
 }
 
-impl Pass<'_, '_> {
+impl<'i> Pass<'i, '_> {
     /// Checks each declaration, then each claim: a claim names workloads
     /// and rewards declared anywhere in the unit. The first stop ends the
     /// pass, with the index of the declaration it stopped.
@@ -1106,7 +1107,7 @@ impl Pass<'_, '_> {
     }
 
     /// This pass's exact arithmetic.
-    pub(super) fn exact(&self) -> Exact<'_> {
+    pub(super) fn exact(&self) -> Exact<'i> {
         Exact::new(self.exec.bounds(), self.exec.storage())
     }
 

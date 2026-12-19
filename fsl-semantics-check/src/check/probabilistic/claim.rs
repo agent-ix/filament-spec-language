@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, NodeKey,
-    Quantity, Rational, RationalDomain, RoundingMode, UnitId, Value, ValueType,
+    Quantity, Rational, RationalDomain, RoundingMode, Stop, UnitId, Value, ValueType,
 };
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
@@ -66,9 +66,14 @@ use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, HorizonFault, IntervalReading,
 };
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
-use super::model::{literal, site_location, Pass, Site};
-use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
+use super::model::{identifier, literal, site_location, Pass, Site};
+use super::{
+    exact, exact_refusal, refusal, ExactFault, ProbabilisticCause, TimeTypeMismatchReason,
+};
+use crate::check::exact_ops::Exact;
 use crate::check::observations_of;
+use crate::check::refusal::TimeUnitCause;
+use crate::check::type_form::{TypeFormError, TypeFormFault};
 use crate::family::CheckContext;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_graph::StatePredicate;
@@ -102,12 +107,72 @@ fn bound_of(op: BoundOp, value: Rational) -> Bound {
 }
 
 /// The normal-form bytes of `bound`.
-fn bound_bytes(bound: &Bound) -> Vec<u8> {
+fn bound_bytes(bound: &Bound, exact: Exact<'_>) -> Result<Vec<u8>, Stop> {
     let (tag, value): (&[u8], _) = match bound {
         Bound::AtLeast(value) => (b"at-least", value),
         Bound::AtMost(value) => (b"at-most", value),
     };
-    node_bytes(tag, &[rational_bytes(value)])
+    Ok(node_bytes(tag, &[rational_bytes(value, exact)?]))
+}
+
+/// The normal-form bytes of a window: `time` on a timed subject, else the
+/// step count `steps`.
+fn window_bytes(steps: u64, time: Option<&Rational>, exact: Exact<'_>) -> Result<Vec<u8>, Stop> {
+    Ok(match time {
+        None => node_bytes(b"steps", &[steps.to_be_bytes().to_vec()]),
+        Some(time) => node_bytes(b"time", &[rational_bytes(time, exact)?]),
+    })
+}
+
+/// Why a part of a claim did not check: a refusal of the claim, or the
+/// kernel's stop, which ends the pass.
+enum Unchecked {
+    Refused(SemanticCheckRefusal),
+    Stopped(Stop),
+}
+
+impl From<SemanticCheckRefusal> for Unchecked {
+    fn from(refused: SemanticCheckRefusal) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+impl From<Stop> for Unchecked {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The first stop among `faults`: a stop outranks any refusal checked beside
+/// it, since it ends the pass.
+fn first_stop(faults: &[Option<&Unchecked>]) -> Option<Stop> {
+    faults.iter().flatten().find_map(|fault| match fault {
+        Unchecked::Stopped(stop) => Some(stop.clone()),
+        Unchecked::Refused(_) => None,
+    })
+}
+
+/// A type form that did not resolve: its refusal, as `refuse` words it, or
+/// the kernel's stop.
+fn unresolved_type(
+    error: TypeFormError,
+    refuse: impl FnOnce(TypeFormError) -> SemanticCheckRefusal,
+) -> Unchecked {
+    match error.fault {
+        TypeFormFault::Stopped(stop) => Unchecked::Stopped(stop),
+        _ => Unchecked::Refused(refuse(error)),
+    }
+}
+
+/// A time-unit cause: its refusal, as `refuse` words it, or the kernel's stop.
+fn time_unit_fault(
+    cause: TimeUnitCause,
+    refuse: impl FnOnce(TimeUnitCause) -> SemanticCheckRefusal,
+) -> Unchecked {
+    match cause {
+        TimeUnitCause::Stopped(stop) => Unchecked::Stopped(stop),
+        cause => Unchecked::Refused(refuse(cause)),
+    }
 }
 
 /// A Boolean state predicate of a claim, typed over the claim's `over`
@@ -524,7 +589,7 @@ pub(crate) enum ProbFormDraft {
 }
 
 /// A claim's `over (p: T)` parameter.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct OverBinding {
     /// The parameter's name.
     pub name: String,
@@ -988,27 +1053,42 @@ impl ClaimCx<'_> {
 
 /// The binders a claim predicate is typed over: the `over` parameter, then
 /// the `on each` binder.
-fn predicate_binders(claim: &ClaimCx<'_>) -> Vec<(String, ValueType)> {
-    let mut bound: Vec<(String, ValueType)> = claim
-        .over
-        .map(|over| (over.name.clone(), over.value_type.clone()))
-        .into_iter()
-        .collect();
+fn predicate_binders(
+    claim: &ClaimCx<'_>,
+    exact: Exact<'_>,
+) -> Result<Vec<(String, ValueType)>, Stop> {
+    let mut bound: Vec<(String, ValueType)> = Vec::with_capacity(2);
+    if let Some(over) = claim.over {
+        bound.push((over.name.clone(), copy_type(&over.value_type, exact)?));
+    }
     if let Some(ActivationDraft::Each {
         binder, value_type, ..
     }) = claim.activation
     {
-        bound.push((binder.clone(), (**value_type).clone()));
+        bound.push((binder.clone(), copy_type(value_type, exact)?));
     }
-    bound
+    Ok(bound)
 }
 
-/// `result`'s value, recording its refusal on `refusals`.
+/// A copy of `value_type` under `exact`.
+fn copy_type(value_type: &ValueType, exact: Exact<'_>) -> Result<ValueType, Stop> {
+    value_type.checked_copy(exact.bounds(), exact.storage())
+}
+
+/// `result`'s value, recording its refusal on `refusals`; its stop ends the
+/// claim's check.
 fn keep<T>(
     refusals: &mut Vec<SemanticCheckRefusal>,
-    result: Result<T, SemanticCheckRefusal>,
-) -> Option<T> {
-    result.map_err(|refused| refusals.push(refused)).ok()
+    result: Result<T, impl Into<Unchecked>>,
+) -> Result<Option<T>, Stop> {
+    match result.map_err(Into::into) {
+        Ok(value) => Ok(Some(value)),
+        Err(Unchecked::Refused(refused)) => {
+            refusals.push(refused);
+            Ok(None)
+        }
+        Err(Unchecked::Stopped(stop)) => Err(stop),
+    }
 }
 
 /// A refusal that is a broken invariant of this check, never of the input.
@@ -1028,20 +1108,35 @@ fn temporal_refusal(cause: TemporalCause) -> SemanticCheckRefusal {
     }
 }
 
-fn rational_bytes(value: &Rational) -> Vec<u8> {
-    value.to_string().into_bytes()
+/// `value`'s normal-form bytes, its `numerator/denominator` spelling.
+fn rational_bytes(value: &Rational, exact: Exact<'_>) -> Result<Vec<u8>, Stop> {
+    Ok(exact.rational_text(value)?.into_bytes())
 }
 
 /// The type a fraction threshold is written at: a rational whose written
 /// parts are within the ceiling of an exact value (FR-185 "Exact values"), so
-/// its range is checked as a threshold (`0 < x < 1`), not as a type.
-fn fraction_type(ceiling: u64) -> Option<ValueType> {
-    let bound = Integer::one().shifted_left(ceiling);
-    let numerator = IntegerInterval::new(bound.neg(), bound.clone()).ok()?;
-    let denominator = IntegerInterval::new(Integer::one(), bound).ok()?;
-    Some(ValueType::Rational(
-        RationalDomain::new(numerator, denominator).ok()?,
-    ))
+/// its range is checked as a threshold (`0 < x < 1`), not as a type. A part
+/// within the ceiling has at most `ceiling` bits: its magnitude is at most
+/// `2^ceiling - 1`, built as `(2^(ceiling-1) - 1) + 2^(ceiling-1)` so no
+/// step exceeds the ceiling the pass's integers are bounded by.
+fn fraction_type(ceiling: u64, exact: Exact<'_>) -> Result<ValueType, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
+    let largest = match ceiling.checked_sub(1) {
+        Some(below) => {
+            let half = Integer::from(2_u64).pow(&Integer::from(below), bounds, storage)?;
+            exact.add(&exact.sub(&half, &Integer::one())?, &half)?
+        }
+        None => Integer::one(),
+    };
+    let numerator =
+        IntegerInterval::construct(exact.neg(&largest)?, exact.copy(&largest)?, bounds, storage)?;
+    let denominator = IntegerInterval::construct(Integer::one(), largest, bounds, storage)?;
+    Ok(ValueType::Rational(RationalDomain::construct(
+        numerator,
+        denominator,
+        bounds,
+        storage,
+    )?))
 }
 
 /// Whether the profile a claim's `using` alias selected is the infinite-trace
@@ -1094,21 +1189,21 @@ impl Pass<'_, '_> {
     /// A claim: its form checks (thresholds, confidence parameters), then,
     /// when it is well formed, its resolution and typing. A claim that
     /// checks is recorded on the model; one that does not records its
-    /// refusals.
+    /// refusals. A kernel stop ends the check of the claim and of the pass.
     pub(super) fn claim(
         &mut self,
         index: usize,
         form: &ProbabilisticForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) {
-        let causes = super::claim(form);
+    ) -> Result<(), Stop> {
+        let causes = super::claim(form, self.exact())?;
         if !causes.is_empty() {
             self.refusals.extend(causes.into_iter().map(refusal));
-            return;
+            return Ok(());
         }
         let mut refusals = Vec::new();
-        match self.resolve_claim(index, form, cx, nodes, &mut refusals) {
+        match self.resolve_claim(index, form, cx, nodes, &mut refusals)? {
             Some(checked) => {
                 // FR-940-AC-9: a claim name names one declaration, so a
                 // second probabilistic claim with an earlier one's name is
@@ -1129,12 +1224,13 @@ impl Pass<'_, '_> {
                             ],
                         }),
                     });
-                    return;
+                    return Ok(());
                 }
                 self.model.claims.push(checked);
             }
             None => self.refusals.extend(refusals),
         }
+        Ok(())
     }
 
     fn resolve_claim(
@@ -1144,16 +1240,19 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<ClaimDraft> {
-        let subject = keep(refusals, self.subject(form));
-        let profile = keep(refusals, self.profile(form));
-        let subject = subject?;
+    ) -> Result<Option<ClaimDraft>, Stop> {
+        let exact = self.exact();
+        let subject = keep(refusals, self.subject(form))?;
+        let profile = keep(refusals, self.profile(form))?;
+        let Some(subject) = subject else {
+            return Ok(None);
+        };
         if profile.as_ref().is_some_and(|profile| {
             crate::check::temporal_profile_from_identity(profile.identity())
                 == Some(TemporalProfile::Timed)
         }) && self
             .input
-            .time_source(&subject.alias, &subject.package.identity)
+            .time_source(&subject.alias, &subject.package.identity, exact)?
             .is_none()
         {
             refusals.push(temporal_refusal(TemporalCause::ModelTimeOnUntimedModel {
@@ -1161,8 +1260,10 @@ impl Pass<'_, '_> {
                 span: form.profile.span,
             }));
         }
-        let scheduler = keep(refusals, self.scheduler(index, form, &subject));
-        let over = keep(refusals, self.over(form))?;
+        let scheduler = keep(refusals, self.scheduler(index, form, &subject))?;
+        let Some(over) = keep(refusals, self.over(form))? else {
+            return Ok(None);
+        };
         let mut claim = ClaimCx {
             index,
             form,
@@ -1172,40 +1273,62 @@ impl Pass<'_, '_> {
             expressions: claim_expressions(form),
             exact_values: claim_exact_values(form),
         };
-        if let Some(refused) = self.clock_reading_predicate(&claim) {
+        if let Some(refused) = self.clock_reading_predicate(&claim)? {
             refusals.push(refused);
-            return None;
+            return Ok(None);
         }
         let activation = keep(
             refusals,
             self.activation(&claim, &form.activation, cx, nodes),
-        );
+        )?;
         claim.activation = activation.as_ref();
-        let confidence = keep(refusals, self.confidence(&claim));
-        let body = self.form(&claim, profile.as_ref(), cx, nodes, refusals);
-        let (scheduler, fairness, fairness_declaring) = scheduler?;
-        let (profile, form_checked) = (profile?, body?);
-        let confidence = confidence?;
+        let confidence = keep(refusals, self.confidence(&claim))?;
+        let body = self.form(&claim, profile.as_ref(), cx, nodes, refusals)?;
+        let (
+            Some((scheduler, fairness, fairness_declaring)),
+            Some(profile),
+            Some(form_checked),
+            Some(confidence),
+        ) = (scheduler, profile, body, confidence)
+        else {
+            return Ok(None);
+        };
         if !refusals.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let normal_form = keep(
+        let Some(activated) = claim.activation else {
+            return Ok(None);
+        };
+        let Some(normal_form) = keep(
             refusals,
             self.normal_form(
                 &claim,
                 &profile,
                 &scheduler,
-                (&fairness, activation.as_ref()?),
+                (&fairness, activated),
                 &form_checked,
                 confidence.as_ref(),
             ),
-        )?;
-        let time_unit = self
-            .input
-            .time_source(&subject.alias, &subject.package.identity)
-            .and_then(|source| self.input.time_units.target(&source.unit).ok().flatten())
-            .map(|target| target.unit());
-        Some(ClaimDraft {
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(activation) = activation else {
+            return Ok(None);
+        };
+        let time_unit =
+            match self
+                .input
+                .time_source(&subject.alias, &subject.package.identity, exact)?
+            {
+                None => None,
+                Some(source) => match self.input.time_units.target(&source.unit, exact) {
+                    Ok(target) => target.map(|target| target.unit()),
+                    Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
+                    Err(_) => None,
+                },
+            };
+        Ok(Some(ClaimDraft {
             name: form.name.name.clone(),
             span: form.span,
             subject,
@@ -1213,7 +1336,7 @@ impl Pass<'_, '_> {
             scheduler,
             fairness,
             fairness_declaring,
-            activation: activation?,
+            activation,
             form: form_checked,
             confidence,
             over,
@@ -1223,7 +1346,7 @@ impl Pass<'_, '_> {
             occurrence: None,
             time_unit,
             statement: None,
-        })
+        }))
     }
 
     /// The refusals of a clock read no claim position admits, checked before
@@ -1234,42 +1357,50 @@ impl Pass<'_, '_> {
     /// `clock-read-outside-constraint` (FR-230).
     #[implements("FR-254-AC-13")]
     #[implements("FR-254-AC-15")]
-    fn clock_reading_predicate(&self, claim: &ClaimCx<'_>) -> Option<SemanticCheckRefusal> {
+    fn clock_reading_predicate(
+        &self,
+        claim: &ClaimCx<'_>,
+    ) -> Result<Option<SemanticCheckRefusal>, Stop> {
         let thresholds = claim_thresholds(claim.form);
         let guard = match &claim.form.activation {
             ActivationForm::Each { when, .. } => when.as_ref(),
             ActivationForm::Origin => None,
         };
-        let predicate = claim
-            .expressions
-            .iter()
-            .filter(|expression| {
-                !thresholds
-                    .iter()
-                    .any(|threshold| std::ptr::eq(*threshold, **expression))
-            })
-            .filter(|expression| {
-                !matches!(
-                    claim.over.map(|over| &over.value_type),
-                    Some(ValueType::Reference(_))
-                ) || guard.is_some_and(|guard| std::ptr::eq(guard, **expression))
-            })
-            .find_map(|expression| self.unadmitted_clock_read(claim, expression));
+        let over_object = matches!(
+            claim.over.map(|over| &over.value_type),
+            Some(ValueType::Reference(_))
+        );
+        for expression in &claim.expressions {
+            let threshold = thresholds
+                .iter()
+                .any(|threshold| std::ptr::eq(*threshold, *expression));
+            let guards = guard.is_some_and(|guard| std::ptr::eq(guard, *expression));
+            if threshold || (over_object && !guards) {
+                continue;
+            }
+            if let Some(refused) = self.unadmitted_clock_read(claim, expression)? {
+                return Ok(Some(refused));
+            }
+        }
         // FR-230 "Clock constraints and guards": a threshold is a value the
         // measure is compared with, never an atomic clock constraint, so a
         // clock read there, through any binder a predicate reads one by, is
         // a read outside a constraint.
-        predicate.or_else(|| {
-            thresholds.iter().find_map(|threshold| {
-                let span = self.clock_read(claim, threshold)?;
-                Some(SemanticCheckRefusal {
-                    location: claim.location(threshold).ok()?,
-                    cause: Box::new(CheckCause::Temporal(Edge::new(
-                        TemporalCause::ClockReadOutsideConstraint { span },
-                    ))),
-                })
-            })
-        })
+        for threshold in &thresholds {
+            let Some(span) = self.clock_read(claim, threshold)? else {
+                continue;
+            };
+            let Ok(location) = claim.location(threshold) else {
+                continue;
+            };
+            return Ok(Some(SemanticCheckRefusal {
+                location,
+                cause: Box::new(CheckCause::Temporal(Edge::new(
+                    TemporalCause::ClockReadOutsideConstraint { span },
+                ))),
+            }));
+        }
+        Ok(None)
     }
 
     /// `unsupported_construct`/`not-yet-implemented` at the first clock read
@@ -1279,25 +1410,37 @@ impl Pass<'_, '_> {
         &self,
         claim: &ClaimCx<'_>,
         expression: &ExpressionForm,
-    ) -> Option<SemanticCheckRefusal> {
-        let span = self.clock_read(claim, expression)?;
-        Some(SemanticCheckRefusal {
-            location: claim.location(expression).ok()?,
-            cause: Box::new(CheckCause::TimedNotChecked {
-                construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
-                span,
-            }),
-        })
+    ) -> Result<Option<SemanticCheckRefusal>, Stop> {
+        let Some(span) = self.clock_read(claim, expression)? else {
+            return Ok(None);
+        };
+        Ok(claim
+            .location(expression)
+            .ok()
+            .map(|location| SemanticCheckRefusal {
+                location,
+                cause: Box::new(CheckCause::TimedNotChecked {
+                    construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
+                    span,
+                }),
+            }))
     }
 
     /// The span of the first clock read of `expression`, through the claim's
     /// `over` binder, its `on each` binder or a population binder.
-    fn clock_read(&self, claim: &ClaimCx<'_>, expression: &ExpressionForm) -> Option<Span> {
+    fn clock_read(
+        &self,
+        claim: &ClaimCx<'_>,
+        expression: &ExpressionForm,
+    ) -> Result<Option<Span>, Stop> {
+        let exact = self.exact();
         let subject = claim.subject;
-        let model = self.input.models.iter().find(|model| {
+        let Some(model) = self.input.models.iter().find(|model| {
             model.alias() == Some(subject.alias.as_str())
                 && model.selection().identity == subject.package.identity
-        })?;
+        }) else {
+            return Ok(None);
+        };
         let object_of = |value_type: &ValueType| match value_type {
             ValueType::Reference(object) => Some(object.clone()),
             _ => None,
@@ -1316,16 +1459,19 @@ impl Pass<'_, '_> {
                 .iter()
                 .any(|threshold| std::ptr::eq(*threshold, expression));
             if guards || threshold {
-                binders.extend(
-                    super::super::type_form::resolve_form(
-                        &self.input.scope.for_declaration(claim.claim()),
-                        &parameter.value_type,
-                    )
-                    .ok()
-                    .and_then(|value_type| {
-                        Some((parameter.name.name.clone(), object_of(&value_type)?))
-                    }),
-                );
+                match super::super::type_form::resolve_form(
+                    &self.input.scope.for_declaration(claim.claim(), exact),
+                    &parameter.value_type,
+                ) {
+                    Ok(value_type) => binders.extend(
+                        object_of(&value_type).map(|object| (parameter.name.name.clone(), object)),
+                    ),
+                    Err(TypeFormError {
+                        fault: TypeFormFault::Stopped(stop),
+                        ..
+                    }) => return Err(stop),
+                    Err(_) => {}
+                }
             }
         }
         // Without an `over` binder a claim reads objects only through a
@@ -1345,10 +1491,10 @@ impl Pass<'_, '_> {
                 object,
             )
         };
-        binders
+        Ok(binders
             .iter()
             .find_map(|(binder, object)| read(Some(binder), object))
-            .or_else(|| read(None, population.as_ref()?))
+            .or_else(|| read(None, population.as_ref()?)))
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.
@@ -1358,19 +1504,22 @@ impl Pass<'_, '_> {
         form: &ActivationForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<ActivationDraft, SemanticCheckRefusal> {
+    ) -> Result<ActivationDraft, Unchecked> {
+        let exact = self.exact();
         let ActivationForm::Each { parameter, when } = form else {
             return Ok(ActivationDraft::Origin);
         };
         let value_type = super::super::type_form::resolve_form(
-            &self.input.scope.for_declaration(claim.claim()),
+            &self.input.scope.for_declaration(claim.claim(), exact),
             &parameter.value_type,
         )
         .map_err(|error| {
-            temporal_refusal(TemporalCause::ParameterType {
-                parameter: parameter.name.name.clone(),
-                fault: error.fault,
-                span: error.span,
+            unresolved_type(error, |error| {
+                temporal_refusal(TemporalCause::ParameterType {
+                    parameter: parameter.name.name.clone(),
+                    fault: error.fault,
+                    span: error.span,
+                })
             })
         })?;
         let ValueType::Reference(object) = &value_type else {
@@ -1378,7 +1527,8 @@ impl Pass<'_, '_> {
                 claim: claim.claim().to_owned(),
                 parameter: parameter.name.name.clone(),
                 span: parameter.name.span,
-            }));
+            })
+            .into());
         };
         let admitted = self.input.models.iter().any(|model| {
             model.alias() == Some(claim.subject.alias.as_str())
@@ -1392,7 +1542,8 @@ impl Pass<'_, '_> {
                 claim: claim.claim().to_owned(),
                 parameter: parameter.name.name.clone(),
                 span: parameter.name.span,
-            }));
+            })
+            .into());
         }
         let Some(guard) = when else {
             return Ok(ActivationDraft::Each {
@@ -1405,12 +1556,11 @@ impl Pass<'_, '_> {
             });
         };
         let location = claim.location(guard)?;
-        let mut bound: Vec<(String, ValueType)> = claim
-            .over
-            .map(|over| (over.name.clone(), over.value_type.clone()))
-            .into_iter()
-            .collect();
-        bound.push((parameter.name.name.clone(), value_type.clone()));
+        let mut bound: Vec<(String, ValueType)> = Vec::with_capacity(2);
+        if let Some(over) = claim.over {
+            bound.push((over.name.clone(), copy_type(&over.value_type, exact)?));
+        }
+        bound.push((parameter.name.name.clone(), copy_type(&value_type, exact)?));
         let input = self.input;
         let mut typer = Typer::new(
             input.scope,
@@ -1432,10 +1582,9 @@ impl Pass<'_, '_> {
         });
         let body = typer.infer(&guard.expression, Some(&ValueType::Boolean), &location)?;
         if body.root().value_type() != &ValueType::Boolean {
-            return Err(SemanticCheckRefusal::ill_typed(
-                &location,
-                IllTypedCause::TypeMismatch,
-            ));
+            return Err(
+                SemanticCheckRefusal::ill_typed(&location, IllTypedCause::TypeMismatch).into(),
+            );
         }
         let slots = typer.slots();
         let guard_slot_names = typer.slot_names().to_vec();
@@ -1444,6 +1593,7 @@ impl Pass<'_, '_> {
             bound.len(),
             input.dispatch_tables,
             &input.scope.dispatch_operations,
+            exact,
         )
         .with_observations(&observations)
         .check(body.root())?;
@@ -1528,7 +1678,7 @@ impl Pass<'_, '_> {
         index: usize,
         form: &ProbabilisticForm,
         subject: &ModelSubjectRef,
-    ) -> Result<SchedulerCheck, SemanticCheckRefusal> {
+    ) -> Result<SchedulerCheck, Unchecked> {
         let claim = form.name.name.clone();
         match &form.scheduler {
             SchedulerForm::Workload(name) => {
@@ -1545,7 +1695,8 @@ impl Pass<'_, '_> {
                         workload: name.name.clone(),
                         model: workload.model().to_owned(),
                         span: name.span,
-                    }));
+                    })
+                    .into());
                 }
                 Ok((
                     ProbScheduler::Workload(name.name.clone()),
@@ -1562,7 +1713,8 @@ impl Pass<'_, '_> {
                         &written.operation,
                         Some(&subject.alias),
                         self.input.seen_by(index),
-                    ) {
+                        self.exact(),
+                    )? {
                         Ok((operation, _)) => {
                             let constraint = checked_constraint(
                                 written,
@@ -1585,7 +1737,7 @@ impl Pass<'_, '_> {
                     }
                 }
                 match refused {
-                    Some(refused) => Err(refused),
+                    Some(refused) => Err(refused.into()),
                     None => Ok((ProbScheduler::Every, set, declaring)),
                 }
             }
@@ -1593,19 +1745,24 @@ impl Pass<'_, '_> {
     }
 
     /// The claim's `over` binding, its type resolved.
-    fn over(&self, form: &ProbabilisticForm) -> Result<Option<OverBinding>, SemanticCheckRefusal> {
+    fn over(&self, form: &ProbabilisticForm) -> Result<Option<OverBinding>, Unchecked> {
         let Some(parameter) = &form.over else {
             return Ok(None);
         };
         let value_type = super::super::type_form::resolve_form(
-            &self.input.scope.for_declaration(&form.name.name),
+            &self
+                .input
+                .scope
+                .for_declaration(&form.name.name, self.exact()),
             &parameter.value_type,
         )
         .map_err(|error| {
-            temporal_refusal(TemporalCause::ParameterType {
-                parameter: parameter.name.name.clone(),
-                fault: error.fault,
-                span: error.span,
+            unresolved_type(error, |error| {
+                temporal_refusal(TemporalCause::ParameterType {
+                    parameter: parameter.name.name.clone(),
+                    fault: error.fault,
+                    span: error.span,
+                })
             })
         })?;
         if !matches!(value_type, ValueType::Reference(_)) {
@@ -1613,7 +1770,8 @@ impl Pass<'_, '_> {
                 claim: form.name.name.clone(),
                 parameter: parameter.name.name.clone(),
                 span: parameter.name.span,
-            }));
+            })
+            .into());
         }
         Ok(Some(OverBinding {
             name: parameter.name.name.clone(),
@@ -1625,7 +1783,7 @@ impl Pass<'_, '_> {
     /// The confidence parameters the claim states, each an exact rational
     /// under the written-value bound; their ranges were checked with the
     /// form.
-    fn confidence(&self, claim: &ClaimCx<'_>) -> Result<Option<Confidence>, SemanticCheckRefusal> {
+    fn confidence(&self, claim: &ClaimCx<'_>) -> Result<Option<Confidence>, Unchecked> {
         use fsl_forms::ConfidenceKey::{Alpha, Beta, Indifference};
         let form = claim.form;
         if form.confidence.is_empty() {
@@ -1651,11 +1809,13 @@ impl Pass<'_, '_> {
         &self,
         claim: &ClaimCx<'_>,
         value: &ExactValueForm,
-    ) -> Result<Rational, SemanticCheckRefusal> {
+    ) -> Result<Rational, Unchecked> {
         let location = claim.exact_location(value)?;
         let ceiling = self.input.limits.rational_bits();
-        exact::value(value, ceiling, self.exact())
-            .map_err(|fault| exact_refusal(fault, ceiling, value.span, location))
+        exact::value(value, ceiling, self.exact()).map_err(|fault| match fault {
+            ExactFault::Stopped(stop) => located_stop(&location, stop),
+            fault => exact_refusal(fault, ceiling, value.span, location).into(),
+        })
     }
 
     /// The claim's form, typed. Every refusal goes onto `refusals`.
@@ -1666,29 +1826,28 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<ProbFormDraft> {
-        match &claim.form.body {
+    ) -> Result<Option<ProbFormDraft>, Stop> {
+        let exact = self.exact();
+        Ok(match &claim.form.body {
             ProbabilisticBody::Probability {
                 op,
                 threshold,
                 event,
             } => {
-                let bound =
-                    keep(refusals, self.written_value(claim, threshold)).map(|bound| bound_of(*op, bound));
+                let bound = keep(refusals, self.written_value(claim, threshold))?
+                    .map(|bound| bound_of(*op, bound));
                 if let (EventForm::Temporal(formula), true) = (event, is_infinite(profile)) {
                     if let Some(shape) = reach_shape(formula) {
-                        let target = self.reach(claim, formula, shape, cx, nodes, refusals);
-                        return Some(ProbFormDraft::Reach {
-                            bound: bound?,
-                            target: target?,
-                        });
+                        let target = self.reach(claim, formula, shape, cx, nodes, refusals)?;
+                        return Ok(bound
+                            .zip(target)
+                            .map(|(bound, target)| ProbFormDraft::Reach { bound, target }));
                     }
                 }
-                let event = self.event(claim, profile, event, cx, nodes, refusals);
-                Some(ProbFormDraft::Probability {
-                    bound: bound?,
-                    event: event?,
-                })
+                let event = self.event(claim, profile, event, cx, nodes, refusals)?;
+                bound
+                    .zip(event)
+                    .map(|(bound, event)| ProbFormDraft::Probability { bound, event })
             }
             ProbabilisticBody::Quantile {
                 level,
@@ -1696,32 +1855,34 @@ impl Pass<'_, '_> {
                 op,
                 threshold,
             } => {
-                let q = keep(refusals, self.written_value(claim, level));
-                let measured = keep(refusals, self.measure(claim, measure, cx, nodes));
-                let (measure, measured) = measured?;
+                let q = keep(refusals, self.written_value(claim, level))?;
+                let measured = keep(refusals, self.measure(claim, measure, cx, nodes))?;
+                let Some((measure, measured)) = measured else {
+                    return Ok(None);
+                };
                 let threshold = keep(
                     refusals,
                     self.threshold(claim, threshold, measured, cx, nodes),
-                )
+                )?
                 .map(|value| bound_of(*op, value));
-                Some(ProbFormDraft::Quantile {
-                    q: q?,
-                    measure,
-                    threshold: threshold?,
-                })
+                q.zip(threshold)
+                    .map(|(q, threshold)| ProbFormDraft::Quantile {
+                        q,
+                        measure,
+                        threshold,
+                    })
             }
             ProbabilisticBody::MeanOfFraction {
                 fraction,
                 op,
                 threshold,
             } => {
-                let bound =
-                    keep(refusals, self.written_value(claim, threshold)).map(|bound| bound_of(*op, bound));
-                let fraction = keep(refusals, self.fraction(claim, fraction, cx, nodes));
-                Some(ProbFormDraft::MeanOfFraction {
-                    bound: bound?,
-                    fraction: fraction?,
-                })
+                let bound = keep(refusals, self.written_value(claim, threshold))?
+                    .map(|bound| bound_of(*op, bound));
+                let fraction = keep(refusals, self.fraction(claim, fraction, cx, nodes))?;
+                bound
+                    .zip(fraction)
+                    .map(|(bound, fraction)| ProbFormDraft::MeanOfFraction { bound, fraction })
             }
             ProbabilisticBody::LongRunFraction {
                 predicate,
@@ -1729,15 +1890,20 @@ impl Pass<'_, '_> {
                 op,
                 threshold,
             } => {
-                let bound =
-                    keep(refusals, self.written_value(claim, threshold)).map(|bound| bound_of(*op, bound));
-                let predicate = keep(refusals, self.predicate(claim, predicate, cx, nodes));
-                let weight = keep(refusals, self.weight(claim, weighting.as_ref()));
-                Some(ProbFormDraft::LongRunFraction {
-                    bound: bound?,
-                    predicate: predicate?,
-                    weight: weight?,
-                })
+                let bound = keep(refusals, self.written_value(claim, threshold))?
+                    .map(|bound| bound_of(*op, bound));
+                let predicate = keep(refusals, self.predicate(claim, predicate, cx, nodes))?;
+                let weight = keep(refusals, self.weight(claim, weighting.as_ref()))?;
+                match (bound, predicate, weight) {
+                    (Some(bound), Some(predicate), Some(weight)) => {
+                        Some(ProbFormDraft::LongRunFraction {
+                            bound,
+                            predicate,
+                            weight,
+                        })
+                    }
+                    _ => None,
+                }
             }
             ProbabilisticBody::ExpectedUntil {
                 quantity,
@@ -1746,59 +1912,62 @@ impl Pass<'_, '_> {
                 threshold,
             } => match quantity {
                 ExpectedQuantity::Elapsed => {
-                    let source = self
-                        .input
-                        .time_source(&claim.subject.alias, &claim.subject.package.identity)
-                        .ok_or_else(|| {
-                            refusal(ProbabilisticCause::TimeTypeMismatch {
-                                claim: claim.claim().to_owned(),
-                                span: root_span(threshold, claim.form.span),
-                                reason: TimeTypeMismatchReason::MissingTimeBinding,
-                            })
-                        });
-                    let source = keep(refusals, source);
-                    let unit = source.and_then(|source| {
-                        match self.input.time_units.target(&source.unit) {
-                            Ok(Some(target)) => Some(UnitId::declared(target.unit())),
-                            Ok(None) => {
-                                refusals.push(broken("expected-elapsed-has-time-unit"));
-                                None
-                            }
-                            Err(_) => {
-                                refusals.push(broken("expected-elapsed-time-unit-is-valid"));
-                                None
-                            }
+                    let source = self.input.time_source(
+                        &claim.subject.alias,
+                        &claim.subject.package.identity,
+                        exact,
+                    )?;
+                    let Some(source) = source else {
+                        refusals.push(refusal(ProbabilisticCause::TimeTypeMismatch {
+                            claim: claim.claim().to_owned(),
+                            span: root_span(threshold, claim.form.span),
+                            reason: TimeTypeMismatchReason::MissingTimeBinding,
+                        }));
+                        return Ok(None);
+                    };
+                    let unit = match self.input.time_units.target(&source.unit, exact) {
+                        Ok(Some(target)) => UnitId::Declared(target.unit()),
+                        Ok(None) => {
+                            refusals.push(broken("expected-elapsed-has-time-unit"));
+                            return Ok(None);
                         }
-                    });
-                    let unit = unit?;
-                    let until = keep(refusals, self.predicate(claim, target, cx, nodes));
+                        Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
+                        Err(_) => {
+                            refusals.push(broken("expected-elapsed-time-unit-is-valid"));
+                            return Ok(None);
+                        }
+                    };
+                    let until = keep(refusals, self.predicate(claim, target, cx, nodes))?;
                     let bound = keep(
                         refusals,
                         self.threshold(claim, threshold, Measured::Elapsed(unit), cx, nodes),
-                    )
+                    )?
                     .map(|value| bound_of(*op, value));
-                    Some(ProbFormDraft::MeanTime {
-                        bound: bound?,
-                        until: until?,
-                    })
+                    bound
+                        .zip(until)
+                        .map(|(bound, until)| ProbFormDraft::MeanTime { bound, until })
                 }
                 ExpectedQuantity::Accumulate(name) => {
-                    let measured = keep(refusals, self.reward_named(claim, &name.name, name.span));
-                    let until = keep(refusals, self.predicate(claim, target, cx, nodes));
-                    let (reward, value) = measured?;
+                    let measured = keep(refusals, self.reward_named(claim, &name.name, name.span))?;
+                    let until = keep(refusals, self.predicate(claim, target, cx, nodes))?;
+                    let Some((reward, value)) = measured else {
+                        return Ok(None);
+                    };
                     let bound = keep(
                         refusals,
                         self.threshold(claim, threshold, Measured::Expectation(value), cx, nodes),
-                    )
+                    )?
                     .map(|value| bound_of(*op, value));
-                    Some(ProbFormDraft::ExpectedReward {
-                        bound: bound?,
-                        reward,
-                        until: until?,
-                    })
+                    bound
+                        .zip(until)
+                        .map(|(bound, until)| ProbFormDraft::ExpectedReward {
+                            bound,
+                            reward,
+                            until,
+                        })
                 }
             },
-        }
+        })
     }
 
     /// An unbounded reachability claim's state predicates (ADR-028 XF-4):
@@ -1814,12 +1983,12 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<ReachDraft> {
+    ) -> Result<Option<ReachDraft>, Stop> {
         let mut predicates = Vec::with_capacity(shape.operands.len());
         for operand in shape.operands {
             match formula.node(*operand) {
                 Some(TemporalNodeForm::Holds { condition, .. }) => {
-                    predicates.push(keep(refusals, self.predicate(claim, condition, cx, nodes)));
+                    predicates.push(keep(refusals, self.predicate(claim, condition, cx, nodes))?);
                 }
                 Some(
                     TemporalNodeForm::Operator(TemporalOperatorForm { span, .. })
@@ -1840,19 +2009,22 @@ impl Pass<'_, '_> {
                 }
                 None => {
                     refusals.push(broken("reach-operand-is-in-the-formula"));
-                    return None;
+                    return Ok(None);
                 }
             }
         }
         let mut predicates = predicates.into_iter();
-        match (shape.kind, predicates.next()?, predicates.next()) {
+        let Some(first) = predicates.next() else {
+            return Ok(None);
+        };
+        Ok(match (shape.kind, first, predicates.next()) {
             (ReachKind::Eventually, Some(target), None) => Some(ReachDraft::Eventually(target)),
             (ReachKind::Always, Some(target), None) => Some(ReachDraft::Always(target)),
             (ReachKind::Until, Some(left), Some(Some(right))) => {
                 Some(ReachDraft::Until(left, right))
             }
             _ => None,
-        }
+        })
     }
 
     /// A claim's event (FR-186 "Events and measures").
@@ -1864,7 +2036,8 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<EventDraft> {
+    ) -> Result<Option<EventDraft>, Stop> {
+        let exact = self.exact();
         match event {
             EventForm::Temporal(formula) => {
                 // A claim whose profile was refused is refused for that alone.
@@ -1879,22 +2052,26 @@ impl Pass<'_, '_> {
                             .is_some_and(TemporalProfile::is_bounded)
                     });
                 let reader = if timed.is_some() {
-                    let Some(source) = self
-                        .input
-                        .time_source(&claim.subject.alias, &claim.subject.package.identity)
+                    let Some(source) = self.input.time_source(
+                        &claim.subject.alias,
+                        &claim.subject.package.identity,
+                        exact,
+                    )?
                     else {
                         // `resolve_claim` already located the timed profile's
                         // missing model-time source at the profile alias.
-                        return None;
+                        return Ok(None);
                     };
-                    let target = match self.input.time_units.target(&source.unit) {
+                    let target = match self.input.time_units.target(&source.unit, exact) {
                         Ok(Some(target)) => target,
+                        Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
                         _ => {
                             refusals.push(broken("timed-claim-source-has-time-unit"));
-                            return None;
+                            return Ok(None);
                         }
                     };
                     Some(super::super::temporal_clause::timed::TimedReader {
+                        exact: self.exact(),
                         declarations: None,
                         units: self.input.time_units,
                         rational_bits: self.input.limits.rational_bits(),
@@ -1904,7 +2081,7 @@ impl Pass<'_, '_> {
                 } else {
                     None
                 };
-                let (formula, horizon, timed_horizon) = self.formula(
+                let Some((formula, horizon, timed_horizon)) = self.formula(
                     claim,
                     formula,
                     bounded,
@@ -1912,28 +2089,33 @@ impl Pass<'_, '_> {
                     cx,
                     nodes,
                     refusals,
-                )?;
-                Some(EventDraft::Formula {
+                )?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(EventDraft::Formula {
                     formula,
                     horizon,
                     timed_horizon,
-                })
+                }))
             }
             EventForm::Compare {
                 measure,
                 op,
                 threshold,
             } => {
-                let measured = keep(refusals, self.measure(claim, measure, cx, nodes));
-                let (measure, measured) = measured?;
+                let measured = keep(refusals, self.measure(claim, measure, cx, nodes))?;
+                let Some((measure, measured)) = measured else {
+                    return Ok(None);
+                };
                 let value = keep(
                     refusals,
                     self.threshold(claim, threshold, measured, cx, nodes),
                 )?;
-                Some(EventDraft::Compare {
+                Ok(value.map(|value| EventDraft::Compare {
                     measure,
                     bound: bound_of(*op, value),
-                })
+                }))
             }
         }
     }
@@ -1951,7 +2133,7 @@ impl Pass<'_, '_> {
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
         refusals: &mut Vec<SemanticCheckRefusal>,
-    ) -> Option<(TemporalFormulaDraft, u64, Option<Rational>)> {
+    ) -> Result<Option<(TemporalFormulaDraft, u64, Option<Rational>)>, Stop> {
         let mut causes: Vec<TemporalCause> = Vec::new();
         if timed_reader.is_some() {
             for (_, node) in formula.iter() {
@@ -1977,7 +2159,7 @@ impl Pass<'_, '_> {
             }
             if !causes.is_empty() {
                 refusals.extend(causes.into_iter().map(temporal_refusal));
-                return None;
+                return Ok(None);
             }
         }
         let reading = match timed_reader {
@@ -1988,7 +2170,7 @@ impl Pass<'_, '_> {
             Ok((operators, _)) => operators,
             Err(_) => {
                 refusals.push(broken("event-operators-checked"));
-                return None;
+                return Ok(None);
             }
         };
         for (_, node) in formula.iter() {
@@ -2045,7 +2227,7 @@ impl Pass<'_, '_> {
                 claim: claim.claim().to_owned(),
                 span,
             }));
-            return None;
+            return Ok(None);
         }
         let root = match formula.node(formula.root()) {
             Some(TemporalNodeForm::Operator(operator)) => operator.span,
@@ -2086,26 +2268,29 @@ impl Pass<'_, '_> {
             // A formula's atom is a term of the `temporal` node, which has no
             // package form for a clock read (FSpec FR-640 admits a
             // `clock_predicate` at its claim body positions alone).
-            if let Some(refused) = self.unadmitted_clock_read(claim, condition) {
+            if let Some(refused) = self.unadmitted_clock_read(claim, condition)? {
                 refusals.push(refused);
                 continue;
             }
-            if let Some(predicate) = keep(refusals, self.predicate(claim, condition, cx, nodes)) {
+            if let Some(predicate) = keep(refusals, self.predicate(claim, condition, cx, nodes))? {
                 conditions.insert(id.index(), predicate);
             }
         }
         if refusals.len() > before || !bounded {
-            return None;
+            return Ok(None);
         }
-        let intervals = operators
-            .iter()
-            .map(|operator| (operator.node, operator.interval.clone()))
-            .collect();
-        let checked = match build_formula(formula, &intervals) {
+        let checked = match build_formula(formula, &operators, self.exact()) {
             Ok(checked) => checked,
+            Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) => {
+                if let CheckCause::Stopped(stop) = *refusal.cause {
+                    return Err(stop);
+                }
+                refusals.push(broken("event-formula-built"));
+                return Ok(None);
+            }
             Err(_) => {
                 refusals.push(broken("event-formula-built"));
-                return None;
+                return Ok(None);
             }
         };
         let horizon = if timed_reader.is_some() {
@@ -2127,26 +2312,26 @@ impl Pass<'_, '_> {
                         ),
                         None => broken("overflowing-operator-is-in-the-event"),
                     });
-                    return None;
+                    return Ok(None);
                 }
                 Err(HorizonFault::Broken(invariant)) => {
                     refusals.push(broken(invariant));
-                    return None;
+                    return Ok(None);
                 }
             }
         };
         let timed_horizon = if timed_reader.is_some() {
-            match Self::timed_formula_horizon(&checked) {
+            match Self::timed_formula_horizon(&checked, self.exact())? {
                 Some(horizon) => Some(horizon),
                 None => {
                     refusals.push(broken("timed-formula-horizon-is-in-the-formula"));
-                    return None;
+                    return Ok(None);
                 }
             }
         } else {
             None
         };
-        Some((
+        Ok(Some((
             TemporalFormulaDraft {
                 formula: checked,
                 conditions,
@@ -2154,15 +2339,22 @@ impl Pass<'_, '_> {
             },
             horizon,
             timed_horizon,
-        ))
+        )))
     }
 
     /// A timed formula's greatest reachable timestamp: the maximum sum of
     /// interval upper bounds along one root-to-leaf operand path. Boolean
     /// branches contribute their furthest path, not the sum of sibling paths.
-    fn timed_formula_horizon(formula: &CheckedFormula) -> Option<Rational> {
+    fn timed_formula_horizon(
+        formula: &CheckedFormula,
+        exact: Exact<'_>,
+    ) -> Result<Option<Rational>, Stop> {
         let nodes = formula.nodes();
-        let mut reach = vec![Rational::from_integer(Integer::zero()); nodes.len()];
+        let zero = exact.of_integer(&Integer::zero())?;
+        let mut reach = Vec::with_capacity(nodes.len());
+        for _ in nodes {
+            reach.push(exact.copy_rational(&zero)?);
+        }
         for (index, node) in nodes.iter().enumerate().rev() {
             let own = match node {
                 FormulaNode::Unary {
@@ -2172,19 +2364,28 @@ impl Pass<'_, '_> {
                 | FormulaNode::Binary {
                     interval: Some(CheckedInterval::Timed(interval)),
                     ..
-                } => interval.upper().unwrap_or(interval.lower()).clone(),
-                _ => Rational::from_integer(Integer::zero()),
+                } => interval.upper().unwrap_or(interval.lower()),
+                _ => &zero,
             };
-            let deepest = node
-                .operands()
-                .map(|operand| reach.get(operand.index()).cloned())
-                .collect::<Option<Vec<_>>>()?
-                .into_iter()
-                .max()
-                .unwrap_or_else(|| Rational::from_integer(Integer::zero()));
-            *reach.get_mut(index)? = deepest.add(&own);
+            let mut deepest = &zero;
+            for operand in node.operands() {
+                let Some(candidate) = reach.get(operand.index()) else {
+                    return Ok(None);
+                };
+                if exact.rational_less(deepest, candidate)? {
+                    deepest = candidate;
+                }
+            }
+            let sum = exact.rational_add(deepest, own)?;
+            let Some(slot) = reach.get_mut(index) else {
+                return Ok(None);
+            };
+            *slot = sum;
         }
-        reach.get(formula.root().index()).cloned()
+        reach
+            .get(formula.root().index())
+            .map(|horizon| exact.copy_rational(horizon))
+            .transpose()
     }
 
     /// A bounded measure, and what its threshold is measured in.
@@ -2194,7 +2395,8 @@ impl Pass<'_, '_> {
         measure: &MeasureForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<(MeasureDraft, Measured), SemanticCheckRefusal> {
+    ) -> Result<(MeasureDraft, Measured), Unchecked> {
+        let exact = self.exact();
         match measure {
             MeasureForm::Accumulate {
                 reward,
@@ -2229,7 +2431,7 @@ impl Pass<'_, '_> {
             MeasureForm::Elapsed { window, span } => {
                 let source = self
                     .input
-                    .time_source(&claim.subject.alias, &claim.subject.package.identity)
+                    .time_source(&claim.subject.alias, &claim.subject.package.identity, exact)?
                     .ok_or_else(|| {
                         refusal(ProbabilisticCause::TimeTypeMismatch {
                             claim: claim.claim().to_owned(),
@@ -2240,11 +2442,13 @@ impl Pass<'_, '_> {
                 let target = self
                     .input
                     .time_units
-                    .target(&source.unit)
+                    .target(&source.unit, exact)
                     .map_err(|cause| {
-                        temporal_refusal(TemporalCause::TimeQuantity {
-                            cause: Box::new(cause),
-                            span: *span,
+                        time_unit_fault(cause, |cause| {
+                            temporal_refusal(TemporalCause::TimeQuantity {
+                                cause: Box::new(cause),
+                                span: *span,
+                            })
                         })
                     })?
                     .ok_or_else(|| broken("elapsed-time-source-has-time-unit"))?;
@@ -2253,15 +2457,21 @@ impl Pass<'_, '_> {
                         let magnitude = super::exact_value(
                             &quantity.magnitude,
                             self.input.limits.rational_bits(),
+                            exact,
                         )
-                        .map_err(|_| broken("elapsed-horizon-is-within-rational-limit"))?;
+                        .map_err(|fault| match fault {
+                            ExactFault::Stopped(stop) => Unchecked::Stopped(stop),
+                            _ => broken("elapsed-horizon-is-within-rational-limit").into(),
+                        })?;
                         self.input
                             .time_units
-                            .convert(&magnitude, &quantity.unit.name, &target)
+                            .convert(&magnitude, &quantity.unit.name, &target, exact)
                             .map_err(|cause| {
-                                temporal_refusal(TemporalCause::TimeQuantity {
-                                    cause: Box::new(cause),
-                                    span: quantity.unit.span,
+                                time_unit_fault(cause, |cause| {
+                                    temporal_refusal(TemporalCause::TimeQuantity {
+                                        cause: Box::new(cause),
+                                        span: quantity.unit.span,
+                                    })
                                 })
                             })?
                     }
@@ -2270,7 +2480,8 @@ impl Pass<'_, '_> {
                             claim: claim.claim().to_owned(),
                             span: steps.span,
                             reason: TimeTypeMismatchReason::IncompatiblePosition,
-                        }));
+                        })
+                        .into());
                     }
                 };
                 let from = self.predicate(claim, &window.from, cx, nodes)?;
@@ -2282,7 +2493,7 @@ impl Pass<'_, '_> {
                         until: Box::new(until),
                         within,
                     },
-                    Measured::Elapsed(UnitId::declared(target.unit())),
+                    Measured::Elapsed(UnitId::Declared(target.unit())),
                 ))
             }
             MeasureForm::Fraction(fraction) => Ok((
@@ -2299,10 +2510,17 @@ impl Pass<'_, '_> {
         window: &MeasureWindowForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<(PredicateDraft, PredicateDraft, u64, Option<Rational>), SemanticCheckRefusal> {
+    ) -> Result<(PredicateDraft, PredicateDraft, u64, Option<Rational>), Unchecked> {
         let from = self.predicate(claim, &window.from, cx, nodes);
         let until = self.predicate(claim, &window.until, cx, nodes);
         let within = self.steps(claim, &window.within);
+        if let Some(stop) = first_stop(&[
+            from.as_ref().err(),
+            until.as_ref().err(),
+            within.as_ref().err(),
+        ]) {
+            return Err(Unchecked::Stopped(stop));
+        }
         let (within, timed_within) = within?;
         Ok((from?, until?, within, timed_within))
     }
@@ -2314,10 +2532,17 @@ impl Pass<'_, '_> {
         fraction: &FractionForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<FractionDraft, SemanticCheckRefusal> {
+    ) -> Result<FractionDraft, Unchecked> {
         let predicate = self.predicate(claim, &fraction.predicate, cx, nodes);
         let window = self.steps(claim, &fraction.horizon);
         let weight = self.weight(claim, fraction.weighting.as_ref());
+        if let Some(stop) = first_stop(&[
+            predicate.as_ref().err(),
+            window.as_ref().err(),
+            weight.as_ref().err(),
+        ]) {
+            return Err(Unchecked::Stopped(stop));
+        }
         let (window, timed_window) = window?;
         Ok(FractionDraft {
             predicate: predicate?,
@@ -2332,59 +2557,61 @@ impl Pass<'_, '_> {
         &self,
         claim: &ClaimCx<'_>,
         horizon: &HorizonForm,
-    ) -> Result<(u64, Option<Rational>), SemanticCheckRefusal> {
+    ) -> Result<(u64, Option<Rational>), Unchecked> {
+        let exact = self.exact();
+        let source =
+            self.input
+                .time_source(&claim.subject.alias, &claim.subject.package.identity, exact)?;
         match horizon {
             // FSpec FR-640 rule 7.3: a window over a timed subject is a time
             // quantity, so a step count there has no spelling.
             HorizonForm::Steps(steps) => {
-                if self
-                    .input
-                    .time_source(&claim.subject.alias, &claim.subject.package.identity)
-                    .is_some()
-                {
+                if source.is_some() {
                     return Err(refusal(ProbabilisticCause::TimeTypeMismatch {
                         claim: claim.claim().to_owned(),
                         span: steps.span,
                         reason: TimeTypeMismatchReason::IncompatiblePosition,
-                    }));
+                    })
+                    .into());
                 }
                 Ok((steps.value, None))
             }
             HorizonForm::Quantity(quantity) => {
-                let source = self
-                    .input
-                    .time_source(&claim.subject.alias, &claim.subject.package.identity)
-                    .ok_or_else(|| {
-                        refusal(ProbabilisticCause::TimeTypeMismatch {
-                            claim: claim.claim().to_owned(),
-                            span: quantity.span,
-                            reason: TimeTypeMismatchReason::MissingTimeBinding,
+                let source = source.ok_or_else(|| {
+                    refusal(ProbabilisticCause::TimeTypeMismatch {
+                        claim: claim.claim().to_owned(),
+                        span: quantity.span,
+                        reason: TimeTypeMismatchReason::MissingTimeBinding,
+                    })
+                })?;
+                let time_quantity = |cause| {
+                    time_unit_fault(cause, |cause| {
+                        temporal_refusal(TemporalCause::TimeQuantity {
+                            cause: Box::new(cause),
+                            span: quantity.unit.span,
                         })
-                    })?;
+                    })
+                };
                 let target = self
                     .input
                     .time_units
-                    .target(&source.unit)
-                    .map_err(|cause| {
-                        temporal_refusal(TemporalCause::TimeQuantity {
-                            cause: Box::new(cause),
-                            span: quantity.unit.span,
-                        })
-                    })?
+                    .target(&source.unit, exact)
+                    .map_err(time_quantity)?
                     .ok_or_else(|| broken("timed-window-source-has-time-unit"))?;
-                let magnitude =
-                    super::exact_value(&quantity.magnitude, self.input.limits.rational_bits())
-                        .map_err(|_| broken("timed-window-magnitude-is-within-rational-limit"))?;
+                let magnitude = super::exact_value(
+                    &quantity.magnitude,
+                    self.input.limits.rational_bits(),
+                    exact,
+                )
+                .map_err(|fault| match fault {
+                    ExactFault::Stopped(stop) => Unchecked::Stopped(stop),
+                    _ => broken("timed-window-magnitude-is-within-rational-limit").into(),
+                })?;
                 let duration = self
                     .input
                     .time_units
-                    .convert(&magnitude, &quantity.unit.name, &target)
-                    .map_err(|cause| {
-                        temporal_refusal(TemporalCause::TimeQuantity {
-                            cause: Box::new(cause),
-                            span: quantity.unit.span,
-                        })
-                    })?;
+                    .convert(&magnitude, &quantity.unit.name, &target, exact)
+                    .map_err(time_quantity)?;
                 Ok((0, Some(duration)))
             }
         }
@@ -2399,12 +2626,16 @@ impl Pass<'_, '_> {
         &self,
         claim: &ClaimCx<'_>,
         weighting: Option<&WeightingForm>,
-    ) -> Result<Option<Weighting>, SemanticCheckRefusal> {
+    ) -> Result<Option<Weighting>, Unchecked> {
         weighting
             .map(|weighting| {
                 if weighting.name.name == "delay" {
                     self.input
-                        .time_source(&claim.subject.alias, &claim.subject.package.identity)
+                        .time_source(
+                            &claim.subject.alias,
+                            &claim.subject.package.identity,
+                            self.exact(),
+                        )?
                         .ok_or_else(|| {
                             refusal(ProbabilisticCause::TimeTypeMismatch {
                                 claim: claim.claim().to_owned(),
@@ -2428,7 +2659,7 @@ impl Pass<'_, '_> {
         claim: &ClaimCx<'_>,
         name: &str,
         span: Span,
-    ) -> Result<(Identifier, RewardValue), SemanticCheckRefusal> {
+    ) -> Result<(Identifier, RewardValue), Unchecked> {
         let mut declared = self
             .model
             .rewards
@@ -2448,16 +2679,19 @@ impl Pass<'_, '_> {
                 claim: claim.claim().to_owned(),
                 reward: name.to_owned(),
                 span,
-            }));
+            })
+            .into());
         };
         if declared.any(|other| other != value) {
             return Err(refusal(ProbabilisticCause::AmbiguousReward {
                 claim: claim.claim().to_owned(),
                 reward: name.to_owned(),
                 span,
-            }));
+            })
+            .into());
         }
-        let identifier = Identifier::new(name).map_err(|_| broken("reward-name-is-identifier"))?;
+        let identifier =
+            identifier(name, self.exact())?.ok_or_else(|| broken("reward-name-is-identifier"))?;
         Ok((identifier, value))
     }
 
@@ -2471,9 +2705,9 @@ impl Pass<'_, '_> {
         expression: &ExpressionForm,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<PredicateDraft, SemanticCheckRefusal> {
+    ) -> Result<PredicateDraft, Unchecked> {
         let location = claim.location(expression)?;
-        let bound = predicate_binders(claim);
+        let bound = predicate_binders(claim, self.exact())?;
         if let Some(parts) = self.clock_parts(claim, expression, cx)? {
             let mut checked = Vec::with_capacity(parts.len());
             for part in parts {
@@ -2515,7 +2749,7 @@ impl Pass<'_, '_> {
         claim: &ClaimCx<'_>,
         expression: &ExpressionForm,
         cx: &mut CheckContext<'_, Scope>,
-    ) -> Result<Option<Vec<ClaimPartDraft>>, SemanticCheckRefusal> {
+    ) -> Result<Option<Vec<ClaimPartDraft>>, Unchecked> {
         let input = self.input;
         let Some(over) = claim.over else {
             return Ok(None);
@@ -2539,15 +2773,22 @@ impl Pass<'_, '_> {
             clock_reading: input.clock_reading,
             scope: input.scope,
             units: input.time_units,
-            source: input.time_source(&claim.subject.alias, &claim.subject.package.identity),
+            source: input.time_source(
+                &claim.subject.alias,
+                &claim.subject.package.identity,
+                self.exact(),
+            )?,
             rational_bits: input.limits.rational_bits(),
             nodes: input.limits.nodes(),
             locate: &|_| None,
         };
         let location = claim.location(expression)?;
-        claim_clock_parts(&request, cx.exec).map_err(|cause| SemanticCheckRefusal {
-            location,
-            cause: Box::new(cause),
+        claim_clock_parts(&request, cx.exec).map_err(|cause| match cause {
+            CheckCause::Stopped(stop) => Unchecked::Stopped(stop),
+            cause => Unchecked::Refused(SemanticCheckRefusal {
+                location,
+                cause: Box::new(cause),
+            }),
         })
     }
 
@@ -2560,8 +2801,9 @@ impl Pass<'_, '_> {
         location: Location,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<PredicateDraft, SemanticCheckRefusal> {
-        let bound = predicate_binders(claim);
+    ) -> Result<PredicateDraft, Unchecked> {
+        let exact = self.exact();
+        let bound = predicate_binders(claim, exact)?;
         let input = self.input;
         let named = NamedScope::of(
             input.models,
@@ -2593,7 +2835,8 @@ impl Pass<'_, '_> {
             return Err(SemanticCheckRefusal {
                 location,
                 cause: Box::new(CheckCause::NonBooleanRoot),
-            });
+            }
+            .into());
         }
         let slots = typer.slots();
         let slot_names = typer.slot_names().to_vec();
@@ -2602,6 +2845,7 @@ impl Pass<'_, '_> {
             bound.len(),
             input.dispatch_tables,
             &input.scope.dispatch_operations,
+            exact,
         )
         .with_observations(&observations)
         .check(body.root())?;
@@ -2626,7 +2870,9 @@ impl Pass<'_, '_> {
         measured: Measured,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<Rational, SemanticCheckRefusal> {
+    ) -> Result<Rational, Unchecked> {
+        let exact = self.exact();
+        let (bounds, storage) = (exact.bounds(), exact.storage());
         let location = claim.location(expression)?;
         let span = root_span(expression, claim.form.span);
         let input = self.input;
@@ -2637,13 +2883,15 @@ impl Pass<'_, '_> {
                     coefficient, scale, ..
                 },
             ) => Some(ValueType::Decimal(
-                DecimalType::new(
-                    coefficient.clone(),
-                    coefficient.clone(),
+                DecimalType::from_bounds(
+                    coefficient.to_integer(bounds, storage)?,
+                    coefficient.to_integer(bounds, storage)?,
                     u64::from(*scale),
                     u64::from(*scale),
                     RoundingMode::Exact,
-                )
+                    bounds,
+                    storage,
+                )?
                 .map_err(|_| broken("expected-decimal-domain-is-valid"))?,
             )),
             _ => None,
@@ -2651,10 +2899,9 @@ impl Pass<'_, '_> {
         let hint = match decimal_hint {
             Some(hint) => Some(hint),
             None => match measured {
-                Measured::Fraction | Measured::Expectation(_) => Some(
-                    fraction_type(self.input.limits.rational_bits())
-                        .ok_or_else(|| broken("fraction-type-valid"))?,
-                ),
+                Measured::Fraction | Measured::Expectation(_) => {
+                    Some(fraction_type(self.input.limits.rational_bits(), exact)?)
+                }
                 Measured::Steps | Measured::Elapsed(_) | Measured::Reward(_) => None,
             },
         };
@@ -2669,34 +2916,40 @@ impl Pass<'_, '_> {
                 }
                 _ => refused,
             })?;
-        let mismatch = || SemanticCheckRefusal::ill_typed(&location, IllTypedCause::TypeMismatch);
-        let Some(literal) = literal(body.root()) else {
+        let mismatch = || -> Unchecked {
+            SemanticCheckRefusal::ill_typed(&location, IllTypedCause::TypeMismatch).into()
+        };
+        let Some(literal) = literal(body.root(), exact)? else {
             return Err(refusal(ProbabilisticCause::ThresholdNotLiteral {
                 claim: claim.claim().to_owned(),
                 span,
-            }));
+            })
+            .into());
         };
         match (measured, literal.0) {
             (Measured::Steps | Measured::Reward(RewardValue::Integer), Value::Integer(steps))
                 if !steps.is_negative() =>
             {
-                Ok(Rational::from_integer(steps))
+                Ok(exact.of_integer(&steps)?)
             }
             (Measured::Fraction, value) => {
                 let rational = match value {
                     Value::Rational(rational) => rational,
-                    Value::Decimal(decimal) => decimal.representation().to_rational(),
-                    Value::Integer(integer) => Rational::from_integer(integer),
+                    Value::Decimal(decimal) => {
+                        decimal.representation().to_rational(bounds, storage)?
+                    }
+                    Value::Integer(integer) => exact.of_integer(&integer)?,
                     _ => return Err(mismatch()),
                 };
                 let above_zero = !rational.is_zero() && !rational.numerator().is_negative();
-                if above_zero && rational.numerator() < rational.denominator() {
+                if above_zero && exact.less(rational.numerator(), rational.denominator())? {
                     Ok(rational)
                 } else {
                     Err(refusal(ProbabilisticCause::FractionBound {
                         claim: claim.claim().to_owned(),
                         span,
-                    }))
+                    })
+                    .into())
                 }
             }
             (Measured::Expectation(RewardValue::Integer), value) => match value {
@@ -2706,27 +2959,26 @@ impl Pass<'_, '_> {
                         coefficient, scale, ..
                     } = expression.expression.root_node()
                     else {
-                        return Err(broken("decimal-threshold-is-a-decimal-literal"));
+                        return Err(broken("decimal-threshold-is-a-decimal-literal").into());
                     };
+                    let second = fsl_forms::IntegerLiteral::parse(&scale.to_string())
+                        .ok_or_else(|| broken("decimal-threshold-scale-is-a-literal"))?;
                     let value = ExactValueForm {
                         kind: ExactValueKind::Decimal,
                         first: coefficient.clone(),
-                        second: Integer::from(u64::from(*scale)),
+                        second,
                         span,
                     };
-                    exact::value(&value, self.input.limits.rational_bits()).map_err(|fault| {
-                        exact_refusal(
-                            fault,
-                            self.input.limits.rational_bits(),
-                            span,
-                            location.clone(),
-                        )
+                    let ceiling = self.input.limits.rational_bits();
+                    exact::value(&value, ceiling, exact).map_err(|fault| match fault {
+                        ExactFault::Stopped(stop) => located_stop(&location, stop),
+                        fault => exact_refusal(fault, ceiling, span, location.clone()).into(),
                     })
                 }
-                Value::Integer(integer) => Ok(Rational::from_integer(integer)),
-                Value::Quantity(quantity) => {
-                    Err(self.unit_mismatch(claim, quantity.unit().clone(), None, span))
-                }
+                Value::Integer(integer) => Ok(exact.of_integer(&integer)?),
+                Value::Quantity(quantity) => Err(self
+                    .unit_mismatch(claim, quantity.unit().clone(), None, span)
+                    .into()),
                 _ => Err(mismatch()),
             },
             (
@@ -2737,9 +2989,9 @@ impl Pass<'_, '_> {
             (Measured::Elapsed(unit), Value::Quantity(quantity)) => {
                 self.convert(claim, &quantity, unit, span, cx, &location)
             }
-            (Measured::Reward(RewardValue::Integer), Value::Quantity(quantity)) => {
-                Err(self.unit_mismatch(claim, quantity.unit().clone(), None, span))
-            }
+            (Measured::Reward(RewardValue::Integer), Value::Quantity(quantity)) => Err(self
+                .unit_mismatch(claim, quantity.unit().clone(), None, span)
+                .into()),
             _ => Err(mismatch()),
         }
     }
@@ -2753,13 +3005,19 @@ impl Pass<'_, '_> {
         span: Span,
         cx: &mut CheckContext<'_, Scope>,
         location: &Location,
-    ) -> Result<Rational, SemanticCheckRefusal> {
+    ) -> Result<Rational, Unchecked> {
+        let exact = self.exact();
         let units = self.input.scope.types().units();
         let (Some(from), Some(target)) = (units.resolve(quantity), units.get(unit.clone())) else {
-            return Err(broken("threshold-units-declared"));
+            return Err(broken("threshold-units-declared").into());
         };
-        if !from.unit().converts_to(target) {
-            return Err(self.unit_mismatch(claim, quantity.unit().clone(), Some(unit), span));
+        if !from
+            .unit()
+            .converts_to(target, exact.bounds(), exact.storage())?
+        {
+            return Err(self
+                .unit_mismatch(claim, quantity.unit().clone(), Some(unit), span)
+                .into());
         }
         normalized_quantity_threshold(from, target, cx.exec, location)
     }
@@ -2802,7 +3060,8 @@ impl Pass<'_, '_> {
         (fairness, activation): (&[FairnessConstraint], &ActivationDraft),
         form: &ProbFormDraft,
         confidence: Option<&Confidence>,
-    ) -> Result<ClaimNormalForm, SemanticCheckRefusal> {
+    ) -> Result<ClaimNormalForm, Unchecked> {
+        let exact = self.exact();
         let subject = &claim.subject.package;
         let text = |text: &str| text.as_bytes().to_vec();
         let subject = node_bytes(
@@ -2844,19 +3103,17 @@ impl Pass<'_, '_> {
                 ],
             ),
         };
-        let confidence = confidence.map_or_else(
-            || node_bytes(b"no-confidence", &[]),
-            |confidence| {
-                node_bytes(
-                    b"confidence",
-                    &[
-                        rational_bytes(confidence.alpha()),
-                        rational_bytes(confidence.beta()),
-                        rational_bytes(confidence.indifference()),
-                    ],
-                )
-            },
-        );
+        let confidence = match confidence {
+            None => node_bytes(b"no-confidence", &[]),
+            Some(confidence) => node_bytes(
+                b"confidence",
+                &[
+                    rational_bytes(confidence.alpha(), exact)?,
+                    rational_bytes(confidence.beta(), exact)?,
+                    rational_bytes(confidence.indifference(), exact)?,
+                ],
+            ),
+        };
         Ok(ClaimNormalForm(node_bytes(
             b"probabilistic-satisfaction",
             &[
@@ -2875,24 +3132,25 @@ impl Pass<'_, '_> {
     /// A workload's content: its name, its model and each weight, the
     /// weights in operation order (the order they are written in is not
     /// content).
-    fn workload_bytes(&self, name: &str) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    fn workload_bytes(&self, name: &str) -> Result<Vec<u8>, Unchecked> {
         let workload = self
             .model
             .workload(name)
             .ok_or_else(|| broken("claim-workload-is-recorded"))?;
+        let exact = self.exact();
         let mut weights: Vec<Vec<u8>> = workload
             .operations()
             .iter()
             .map(|(operation, weight)| {
-                node_bytes(
+                Ok(node_bytes(
                     b"weight",
                     &[
                         operation.key().node.as_bytes().to_vec(),
-                        rational_bytes(weight),
+                        rational_bytes(weight, exact)?,
                     ],
-                )
+                ))
             })
-            .collect();
+            .collect::<Result<_, Stop>>()?;
         weights.sort();
         Ok(node_bytes(
             b"workload",
@@ -2908,7 +3166,7 @@ impl Pass<'_, '_> {
         &self,
         subject: &ModelSubjectRef,
         constraint: &FairnessConstraint,
-    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    ) -> Result<Vec<u8>, Unchecked> {
         let operation = constraint.operation();
         let declaring = self
             .input
@@ -2941,9 +3199,9 @@ impl Pass<'_, '_> {
 
     /// An `over` type's content: an object type, by its declaration in its
     /// model. No other type has an encoding ([`Self::over`] refuses it).
-    fn type_bytes(&self, value_type: &ValueType) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    fn type_bytes(&self, value_type: &ValueType) -> Result<Vec<u8>, Unchecked> {
         let ValueType::Reference(object) = value_type else {
-            return Err(broken("over-type-is-an-object-type"));
+            return Err(broken("over-type-is-an-object-type").into());
         };
         let key = self
             .input
@@ -2987,11 +3245,12 @@ impl Pass<'_, '_> {
         &self,
         subject: &ModelSubjectRef,
         fraction: &FractionDraft,
-    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
-        let window = fraction.timed_window.as_ref().map_or_else(
-            || node_bytes(b"steps", &[fraction.window.to_be_bytes().to_vec()]),
-            |time| node_bytes(b"time", &[rational_bytes(time)]),
-        );
+    ) -> Result<Vec<u8>, Unchecked> {
+        let window = window_bytes(
+            fraction.window,
+            fraction.timed_window.as_ref(),
+            self.exact(),
+        )?;
         Ok(node_bytes(
             b"fraction",
             &[
@@ -3006,7 +3265,8 @@ impl Pass<'_, '_> {
         &self,
         subject: &ModelSubjectRef,
         measure: &MeasureDraft,
-    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    ) -> Result<Vec<u8>, Unchecked> {
+        let exact = self.exact();
         Ok(match measure {
             MeasureDraft::Accumulate {
                 reward,
@@ -3020,10 +3280,7 @@ impl Pass<'_, '_> {
                     self.reward_bytes(subject, reward),
                     from.normal_form_bytes()?,
                     until.normal_form_bytes()?,
-                    timed_within.as_ref().map_or_else(
-                        || node_bytes(b"steps", &[within.to_be_bytes().to_vec()]),
-                        |time| node_bytes(b"time", &[rational_bytes(time)]),
-                    ),
+                    window_bytes(*within, timed_within.as_ref(), exact)?,
                 ],
             ),
             MeasureDraft::Steps {
@@ -3036,10 +3293,7 @@ impl Pass<'_, '_> {
                 &[
                     from.normal_form_bytes()?,
                     until.normal_form_bytes()?,
-                    timed_within.as_ref().map_or_else(
-                        || node_bytes(b"steps", &[within.to_be_bytes().to_vec()]),
-                        |time| node_bytes(b"time", &[rational_bytes(time)]),
-                    ),
+                    window_bytes(*within, timed_within.as_ref(), exact)?,
                 ],
             ),
             MeasureDraft::Elapsed {
@@ -3052,7 +3306,7 @@ impl Pass<'_, '_> {
                 &[
                     from.normal_form_bytes()?,
                     until.normal_form_bytes()?,
-                    rational_bytes(within),
+                    rational_bytes(within, exact)?,
                 ],
             ),
             MeasureDraft::Fraction(fraction) => self.fraction_bytes(subject, fraction)?,
@@ -3064,7 +3318,8 @@ impl Pass<'_, '_> {
         &self,
         subject: &ModelSubjectRef,
         form: &ProbFormDraft,
-    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    ) -> Result<Vec<u8>, Unchecked> {
+        let exact = self.exact();
         Ok(match form {
             ProbFormDraft::Probability { bound, event } => {
                 let event = match event {
@@ -3081,10 +3336,13 @@ impl Pass<'_, '_> {
                     ),
                     EventDraft::Compare { measure, bound } => node_bytes(
                         b"compare",
-                        &[self.measure_bytes(subject, measure)?, bound_bytes(bound)],
+                        &[
+                            self.measure_bytes(subject, measure)?,
+                            bound_bytes(bound, exact)?,
+                        ],
                     ),
                 };
-                node_bytes(b"probability", &[bound_bytes(bound), event])
+                node_bytes(b"probability", &[bound_bytes(bound, exact)?, event])
             }
             ProbFormDraft::Quantile {
                 q,
@@ -3093,14 +3351,17 @@ impl Pass<'_, '_> {
             } => node_bytes(
                 b"quantile",
                 &[
-                    rational_bytes(q),
+                    rational_bytes(q, exact)?,
                     self.measure_bytes(subject, measure)?,
-                    bound_bytes(threshold),
+                    bound_bytes(threshold, exact)?,
                 ],
             ),
             ProbFormDraft::MeanOfFraction { bound, fraction } => node_bytes(
                 b"mean-of-fraction",
-                &[bound_bytes(bound), self.fraction_bytes(subject, fraction)?],
+                &[
+                    bound_bytes(bound, exact)?,
+                    self.fraction_bytes(subject, fraction)?,
+                ],
             ),
             ProbFormDraft::LongRunFraction {
                 bound,
@@ -3109,7 +3370,7 @@ impl Pass<'_, '_> {
             } => node_bytes(
                 b"long-run-fraction",
                 &[
-                    bound_bytes(bound),
+                    bound_bytes(bound, exact)?,
                     predicate.normal_form_bytes()?,
                     self.weight_bytes(subject, weight.as_ref()),
                 ],
@@ -3127,7 +3388,7 @@ impl Pass<'_, '_> {
                         node_bytes(b"always", &[target.normal_form_bytes()?])
                     }
                 };
-                node_bytes(b"reach", &[bound_bytes(bound), target])
+                node_bytes(b"reach", &[bound_bytes(bound, exact)?, target])
             }
             ProbFormDraft::ExpectedReward {
                 bound,
@@ -3136,14 +3397,14 @@ impl Pass<'_, '_> {
             } => node_bytes(
                 b"expected-reward",
                 &[
-                    bound_bytes(bound),
+                    bound_bytes(bound, exact)?,
                     self.reward_bytes(subject, reward),
                     until.normal_form_bytes()?,
                 ],
             ),
             ProbFormDraft::MeanTime { bound, until } => node_bytes(
                 b"mean-time",
-                &[bound_bytes(bound), until.normal_form_bytes()?],
+                &[bound_bytes(bound, exact)?, until.normal_form_bytes()?],
             ),
         })
     }
@@ -3154,7 +3415,7 @@ fn normalized_quantity_threshold(
     target: &QuantityUnit,
     exec: &StageExec,
     location: &Location,
-) -> Result<Rational, SemanticCheckRefusal> {
+) -> Result<Rational, Unchecked> {
     let outcome = convert_quantity(
         from,
         target,
@@ -3165,10 +3426,25 @@ fn normalized_quantity_threshold(
     .map_err(|_| broken("threshold-converts-within-its-dimension"))?;
     match outcome {
         filament_exact::Outcome::Completed(conversion) => match conversion.value() {
-            ConvertedValue::Exact(value) => Ok(value.clone()),
-            _ => Err(broken("exact-conversion-is-exact")),
+            ConvertedValue::Exact(value) => value
+                .checked_copy(exec.bounds(), exec.storage())
+                .map_err(|stop| located_stop(location, stop)),
+            _ => Err(broken("exact-conversion-is-exact").into()),
         },
-        filament_exact::Outcome::Stopped(stop) => Err(stop_refusal(location, &stop)),
+        filament_exact::Outcome::Stopped(stop) => Err(located_stop(location, stop)),
+    }
+}
+
+/// The kernel's `stop` of building the value at `location`: an integer-size
+/// stop is that value's `s3.rational_bits` limit, refused there; any other
+/// stop ends the pass.
+fn located_stop(location: &Location, stop: Stop) -> Unchecked {
+    match stop {
+        Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            ..
+        } => Unchecked::Refused(stop_refusal(location, &stop)),
+        stop => Unchecked::Stopped(stop),
     }
 }
 

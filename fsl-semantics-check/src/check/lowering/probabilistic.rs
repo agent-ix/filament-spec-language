@@ -149,16 +149,23 @@ impl Lowering<'_> {
         rewards: &[Option<LoweredReward>],
     ) -> Result<Vec<(NodeKey, Option<NodeKey>, Statement)>, SemanticCheckRefusal> {
         let claims = model.claims();
-        let reward_keys: Vec<Option<NodeKey>> = model
-            .rewards()
-            .iter()
-            .zip(rewards)
-            .map(|(reward, lowered)| {
-                lowered.as_ref().and_then(|lowered| {
-                    reward.node_key_over(&self.package_name, &lowered.declaring, &lowered.operand)
-                })
-            })
-            .collect();
+        let exact = self.exact();
+        let mut reward_keys: Vec<Option<NodeKey>> = Vec::with_capacity(rewards.len());
+        for (reward, lowered) in model.rewards().iter().zip(rewards) {
+            reward_keys.push(match lowered {
+                None => None,
+                Some(lowered) => Some(
+                    reward
+                        .node_key_over(
+                            &self.package_name,
+                            &lowered.declaring,
+                            &lowered.operand,
+                            exact,
+                        )
+                        .map_err(super::stopped(&reward.declaration_location()))?,
+                ),
+            });
+        }
         let reward_units: Vec<Option<NodeKey>> = rewards
             .iter()
             .map(|lowered| {
@@ -172,7 +179,8 @@ impl Lowering<'_> {
             Vec::with_capacity(claims.len());
         for claim in claims {
             let mut path = claim
-                .reads(&self.package_name, model, &reward_keys)
+                .reads(&self.package_name, model, &reward_keys, self.exact())
+                .map_err(super::stopped(&claim.declaration_location()))?
                 .operands();
             let (over, scope) = self.claim_scope(claim)?;
             let reward_unit = claim.reward_read().and_then(|name| {
@@ -573,19 +581,15 @@ impl Lowering<'_> {
             None => Statement::Aggregate(Vec::new()),
             Some(confidence) => {
                 let rational = self.claim_scalar("rational", &at)?;
+                let exact = self.exact();
+                let spell = |value| {
+                    Statement::rational(rational.clone(), value, exact.bounds(), exact.storage())
+                        .map_err(super::stopped(&at))
+                };
                 Statement::Aggregate(vec![
-                    (
-                        "alpha",
-                        Statement::rational(rational.clone(), confidence.alpha()),
-                    ),
-                    (
-                        "beta",
-                        Statement::rational(rational.clone(), confidence.beta()),
-                    ),
-                    (
-                        "indifference",
-                        Statement::rational(rational, confidence.indifference()),
-                    ),
+                    ("alpha", spell(confidence.alpha())?),
+                    ("beta", spell(confidence.beta())?),
+                    ("indifference", spell(confidence.indifference())?),
                 ])
             }
         };
@@ -678,7 +682,10 @@ impl Lowering<'_> {
         };
         let value = match threshold {
             Threshold::Rational => {
-                Statement::rational(self.claim_scalar("rational", cx.at)?, value)
+                let ty = self.claim_scalar("rational", cx.at)?;
+                let exact = self.exact();
+                Statement::rational(ty, value, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?
             }
             Threshold::Integer => Statement::Exact {
                 kind: "integer",
@@ -688,7 +695,11 @@ impl Lowering<'_> {
                     .text(value.numerator())
                     .map_err(super::stopped(cx.at))?,
             },
-            Threshold::Quantity(unit) => Statement::quantity(unit.clone(), value),
+            Threshold::Quantity(unit) => {
+                let exact = self.exact();
+                Statement::quantity(unit.clone(), value, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?
+            }
         };
         Ok(Statement::Aggregate(vec![
             ("direction", Statement::Text(direction.into())),
@@ -704,7 +715,11 @@ impl Lowering<'_> {
         cx: &StatementCx<'_>,
     ) -> Result<Statement, SemanticCheckRefusal> {
         match (timed, cx.claim.time_unit.clone()) {
-            (Some(timed), Some(unit)) => Ok(Statement::quantity(unit, timed)),
+            (Some(timed), Some(unit)) => {
+                let exact = self.exact();
+                Statement::quantity(unit, timed, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))
+            }
             // FSpec FR-640 rule 7.3: a window over a timed subject is a time
             // quantity, so a step count there has no spelling.
             (None, Some(_)) => Err(stage_fault(cx.at, "step-window-on-a-timed-subject")),
@@ -803,11 +818,14 @@ impl Lowering<'_> {
             } => {
                 let from = self.predicate_statement(from, cx)?;
                 let until = self.predicate_statement(until, cx)?;
+                let exact = self.exact();
+                let within = Statement::quantity(time()?, within, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?;
                 Statement::Aggregate(vec![
                     ("kind", Statement::Text("elapsed".into())),
                     ("from", from),
                     ("until", until),
-                    ("within", Statement::quantity(time()?, within)),
+                    ("within", within),
                 ])
             }
             MeasureDraft::Fraction(fraction) => self.fraction_statement(fraction, cx)?,
@@ -860,7 +878,10 @@ impl Lowering<'_> {
                 measure,
                 threshold,
             } => {
-                let level = Statement::rational(self.claim_scalar("rational", cx.at)?, q);
+                let ty = self.claim_scalar("rational", cx.at)?;
+                let exact = self.exact();
+                let level = Statement::rational(ty, q, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?;
                 let (measure, kind_of) = self.measure_statement(measure, cx)?;
                 let bound = self.bound_statement(threshold, &kind_of, cx)?;
                 Statement::Aggregate(vec![

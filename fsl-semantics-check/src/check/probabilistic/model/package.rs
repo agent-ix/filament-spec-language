@@ -15,14 +15,15 @@
 //! record's source order is its order in the package.
 
 use filament_exact::{
-    admit_text, Bounds, Cancel, EffectiveId, Integer, NodeKey, Quantity, Rational, StorageBudget,
-    StorageClass, TextPayload, Value, ValueLimits, ValueType,
+    text_from_str, Bounds, EffectiveId, Integer, NodeKey, Outcome, Quantity, Rational, Stop,
+    StorageBudget, Value, ValueType,
 };
 
 use filament_checked::node::CheckedLiteral;
 use ix_trace_rs::implements;
 
 use super::ProbabilisticModelDraft;
+use crate::check::exact_ops::Exact;
 use crate::check::DelayFault;
 use crate::model::state::StateModel;
 use filament_checked::construct;
@@ -33,7 +34,7 @@ use filament_checked::model::task::{ProbabilisticOperation, Workload};
 
 /// A support value as a package spells it, before its parameter's type
 /// reads it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum PackageLiteral {
     /// A `boolean` literal.
     Boolean(bool),
@@ -51,7 +52,7 @@ pub enum PackageLiteral {
 }
 
 /// One support value of a package's random parameter with its weight.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PackageSupport {
     /// The value.
     pub value: PackageLiteral,
@@ -60,7 +61,7 @@ pub struct PackageSupport {
 }
 
 /// A `random_parameter` node of a package.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PackageRandomParameter {
     /// The `model` object type node that declares the operation.
     pub declaring: NodeKey,
@@ -73,7 +74,7 @@ pub struct PackageRandomParameter {
 }
 
 /// One operation's weight in a package's workload.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PackageWeight {
     /// The `model` object type node that declares the operation.
     pub declaring: NodeKey,
@@ -85,7 +86,7 @@ pub struct PackageWeight {
 
 /// A `workload` node of a package. `model` may name an object type or, for
 /// operations with unrelated roots, the selected package's `model_root`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PackageWorkload {
     /// The workload's name.
     pub name: String,
@@ -98,7 +99,7 @@ pub struct PackageWorkload {
 
 /// The distribution of a package's `delay_distribution` node, with its times
 /// as magnitudes in the unit of the model's time source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum PackageDelayFamily {
     /// `uniform`.
     Uniform,
@@ -119,7 +120,7 @@ pub enum PackageDelayFamily {
 }
 
 /// A `delay_distribution` node of a package.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PackageDelay {
     /// The `model` object type node that declares the operation.
     pub declaring: NodeKey,
@@ -146,7 +147,7 @@ pub struct PackageReward {
 
 /// The random parameters, workloads, delays and rewards of a package, as its
 /// nodes spell them, in the package's node order.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct PackageProbabilistic {
     /// Every `random_parameter` node.
     pub random_parameters: Vec<PackageRandomParameter>,
@@ -209,6 +210,15 @@ pub enum PackageProbabilisticRefusal {
         /// The parameter.
         parameter: String,
     },
+    /// Reading the package stopped under the caller's bounds and storage.
+    #[error("reading the package's probabilistic nodes stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for PackageProbabilisticRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// FSL FR-740: the provider probabilistic model and its facts that `read`
@@ -222,12 +232,16 @@ pub enum PackageProbabilisticRefusal {
 /// # Errors
 ///
 /// A [`PackageProbabilisticRefusal`] for a node whose model type,
-/// operation, parameter or values the views do not carry.
+/// operation, parameter or values the views do not carry, and
+/// [`PackageProbabilisticRefusal::Stopped`] for a read that stopped under
+/// `bounds` and `storage`.
 pub fn package_probabilistic_model(
     state: &StateModel,
     operations: &OperationTable,
     read: &PackageProbabilistic,
     claims: Vec<super::super::claim::PackageProbabilityClaimForm>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<
     (
         CheckedProbabilisticModel,
@@ -235,27 +249,32 @@ pub fn package_probabilistic_model(
     ),
     PackageProbabilisticRefusal,
 > {
-    let model = state.probabilistic_draft(operations, read)?;
+    let exact = Exact::new(bounds, storage);
+    let model = state.probabilistic_draft(operations, read, exact)?;
     let admitted = claims
         .into_iter()
         .map(super::super::claim::package_claim)
         .collect();
-    Ok(model.publish_with(admitted))
+    Ok(model.publish_with(admitted, exact)?)
 }
 
 /// Resolve an admitted operation binding through the retained model declarations.
 ///
 /// # Errors
-/// Returns the existing model/type/operation refusal for an absent declaration.
+/// Returns the existing model/type/operation refusal for an absent declaration,
+/// and [`PackageProbabilisticRefusal::Stopped`] for a resolution that stopped
+/// under `bounds` and `storage`.
 #[implements("FR-940-AC-76")]
 pub fn package_probabilistic_operation(
     state: &StateModel,
     operations: &OperationTable,
     declaring: &NodeKey,
     name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ProbabilisticOperation, PackageProbabilisticRefusal> {
     state
-        .operation(operations, declaring, name)
+        .operation(operations, declaring, name, Exact::new(bounds, storage))
         .map(|(operation, _)| operation)
 }
 
@@ -264,20 +283,27 @@ pub fn package_probabilistic_operation(
 /// names the original declaration selected by that dispatch.
 ///
 /// # Errors
-/// Preserves the existing model/member refusal or original caller stop.
+/// Preserves the existing model/member refusal or original caller stop;
+/// [`PackageProbabilisticRefusal::Stopped`] for a join that stopped under
+/// `bounds` and `storage`.
 #[implements("FR-940-AC-76", "FR-940-AC-67")]
 pub fn package_declared_task_operation<E: From<PackageProbabilisticRefusal>>(
     state: &StateModel,
     operations: &OperationTable,
     node: &NodeKey,
     name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     visit: &mut impl FnMut(u128) -> Result<(), E>,
 ) -> Result<ProbabilisticOperation, E> {
     for view in &state.views {
         visit(1)?;
         for (key, effective) in view.view.type_identities() {
             visit(1 + key.node.len() as u128 + key.package.len() as u128)?;
-            if crate::model::key::declaring_node_key(key, node.package()).as_ref() != Some(node) {
+            let declaring =
+                crate::model::key::declaring_node_key(key, node.package(), bounds, storage)
+                    .map_err(|stop| E::from(PackageProbabilisticRefusal::Stopped(stop)))?;
+            if declaring.as_ref() != Some(node) {
                 continue;
             }
             let mut selected = None;
@@ -347,10 +373,12 @@ trait PackageProbabilisticStateModel {
         &self,
         operations: &OperationTable,
         read: &PackageProbabilistic,
+        exact: Exact<'_>,
     ) -> Result<ProbabilisticModelDraft, PackageProbabilisticRefusal>;
     fn model_type(
         &self,
         node: &NodeKey,
+        exact: Exact<'_>,
     ) -> Result<
         (
             &crate::model::observation::ModelView,
@@ -359,12 +387,17 @@ trait PackageProbabilisticStateModel {
         ),
         PackageProbabilisticRefusal,
     >;
-    fn model_root_view(&self, node: &NodeKey) -> Option<&crate::model::observation::ModelView>;
+    fn model_root_view(
+        &self,
+        node: &NodeKey,
+        exact: Exact<'_>,
+    ) -> Result<Option<&crate::model::observation::ModelView>, Stop>;
     fn operation<'o>(
         &self,
         operations: &'o OperationTable,
         node: &NodeKey,
         name: &str,
+        exact: Exact<'_>,
     ) -> Result<
         (
             ProbabilisticOperation,
@@ -380,12 +413,14 @@ trait PackageProbabilisticStateModel {
             &filament_checked::model::operation::OperationDeclaration,
         ),
         read: &PackageRandomParameter,
+        exact: Exact<'_>,
     ) -> Result<CheckedRandomParameter, PackageProbabilisticRefusal>;
     fn workload(
         &self,
         operations: &OperationTable,
         declared: usize,
         read: &PackageWorkload,
+        exact: Exact<'_>,
     ) -> Result<Workload, PackageProbabilisticRefusal>;
 }
 
@@ -403,26 +438,28 @@ impl PackageProbabilisticStateModel for StateModel {
         &self,
         operations: &OperationTable,
         read: &PackageProbabilistic,
+        exact: Exact<'_>,
     ) -> Result<ProbabilisticModelDraft, PackageProbabilisticRefusal> {
         let mut model = ProbabilisticModelDraft::default();
         let mut declared = 0;
         for parameter in &read.random_parameters {
             let operation =
-                self.operation(operations, &parameter.declaring, &parameter.operation)?;
+                self.operation(operations, &parameter.declaring, &parameter.operation, exact)?;
             model
                 .random_parameters
-                .push(self.random_parameter(declared, operation, parameter)?);
+                .push(self.random_parameter(declared, operation, parameter, exact)?);
             declared += 1;
         }
         for workload in &read.workloads {
             model
                 .workloads
-                .push(self.workload(operations, declared, workload)?);
+                .push(self.workload(operations, declared, workload, exact)?);
             declared += 1;
         }
         for delay in &read.delays {
-            let (operation, _) = self.operation(operations, &delay.declaring, &delay.operation)?;
-            if let Some(fault) = delay_fault(&delay.family) {
+            let (operation, _) =
+                self.operation(operations, &delay.declaring, &delay.operation, exact)?;
+            if let Some(fault) = delay_fault(&delay.family, exact)? {
                 return Err(PackageProbabilisticRefusal::InvalidDelay {
                     operation: delay.operation.clone(),
                     fault,
@@ -435,21 +472,27 @@ impl PackageProbabilisticStateModel for StateModel {
                     PackageDelayFamily::Uniform => DelayDistribution::Uniform,
                     PackageDelayFamily::UniformInterval { lower, upper } => {
                         DelayDistribution::UniformRange {
-                            lower: lower.clone(),
-                            upper: upper.clone(),
+                            lower: exact.copy_rational(lower)?,
+                            upper: exact.copy_rational(upper)?,
                         }
                     }
-                    PackageDelayFamily::Exponential { rate } => {
-                        DelayDistribution::Exponential { rate: rate.clone() }
+                    PackageDelayFamily::Exponential { rate } => DelayDistribution::Exponential {
+                        rate: exact.copy_rational(rate)?,
+                    },
+                    PackageDelayFamily::Discrete(rows) => {
+                        let mut copied = Vec::with_capacity(rows.len());
+                        for (delay, weight) in rows {
+                            copied.push((exact.copy_rational(delay)?, exact.copy_rational(weight)?));
+                        }
+                        DelayDistribution::Discrete(copied)
                     }
-                    PackageDelayFamily::Discrete(rows) => DelayDistribution::Discrete(rows.clone()),
                 },
             ));
             declared += 1;
         }
         for reward in &read.rewards {
             let (operation, declaration) =
-                self.operation(operations, &reward.declaring, &reward.operation)?;
+                self.operation(operations, &reward.declaring, &reward.operation, exact)?;
             if model.read_rewards.iter().any(|earlier| {
                 earlier.operation().key() == operation.key() && earlier.name() == reward.name
             }) {
@@ -458,11 +501,18 @@ impl PackageProbabilisticStateModel for StateModel {
                     reward: reward.name.clone(),
                 });
             }
+            let mut parameters = Vec::with_capacity(declaration.parameters().len());
+            for (name, value_type) in declaration.parameters() {
+                parameters.push((
+                    name.clone(),
+                    value_type.checked_copy(exact.bounds(), exact.storage())?,
+                ));
+            }
             model.read_rewards.push(construct::checked_read_reward(
                 declared,
                 reward.name.clone(),
                 operation,
-                declaration.parameters().to_vec(),
+                parameters,
                 reward.value_type.clone(),
                 reward.function.clone(),
             ));
@@ -476,6 +526,7 @@ impl PackageProbabilisticStateModel for StateModel {
     fn model_type(
         &self,
         node: &NodeKey,
+        exact: Exact<'_>,
     ) -> Result<
         (
             &crate::model::observation::ModelView,
@@ -484,29 +535,39 @@ impl PackageProbabilisticStateModel for StateModel {
         ),
         PackageProbabilisticRefusal,
     > {
-        self.views
-            .iter()
-            .find_map(|view| {
-                view.view
-                    .type_identities()
-                    .iter()
-                    .find_map(|(key, effective)| {
-                        (crate::model::key::declaring_node_key(key, node.package()).as_ref()
-                            == Some(node))
-                        .then_some((view, key, effective))
-                    })
-            })
-            .ok_or_else(|| PackageProbabilisticRefusal::UnknownModel(node.clone()))
+        for view in &self.views {
+            for (key, effective) in view.view.type_identities() {
+                let declaring = crate::model::key::declaring_node_key(
+                    key,
+                    node.package(),
+                    exact.bounds(),
+                    exact.storage(),
+                )?;
+                if declaring.as_ref() == Some(node) {
+                    return Ok((view, key, effective));
+                }
+            }
+        }
+        Err(PackageProbabilisticRefusal::UnknownModel(node.clone()))
     }
 
     /// The admitted selected-package view whose `model_root` is `node`.
-    fn model_root_view(&self, node: &NodeKey) -> Option<&crate::model::observation::ModelView> {
-        self.views.iter().find(|view| {
-            crate::check::model_root_key(&view.view.domain_package().model_selection)
-                .ok()
-                .as_ref()
-                == Some(node)
-        })
+    fn model_root_view(
+        &self,
+        node: &NodeKey,
+        exact: Exact<'_>,
+    ) -> Result<Option<&crate::model::observation::ModelView>, Stop> {
+        for view in &self.views {
+            let root = crate::check::model_root_key(
+                &view.view.domain_package().model_selection,
+                exact.bounds(),
+                exact.storage(),
+            )?;
+            if &root == node {
+                return Ok(Some(view));
+            }
+        }
+        Ok(None)
     }
 
     #[implements("FR-940-AC-39")]
@@ -515,6 +576,7 @@ impl PackageProbabilisticStateModel for StateModel {
         operations: &'o OperationTable,
         node: &NodeKey,
         name: &str,
+        exact: Exact<'_>,
     ) -> Result<
         (
             ProbabilisticOperation,
@@ -522,7 +584,8 @@ impl PackageProbabilisticStateModel for StateModel {
         ),
         PackageProbabilisticRefusal,
     > {
-        let (view, key, effective) = self.model_type(node)?;
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let (view, key, effective) = self.model_type(node, exact)?;
         let unknown = || PackageProbabilisticRefusal::UnknownOperation(name.to_owned());
         // `model_type` found this exact object type in an admitted package
         // view. Package analysis can lack the external model's object type
@@ -531,7 +594,7 @@ impl PackageProbabilisticStateModel for StateModel {
         // environment does contain the type, keep the normal inherited and
         // ambiguity-aware resolver.
         let lookup = if self.types.object_type(effective.clone()).is_some() {
-            operations.resolve(&self.types, effective.clone(), name)
+            operations.resolve(&self.types, effective.clone(), name, bounds, storage)?
         } else {
             let mut matching = operations
                 .declared_by(effective.clone())
@@ -556,9 +619,11 @@ impl PackageProbabilisticStateModel for StateModel {
         if &declaring != effective {
             return Err(unknown());
         }
-        let resolved =
-            filament_checked::construct::clause_operation(declaring.clone(), operation.clone());
-        let operation_key = crate::check::AdmittedModel::from_view(&view.view)
+        let resolved = filament_checked::construct::clause_operation(
+            declaring.clone(),
+            crate::check::declaration_copy::operation(operation, bounds, storage)?,
+        );
+        let operation_key = crate::check::AdmittedModel::from_view(&view.view, exact)?
             .operation_key(&resolved)
             .cloned()
             .ok_or_else(unknown)?;
@@ -582,6 +647,7 @@ impl PackageProbabilisticStateModel for StateModel {
             &filament_checked::model::operation::OperationDeclaration,
         ),
         read: &PackageRandomParameter,
+        exact: Exact<'_>,
     ) -> Result<CheckedRandomParameter, PackageProbabilisticRefusal> {
         let outside = || PackageProbabilisticRefusal::ValueOutsideType {
             operation: read.operation.clone(),
@@ -596,23 +662,24 @@ impl PackageProbabilisticStateModel for StateModel {
                 operation: read.operation.clone(),
                 parameter: read.parameter.clone(),
             })?;
-        let mut total = Rational::from_integer(Integer::zero());
+        let mut total = exact.of_integer(&Integer::zero())?;
         for support in &read.support {
-            total = total.add(&support.weight);
+            total = exact.rational_add(&total, &support.weight)?;
+        }
+        if total.is_zero() && !read.support.is_empty() {
+            return Err(PackageProbabilisticRefusal::ZeroSum {
+                operation: read.operation.clone(),
+                parameter: read.parameter.clone(),
+            });
         }
         let support = read
             .support
             .iter()
             .map(|support| {
-                let probability = support.weight.div(&total).ok_or_else(|| {
-                    PackageProbabilisticRefusal::ZeroSum {
-                        operation: read.operation.clone(),
-                        parameter: read.parameter.clone(),
-                    }
-                })?;
+                let probability = exact.rational_div(&support.weight, &total)?;
                 Ok(construct::support_value(
-                    CheckedLiteral(value_of(&support.value, value_type).ok_or_else(outside)?),
-                    support.weight.clone(),
+                    CheckedLiteral(value_of(&support.value, value_type, exact)?.ok_or_else(outside)?),
+                    exact.copy_rational(&support.weight)?,
                     probability,
                 ))
             })
@@ -622,7 +689,7 @@ impl PackageProbabilisticStateModel for StateModel {
             operation,
             read.parameter.clone(),
             position,
-            value_type.clone(),
+            value_type.checked_copy(exact.bounds(), exact.storage())?,
             support,
         ))
     }
@@ -633,18 +700,19 @@ impl PackageProbabilisticStateModel for StateModel {
         operations: &OperationTable,
         declared: usize,
         read: &PackageWorkload,
+        exact: Exact<'_>,
     ) -> Result<Workload, PackageProbabilisticRefusal> {
         let mut weights = Vec::with_capacity(read.weights.len());
         for weight in &read.weights {
             let (operation, _) =
-                self.operation(operations, &weight.declaring, &weight.operation)?;
-            weights.push((operation, weight.weight.clone()));
+                self.operation(operations, &weight.declaring, &weight.operation, exact)?;
+            weights.push((operation, exact.copy_rational(&weight.weight)?));
         }
-        let (model, model_key) = if let Some(view) = self.model_root_view(&read.model) {
+        let (model, model_key) = if let Some(view) = self.model_root_view(&read.model, exact)? {
             let identity = view.view.domain_package().model_selection.identity.clone();
             (identity, None)
         } else {
-            let (view, key, _) = self.model_type(&read.model)?;
+            let (view, key, _) = self.model_type(&read.model, exact)?;
             (
                 view.view.domain_package().model_selection.identity.clone(),
                 Some(key.clone()),
@@ -664,12 +732,15 @@ impl PackageProbabilisticStateModel for StateModel {
 /// The FR-253 rule `family` breaks, if any: the checks S3 makes of a written
 /// distribution, repeated on the read-back so a package from another producer
 /// rebuilds no record S3 could not have checked.
-fn delay_fault(family: &PackageDelayFamily) -> Option<DelayFault> {
+fn delay_fault(
+    family: &PackageDelayFamily,
+    exact: Exact<'_>,
+) -> Result<Option<DelayFault>, Stop> {
     let positive = |value: &Rational| !value.is_zero() && !value.numerator().is_negative();
-    match family {
+    Ok(match family {
         PackageDelayFamily::Uniform => None,
         PackageDelayFamily::UniformInterval { lower, upper } => (lower.numerator().is_negative()
-            || upper.sub(lower).numerator().is_negative())
+            || exact.rational_less(upper, lower)?)
         .then_some(DelayFault::UniformRange),
         PackageDelayFamily::Exponential { rate } => {
             (!positive(rate)).then_some(DelayFault::NonPositiveRate)
@@ -677,82 +748,86 @@ fn delay_fault(family: &PackageDelayFamily) -> Option<DelayFault> {
         PackageDelayFamily::Discrete(rows) => {
             for (at, (delay, weight)) in rows.iter().enumerate() {
                 if delay.numerator().is_negative() {
-                    return Some(DelayFault::NegativeDelay);
+                    return Ok(Some(DelayFault::NegativeDelay));
                 }
                 if rows[..at].iter().any(|(earlier, _)| earlier == delay) {
-                    return Some(DelayFault::RepeatedDelay);
+                    return Ok(Some(DelayFault::RepeatedDelay));
                 }
                 if !positive(weight) {
-                    return Some(DelayFault::NonPositiveWeight);
+                    return Ok(Some(DelayFault::NonPositiveWeight));
                 }
             }
             None
         }
-    }
+    })
 }
-
-/// The scalar-limit bits of one package literal (FR-185's exact-value
-/// measure).
-const LITERAL_INTEGER_BITS: u64 = 65_536;
 
 /// The value of `ty` that `literal` spells, admitted by `ty` itself: an
 /// `Int`, `Rational` or bounded-quantity literal outside its type's bounds
 /// is no value of it, so the reader refuses what S3 would have refused.
-fn value_of(literal: &PackageLiteral, ty: &ValueType) -> Option<Value> {
-    let value = unchecked_value_of(literal, ty)?;
-    ty.admits(&value).then_some(value)
+fn value_of(
+    literal: &PackageLiteral,
+    ty: &ValueType,
+    exact: Exact<'_>,
+) -> Result<Option<Value>, Stop> {
+    let Some(value) = unchecked_value_of(literal, ty, exact)? else {
+        return Ok(None);
+    };
+    Ok(ty
+        .admits(&value, exact.bounds(), exact.storage())?
+        .then_some(value))
 }
 
-fn unchecked_value_of(literal: &PackageLiteral, ty: &ValueType) -> Option<Value> {
-    match (literal, ty) {
+fn unchecked_value_of(
+    literal: &PackageLiteral,
+    ty: &ValueType,
+    exact: Exact<'_>,
+) -> Result<Option<Value>, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
+    Ok(match (literal, ty) {
         (PackageLiteral::Boolean(value), ValueType::Boolean) => Some(Value::Boolean(*value)),
         (PackageLiteral::Integer(value), ValueType::Integer | ValueType::Int(_)) => {
-            Some(Value::Integer(value.clone()))
+            Some(Value::Integer(exact.copy(value)?))
         }
         (PackageLiteral::Rational(value), ValueType::Rational(_)) => {
-            Some(Value::Rational(value.clone()))
+            Some(Value::Rational(exact.copy_rational(value)?))
         }
         (PackageLiteral::Quantity(magnitude), ValueType::Quantity(unit)) => Some(Value::Quantity(
-            Quantity::new(magnitude.clone(), unit.clone()),
+            Quantity::new(exact.copy_rational(magnitude)?, unit.clone()),
         )),
-        (PackageLiteral::Quantity(magnitude), ValueType::BoundedQuantity(bounded)) => Some(
-            Value::Quantity(Quantity::new(magnitude.clone(), bounded.unit().clone())),
-        ),
-        (PackageLiteral::Text(text), ValueType::Text(text_type)) => {
-            let payload = TextPayload::from_utf8(text.as_bytes()).ok()?;
-            // Limits sized to this literal: its own bytes and scalars in,
-            // and the worst normalization expansion (18x, NFKC) out.
-            let length = u64::try_from(text.len()).ok()?;
-            let bounds = Bounds::new(
-                ValueLimits {
-                    integer_bits: LITERAL_INTEGER_BITS,
-                    decimal_digits: LITERAL_INTEGER_BITS,
-                    scale_expansion: LITERAL_INTEGER_BITS,
-                    text_input_bytes: length,
-                    text_scalars: length,
-                    normalized_scalars: length.saturating_mul(18),
-                    unit_edges: LITERAL_INTEGER_BITS,
-                    value_occurrences: LITERAL_INTEGER_BITS,
-                },
-                Cancel::new(),
-            );
-            let storage = StorageBudget::new(
-                StorageClass::Workspace,
-                length
-                    .saturating_mul(128)
-                    .saturating_add(LITERAL_INTEGER_BITS),
-            );
-            Some(Value::Text(
-                admit_text(&payload, text_type, &bounds, &storage).completed()?,
-            ))
-        }
-        (PackageLiteral::Enum(case), ValueType::Enum(shape)) => {
-            let variant = shape.variants().find(|variant| variant.case() == case)?;
-            Some(Value::Enum(filament_exact::EnumMember::new(
-                variant.clone(),
-                shape.rank(variant)?,
+        (PackageLiteral::Quantity(magnitude), ValueType::BoundedQuantity(bounded)) => {
+            Some(Value::Quantity(Quantity::new(
+                exact.copy_rational(magnitude)?,
+                bounded.unit().clone(),
             )))
         }
+        (PackageLiteral::Text(text), ValueType::Text(text_type)) => {
+            match text_from_str(text, text_type, bounds, storage) {
+                Outcome::Completed(text) => Some(Value::Text(text)),
+                // A text the type does not admit is no value of it.
+                Outcome::Stopped(Stop::Semantic(_)) => None,
+                Outcome::Stopped(stop) => return Err(stop),
+            }
+        }
+        (PackageLiteral::Enum(case), ValueType::Enum(shape)) => {
+            // `variants` lists the shape's members in rank order.
+            let Some((rank, variant)) = shape
+                .variants()
+                .enumerate()
+                .find(|(_, variant)| variant.case() == case)
+            else {
+                return Ok(None);
+            };
+            let Ok(rank) = u32::try_from(rank) else {
+                return Ok(None);
+            };
+            Some(Value::Enum(filament_exact::EnumMember::construct(
+                variant.clone(),
+                rank,
+                bounds,
+                storage,
+            )?))
+        }
         _ => None,
-    }
+    })
 }

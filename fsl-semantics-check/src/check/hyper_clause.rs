@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use crate::check::fault::hyper_clause as fault;
 use filament_checked::model::observation::Observation;
-use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
+use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, Stop, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessOperation};
@@ -50,6 +50,7 @@ use ix_trace_rs::implements;
 
 use super::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use super::check::{HyperTyping, Signatures, Typer};
+use super::exact_ops::Exact;
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
 use super::state_clause::populations_overlapping;
 use super::temporal_clause::{
@@ -194,22 +195,83 @@ pub(crate) fn step_slot_name(read: &StepRead, written: Option<&str>) -> Option<S
 }
 
 /// The type of the read's slot: a `String` for an operation, the receiver
-/// key or the argument `Option<T>` otherwise (FR-487 "Lowered form").
-pub(crate) fn step_slot_type(read: &StepRead) -> Option<ValueType> {
-    match read {
+/// key or the argument `Option<T>` otherwise (FR-487 "Lowered form"), built
+/// under `exact`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of building the type.
+pub(crate) fn step_slot_type(read: &StepRead, exact: Exact<'_>) -> Result<Option<ValueType>, Stop> {
+    Ok(match read {
         StepRead::Operation { .. } => Some(ValueType::String),
-        StepRead::Receiver { object, .. } => Some(ValueType::Option(std::sync::Arc::new(
+        StepRead::Receiver { object, .. } => Some(ValueType::option(
             ValueType::Reference(object.clone()),
-        ))),
-        StepRead::Argument(argument) => Some(argument_read_type(argument)),
+            exact.bounds(),
+            exact.storage(),
+        )?),
+        StepRead::Argument(argument) => Some(argument_read_type(argument, exact)?),
         StepRead::Stutter => None,
-    }
+    })
+}
+
+/// A copy of `read`, an argument's type copied under `exact`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of copying the type.
+pub(crate) fn copy_step_read(read: &StepRead, exact: Exact<'_>) -> Result<StepRead, Stop> {
+    Ok(match read {
+        StepRead::Operation { trace } => StepRead::Operation {
+            trace: trace.clone(),
+        },
+        StepRead::Receiver { trace, object } => StepRead::Receiver {
+            trace: trace.clone(),
+            object: object.clone(),
+        },
+        StepRead::Argument(argument) => {
+            StepRead::Argument(Box::new(filament_checked::construct::argument_read(
+                argument.trace().to_owned(),
+                argument.operation().clone(),
+                argument.parameter().to_owned(),
+                argument.index(),
+                argument
+                    .parameter_type()
+                    .checked_copy(exact.bounds(), exact.storage())?,
+            )))
+        }
+        StepRead::Stutter => StepRead::Stutter,
+    })
+}
+
+/// Copies of `reads`, under `exact`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of copying a read.
+pub(crate) fn copy_step_reads(reads: &[StepRead], exact: Exact<'_>) -> Result<Vec<StepRead>, Stop> {
+    reads
+        .iter()
+        .map(|read| copy_step_read(read, exact))
+        .collect()
 }
 
 /// The type of an argument read: `Option<T>`, present exactly when the step
-/// is an `O` step.
-pub(crate) fn argument_read_type(argument: &ArgumentRead) -> ValueType {
-    ValueType::Option(std::sync::Arc::new(argument.parameter_type().clone()))
+/// is an `O` step, built under `exact`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of building the type.
+pub(crate) fn argument_read_type(
+    argument: &ArgumentRead,
+    exact: Exact<'_>,
+) -> Result<ValueType, Stop> {
+    ValueType::option(
+        argument
+            .parameter_type()
+            .checked_copy(exact.bounds(), exact.storage())?,
+        exact.bounds(),
+        exact.storage(),
+    )
 }
 
 /// The provider's spelling of a source quantifier kind.
@@ -302,12 +364,24 @@ pub struct PackageHyperParameter {
 impl PackageHyperForm {
     /// FR-172 "Object parameters": give each object parameter every
     /// population of `model` that overlaps its type, as S3 does for a source
-    /// clause. Every rebuild from a package calls this.
+    /// clause. Every rebuild from a package calls this. Overlap is decided
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of deciding an overlap.
     #[implements("FR-172-AC-10")]
-    pub fn bind_populations(&mut self, model: &StateModel) {
+    pub fn bind_populations(
+        &mut self,
+        model: &StateModel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), Stop> {
         for parameter in &mut self.parameters {
-            parameter.populations = model.overlapping_populations(parameter.object.clone());
+            parameter.populations =
+                model.overlapping_populations(&parameter.object, bounds, storage)?;
         }
+        Ok(())
     }
 }
 
@@ -327,7 +401,7 @@ pub struct PackageHyperQuantifier {
 /// One `match` conjunct of a package hyper form (FR-940, FR-488 "Inputs").
 /// The reader derives it from the conjunct's condition node and the slot
 /// parameter nodes the condition reaches; no source expression is retained.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PackageMatchConjunct {
     /// The Boolean condition's package node.
     pub condition: NodeKey,
@@ -368,7 +442,7 @@ pub struct PackageAlignSkip {
 
 /// The source-independent facts of a lockstep universal hyper clause.
 /// The reader derives every member from the admitted package (FR-940).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PackageHyperForm {
     /// Its declaration name and region.
     pub name: String,
@@ -417,7 +491,7 @@ pub struct CheckedFiniteTraceQuantifier {
 /// A checked hyper clause over a finite population of record traces
 /// (FR-898). The population is supplied by the analysis request; this value
 /// retains the record shape, bound, quantifier order and checked Boolean body.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedFiniteHyperClause {
     name: String,
     span: Span,
@@ -514,15 +588,19 @@ impl CheckedFiniteHyperClause {
 ///
 /// Facts the package keeps none of are empty: the `match` expression, the
 /// conjunct spans, the fairness spans and each parameter's populations (which
-/// [`PackageHyperForm::bind_populations`] hands over in `form`).
+/// [`PackageHyperForm::bind_populations`] hands over in `form`). The clause is
+/// rebuilt under `bounds` and `storage`, whose stop it refuses with.
 #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17", "FR-940-AC-82")]
 pub fn package_hyper_clause(
     form: PackageHyperForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     position_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(CheckedHyperClause, HyperClauseFacts), super::PackageClauseRefusal> {
-    use super::PackageClauseRefusal::{Domains, Shape};
+    use super::PackageClauseRefusal::{Domains, Shape, Stopped};
     use filament_checked::construct;
+    let exact = Exact::new(bounds, storage);
     if !matches!(
         form.profile,
         TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
@@ -594,7 +672,7 @@ pub fn package_hyper_clause(
     }) {
         return Err(Shape);
     }
-    let (body, operators) = super::temporal_clause::package::package_formula(&form.formula)?;
+    let (body, operators) = super::temporal_clause::package::package_formula(&form.formula, exact)?;
     if (form.profile != TemporalProfile::InfiniteTrace || !form.align_skip.is_empty())
         && quantifiers.iter().any(|q| !q.fairness().is_empty())
     {
@@ -625,12 +703,13 @@ pub fn package_hyper_clause(
             q.kind() == provider::QuantifierKind::Exists
                 && variables.iter().any(|variable| variable == q.variable())
         });
+        let slot_count = conjunct.slots.len();
         let step = construct::package_step_predicate(
             variables,
-            conjunct.slots.clone(),
-            conjunct.slots.clone(),
+            copy_step_reads(&conjunct.slots, exact).map_err(Stopped)?,
+            conjunct.slots,
             conjunct.condition,
-            conjunct.slots.len(),
+            slot_count,
         );
         if existential {
             normal_existential.push(conjunct.normal);
@@ -866,7 +945,7 @@ pub fn relation_code_claim(
 }
 /// A clause checked by [`HyperTraceFamily::check`], while the package is
 /// being built.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) enum HyperChecked {
     /// A hyper clause over `behaviours`.
     Behaviours(Box<HyperClauseDraft>),
@@ -1319,6 +1398,15 @@ impl Found {
     }
 }
 
+/// The failure of a stop met while checking a clause: the kernel's stop, as
+/// it is, with no source span of its own.
+fn stopped(stop: Stop) -> StageFailure<SemanticCheckRefusal> {
+    StageFailure::Refused(SemanticCheckRefusal {
+        location: Location::root(Origin::Expression),
+        cause: Box::new(CheckCause::Stopped(stop)),
+    })
+}
+
 /// The earliest refusal of `found`, as a failure; `Ok` when there is none.
 fn earliest(found: Vec<Found>) -> Result<(), StageFailure<SemanticCheckRefusal>> {
     match found.into_iter().min_by_key(Found::start) {
@@ -1337,12 +1425,16 @@ fn check_declaration<'a>(
         .scope
         .source_of(declaration.name())
         .cloned();
+    // The stage's bounds and storage, shared with `cx`'s own, so a check
+    // reads them while it lends `cx` to its typer.
+    let (bounds, storage) = (cx.exec.bounds().clone(), cx.exec.storage().clone());
+    let exact = Exact::new(&bounds, &storage);
     let checked = match declaration {
-        HyperDeclaration::Behaviours(form) => check_behaviours(form, declarations, cx)
+        HyperDeclaration::Behaviours(form) => check_behaviours(form, declarations, cx, exact)
             .map(|clause| HyperChecked::Behaviours(Box::new(clause))),
-        HyperDeclaration::Finite(form) => check_finite(form, declarations, cx)
+        HyperDeclaration::Finite(form) => check_finite(form, declarations, cx, exact)
             .map(|clause| HyperChecked::Finite(Box::new(clause))),
-        HyperDeclaration::Relation(form) => check_relation(form, declarations, cx)
+        HyperDeclaration::Relation(form) => check_relation(form, declarations, cx, exact)
             .map(|relation| HyperChecked::Relation(Box::new(relation))),
     };
     // The source is this clause's alone: a lookup outside a clause check
@@ -1357,6 +1449,7 @@ fn check_finite(
     form: &HyperFiniteForm,
     declarations: &HyperDeclarations<'_>,
     cx: &mut CheckContext<'_, HyperDeclarations<'_>>,
+    exact: Exact<'_>,
 ) -> Result<CheckedFiniteHyperClause, StageFailure<SemanticCheckRefusal>> {
     // A model alias on a finite trace quantifier is refused before checking
     // the selected profile, matching the hyper-clause refusal precedence.
@@ -1429,7 +1522,11 @@ fn check_finite(
         })
         .into_failure());
     };
-    let Some(record_declaration) = scope.types().composite(record.clone()) else {
+    let Some(record_declaration) = scope
+        .types()
+        .composite(record, exact.bounds(), exact.storage())
+        .map_err(stopped)?
+    else {
         return Err(fault("finite-trace-record-is-admitted"));
     };
     let filament_semantic_value::declaration::CompositeShape::Record(record_fields) =
@@ -1459,11 +1556,16 @@ fn check_finite(
         for field in record_fields {
             let slot = body_parameters.len();
             let field_name = field.name().to_owned();
-            let value_type = field.value_type().clone();
-            fields.insert(field_name.clone(), (slot, value_type.clone()));
+            let copy = || {
+                field
+                    .value_type()
+                    .checked_copy(exact.bounds(), exact.storage())
+                    .map_err(stopped)
+            };
+            fields.insert(field_name.clone(), (slot, copy()?));
             body_parameters.push((
                 format!("{}.{}", quantifier.variable.name, field_name),
-                value_type,
+                copy()?,
             ));
         }
         finite_traces.insert(quantifier.variable.name.clone(), fields);
@@ -1574,6 +1676,7 @@ fn check_behaviours<'a>(
     form: &HyperBehavioursForm,
     declarations: &HyperDeclarations<'a>,
     cx: &mut CheckContext<'a, HyperDeclarations<'a>>,
+    exact: Exact<'_>,
 ) -> Result<HyperClauseDraft, StageFailure<SemanticCheckRefusal>> {
     let temporal = &declarations.temporal;
     let scope = temporal.scope;
@@ -1584,7 +1687,7 @@ fn check_behaviours<'a>(
             .map_err(|cause| Found::Temporal(cause).into_failure())?;
     let mut found: Vec<Found> = Vec::new();
 
-    let (quantifiers, fairness_spans) = checked_quantifiers(form, declarations, &mut found)?;
+    let (quantifiers, fairness_spans) = checked_quantifiers(form, declarations, &mut found, exact)?;
     let aliases = distinct_aliases(&quantifiers);
     let variables = Variables {
         by_name: quantifiers
@@ -1592,7 +1695,8 @@ fn check_behaviours<'a>(
             .map(|quantifier| (quantifier.variable(), quantifier))
             .collect(),
     };
-    let (parameters, populations) = checked_parameters(form, declarations, &aliases, &mut found);
+    let (parameters, populations) =
+        checked_parameters(form, declarations, &aliases, &mut found, exact).map_err(stopped)?;
 
     // The body: operators and intervals as the clause's profile checks them. A
     // clause under the event-position profile is bounded (FR-326): every
@@ -1745,7 +1849,14 @@ fn check_behaviours<'a>(
     let match_mark = found.len();
     let (match_expression, drafts) = match &form.match_block {
         Some(block) => {
-            let split = check_match(block, &variables, declarations, &mut found, authoring)?;
+            let split = check_match(
+                block,
+                &variables,
+                declarations,
+                &mut found,
+                authoring,
+                exact,
+            )?;
             (Some(block.expression.clone()), split)
         }
         None => (None, (Vec::new(), Vec::new())),
@@ -1795,16 +1906,20 @@ fn check_behaviours<'a>(
     }
     declarations.nodes_used.set(nodes);
 
-    let align_skip = checked_align_skip(form, &quantifiers, &aliases, declarations, &mut found);
+    let align_skip = checked_align_skip(
+        form,
+        &quantifiers,
+        &aliases,
+        declarations,
+        &mut found,
+        exact,
+    )
+    .map_err(stopped)?;
     earliest(std::mem::take(&mut found))?;
     let universal = conjuncts_of(universal_drafts, lowered_universal)?;
     let existential = conjuncts_of(existential_drafts, lowered_existential)?;
 
-    let intervals: BTreeMap<_, _> = operators
-        .iter()
-        .map(|operator| (operator.node, operator.interval.clone()))
-        .collect();
-    let body = build_formula(&form.body, &intervals)?;
+    let body = build_formula(&form.body, &operators, exact)?;
 
     // FR-173: a body under the event-position profile meets every rule that
     // requires the safety fragment, because a closed finite trace decides its
@@ -1984,6 +2099,7 @@ fn checked_quantifiers(
     form: &HyperBehavioursForm,
     declarations: &HyperDeclarations<'_>,
     found: &mut Vec<Found>,
+    exact: Exact<'_>,
 ) -> Result<QuantifiersWithSpans, StageFailure<SemanticCheckRefusal>> {
     let mut checked = Vec::with_capacity(form.quantifiers.len());
     let mut spans = Vec::with_capacity(form.quantifiers.len());
@@ -2011,7 +2127,8 @@ fn checked_quantifiers(
             continue;
         }
         let (fairness, fairness_spans) =
-            checked_fairness(quantifier, &alias.name, declarations, found);
+            checked_fairness(quantifier, &alias.name, declarations, found, exact)
+                .map_err(stopped)?;
         checked.push(filament_checked::construct::checked_quantifier(
             trace_quantifier_kind(quantifier.kind),
             quantifier.variable.name.clone(),
@@ -2030,11 +2147,12 @@ fn checked_fairness(
     alias: &str,
     declarations: &HyperDeclarations<'_>,
     found: &mut Vec<Found>,
-) -> (Vec<FairnessConstraint>, Vec<Span>) {
+    exact: Exact<'_>,
+) -> Result<(Vec<FairnessConstraint>, Vec<Span>), Stop> {
     let mut set: Vec<FairnessConstraint> = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
     for written in &quantifier.fairness {
-        match resolve_operation(declarations, alias, &written.operation) {
+        match resolve_operation(declarations, alias, &written.operation, exact)? {
             Ok((operation, _)) => {
                 let constraint = checked_constraint(written, operation);
                 if !set.contains(&constraint) {
@@ -2045,22 +2163,28 @@ fn checked_fairness(
             Err(cause) => found.push(Found::Temporal(cause)),
         }
     }
-    (set, spans)
+    Ok((set, spans))
 }
 
 /// The operation `name` (`Alias::Type::operation`) names in the model of
 /// `alias`, with its declaration. A name whose alias is another model's
-/// resolves nothing.
+/// resolves nothing. Conformance is decided under `exact`, whose stop ends
+/// the resolution.
+#[allow(clippy::type_complexity)]
 fn resolve_operation<'s>(
     declarations: &HyperDeclarations<'s>,
     alias: &str,
     name: &NameForm,
+    exact: Exact<'_>,
 ) -> Result<
-    (
-        FairnessOperation,
-        &'s filament_checked::model::operation::OperationDeclaration,
-    ),
-    TemporalCause,
+    Result<
+        (
+            FairnessOperation,
+            &'s filament_checked::model::operation::OperationDeclaration,
+        ),
+        TemporalCause,
+    >,
+    Stop,
 > {
     let scope = declarations.temporal.scope;
     let unresolved = || TemporalCause::UnresolvedFairnessOperation {
@@ -2069,28 +2193,36 @@ fn resolve_operation<'s>(
     };
     let segments: Vec<&str> = name.name.split("::").collect();
     let [written_alias, object, operation] = segments[..] else {
-        return Err(unresolved());
+        return Ok(Err(unresolved()));
     };
     if written_alias != alias {
-        return Err(unresolved());
+        return Ok(Err(unresolved()));
     }
-    let object = declarations
-        .object_type_named(&format!("{written_alias}::{object}"))
-        .ok_or_else(unresolved)?;
-    match scope.operations().resolve(scope.types(), object, operation) {
-        OperationLookup::Declared {
-            declaring,
+    let Some(object) = declarations.object_type_named(&format!("{written_alias}::{object}")) else {
+        return Ok(Err(unresolved()));
+    };
+    Ok(
+        match scope.operations().resolve(
+            scope.types(),
+            object,
             operation,
-        } => Ok((
-            FairnessOperation::new(declaring, operation.name().to_owned()),
-            operation,
-        )),
-        OperationLookup::Missing => Err(unresolved()),
-        OperationLookup::Ambiguous(_) => Err(TemporalCause::AmbiguousFairnessOperation {
-            name: name.name.clone(),
-            span: name.span,
-        }),
-    }
+            exact.bounds(),
+            exact.storage(),
+        )? {
+            OperationLookup::Declared {
+                declaring,
+                operation,
+            } => Ok((
+                FairnessOperation::new(declaring, operation.name().to_owned()),
+                operation,
+            )),
+            OperationLookup::Missing => Err(unresolved()),
+            OperationLookup::Ambiguous(_) => Err(TemporalCause::AmbiguousFairnessOperation {
+                name: name.name.clone(),
+                span: name.span,
+            }),
+        },
+    )
 }
 
 /// The distinct aliases of `quantifiers`, in order of first use.
@@ -2107,17 +2239,36 @@ fn distinct_aliases(quantifiers: &[CheckedQuantifier]) -> Vec<String> {
     aliases
 }
 
-/// The operation key of `operation` in the model of `alias`.
+/// The operation key of `operation` in the model of `alias`, its name
+/// admitted under `exact`.
 fn operation_key(
     declarations: &HyperDeclarations<'_>,
     alias: &str,
     operation: &FairnessOperation,
-) -> Option<OperationKey> {
-    let model = declarations.model_of(alias)?;
-    Some(OperationKey {
-        declaring: model.declaration_key(operation.declaring_type())?.clone(),
-        operation: Identifier::new(operation.name()).ok()?,
-    })
+    exact: Exact<'_>,
+) -> Result<Option<OperationKey>, Stop> {
+    let Some(declaring) = declarations
+        .model_of(alias)
+        .and_then(|model| model.declaration_key(operation.declaring_type()))
+    else {
+        return Ok(None);
+    };
+    let Some(operation) = identifier(operation.name(), exact)? else {
+        return Ok(None);
+    };
+    Ok(Some(OperationKey {
+        declaring: declaring.clone(),
+        operation,
+    }))
+}
+
+/// `text` admitted as an identifier under `exact`; `None` when it is not
+/// identifier-shaped.
+fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
+    if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())? {
+        return Ok(None);
+    }
+    Identifier::construct(text.to_owned(), exact.bounds(), exact.storage()).map(Some)
 }
 
 /// Each object parameter of a bound alias, with every population that
@@ -2129,7 +2280,8 @@ fn checked_parameters(
     declarations: &HyperDeclarations<'_>,
     aliases: &[String],
     found: &mut Vec<Found>,
-) -> (Vec<ObjectParameter>, Vec<Vec<PopulationDomain>>) {
+    exact: Exact<'_>,
+) -> Result<(Vec<ObjectParameter>, Vec<Vec<PopulationDomain>>), Stop> {
     let scope = declarations.temporal.scope;
     let mut checked = Vec::new();
     let mut populations = Vec::new();
@@ -2178,14 +2330,15 @@ fn checked_parameters(
             declarations.models,
             object.clone(),
             scope.types(),
-        ));
+            exact,
+        )?);
         checked.push(filament_checked::construct::hyper_object_parameter(
             name,
             alias.to_owned(),
             object,
         ));
     }
-    (checked, populations)
+    Ok((checked, populations))
 }
 
 /// One node of an expression with the span of its CST node and its parent.
@@ -2551,30 +2704,37 @@ enum Qualified {
     Other,
 }
 
-/// What `name` (`Alias::Type::member`) resolves to (FR-172 "Match").
-fn qualify(declarations: &HyperDeclarations<'_>, name: &NameForm) -> Qualified {
+/// What `name` (`Alias::Type::member`) resolves to (FR-172 "Match"), or the
+/// stop of resolving it under `exact`.
+fn qualify(
+    declarations: &HyperDeclarations<'_>,
+    name: &NameForm,
+    exact: Exact<'_>,
+) -> Result<Qualified, Stop> {
     let scope = declarations.temporal.scope;
     let segments: Vec<&str> = name.name.split("::").collect();
     let [alias, object, member] = segments[..] else {
-        return Qualified::Other;
+        return Ok(Qualified::Other);
     };
     if declarations.model_of(alias).is_none() {
-        return Qualified::Other;
+        return Ok(Qualified::Other);
     }
-    if let Ok((operation, _)) = resolve_operation(declarations, alias, name) {
-        return match operation_key(declarations, alias, &operation) {
-            Some(key) => Qualified::Operation(alias.to_owned(), key),
-            None => Qualified::Nothing,
-        };
+    if let Ok((operation, _)) = resolve_operation(declarations, alias, name, exact)? {
+        return Ok(
+            match operation_key(declarations, alias, &operation, exact)? {
+                Some(key) => Qualified::Operation(alias.to_owned(), key),
+                None => Qualified::Nothing,
+            },
+        );
     }
     let is_member = declarations
         .object_type_named(&format!("{alias}::{object}"))
         .is_some_and(|object| scope.types().attribute(object, member).is_some());
-    if is_member {
+    Ok(if is_member {
         Qualified::Member
     } else {
         Qualified::Nothing
-    }
+    })
 }
 
 /// The top-level conjuncts of a `match` block, left to right, each with the
@@ -2688,6 +2848,7 @@ fn check_match(
     declarations: &HyperDeclarations<'_>,
     found: &mut Vec<Found>,
     authoring: Option<(&super::AuthoringObservation, &Location)>,
+    exact: Exact<'_>,
 ) -> Result<(Vec<ConjunctDraft>, Vec<ConjunctDraft>), StageFailure<SemanticCheckRefusal>> {
     let expression = &block.expression;
     let conjuncts = split_conjuncts(block);
@@ -2715,7 +2876,9 @@ fn check_match(
             match node.node() {
                 ExprNode::StepLabel { trace, label } => {
                     note_variable(&mut variable_names, trace);
-                    match step_read(trace, label, variables, declarations, at) {
+                    match step_read(trace, label, variables, declarations, at, exact)
+                        .map_err(stopped)?
+                    {
                         Ok(read) => {
                             if let Some((query, claim)) = authoring {
                                 query.hyper_trace_use(claim, trace, at, variables.alias_of(trace));
@@ -2725,7 +2888,8 @@ fn check_match(
                         Err(cause) => found.push(Found::Hyper(cause)),
                     }
                     if matches!(label, StepLabelForm::Operation)
-                        && !label_compared(node, trace, &parents, variables, declarations)
+                        && !label_compared(node, trace, &parents, variables, declarations, exact)
+                            .map_err(stopped)?
                     {
                         // The operation is misused by the comparison it
                         // sits in, so the conjunct is the refused span.
@@ -2733,23 +2897,25 @@ fn check_match(
                     }
                 }
                 ExprNode::Stutter => reads.push((StepRead::Stutter, None)),
-                ExprNode::Name(name) => match qualify(declarations, name) {
-                    Qualified::Operation(alias, key) => {
-                        if label_constant_of(node, &alias, &parents, variables) {
-                            let operation_text = lowering::operation_text_for_match(&key)?;
-                            labels.insert(name.name.clone(), operation_text);
-                        } else {
-                            found.push(Found::Hyper(HyperCause::BodyIllTyped { span: at }));
+                ExprNode::Name(name) => {
+                    match qualify(declarations, name, exact).map_err(stopped)? {
+                        Qualified::Operation(alias, key) => {
+                            if label_constant_of(node, &alias, &parents, variables) {
+                                let operation_text = lowering::operation_text_for_match(&key)?;
+                                labels.insert(name.name.clone(), operation_text);
+                            } else {
+                                found.push(Found::Hyper(HyperCause::BodyIllTyped { span: at }));
+                            }
+                        }
+                        Qualified::Nothing => found.push(Found::Hyper(HyperCause::BodyMissing {
+                            name: name.name.clone(),
+                            span: at,
+                        })),
+                        Qualified::Member | Qualified::Other => {
+                            found.push(Found::Hyper(HyperCause::MatchReadsState { span: at }));
                         }
                     }
-                    Qualified::Nothing => found.push(Found::Hyper(HyperCause::BodyMissing {
-                        name: name.name.clone(),
-                        span: at,
-                    })),
-                    Qualified::Member | Qualified::Other => {
-                        found.push(Found::Hyper(HyperCause::MatchReadsState { span: at }));
-                    }
-                },
+                }
                 ExprNode::Boolean(_)
                 | ExprNode::Absent
                 | ExprNode::Null
@@ -2829,7 +2995,10 @@ fn check_match(
         let mut slots: Vec<(StepRead, Option<String>)> = Vec::new();
         for read in &reads {
             if !matches!(read.0, StepRead::Stutter) && !slots.contains(read) {
-                slots.push(read.clone());
+                slots.push((
+                    copy_step_read(&read.0, exact).map_err(stopped)?,
+                    read.1.clone(),
+                ));
             }
         }
         let draft = ConjunctDraft {
@@ -2859,12 +3028,13 @@ fn label_compared(
     parents: &[Option<ExprId>],
     variables: &Variables<'_>,
     declarations: &HyperDeclarations<'_>,
-) -> bool {
+    exact: Exact<'_>,
+) -> Result<bool, Stop> {
     let Some(alias) = variables.alias_of(trace) else {
-        return true;
+        return Ok(true);
     };
     let Some(parent) = parents.get(node.id().index()).copied().flatten() else {
-        return false;
+        return Ok(false);
     };
     let ExprNode::Binary {
         operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
@@ -2872,10 +3042,10 @@ fn label_compared(
         right,
     } = node.tree().at(parent).node()
     else {
-        return false;
+        return Ok(false);
     };
     let other = if *left == node.id() { *right } else { *left };
-    match node.tree().at(other).node() {
+    Ok(match node.tree().at(other).node() {
         ExprNode::Stutter => true,
         ExprNode::StepLabel {
             trace: other,
@@ -2883,12 +3053,12 @@ fn label_compared(
         } => variables.alias_of(other) == Some(alias),
         // A name that is no operation is refused as the state read or the
         // missing name it is, not as a misused label.
-        ExprNode::Name(name) => match qualify(declarations, name) {
+        ExprNode::Name(name) => match qualify(declarations, name, exact)? {
             Qualified::Operation(written, _) => written == alias,
             Qualified::Nothing | Qualified::Member | Qualified::Other => true,
         },
         _ => false,
-    }
+    })
 }
 
 /// Whether the label constant `node` of the model `alias` is written as
@@ -2933,63 +3103,71 @@ fn step_read(
     variables: &Variables<'_>,
     declarations: &HyperDeclarations<'_>,
     span: Span,
-) -> Result<(StepRead, Option<String>), HyperCause> {
-    let alias = variables
-        .alias_of(trace)
-        .ok_or_else(|| HyperCause::UnknownTrace {
+    exact: Exact<'_>,
+) -> Result<Result<(StepRead, Option<String>), HyperCause>, Stop> {
+    let Some(alias) = variables.alias_of(trace) else {
+        return Ok(Err(HyperCause::UnknownTrace {
             name: trace.to_owned(),
             span,
-        })?;
-    match label {
-        StepLabelForm::Operation => Ok((
-            StepRead::Operation {
-                trace: trace.to_owned(),
-            },
-            None,
-        )),
-        StepLabelForm::Receiver => Ok((
-            StepRead::Receiver {
-                trace: trace.to_owned(),
-                object: receiver_object(declarations, alias)
-                    .ok_or(HyperCause::MatchReadsState { span })?,
-            },
-            None,
-        )),
+        }));
+    };
+    let (operation, parameter) = match label {
+        StepLabelForm::Operation => {
+            return Ok(Ok((
+                StepRead::Operation {
+                    trace: trace.to_owned(),
+                },
+                None,
+            )));
+        }
+        StepLabelForm::Receiver => {
+            return Ok(receiver_object(declarations, alias)
+                .map(|object| {
+                    (
+                        StepRead::Receiver {
+                            trace: trace.to_owned(),
+                            object,
+                        },
+                        None,
+                    )
+                })
+                .ok_or(HyperCause::MatchReadsState { span }));
+        }
         StepLabelForm::Argument {
             operation,
             parameter,
-        } => {
-            let unresolved = || HyperCause::UnresolvedStepLabel {
-                operation: operation.clone(),
-                span,
-            };
-            let name = NameForm {
-                name: format!("{alias}::{operation}"),
-                segments: vec![alias.to_owned(), operation.clone()].into(),
-                span,
-            };
-            let (resolved, declaration) =
-                resolve_operation(declarations, alias, &name).map_err(|_| unresolved())?;
-            let index = declaration
-                .parameters()
-                .iter()
-                .position(|(declared, _)| declared == parameter)
-                .ok_or_else(unresolved)?;
-            let (_, value_type) = &declaration.parameters()[index];
-            if !decodable_argument(value_type) {
-                return Err(HyperCause::BodyUnsupported { span });
-            }
-            Ok((
-                argument::read(
-                    trace.to_owned(),
-                    operation_key(declarations, alias, &resolved).ok_or_else(unresolved)?,
-                    index,
-                    declaration,
-                ),
-                Some(operation.clone()),
-            ))
-        }
+        } => (operation, parameter),
+    };
+    let unresolved = || HyperCause::UnresolvedStepLabel {
+        operation: operation.clone(),
+        span,
+    };
+    let name = NameForm {
+        name: format!("{alias}::{operation}"),
+        segments: vec![alias.to_owned(), operation.clone()].into(),
+        span,
+    };
+    let Ok((resolved, declaration)) = resolve_operation(declarations, alias, &name, exact)? else {
+        return Ok(Err(unresolved()));
+    };
+    let Some(index) = declaration
+        .parameters()
+        .iter()
+        .position(|(declared, _)| declared == parameter)
+    else {
+        return Ok(Err(unresolved()));
+    };
+    let (_, value_type) = &declaration.parameters()[index];
+    if !decodable_argument(value_type) {
+        return Ok(Err(HyperCause::BodyUnsupported { span }));
     }
+    let Some(key) = operation_key(declarations, alias, &resolved, exact)? else {
+        return Ok(Err(unresolved()));
+    };
+    Ok(Ok((
+        argument::read(trace.to_owned(), key, index, declaration, exact)?,
+        Some(operation.clone()),
+    )))
 }
 
 /// The one object type that declares every operation of the model of `alias`
@@ -3025,9 +3203,10 @@ fn checked_align_skip(
     aliases: &[String],
     declarations: &HyperDeclarations<'_>,
     found: &mut Vec<Found>,
-) -> Vec<OperationKey> {
+    exact: Exact<'_>,
+) -> Result<Vec<OperationKey>, Stop> {
     let Some(skip) = &form.align_skip else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if skip.operations.is_empty() {
         found.push(Found::Hyper(HyperCause::AlignSkipEmpty { span: skip.span }));
@@ -3041,9 +3220,10 @@ fn checked_align_skip(
             }));
             continue;
         }
-        let key = resolve_operation(declarations, alias, entry)
-            .ok()
-            .and_then(|(operation, _)| operation_key(declarations, alias, &operation));
+        let key = match resolve_operation(declarations, alias, entry, exact)? {
+            Ok((operation, _)) => operation_key(declarations, alias, &operation, exact)?,
+            Err(_) => None,
+        };
         match key {
             None => found.push(Found::Hyper(HyperCause::AlignSkipUnbound {
                 span: entry.span,
@@ -3070,7 +3250,7 @@ fn checked_align_skip(
             }));
         }
     }
-    keys
+    Ok(keys)
 }
 
 /// The form of a clause over `behaviours` under infinite-trace (ADR-023 section
@@ -3882,6 +4062,7 @@ fn check_relation(
     form: &ModelRelationForm,
     declarations: &HyperDeclarations<'_>,
     cx: &mut CheckContext<'_, HyperDeclarations<'_>>,
+    exact: Exact<'_>,
 ) -> Result<RelationDraft, StageFailure<SemanticCheckRefusal>> {
     let temporal = &declarations.temporal;
     let scope = temporal.scope;
@@ -3913,9 +4094,12 @@ fn check_relation(
             .split("::")
             .next()
             .unwrap_or_default();
-        let resolved = declarations
-            .model_of(alias)
-            .and_then(|_| resolve_operation(declarations, alias, &binding.operation).ok());
+        let resolved = match declarations.model_of(alias) {
+            Some(_) => resolve_operation(declarations, alias, &binding.operation, exact)
+                .map_err(stopped)?
+                .ok(),
+            None => None,
+        };
         let Some((operation, declaration)) = resolved else {
             found.push(Found::Hyper(HyperCause::ExecutionNotAnOperation {
                 name: binding.operation.name.clone(),
@@ -3923,16 +4107,19 @@ fn check_relation(
             }));
             continue;
         };
-        let Some(key) = operation_key(declarations, alias, &operation) else {
+        let Some(key) = operation_key(declarations, alias, &operation, exact).map_err(stopped)?
+        else {
             return Err(fault("execution-operation-keyed"));
         };
+        let copy = |value_type: &ValueType| {
+            value_type
+                .checked_copy(exact.bounds(), exact.storage())
+                .map_err(stopped)
+        };
         roots.push(ValueType::Reference(operation.declaring_type()));
-        roots.extend(
-            declaration
-                .parameters()
-                .iter()
-                .map(|(_, value_type)| value_type.clone()),
-        );
+        for (_, value_type) in declaration.parameters() {
+            roots.push(copy(value_type)?);
+        }
         let mut fields = BTreeMap::new();
         let self_slot = body_parameters.len();
         let self_type = ValueType::Reference(operation.declaring_type());
@@ -3945,19 +4132,19 @@ fn check_relation(
                 None,
             );
         }
-        fields.insert("self".to_owned(), (self_slot, self_type.clone()));
+        fields.insert("self".to_owned(), (self_slot, copy(&self_type)?));
         body_parameters.push((format!("{}.self", binding.variable.name), self_type));
         if let Some(result) = declaration.result() {
             let slot = body_parameters.len();
-            fields.insert("result".to_owned(), (slot, result.clone()));
-            body_parameters.push((format!("{}.result", binding.variable.name), result.clone()));
+            fields.insert("result".to_owned(), (slot, copy(result)?));
+            body_parameters.push((format!("{}.result", binding.variable.name), copy(result)?));
         }
         for (name, value_type) in declaration.parameters() {
             let slot = body_parameters.len();
-            fields.insert(name.clone(), (slot, value_type.clone()));
+            fields.insert(name.clone(), (slot, copy(value_type)?));
             body_parameters.push((
                 format!("{}.{}", binding.variable.name, name),
-                value_type.clone(),
+                copy(value_type)?,
             ));
         }
         execution_fields.insert(binding.variable.name.clone(), fields);
