@@ -44,7 +44,7 @@ use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::terminal::TerminalDeclaration;
 use filament_checked::model::terminal::TerminalKeys;
 use filament_exact::NodeKey;
-use filament_exact::{Origin, Role};
+use filament_exact::{Bounds, Origin, Role, Stop, StorageBudget};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -292,11 +292,17 @@ impl ProtocolReading {
     fn repeat_anchor(
         &self,
         repeat: filament_checked::model::protocol::ProtocolNodeId,
-    ) -> Option<OccurrenceKey> {
-        Some(OccurrenceKey::new(
-            self.node.clone()?,
-            Origin::new(Role::new("repeat"), u64::try_from(repeat.index()).ok()?),
-        ))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<OccurrenceKey>, Stop> {
+        let (Some(node), Ok(ordinal)) = (self.node.clone(), u64::try_from(repeat.index())) else {
+            return Ok(None);
+        };
+        let role = Role::construct("repeat".to_owned(), bounds, storage)?;
+        Ok(Some(OccurrenceKey::new(
+            node,
+            Origin::construct(role, ordinal, bounds, storage)?,
+        )))
     }
 }
 
@@ -415,11 +421,20 @@ impl SubjectReading {
     }
 
     /// The checked-node occurrence used to key a loop-proof item.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, unchanged.
     pub fn protocol_loop_anchor(
         &self,
         repeat: filament_checked::model::protocol::ProtocolNodeId,
-    ) -> Option<OccurrenceKey> {
-        self.protocol.as_ref()?.repeat_anchor(repeat)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<OccurrenceKey>, Stop> {
+        match self.protocol.as_ref() {
+            Some(protocol) => protocol.repeat_anchor(repeat, bounds, storage),
+            None => Ok(None),
+        }
     }
 
     /// FSpec FR-368 "Claim and anchor of a derived or refinement item": the
@@ -429,22 +444,30 @@ impl SubjectReading {
     /// the one selection it reads and that node's one occurrence, of role
     /// `generated` and ordinal 0 (FSpec FR-322-AC-132). A subject that
     /// reads no row or several has no anchor (FSpec FR-361-AC-17).
-    pub fn anchor(&self) -> Result<OccurrenceKey, NoAnchor> {
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, unchanged; a subject with no anchor is
+    /// `Ok(Err(NoAnchor))`.
+    pub fn anchor(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<OccurrenceKey, NoAnchor>, Stop> {
         if let Some(protocol) = &self.protocol {
-            return protocol
-                .node
-                .clone()
-                .map(OccurrenceKey::declaration)
-                .ok_or(NoAnchor::NoProtocolProfile);
+            return match protocol.node.clone() {
+                Some(node) => Ok(Ok(OccurrenceKey::declaration(node, bounds, storage)?)),
+                None => Ok(Err(NoAnchor::NoProtocolProfile)),
+            };
         }
         let mut roots = self.roots.iter();
-        match (roots.next(), roots.next()) {
-            (Some(root), None) => Ok(OccurrenceKey::generated(root.clone())),
+        Ok(match (roots.next(), roots.next()) {
+            (Some(root), None) => Ok(OccurrenceKey::generated(root.clone(), bounds, storage)?),
             (None, _) => Err(NoAnchor::NoSelection),
             (Some(_), Some(_)) => Err(NoAnchor::SeveralSelections {
                 rows: self.roots.len(),
             }),
-        }
+        })
     }
 }
 
@@ -606,7 +629,15 @@ mod tests {
     use super::{by_subject, ProtocolReading, SubjectReading};
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
+        let (bounds, storage) = crate::request::tests_limits();
+        NodeKey::construct(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            bounds,
+            storage,
+        )
+        .expect("fixture key")
     }
 
     #[trace("TC-650", "FR-205-AC-1")]

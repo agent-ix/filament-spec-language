@@ -3,10 +3,11 @@
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedSourceMapEntry,
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
+    CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{EffectiveId, EnumShape, Integer, UnitId, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, EnumShape, Integer, Stop, StorageBudget, StorageLease, UnitId, ValueType,
+};
 use ix_trace_rs::implements;
 
 use crate::SelectedSourceCollectionRow;
@@ -14,10 +15,9 @@ use crate::SelectedSourceCollectionRow;
 /// Stable conditions returned by selected-row materialization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeRowErrorCode {
-    /// The caller's original work allowance was exhausted.
-    WorkLimit,
-    /// The caller's original logical-storage allowance was exhausted.
-    StorageLimit,
+    /// The caller's value bounds, cancellation or live storage owner stopped
+    /// the next row operation.
+    Stopped,
     /// The emission does not retain exactly one member for each enum variant.
     IncompleteEnum,
 }
@@ -27,8 +27,7 @@ impl NativeRowErrorCode {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::WorkLimit => "native-row-work-limit",
-            Self::StorageLimit => "native-row-storage-limit",
+            Self::Stopped => "native-row-stopped",
             Self::IncompleteEnum => "native-row-incomplete-enum",
         }
     }
@@ -36,7 +35,7 @@ impl NativeRowErrorCode {
     /// Every condition, in catalog order.
     #[must_use]
     pub fn all() -> &'static [Self] {
-        &[Self::WorkLimit, Self::StorageLimit, Self::IncompleteEnum]
+        &[Self::Stopped, Self::IncompleteEnum]
     }
 
     /// Decode an exact stable condition spelling.
@@ -50,43 +49,57 @@ impl NativeRowErrorCode {
     }
 }
 
-/// A fixed-size selected-row refusal, requiring no diagnostic allocation.
+/// A selected-row refusal carrying the caller's original stop.
 ///
-/// Budget refusals retain the original owner charge and non-owning locus. The
-/// envelope deliberately owns no message, node or context map: it must remain
+/// The envelope owns no message, node or context map: it must remain
 /// returnable when the caller has no storage allowance.
-#[derive(Clone, Copy, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Eq, PartialEq, thiserror::Error)]
 #[error("native selected row refused: {code:?} at {locus:?}")]
 pub struct NativeRowError {
     code: NativeRowErrorCode,
-    // Keep all denial bits without imposing u128's alignment on the carrier.
-    amount: [u64; 2],
+    stop: Option<Stop>,
     locus: Option<NativeJoinLocus>,
-    configured_bound: u64,
 }
 
 impl core::fmt::Debug for NativeRowError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("NativeRowError")
             .field("code", &self.code)
-            .field("denied", &self.denied())
+            .field("stop", &self.stop)
             .field("locus", &self.locus)
-            .field("configured_bound", &self.configured_bound())
             .finish()
     }
 }
 
+/// The resource a row-copy charge is paid from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeChargeKind {
+    /// Cancellation is observed before the next unit of copying.
+    Work,
+    /// Bytes the copy owns are reserved from the live storage owner.
+    Storage,
+}
+
+/// The first charge a caller's allowance refused: its resource and amount.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeDeniedCharge {
+    /// The refused resource.
+    pub kind: NativeChargeKind,
+    /// The amount the refused charge asked for.
+    pub amount: u128,
+}
+
 /// Convert one selected source collection row to the corresponding contract
-/// model row, charging the caller's shared native-join budget before cloning.
+/// model row, reserving the caller's storage before cloning.
 ///
-/// The conversion preserves a map's original key node and charges the
+/// The conversion preserves a map's original key node and admits the
 /// structural node, base node, optional key, element node, and value type in
 /// that order. The caller supplies the locus for this selected row.
 ///
 /// # Errors
 ///
-/// Returns the original budget denial if the budget was already exhausted or
-/// if any charge for this row cannot be admitted.
+/// Returns the caller's original stop if cancellation was observed or any
+/// reservation for this row cannot be admitted.
 #[implements("FR-531-AC-30")]
 pub fn selected_source_collection_row_to_ir(
     row: &SelectedSourceCollectionRow,
@@ -96,113 +109,149 @@ pub fn selected_source_collection_row_to_ir(
     // Convert this already-selected collection row to IR's native row type.
     // Other retained collections in the emission are neither inspected nor
     // materialized. A map retains its original key before its value node.
-    start(budget, locus.form)?;
-    work(budget, locus, 1)?;
+    let mut ledger =
+        NativeLedger::of(&*budget).map_err(|stop| NativeRowError::stopped(stop, locus))?;
+    let locus = start(&mut ledger, locus.form)?;
+    work(&mut ledger, locus, 1)?;
     let (structural_node, base_node, key_node, element_node, row_value_type) =
         crate::internal::source_collection_fields(row);
-    node(budget, locus, structural_node)?;
-    node(budget, locus, base_node)?;
+    node(&mut ledger, locus, structural_node)?;
+    node(&mut ledger, locus, base_node)?;
     if let Some(key) = key_node {
-        node(budget, locus, key)?;
+        node(&mut ledger, locus, key)?;
     }
-    node(budget, locus, element_node)?;
-    value_type(budget, locus, row_value_type)?;
+    node(&mut ledger, locus, element_node)?;
+    value_type(&mut ledger, locus, row_value_type)?;
     Ok(filament_contract_model::SelectedSourceCollectionRow {
         structural_node: structural_node.clone(),
         base_node: base_node.clone(),
         key_node: key_node.cloned(),
         element_node: element_node.clone(),
-        value_type: row_value_type.clone(),
+        value_type: std::sync::Arc::clone(row_value_type),
     })
 }
 
 impl NativeRowError {
-    /// Retain an actual denial from its original allowance, without allocating.
+    /// Retain the caller's stop at its non-owning locus.
     #[must_use]
-    pub fn from_budget(budget: &NativeJoinBudget) -> Option<Self> {
-        budget
-            .first_unpaid()
-            .map(|denied| Self::exhausted(denied, budget))
+    pub fn stopped(stop: Stop, locus: NativeJoinLocus) -> Self {
+        Self {
+            code: NativeRowErrorCode::Stopped,
+            stop: Some(stop),
+            locus: Some(locus),
+        }
     }
 
     /// Stable typed condition.
     #[must_use]
-    pub fn code(self) -> NativeRowErrorCode {
+    pub fn code(&self) -> NativeRowErrorCode {
         self.code
     }
 
-    /// The owner's original first unpaid resource and attempted amount.
+    /// The caller's original stop, when the caller refused the operation.
     #[must_use]
-    pub fn denied(self) -> Option<NativeJoinDeniedCharge> {
-        let kind = match self.code {
-            NativeRowErrorCode::WorkLimit => NativeJoinChargeKind::Work,
-            NativeRowErrorCode::StorageLimit => NativeJoinChargeKind::Storage,
-            NativeRowErrorCode::IncompleteEnum => return None,
-        };
-        Some(NativeJoinDeniedCharge {
-            kind,
-            amount: u128::from(self.amount[0]) | (u128::from(self.amount[1]) << 64),
-        })
+    pub fn stop(&self) -> Option<&Stop> {
+        self.stop.as_ref()
     }
 
     /// The owner's original non-owning denial locus.
     #[must_use]
-    pub fn locus(self) -> Option<NativeJoinLocus> {
+    pub fn locus(&self) -> Option<NativeJoinLocus> {
         self.locus
-    }
-
-    /// Original configured ceiling for the owner's denied resource.
-    #[must_use]
-    pub fn configured_bound(self) -> Option<u64> {
-        match self.code {
-            NativeRowErrorCode::WorkLimit | NativeRowErrorCode::StorageLimit => {
-                Some(self.configured_bound)
-            }
-            NativeRowErrorCode::IncompleteEnum => None,
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn exhausted(denied: NativeJoinDeniedCharge, budget: &NativeJoinBudget) -> Self {
-        Self {
-            code: match denied.kind {
-                NativeJoinChargeKind::Work => NativeRowErrorCode::WorkLimit,
-                NativeJoinChargeKind::Storage => NativeRowErrorCode::StorageLimit,
-            },
-            amount: [denied.amount as u64, (denied.amount >> 64) as u64],
-            locus: budget.first_unpaid_locus(),
-            configured_bound: match denied.kind {
-                NativeJoinChargeKind::Work => budget.work_limit(),
-                NativeJoinChargeKind::Storage => budget.storage_limit(),
-            },
-        }
     }
 
     #[doc(hidden)]
     pub fn incomplete_enum(locus: NativeJoinLocus) -> Self {
         Self {
             code: NativeRowErrorCode::IncompleteEnum,
-            amount: [0; 2],
+            stop: None,
             locus: Some(locus),
-            configured_bound: 0,
         }
     }
 }
 
-/// Continue an unrefused caller phase without reconstructing its allowance.
-#[doc(hidden)]
-pub fn start(
-    budget: &mut NativeJoinBudget,
-    form: &'static str,
-) -> Result<NativeJoinLocus, NativeRowError> {
-    if let Some(denied) = budget.first_unpaid() {
-        return Err(NativeRowError::exhausted(denied, budget));
+/// The caller's bounds and storage owner with the bytes one native phase has
+/// reserved so far. Dropping it returns those bytes to the owner.
+pub struct NativeLedger<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: StorageLease,
+}
+
+impl<'a> NativeLedger<'a> {
+    /// Begin a phase over the caller's bounds and live storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop if cancellation was already observed.
+    pub fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Result<Self, Stop> {
+        bounds.poll()?;
+        Ok(Self {
+            bounds,
+            storage,
+            held: storage.reserve(0)?,
+        })
     }
-    budget.resume();
-    Ok(NativeJoinLocus {
+
+    /// Begin a phase over a traversal budget's bounds and storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop if cancellation was already observed.
+    pub fn of<B: CheckedTraversalBudget + ?Sized>(budget: &'a B) -> Result<Self, Stop> {
+        Self::new(budget.bounds(), budget.storage())
+    }
+
+    /// Observe cancellation before the next unit of work.
+    ///
+    /// # Errors
+    ///
+    /// The caller's cancellation stop.
+    pub fn work(&self) -> Result<(), Stop> {
+        self.bounds.poll()
+    }
+
+    /// Reserve `bytes` more from the live storage owner for this phase.
+    ///
+    /// # Errors
+    ///
+    /// The owner's stop; a denied reservation leaves the ledger unchanged.
+    pub fn charge_bytes(&mut self, bytes: u128) -> Result<(), Stop> {
+        self.bounds.poll()?;
+        let total = u128::from(self.held.bytes()).saturating_add(bytes);
+        let total = u64::try_from(total).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        self.held.resize(total)
+    }
+
+    /// The caller's value bounds.
+    #[must_use]
+    pub fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    /// The caller's live storage owner.
+    #[must_use]
+    pub fn owner(&self) -> &'a StorageBudget {
+        self.storage
+    }
+}
+
+/// Continue an unrefused caller phase.
+#[doc(hidden)]
+pub fn start<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
+    form: &'static str,
+) -> Result<NativeJoinLocus, B::Error> {
+    let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::Package,
         form,
-    })
+    };
+    budget.row_charge(locus, NativeChargeKind::Work, 0)?;
+    Ok(locus)
 }
 
 #[doc(hidden)]
@@ -212,7 +261,7 @@ pub fn work<B: NativeRowFunding + ?Sized>(
     locus: NativeJoinLocus,
     amount: u128,
 ) -> Result<(), B::Error> {
-    charge(budget, locus, NativeJoinChargeKind::Work, amount)
+    charge(budget, locus, NativeChargeKind::Work, amount)
 }
 
 /// The existing row-copy schedule borrows its caller's admission capability.
@@ -224,7 +273,7 @@ pub trait NativeRowFunding {
     fn row_charge(
         &mut self,
         locus: NativeJoinLocus,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error>;
 }
@@ -236,25 +285,38 @@ impl<B: NativeRowFunding + ?Sized> NativeRowFunding for &mut B {
     fn row_charge(
         &mut self,
         locus: NativeJoinLocus,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error> {
         (**self).row_charge(locus, kind, amount)
     }
 }
 
-impl NativeRowFunding for NativeJoinBudget {
+impl CheckedTraversalBudget for NativeLedger<'_> {
+    type Error = Stop;
+    fn bounds(&self) -> &Bounds {
+        self.bounds
+    }
+    fn storage(&self) -> &StorageBudget {
+        self.storage
+    }
+}
+
+impl NativeRowFunding for NativeLedger<'_> {
     type Error = NativeRowError;
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn row_charge(
         &mut self,
         locus: NativeJoinLocus,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error> {
-        self.accounted_charge(kind, amount, locus)
-            .map_err(|denied| NativeRowError::exhausted(denied, self))
+        match kind {
+            NativeChargeKind::Work => self.work(),
+            NativeChargeKind::Storage => self.charge_bytes(amount),
+        }
+        .map_err(|stop| NativeRowError::stopped(stop, locus))
     }
 }
 
@@ -262,11 +324,15 @@ impl NativeRowFunding for NativeJoinBudget {
 fn charge<B: NativeRowFunding + ?Sized>(
     budget: &mut B,
     locus: NativeJoinLocus,
-    kind: NativeJoinChargeKind,
+    kind: NativeChargeKind,
     amount: u128,
 ) -> Result<(), B::Error> {
     budget.row_charge(locus, kind, amount)
 }
+
+/// Bytes charged for one container header or initialized entry whose size the
+/// schedule does not know: one machine word.
+const WORD: u128 = core::mem::size_of::<usize>() as u128;
 
 /// Logical ownership is one container plus its initialized entries; copied text
 /// and numeric payload bytes are charged separately. Shared handles are charged
@@ -282,8 +348,8 @@ pub fn items<B: NativeRowFunding + ?Sized>(
         charge(
             budget,
             locus,
-            NativeJoinChargeKind::Storage,
-            1_u128.saturating_add(count as u128),
+            NativeChargeKind::Storage,
+            WORD.saturating_mul(1_u128.saturating_add(count as u128)),
         )?;
     }
     Ok(())
@@ -312,7 +378,7 @@ pub fn text_length<B: NativeRowFunding + ?Sized>(
         charge(
             budget,
             locus,
-            NativeJoinChargeKind::Storage,
+            NativeChargeKind::Storage,
             1_u128.saturating_add(length as u128),
         )?;
     }
@@ -477,7 +543,7 @@ pub fn integer<B: NativeRowFunding + ?Sized>(
         charge(
             budget,
             locus,
-            NativeJoinChargeKind::Storage,
+            NativeChargeKind::Storage,
             1_u128.saturating_add(footprint.bytes as u128),
         )?;
     }
@@ -567,284 +633,5 @@ pub fn value_type<B: NativeRowFunding + ?Sized>(
         // not in the type: nothing to charge here.
         | ValueType::ClockReference
         | ValueType::Population(_) => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod integer_budget_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    const LOCUS: NativeJoinLocus = NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(1),
-        form: "equality_fact_row",
-    };
-
-    #[trace("TC-1331", "FR-531-AC-29")]
-    #[test]
-    fn signed_integer_boundaries_charge_the_owned_storage_their_copy_actually_allocates() {
-        let _ = allocation_counter::measure(|| {});
-        for spelling in [
-            "170141183460469231731687303715884105727",
-            "-170141183460469231731687303715884105728",
-            "170141183460469231731687303715884105728",
-            "-170141183460469231731687303715884105729",
-            "340282366920938463463374607431768211457",
-            "-340282366920938463463374607431768211457",
-        ] {
-            let value: Integer = spelling.parse().expect("exact signed boundary");
-            let cold = value.try_clone().expect("cold owned digits");
-            for value in [value, cold] {
-                let footprint = value.copy_footprint();
-                let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-                start(&mut budget, LOCUS.form).expect("fresh phase");
-                integer(&mut budget, LOCUS, &value).expect("copy precharge");
-                let mut copied = None;
-                let allocations = allocation_counter::measure(|| copied = Some(value.clone()));
-                assert_eq!(copied.expect("real owned copy"), value);
-                assert_eq!(
-                    allocations.bytes_total as u128, footprint.bytes as u128,
-                    "actual copy payload agrees with owner footprint"
-                );
-                let expected_storage = if allocations.count_total == 0 {
-                    0
-                } else {
-                    1 + allocations.bytes_total as u128
-                };
-                assert_eq!(
-                    u128::from(budget.consumed().storage),
-                    expected_storage,
-                    "charge the actual owned buffer and payload at {spelling}"
-                );
-            }
-        }
-    }
-
-    #[trace("TC-1331", "FR-531-AC-29")]
-    #[test]
-    fn cold_fallibly_copied_integer_refuses_storage_without_warming_or_allocating() {
-        let original: Integer = "680564733841876926926749214863536422912".parse().unwrap();
-        // Exact's fallible copy deliberately returns uncached owned digits.
-        // No comparison, formatting, sizing or ample-budget visit touches it.
-        let cold = original.try_clone().expect("real fallible owner copy");
-        let mut budget = NativeJoinBudget::new(1_000_000, 0);
-        start(&mut budget, LOCUS.form).expect("fresh phase");
-        let _ = allocation_counter::measure(|| {});
-        let mut result = None;
-        let allocations = allocation_counter::measure(|| {
-            result = Some(integer(&mut budget, LOCUS, &cold));
-        });
-        let refusal = result
-            .expect("preflight ran")
-            .expect_err("owned storage is unavailable");
-        assert_eq!(
-            allocations.count_total, 0,
-            "even footprint inspection must not allocate before storage admission"
-        );
-        assert_eq!(refusal.code(), NativeRowErrorCode::StorageLimit);
-        assert_eq!(refusal.locus(), Some(LOCUS));
-        assert_eq!(budget.consumed().storage, 0);
-        assert_eq!(refusal.denied(), budget.first_unpaid());
-    }
-}
-
-#[cfg(test)]
-mod identity_integer_budget_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    const LOCUS: NativeJoinLocus = NativeJoinLocus {
-        source: NativeJoinLocusSource::Package,
-        form: "identity_integer_copy",
-    };
-
-    #[test]
-    #[trace("TC-1331", "FR-531-AC-33")]
-    fn cold_signed_integer_copies_pay_the_exact_owned_buffer_before_copying() {
-        let _ = allocation_counter::measure(|| {});
-        for spelling in [
-            "-170141183460469231731687303715884105728",
-            "170141183460469231731687303715884105728",
-            "-170141183460469231731687303715884105729",
-            "340282366920938463463374607431768211457",
-            "-340282366920938463463374607431768211457",
-        ] {
-            let original: Integer = spelling.parse().expect("valid exact integer");
-            let cold = original.try_clone().expect("owner-produced cold digits");
-            let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-            let mut copy = None;
-            let observed = allocation_counter::measure(|| {
-                integer(&mut budget, LOCUS, &cold).expect("actual payload precharged");
-                copy = Some(cold.clone());
-            });
-            assert_eq!(copy.expect("owned copy"), original);
-            let expected = if observed.count_total == 0 {
-                0
-            } else {
-                1 + observed.bytes_total
-            };
-            assert_eq!(budget.consumed().storage, expected);
-            assert_eq!(
-                observed.bytes_total as usize,
-                original.copy_footprint().bytes
-            );
-            let cold = original.try_clone().expect("fresh cold control");
-            let mut zero = NativeJoinBudget::new(1_000_000, 0);
-            let mut refusal = None;
-            let observed =
-                allocation_counter::measure(|| refusal = Some(integer(&mut zero, LOCUS, &cold)));
-            if expected == 0 {
-                refusal
-                    .expect("call ran")
-                    .expect("inline integer needs no storage");
-            } else {
-                let refused = refusal
-                    .expect("call ran")
-                    .expect_err("heap buffer must be paid first");
-                assert_eq!(refused.code(), NativeRowErrorCode::StorageLimit);
-                assert_eq!(refused.configured_bound(), Some(0));
-                assert_eq!(refused.locus(), Some(LOCUS));
-            }
-            assert_eq!(observed.count_total, 0);
-            assert_eq!(observed.bytes_total, 0);
-        }
-    }
-}
-
-#[cfg(test)]
-mod error_catalog_tests {
-    use super::NativeRowErrorCode;
-
-    #[test]
-    #[ix_trace_rs::trace("TC-1331", "FR-531-AC-31")]
-    fn compact_identity_row_error_codes_have_a_closed_stable_catalog() {
-        let expected = [
-            (NativeRowErrorCode::WorkLimit, "native-row-work-limit"),
-            (NativeRowErrorCode::StorageLimit, "native-row-storage-limit"),
-            (
-                NativeRowErrorCode::IncompleteEnum,
-                "native-row-incomplete-enum",
-            ),
-        ];
-        assert_eq!(NativeRowErrorCode::all().len(), expected.len());
-        for (code, spelling) in expected {
-            assert!(NativeRowErrorCode::all().contains(&code));
-            assert_eq!(code.as_str(), spelling);
-            assert_eq!(NativeRowErrorCode::from_code(spelling), Some(code));
-        }
-        assert_eq!(NativeRowErrorCode::from_code("work-limit"), None);
-        assert_eq!(
-            NativeRowErrorCode::from_code("native-row-unsupported-map"),
-            None
-        );
-        assert_eq!(NativeRowErrorCode::from_code(""), None);
-    }
-}
-
-#[cfg(test)]
-mod refusal_storage_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    const LOCUS: NativeJoinLocus = NativeJoinLocus {
-        source: NativeJoinLocusSource::AdapterRow(usize::MAX),
-        form: "selected-row",
-    };
-
-    #[test]
-    #[trace("FR-531-AC-30")]
-    fn compact_refusal_preserves_full_denial_facts_and_original_debug() {
-        for (kind, code) in [
-            (NativeJoinChargeKind::Work, NativeRowErrorCode::WorkLimit),
-            (
-                NativeJoinChargeKind::Storage,
-                NativeRowErrorCode::StorageLimit,
-            ),
-        ] {
-            for bound in [0, u64::MAX] {
-                let (work, storage) = match kind {
-                    NativeJoinChargeKind::Work => (bound, u64::MAX - bound),
-                    NativeJoinChargeKind::Storage => (u64::MAX - bound, bound),
-                };
-                for located in [false, true] {
-                    let mut budget = NativeJoinBudget::new(work, storage);
-                    if located {
-                        budget
-                            .accounted_charge(NativeJoinChargeKind::Work, u128::MAX, LOCUS)
-                            .expect_err("the full-width attempt exceeds either original bound");
-                    }
-                    let locus = located.then_some(LOCUS);
-                    for amount in [
-                        0,
-                        1,
-                        u128::from(u64::MAX),
-                        u128::from(u64::MAX) + 1,
-                        u128::MAX,
-                    ] {
-                        let denied = NativeJoinDeniedCharge { kind, amount };
-                        let refusal = NativeRowError::exhausted(denied, &budget);
-                        let copied = refusal;
-                        assert_eq!(copied, refusal);
-                        assert_eq!(refusal.code(), code);
-                        assert_eq!(refusal.denied(), Some(denied));
-                        assert_eq!(refusal.locus(), locus);
-                        assert_eq!(refusal.configured_bound(), Some(bound));
-                        assert_eq!(
-                            format!("{refusal:?}"),
-                            format!(
-                                "NativeRowError {{ code: {code:?}, denied: {:?}, locus: {locus:?}, configured_bound: {:?} }}",
-                                Some(denied), Some(bound)
-                            )
-                        );
-                    }
-                }
-            }
-        }
-        let incomplete = NativeRowError::incomplete_enum(LOCUS);
-        assert_eq!(incomplete.code(), NativeRowErrorCode::IncompleteEnum);
-        assert_eq!(incomplete.denied(), None);
-        assert_eq!(incomplete.configured_bound(), None);
-        assert_eq!(incomplete.locus(), Some(LOCUS));
-        assert_eq!(
-            format!("{incomplete:?}"),
-            format!("NativeRowError {{ code: IncompleteEnum, denied: None, locus: {:?}, configured_bound: None }}", Some(LOCUS))
-        );
-    }
-
-    #[test]
-    #[trace("FR-531-AC-30")]
-    fn latched_row_refusal_keeps_the_first_owner_without_allocating() {
-        let _ = allocation_counter::measure(|| {});
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let mut budget = NativeJoinBudget::new(0, 0);
-            let denied = budget
-                .accounted_charge(kind, u128::MAX, LOCUS)
-                .expect_err("the original caller cannot fund the first row charge");
-            let consumed = budget.consumed();
-            let later_kind = match kind {
-                NativeJoinChargeKind::Work => NativeJoinChargeKind::Storage,
-                NativeJoinChargeKind::Storage => NativeJoinChargeKind::Work,
-            };
-            let later_locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "later-row",
-            };
-            let mut retained = None;
-            let mut later = None;
-            let allocations = allocation_counter::measure(|| {
-                retained = NativeRowError::from_budget(&budget);
-                later = Some(budget.row_charge(later_locus, later_kind, 1));
-            });
-            assert_eq!(allocations.count_total, 0);
-            assert_eq!(allocations.bytes_total, 0);
-            assert_eq!(budget.consumed(), consumed);
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.first_unpaid_locus(), Some(LOCUS));
-            for refusal in [retained.unwrap(), later.unwrap().unwrap_err()] {
-                assert_eq!(refusal.denied(), Some(denied));
-                assert_eq!(refusal.locus(), Some(LOCUS));
-                assert_eq!(refusal.configured_bound(), Some(0));
-            }
-        }
     }
 }

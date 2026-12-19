@@ -244,6 +244,26 @@ impl FiniteBound {
         Ok(Self::Variants { members })
     }
 
+    /// A copy of this bound under the caller's bounds, cancellation and live
+    /// storage owner (the kernel's `checked_copy` for the integer range).
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop when the caller's limits refuse the copy.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        bounds.poll()?;
+        Ok(match self {
+            Self::Cardinality { maximum } => Self::Cardinality { maximum: *maximum },
+            Self::IntegerRange(interval) => {
+                Self::IntegerRange(interval.checked_copy(bounds, storage)?)
+            }
+            Self::Depth { maximum } => Self::Depth { maximum: *maximum },
+            Self::Variants { members } => Self::Variants {
+                members: members.clone(),
+            },
+        })
+    }
+
     /// Which variant this is.
     pub fn kind(&self) -> FiniteBoundKind {
         match self {
@@ -310,6 +330,20 @@ impl ProofBound {
             domain,
             kind,
             bound,
+        })
+    }
+
+    /// A copy of this proof bound under the caller's bounds, cancellation and
+    /// live storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop when the caller's limits refuse the copy.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            domain: self.domain.clone(),
+            kind: self.kind,
+            bound: self.bound.checked_copy(bounds, storage)?,
         })
     }
 

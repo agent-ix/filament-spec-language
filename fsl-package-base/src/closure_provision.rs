@@ -8,7 +8,7 @@ use fsl_semantics::library::LibraryName;
 use crate::Emission;
 
 /// Emissions supplied for dependencies of one package read.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct ClosureProvision {
     emissions: BTreeMap<LibraryName, Emission>,
     root_evidence: CheckedPackageEvidence,

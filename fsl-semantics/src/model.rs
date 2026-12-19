@@ -119,7 +119,7 @@ pub mod intake {
         read_domain_package, read_records, read_value_type,
         selected_exact_declaration_row_matches_node, selected_exact_field_row_matches_node,
         selected_exact_identities_from_rows, type_identity_segment, variant_case_identity,
-        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel,
+        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel, ReadFailure,
         OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels,
         SelectedModelsParts, TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
     };
@@ -210,14 +210,14 @@ pub mod observation {
     };
     #[cfg(any(test, feature = "test-support"))]
     pub use fsl_semantics_model::model::observation::{
-        admit_leaf_for_test, admit_leaf_using_for_test, model_views_for_test,
+        admit_leaf_for_test, model_views_for_test,
         ObservationFixtureRefusal, RawObject, RawPopulation, RawTypeIdentity, References,
     };
     /// Observation-document admission helpers and unit-name/identity lookups.
     pub mod document {
         #[cfg(any(test, feature = "test-support"))]
         pub use fsl_semantics_model::model::observation::document::{
-            admit_leaf_for_test, admit_leaf_using_for_test, admit_parameters_for_test,
+            admit_leaf_for_test, admit_parameters_for_test,
             ObservationFixtureRefusal,
         };
         pub use fsl_semantics_model::model::observation::document::{
