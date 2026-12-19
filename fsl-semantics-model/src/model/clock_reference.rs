@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The place-id codec shared by clock-reference evaluation and admission.
 
-use filament_exact::{ObjectId, ObjectReference, Value};
+use filament_exact::{
+    Bounds, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, Stop, StorageBudget,
+    Value,
+};
+use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 
 mod membership;
@@ -29,12 +33,27 @@ pub struct PlaceRow {
     pub maximum: String,
 }
 
+/// The package of the native clock target.
+const CLOCK_PACKAGE: &str = "filament/native";
+/// The declaration node of the native clock target.
+const CLOCK_NODE: &str = "Clock";
+
 /// Effective object type identity carried by a canonical clock-place reference.
-pub fn clock_reference_target() -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
-    )
+///
+/// # Errors
+/// The kernel stop of building the identity under the caller's bounds and
+/// storage.
+pub fn clock_reference_target(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<EffectiveId, Stop> {
+    let original = OriginalDeclarationKey::construct(
+        CLOCK_PACKAGE.to_owned(),
+        CLOCK_NODE.to_owned(),
+        bounds,
+        storage,
+    )?;
+    EffectiveId::construct(None, original, bounds, storage)
 }
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71).
@@ -49,30 +68,13 @@ pub mod normalization;
 /// Normalized typed clock paths shared by the source and admitted routes.
 pub mod path;
 
-/// Whether the target type is the native clock reference's exact target.
-pub fn is_clock_type(target: &filament_exact::EffectiveId) -> bool {
-    target == &clock_reference_target()
-}
-
-/// Compare the canonical native target without constructing another identity.
-///
-/// # Errors
-/// The caller refuses an actual inspection or text comparison.
+/// Whether the target type is the native clock reference's exact target,
+/// compared on its owner chain without constructing another identity.
 #[implements("FR-230-AC-45", "FR-226-AC-13")]
-pub fn is_clock_type_with(
-    target: &filament_exact::EffectiveId,
-    budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
-) -> Result<bool, filament_exact::ReservationDenied> {
-    budget.work(1)?;
-    let [original] = target.owner_chain() else {
-        return Ok(false);
-    };
-    Ok(
-        crate::model::key::text_equal_with_work(original.package(), "filament/native", &mut |n| {
-            budget.work(n)
-        })? && crate::model::key::text_equal_with_work(original.node(), "Clock", &mut |n| {
-            budget.work(n)
-        })?,
+pub fn is_clock_type(target: &EffectiveId) -> bool {
+    matches!(
+        target.owner_chain(),
+        [original] if original.package() == CLOCK_PACKAGE && original.node() == CLOCK_NODE
     )
 }
 
@@ -86,42 +88,49 @@ pub fn reference_type() -> filament_exact::ValueType {
 /// This uses type provenance independently of the remaining Clock paths, so
 /// removing the last Clock does not turn a same-scope stale path into a
 /// disagreement with the authenticated model scope.
+///
+/// # Errors
+/// The kernel stop of a conformance check under the caller's bounds.
 pub fn is_declared_owner_scope(
     scope: &identity::DeclarationScope,
     owner: &ObjectReference,
     declarations: &normalization::ClockDeclarationTable,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> bool {
-    types.object_types().any(|declaration| {
-        let target = declaration.key();
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    for declaration in types.object_types() {
+        bounds.poll()?;
+        let target = declaration.key_ref();
         let original = target.original();
         let key = filament_checked::key::DeclarationKey {
             package: original.package().to_owned(),
             node: original.node().to_owned(),
         };
-        declarations.source_declarations().catalog_scope(&key) == Some(scope)
-            && types.conforms(owner.object_type().clone(), target)
-    })
+        if declarations.source_declarations().catalog_scope(&key) == Some(scope)
+            && types.conforms(owner.object_type(), target, bounds, storage)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-/// Budgeted counterpart used by the check crate's clock-scope regression.
+/// The same owner-scope check with every comparison polling the caller's
+/// cancellation, used by the check crate's clock-scope regression.
+///
+/// # Errors
+/// The kernel stop of the caller's bounds or storage.
 #[cfg(feature = "test-support")]
-pub fn is_declared_owner_scope_with_budget<B>(
+pub fn is_declared_owner_scope_with_budget(
     scope: &identity::DeclarationScope,
     owner: &ObjectReference,
     declarations: &normalization::ClockDeclarationTable,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    budget: &mut B,
-) -> Result<
-    bool,
-    identity::IdentityError<crate::model::object_environment::ReferenceOriginProjectionError>,
->
-where
-    B: fsl_foundation::budget::DiagnosticPreparationBudget
-        + crate::model::footprint::FootprintBudget
-        + ?Sized,
-{
-    membership::Check::new(Some(budget)).owner_scope(scope, owner, declarations, types)
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, identity::IdentityError> {
+    membership::Check::new(bounds, storage).owner_scope(scope, owner, declarations, types)
 }
 
 /// Checked declaration context retained for the trusted same-run Rust-state
@@ -139,32 +148,28 @@ impl DeclaredClockPlaces {
     }
 
     /// Retain the exact checked declaration table once for model observations.
-    pub fn with_declaration_table(
-        table: &normalization::ClockDeclarationTable,
-    ) -> Self {
+    pub fn with_declaration_table(table: &normalization::ClockDeclarationTable) -> Self {
         Self {
             declarations: table.clone(),
         }
     }
 
-    /// Validate a same-run reference with the original preparation owner.
+    /// Validate a same-run reference, polling the caller's cancellation at
+    /// every comparison and reserving the decoded identity against `storage`.
     ///
     /// # Errors
-    /// The first caller admission or native codec refusal, without replacing it.
+    /// The kernel stop of the caller's bounds or storage, or the native
+    /// codec refusal, without replacing it.
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
-    pub fn contains_with_budget<B>(
+    pub fn contains_with_budget(
         &self,
         reference: &ObjectReference,
         owner: &ObjectReference,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        budget: &mut B,
-    ) -> Result<bool, crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
-    {
-        membership::Check::new(Some(budget))
+        types: &TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, crate::model::observation::ObservationPreparationError> {
+        membership::Check::new(bounds, storage)
             .contains(&self.declarations, reference, owner, types)
             .map_err(membership::error)
     }
@@ -172,21 +177,26 @@ impl DeclaredClockPlaces {
     /// Check a reference already produced or admitted within this model run.
     /// The caller has the real owner from that run. Population membership of
     /// hostile raw input belongs to raw admission, never to this trusted seam.
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance check under the caller's bounds.
     pub fn contains(
         &self,
         reference: &ObjectReference,
         owner: &ObjectReference,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-    ) -> bool {
+        types: &TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         if !is_clock_type(reference.object_type()) || reference.universe() != owner.universe() {
-            return false;
+            return Ok(false);
         }
         let text = reference.object().as_str();
         let limit = u64::try_from(text.len()).unwrap_or(u64::MAX);
         let Ok(identity) =
             identity::PlaceIdentity::decode(text, filament_canonical::Limits::new(limit))
         else {
-            return false;
+            return Ok(false);
         };
         is_declared_identity(
             &identity,
@@ -194,6 +204,8 @@ impl DeclaredClockPlaces {
             owner,
             &self.declarations,
             types,
+            bounds,
+            storage,
         )
     }
 }
@@ -205,37 +217,59 @@ impl DeclaredClockPlaces {
 /// The outer K2 universe and native Clock target are retained by
 /// [`encode_identity`]; callers validating an existing typed reference check
 /// those outer fields as well. Raw admission obtains them from its real owner.
+///
+/// # Errors
+/// The kernel stop of a conformance check under the caller's bounds.
 pub fn is_declared_identity(
     identity: &identity::PlaceIdentity,
     population: &identity::DeclarationScope,
     owner: &ObjectReference,
     declarations: &normalization::ClockDeclarationTable,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> bool {
-    is_declared_template(identity, population, owner, declarations, types)
-        && has_valid_selectors(identity)
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    Ok(is_declared_template(
+        identity,
+        population,
+        owner,
+        declarations,
+        types,
+        bounds,
+        storage,
+    )? && has_valid_selectors(identity))
 }
 
 /// Whether the identity names a declared clock-place template of `owner` in
 /// `population`, whatever its selectors (the half of [`is_declared_identity`]
 /// whose failure is a dangling place).
+///
+/// # Errors
+/// The kernel stop of a conformance check under the caller's bounds.
 pub fn is_declared_template(
     identity: &identity::PlaceIdentity,
     population: &identity::DeclarationScope,
     owner: &ObjectReference,
     declarations: &normalization::ClockDeclarationTable,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> bool {
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     if &identity.population != population
         || identity.owner != owner.object().as_str()
         || declarations.origin(&identity.template).is_none()
     {
-        return false;
+        return Ok(false);
     }
-    declarations.run_places().any(|(_, place)| {
-        place.template.as_ref() == &identity.template
-            && types.conforms(owner.object_type().clone(), place.owner.clone())
-    })
+    for (_, place) in declarations.run_places() {
+        bounds.poll()?;
+        if place.template.as_ref() == &identity.template
+            && types.conforms(owner.object_type(), &place.owner, bounds, storage)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the identity's selectors are exactly those the declared template
@@ -319,94 +353,87 @@ pub(crate) fn references_in<'a>(
     references
 }
 
-/// Collect native Clock leaves under the original caller's admission policy.
+/// Collect native Clock leaves with cancellation polled at every step and
+/// the work stack and result reserved against `storage` before they grow.
 ///
 /// # Errors
-/// The first refusal occurs before its stack/result allocation or inspection.
+/// The kernel stop of the caller's bounds or storage, before the stack or
+/// result allocation it refuses.
 #[implements("FR-226-AC-13")]
-pub(crate) fn references_in_with_budget<'a, B>(
+pub(crate) fn references_in_with_budget<'a>(
     values: impl IntoIterator<Item = &'a Value>,
-    budget: &mut B,
-) -> Result<Vec<&'a ObjectReference>, crate::model::observation::ObservationPreparationError>
-where
-    B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
-{
-    use crate::model::observation::ObservationPreparationError as Error;
-    fn push<T, B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized>(
-        output: &mut Vec<T>,
-        value: T,
-        budget: &mut B,
-    ) -> Result<(), Error> {
-        budget
-            .reserve(std::mem::size_of::<T>())
-            .map_err(|_| Error::Denied)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<&'a ObjectReference>, crate::model::observation::ObservationPreparationError> {
+    use filament_exact::{Needed, PhysicalStop, StorageLease};
+
+    fn push<T>(output: &mut Vec<T>, value: T, lease: &mut StorageLease) -> Result<(), Stop> {
         if output.len() == output.capacity() {
-            let requested = output
-                .len()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
-                .ok_or(Error::SizeOverflow)?;
-            budget
-                .permit_allocation(requested)
-                .map_err(|_| Error::Denied)?;
-            output
-                .try_reserve_exact(1)
-                .map_err(|_| Error::Allocation { requested })?;
+            let unrepresentable = || {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                })
+            };
+            let bytes = u64::try_from(std::mem::size_of::<T>()).map_err(|_| unrepresentable())?;
+            let total = lease
+                .bytes()
+                .checked_add(bytes)
+                .ok_or_else(unrepresentable)?;
+            lease.resize(total)?;
+            output.try_reserve_exact(1).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: std::mem::size_of::<T>(),
+                })
+            })?;
         }
         output.push(value);
         Ok(())
     }
-    fn extend<T, B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized>(
+    fn extend<T>(
         output: &mut Vec<T>,
         values: impl IntoIterator<Item = T>,
-        budget: &mut B,
-    ) -> Result<(), Error> {
-        let mut input = values.into_iter();
-        loop {
-            budget.work(1).map_err(|_| Error::Denied)?;
-            let Some(value) = input.next() else {
-                return Ok(());
-            };
-            push(output, value, budget)?;
+        bounds: &Bounds,
+        lease: &mut StorageLease,
+    ) -> Result<(), Stop> {
+        for value in values {
+            bounds.poll()?;
+            push(output, value, lease)?;
         }
+        Ok(())
     }
+    let mut lease = storage.reserve(0)?;
     let mut pending = Vec::new();
-    extend(&mut pending, values, budget)?;
+    extend(&mut pending, values, bounds, &mut lease)?;
     let mut references = Vec::new();
     loop {
-        budget.work(1).map_err(|_| Error::Denied)?;
+        bounds.poll()?;
         let Some(value) = pending.pop() else {
             break;
         };
         match value {
             Value::Reference(reference) => {
-                if is_clock_type_with(reference.object_type(), budget).map_err(|_| Error::Denied)? {
-                    push(&mut references, reference, budget)?;
+                if is_clock_type(reference.object_type()) {
+                    push(&mut references, reference, &mut lease)?;
                 }
             }
-            Value::Option(option) => extend(&mut pending, option.payload(), budget)?,
-            Value::Collection(collection) => extend(&mut pending, collection.elements(), budget)?,
-            Value::Composite(composite) => {
-                let mut slots = composite.slots().iter();
-                loop {
-                    budget.work(1).map_err(|_| Error::Denied)?;
-                    let Some(slot) = slots.next() else {
-                        break;
-                    };
-                    if let filament_exact::FieldValue::Present(value) = slot {
-                        push(&mut pending, value, budget)?;
-                    }
-                }
+            Value::Option(option) => extend(&mut pending, option.payload(), bounds, &mut lease)?,
+            Value::Collection(collection) => {
+                extend(&mut pending, collection.elements(), bounds, &mut lease)?
             }
-            Value::Union(union) => extend(&mut pending, union.payload(), budget)?,
+            Value::Composite(composite) => extend(
+                &mut pending,
+                composite.slots().iter().filter_map(|slot| match slot {
+                    filament_exact::FieldValue::Present(value) => Some(value),
+                    _ => None,
+                }),
+                bounds,
+                &mut lease,
+            )?,
+            Value::Union(union) => extend(&mut pending, union.payload(), bounds, &mut lease)?,
             Value::Map(map) => {
-                let mut entries = map.entries().iter();
-                loop {
-                    budget.work(1).map_err(|_| Error::Denied)?;
-                    let Some((key, value)) = entries.next() else {
-                        break;
-                    };
-                    extend(&mut pending, [key, value], budget)?;
+                for (key, value) in map.entries() {
+                    bounds.poll()?;
+                    extend(&mut pending, [key, value], bounds, &mut lease)?;
                 }
             }
             Value::Boolean(_)
@@ -436,48 +463,48 @@ where
 ///
 /// # Errors
 /// The canonical codec's exact refusal, including its caller-supplied byte
-/// bound, or a malformed identity whose local owner key does not match.
+/// bound, a malformed identity whose local owner key does not match, or the
+/// kernel stop of building the reference under the caller's bounds.
 pub fn encode_identity(
     owner: &ObjectReference,
     identity: &identity::PlaceIdentity,
     limits: filament_canonical::Limits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ObjectReference, identity::IdentityError> {
     if identity.owner != owner.object().as_str() {
         return Err(identity::IdentityError::Malformed);
     }
     let encoded = identity.encode(limits)?;
-    let object = ObjectId::new(encoded).map_err(|_| identity::IdentityError::Malformed)?;
-    Ok(ObjectReference::new(
+    let object = ObjectId::construct(encoded, bounds, storage)?;
+    Ok(ObjectReference::construct(
         owner.universe().clone(),
-        clock_reference_target(),
+        clock_reference_target(bounds, storage)?,
         object,
-    ))
+        bounds,
+        storage,
+    )?)
 }
 
-/// Encode the original place text for the actual owner using the caller's
-/// existing work/storage admission. The caller retains that owner's K2
-/// universe when constructing a Clock value; this function clones no owner
-/// or target identity and does not substitute transport validation.
+/// Encode the place text for the actual owner with cancellation polled and
+/// every temporary and the output reserved against `storage`. The caller
+/// retains that owner's K2 universe when constructing a Clock value; this
+/// function clones no owner or target identity and does not substitute
+/// transport validation.
 ///
 /// # Errors
-/// The original malformed/canonical identity refusal, including a caller
-/// denial. Native work and initialized lengths use their original native
-/// events; physical-capacity permission is not a logical retained debit.
+/// The malformed/canonical identity refusal, or the kernel stop of the
+/// caller's bounds or storage.
 #[implements("FR-230-AC-43", "FR-226-AC-13")]
 pub fn encode_identity_text_with(
     owner: &ObjectReference,
     identity: &identity::PlaceIdentity,
     limits: filament_canonical::Limits,
-    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<String, identity::IdentityError> {
-    validate_identity_owner(owner, identity, &mut || {
-        budget.work(1).map_err(|_| {
-            identity::IdentityError::Canonical(filament_canonical::Error::ReservationDenied {
-                requested: 0,
-            })
-        })
-    })?;
-    identity.encode_with_preparation(limits, budget)
+    validate_identity_owner(owner, identity, &mut || Ok(bounds.poll()?))?;
+    identity.encode_with_preparation(limits, bounds, storage)
 }
 
 #[implements("FR-230-AC-43", "FR-226-AC-13")]
