@@ -97,11 +97,22 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
         ],
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the package normalizes");
     };
-    let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+    let model = AdmittedModel::new(
+        &package,
+        &view,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    )
+    .expect("the view is the package's own");
     let places = model.clock_places();
     let named: Vec<String> = places.iter().map(|place| place.name()).collect();
     assert!(named.contains(&"m.[key]".to_owned()), "{named:?}");
@@ -181,18 +192,29 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the package normalizes");
     };
-    let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+    let model = AdmittedModel::new(
+        &package,
+        &view,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    )
+    .expect("the view is the package's own");
     let call = view.type_identities()[&key("Call")].clone();
     let map_of = |keys: ValueType| {
-        ValueType::Map(std::sync::Arc::new(
+        crate::check::test_exact::map_of(
             MapType::new(keys, ValueType::Integer, None).expect("a leaf key"),
-        ))
+        )
     };
-    let types = TypeEnvironment::new(
+    let types = crate::check::test_exact::type_environment(
         [],
         [ObjectTypeDeclaration::new(
             call,
@@ -203,8 +225,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
                 FieldDeclaration::new("mb", map_of(ValueType::Boolean), Presence::Required),
             ],
         )],
-    )
-    .expect("the object type admits");
+    );
     let scope = scope_with(types, Vec::new());
     let fields: Vec<_> = clock_fields(&model);
     assert_eq!(fields.len(), 3);
@@ -234,21 +255,19 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
         .clock_places(&fields, model_node, &location)
         .expect("the places lower");
     let expected = |lowering: &mut Lowering<'_>, keys: &ValueType| {
-        lowering
+        crate::check::test_exact::key_text(&lowering
             .map_key_node(keys, &location)
             .expect("the key node")
             .admitted()
             .cloned()
-            .expect("an admitted key node")
-            .to_string()
+            .expect("an admitted key node"))
     };
     let text = expected(&mut lowering, &ValueType::String);
     let integer = expected(&mut lowering, &ValueType::Integer);
     let boolean = expected(&mut lowering, &ValueType::Boolean);
-    let native_string = lowering
+    let native_string = crate::check::test_exact::key_text(&lowering
         .type_node(&ValueType::String, &location)
-        .expect("the native string node")
-        .to_string();
+        .expect("the native string node"));
     assert_ne!(text, native_string, "Text is not the native string node");
     let graph = lowering.finish(&location).expect("lowering finishes").graph;
     // Each place's field name and the digest its slot step's selector
@@ -298,11 +317,13 @@ fn a_native_scalar_map_key_renders_as_its_bare_name() {
         (ValueType::Timestamp, "Timestamp"),
         (ValueType::Bytes, "Bytes"),
     ] {
-        let map = ValueType::Map(std::sync::Arc::new(
+        let map = crate::check::test_exact::map_of(
             MapType::new(key, ValueType::Integer, None).expect("a leaf key"),
-        ));
+        );
         assert_eq!(
-            clock_type_identity(&map, |_| None).as_deref(),
+            clock_type_identity(&map, |_| None, crate::check::test_exact::exact())
+                .expect("within the fixture limits")
+                .as_deref(),
             Some(format!("Map<{name}, ix://filament/native/Integer>").as_str())
         );
     }
