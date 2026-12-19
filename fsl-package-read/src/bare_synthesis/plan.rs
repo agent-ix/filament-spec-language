@@ -106,8 +106,9 @@ impl BarePackage<'_> {
                 return Err(bad());
             };
             let parameter = reference(over).ok_or_else(bad)?;
-            if arguments.len() != 6 || caller.node_kind(package, parameter)?
-                != Some(CheckedNodeKind::Value(ValueForm::Parameter))
+            if arguments.len() != 6
+                || caller.node_kind(package, parameter)?
+                    != Some(CheckedNodeKind::Value(ValueForm::Parameter))
             {
                 return Err(bad());
             }
@@ -117,8 +118,10 @@ impl BarePackage<'_> {
             return Err(PlanSynthesisReadFailure::Input(original));
         }
         crate::reader_protocol_projection::preparation_finish(
-            &caller, projected.map_err(|original| admission.error(original)),
-        ).map_err(PlanSynthesisReadFailure::Projection)
+            &caller,
+            projected.map_err(|original| admission.error(original)),
+        )
+        .map_err(PlanSynthesisReadFailure::Projection)
     }
 
     /// Identify the selected native domain view by its authenticated object identity.
@@ -130,9 +133,11 @@ impl BarePackage<'_> {
         models: Option<&'a [fsl_semantics::model::intake::NormalizedModel]>,
         input: &mut InputPreparation<'_>,
     ) -> Result<&'a fsl_semantics::model::normalize::EffectiveView, PlanSynthesisReadFailure> {
-        let malformed = |locus| PlanSynthesisReadFailure::Shape(
-            fsl_semantics::check::PackagePlanAdmissionFailure::Malformed(locus),
-        );
+        let malformed = |locus| {
+            PlanSynthesisReadFailure::Shape(
+                fsl_semantics::check::PackagePlanAdmissionFailure::Malformed(locus),
+            )
+        };
         let models = models.ok_or_else(|| malformed("missing-model-views"))?;
         if !synthesis.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
@@ -147,9 +152,7 @@ impl BarePackage<'_> {
                 let view = model.view();
                 for (key, identity) in view.type_identities() {
                     input.work(0)?;
-                    if grammar == identity
-                        && view.model_index().is_object_type(key)
-                    {
+                    if grammar == identity && view.model_index().is_object_type(key) {
                         if selected.is_some_and(|found| !std::ptr::eq(found, view)) {
                             return Ok(None);
                         }
@@ -182,13 +185,22 @@ impl BarePackage<'_> {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
         }
         let (Some(grammar), Some(candidate)) = (synthesis.grammar(), synthesis.plan_type()) else {
-            return Err(PlanSynthesisReadFailure::Shape(PackagePlanAdmissionFailure::Malformed(
-                "missing-plan-grammar",
-            )));
+            return Err(PlanSynthesisReadFailure::Shape(
+                PackagePlanAdmissionFailure::Malformed("missing-plan-grammar"),
+            ));
         };
         fsl_semantics::check::admit_package_plan(
-            world.types(), world.enum_members(), view, operations, probabilities,
-            grammar, candidate, source, field_model, input.bounds(), input.storage_owner(),
+            world.types(),
+            world.enum_members(),
+            view,
+            operations,
+            probabilities,
+            grammar,
+            candidate,
+            source,
+            field_model,
+            input.bounds(),
+            input.storage_owner(),
         )
         .map_err(PlanSynthesisReadFailure::from_stop)?
         .map_err(PlanSynthesisReadFailure::Shape)
@@ -220,6 +232,8 @@ impl BarePackage<'_> {
             name,
             graph,
             &admission,
+            crate::reader_protocol_projection::ReaderProvision::bounds(&caller),
+            crate::reader_protocol_projection::ReaderProvision::storage_budget(&caller),
             || {
                 BareWalker::new_with_retained_graph(
                     self.package(),
@@ -229,15 +243,20 @@ impl BarePackage<'_> {
                     self.dependency_views(),
                     graph,
                     &lookup,
-                ).map_err(|original| {
+                )
+                .map_err(|original| {
                     BareProtocolPreparationError::Identity(
-                        crate::reader_protocol_projection::native_index::diagnostic_failure(original),
+                        crate::reader_protocol_projection::native_index::diagnostic_failure(
+                            original,
+                        ),
                     )
                 })
             },
             |projection, root, _node| {
                 if projection.has_unrepresented_types_with(world.types(), &caller)? {
-                    return Err(admission.missing_type(self.package().name(), admission.key_copy(root)?)?);
+                    return Err(
+                        admission.missing_type(self.package().name(), admission.key_copy(root)?)?
+                    );
                 }
                 Ok(())
             },
@@ -246,8 +265,10 @@ impl BarePackage<'_> {
             return Err(PlanSynthesisReadFailure::Input(original));
         }
         crate::reader_protocol_projection::preparation_finish(
-            &caller, projected.map_err(|original| admission.error(original)),
-        ).map_err(PlanSynthesisReadFailure::Projection)
+            &caller,
+            projected.map_err(|original| admission.error(original)),
+        )
+        .map_err(PlanSynthesisReadFailure::Projection)
     }
 
     /// Read a selected state-model plan declaration using the original world,
@@ -484,7 +505,9 @@ fn read_plan_population_bounds(
         if caller.node_kind(package, declared)?
             != Some(CheckedNodeKind::Relation(RelationForm::Population))
             || caller.node_kind(package, domain)?
-                != Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::ModelPopulation))
+                != Some(CheckedNodeKind::BoundedDomain(
+                    BoundedDomainForm::ModelPopulation,
+                ))
         {
             return Err(malformed());
         }
@@ -495,11 +518,11 @@ fn read_plan_population_bounds(
             }
         }
         let declared = caller.key(graph, declared)?;
-        let (original, catalog_members) = bare.population_types_with(&declared, caller)?
+        let (original, catalog_members) = bare
+            .population_types_with(&declared, caller)?
             .ok_or_else(&malformed)?;
-        let (member, maximum) = admission.map_projection_result(
-            walker.plan_population_descriptor_with(domain, caller),
-        )?;
+        let (member, maximum) = admission
+            .map_projection_result(walker.plan_population_descriptor_with(domain, caller))?;
         let (ValueType::Reference(member), Some(maximum)) = (&member, maximum) else {
             return Err(malformed());
         };
@@ -513,10 +536,16 @@ fn read_plan_population_bounds(
         if !agreed {
             return Err(malformed());
         }
-        admission.push(&mut bounds, (DeclarationKey {
-            package: caller.text(&original.package)?,
-            node: caller.text(&original.node)?,
-        }, maximum))?;
+        admission.push(
+            &mut bounds,
+            (
+                DeclarationKey {
+                    package: caller.text(&original.package)?,
+                    node: caller.text(&original.node)?,
+                },
+                maximum,
+            ),
+        )?;
     }
     Ok(bounds)
 }

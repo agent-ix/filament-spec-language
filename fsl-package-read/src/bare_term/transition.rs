@@ -69,6 +69,8 @@ impl BarePackage<'_> {
                     &row.name,
                     graph,
                     &admission,
+                    crate::reader_protocol_projection::ReaderProvision::bounds(caller),
+                    crate::reader_protocol_projection::ReaderProvision::storage_budget(caller),
                     Some((&row.occurrence, index)),
                     || {
                         Ok(|root: &NodeKey, keys: &[NodeKey], owner| {

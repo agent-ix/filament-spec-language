@@ -336,7 +336,7 @@ impl BarePackage<'_> {
             Mode::<BareClauseRefusal>::Bare,
             |_, _, _| Ok(()),
         )?
-            .form(claim)
+        .form(claim)
     }
 
     /// Read the same package facts, lending the form's work and storage
@@ -577,7 +577,11 @@ impl BarePackage<'_> {
                     if kind.direction().is_some() =>
                 {
                     budget.visit()?;
-                    Some(checked_interval(interval).ok_or_else(|| malformed(claim))?)
+                    Some(
+                        checked_interval(interval, budget.bounds, budget.owner)
+                            .map_err(BareClauseRefusal::from)?
+                            .ok_or_else(|| malformed(claim))?,
+                    )
                 }
                 Some(_) => return Err(pending(entry.node, "hyper-interval").into()),
             };
@@ -685,7 +689,10 @@ impl BarePackage<'_> {
                     {
                         return Err(malformed(claim).into());
                     }
-                    slots_by_node.insert((*id).clone(), normal::HyperNormalSlot::Ordinary(parameter, trace));
+                    slots_by_node.insert(
+                        (*id).clone(),
+                        normal::HyperNormalSlot::Ordinary(parameter, trace),
+                    );
                     continue;
                 }
             }

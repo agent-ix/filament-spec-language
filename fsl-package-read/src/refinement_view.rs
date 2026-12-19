@@ -290,8 +290,12 @@ impl crate::BarePackage<'_> {
         term: &CheckedTerm,
         region: &CheckedSourceRegion,
         world: &crate::BareWorld,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
-        self.project_refinement_row_with_parameter(term, None, region, world, false)
+        self.project_refinement_row_with_parameter(
+            term, None, region, world, false, bounds, storage,
+        )
     }
 
     /// Project one argument expression of an admitted refinement step,
@@ -302,8 +306,18 @@ impl crate::BarePackage<'_> {
         receiver: &CheckedTerm,
         region: &CheckedSourceRegion,
         world: &crate::BareWorld,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
-        self.project_refinement_row_with_parameter(term, Some(receiver), region, world, true)
+        self.project_refinement_row_with_parameter(
+            term,
+            Some(receiver),
+            region,
+            world,
+            true,
+            bounds,
+            storage,
+        )
     }
 
     #[ix_trace_rs::string_edge]
@@ -314,6 +328,8 @@ impl crate::BarePackage<'_> {
         region: &CheckedSourceRegion,
         world: &crate::BareWorld,
         allow_operation_parameter: bool,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
         use RefinementViewCode as Code;
         let unsupported = |code, fact| RefinementViewRefusal::new(code, fact);
@@ -418,7 +434,12 @@ impl crate::BarePackage<'_> {
             .project_term(&root, &binders, owner)
             .map_err(crate::bare_term::walk_failure)
             .map_err(RefinementRowRefusal::Projection)?;
-        if projection.has_unrepresented_types(world.types()) {
+        if projection
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(unsupported(Code::Expression, "mapping type representation").into());
         }
         Ok(projection)

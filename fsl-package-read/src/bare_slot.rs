@@ -231,6 +231,40 @@ impl BareSelectionFailure {
             }
         }
     }
+
+    /// The caller's bounds, cancellation or storage stopped the read of the
+    /// package-level phase `form`; the stop is carried, never a finding.
+    pub(crate) fn stopped(form: &'static str) -> impl Fn(filament_exact::Stop) -> Self {
+        move |stop| {
+            Self::NativeJoin(fsl_package_base::NativeJoinFailure::Rows(
+                crate::row_ledger::stopped(form)(stop),
+            ))
+        }
+    }
+
+    /// A structural-key failure at `form`: a stop is carried as
+    /// [`Self::stopped`], any other key failure is the fault `form`.
+    pub(crate) fn wire(
+        form: &'static str,
+    ) -> impl Fn(fsl_package_base::wire_id::WireIdError) -> Self {
+        move |error| match error {
+            fsl_package_base::wire_id::WireIdError::Stopped(stop) => Self::stopped(form)(stop),
+            _ => fault(form).into(),
+        }
+    }
+
+    /// A walker index failure at `form`: a stop is carried as
+    /// [`Self::stopped`], any other preparation failure is the fault `form`.
+    pub(crate) fn walker(
+        form: &'static str,
+    ) -> impl Fn(fsl_package_base::wire_id::WireGraphPreparationError) -> Self {
+        move |error| match error {
+            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop) => {
+                Self::stopped(form)(stop)
+            }
+            _ => fault(form).into(),
+        }
+    }
 }
 
 impl From<SlotSelectionFailure> for BareSelectionFailure {
@@ -828,12 +862,14 @@ impl<'p> BarePackage<'p> {
                 "source-operation-clause-has-structural-key",
             ))
         })?;
-        Ok(self.project_source_clause_function(&function_key)?)
+        Ok(self.project_source_clause_function(&function_key, ledger.bounds(), ledger.owner())?)
     }
 
     fn project_source_clause_function(
         &self,
         node: &NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
         let identities = self
             .source_object_effective_ids()
@@ -847,6 +883,8 @@ impl<'p> BarePackage<'p> {
             Some(&declarations),
             true,
             None,
+            bounds,
+            storage,
         )?
         .ok_or_else(|| SlotSelectionFailure::MissingNode(node.clone()).into())
     }
@@ -857,8 +895,10 @@ impl<'p> BarePackage<'p> {
     pub fn protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ValueType, BareSelectionFailure> {
-        self.read_protocol_parameter_type(binder, false, None)
+        self.read_protocol_parameter_type(binder, false, None, bounds, storage)
     }
 
     /// Read against the same authenticated source identities as the enclosing inventory.
@@ -867,8 +907,10 @@ impl<'p> BarePackage<'p> {
         &self,
         binder: &CheckedNodeId,
         source_object_ids: &BTreeMap<CheckedNodeId, filament_exact::EffectiveId>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ValueType, BareSelectionFailure> {
-        self.read_protocol_parameter_type(binder, false, Some(source_object_ids))
+        self.read_protocol_parameter_type(binder, false, Some(source_object_ids), bounds, storage)
     }
 
     /// The admitted activation record type, including declared bounds and
@@ -880,8 +922,10 @@ impl<'p> BarePackage<'p> {
     pub fn protocol_activation_record_type(
         &self,
         binder: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ValueType, BareSelectionFailure> {
-        self.read_protocol_parameter_type(binder, true, None)
+        self.read_protocol_parameter_type(binder, true, None, bounds, storage)
     }
 
     #[implements("FR-1048-AC-5", "FR-940-AC-77")]
@@ -890,10 +934,14 @@ impl<'p> BarePackage<'p> {
         binder: &CheckedNodeId,
         read_declaration: bool,
         source_object_ids: Option<&BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ValueType, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         let nodes: BTreeMap<&CheckedNodeId, &Node> = package
             .resolved_graph()
             .nodes
@@ -924,9 +972,9 @@ impl<'p> BarePackage<'p> {
         match value_type {
             Ok(value_type) => Ok(value_type),
             Err(TypeError::Unsupported) => {
-                let key = graph
-                    .key(binder)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?;
+                let key = graph.key(binder, bounds, storage).map_err(
+                    crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                )?;
                 Err(BareSelectionFailure::Unsupported(Box::new(
                     UnsupportedView::missing_type(package.name(), key),
                 )))
@@ -951,8 +999,10 @@ impl<'p> BarePackage<'p> {
     pub fn select_protocol_slot(
         &self,
         descriptor: &ProtocolSlotDescriptor,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSlot, BareSelectionFailure> {
-        self.select_protocol_expression(descriptor, false)
+        self.select_protocol_expression(descriptor, false, bounds, storage)
     }
 
     /// Select a checker premise from its admitted repeat without admitting a
@@ -965,12 +1015,16 @@ impl<'p> BarePackage<'p> {
         &self,
         repeat: &NodeKey,
         kind: ProtocolProofKind,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareProtocolProof, BareSelectionFailure> {
         let expression = self.select_protocol_expression(
             &ProtocolSlotDescriptor::new(repeat.clone(), kind.member(), None),
             true,
+            bounds,
+            storage,
         )?;
-        let projection = self.project_protocol_slot(&expression)?;
+        let projection = self.project_protocol_slot(&expression, bounds, storage)?;
         let value_type = projection
             .value_type(projection.root())
             .cloned()
@@ -989,8 +1043,10 @@ impl<'p> BarePackage<'p> {
     pub fn project_protocol_proof(
         &self,
         proof: &BareProtocolProof,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
-        self.project_protocol_slot(&proof.expression)
+        self.project_protocol_slot(&proof.expression, bounds, storage)
     }
 
     #[implements("FR-1048-AC-1", "FR-1048-AC-4")]
@@ -998,27 +1054,36 @@ impl<'p> BarePackage<'p> {
         &self,
         descriptor: &ProtocolSlotDescriptor,
         checker: bool,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSlot, BareSelectionFailure> {
         let package = self.package();
         let (_, identities) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         let admission = preparation::SlotAdmission(None);
-        let (node, operation) =
-            match self.select_protocol_node_using(descriptor, &graph, &admission) {
-                Ok(selected) => selected,
-                Err(preparation::SlotFailure::Selection(original)) => return Err(original),
-                Err(preparation::SlotFailure::Admission(_)) => {
-                    unreachable!("ordinary node selection has no preparation caller")
-                }
-            };
+        let (node, operation) = match self
+            .select_protocol_node_using(descriptor, &graph, &admission, bounds, storage)
+        {
+            Ok(selected) => selected,
+            Err(preparation::SlotFailure::Selection(original)) => return Err(original),
+            Err(preparation::SlotFailure::Admission(_)) => {
+                unreachable!("ordinary node selection has no preparation caller")
+            }
+        };
         let walker = BareWalker::new(
             package,
             identities,
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         match self.select_protocol_slot_for_node_using(
             descriptor,
             &walker,
@@ -1026,6 +1091,8 @@ impl<'p> BarePackage<'p> {
             &admission,
             (node, operation),
             checker,
+            bounds,
+            storage,
         ) {
             Ok(slot) => Ok(slot),
             Err(preparation::SlotFailure::Selection(original)) => Err(original),
@@ -1067,7 +1134,7 @@ impl<'p> BarePackage<'p> {
         let admission = preparation::SlotAdmission(Some(&caller));
         let result = (|| {
             let slot = self
-                .select_protocol_slot_using(descriptor, &walker, &admission)
+                .select_protocol_slot_using(descriptor, &walker, &admission, bounds, storage)
                 .map_err(|original| admission.error(original))?;
             let mut binders = Vec::new();
             for source in slot.sources() {
@@ -1106,9 +1173,12 @@ impl<'p> BarePackage<'p> {
         descriptor: &ProtocolSlotDescriptor,
         walker: &BareWalker<'_>,
         admission: &preparation::SlotAdmission<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSlot, preparation::SlotFailure> {
         let graph = walker.graph();
-        let (node, operation) = self.select_protocol_node_using(descriptor, graph, admission)?;
+        let (node, operation) =
+            self.select_protocol_node_using(descriptor, graph, admission, bounds, storage)?;
         self.select_protocol_slot_for_node_using(
             descriptor,
             walker,
@@ -1116,6 +1186,8 @@ impl<'p> BarePackage<'p> {
             admission,
             (node, operation),
             false,
+            bounds,
+            storage,
         )
     }
 
@@ -1125,6 +1197,8 @@ impl<'p> BarePackage<'p> {
         descriptor: &ProtocolSlotDescriptor,
         graph: &crate::wire_id::WireGraph,
         admission: &preparation::SlotAdmission<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(&Node, ControlOperation), preparation::SlotFailure> {
         let package = self.package();
         let mut selected: Option<&Node> = None;
@@ -1135,9 +1209,9 @@ impl<'p> BarePackage<'p> {
             admission.work(1)?;
             let key = match admission.0 {
                 Some(caller) => caller.key(graph, &node.node_id)?,
-                None => graph
-                    .key(&node.node_id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+                None => graph.key(&node.node_id, bounds, storage).map_err(
+                    crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                )?,
             };
             let matches = match admission.0 {
                 Some(caller) => caller.compare_keys(&key, descriptor.node())?.is_eq(),
@@ -1187,6 +1261,8 @@ impl<'p> BarePackage<'p> {
         admission: &preparation::SlotAdmission<'_>,
         slot: (&Node, ControlOperation),
         checker: bool,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSlot, preparation::SlotFailure> {
         let (node, op) = slot;
         let package = self.package();
@@ -1216,15 +1292,18 @@ impl<'p> BarePackage<'p> {
         )
         .with_projection_rows(walker.index.projection_rows());
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
-            self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)
+            self.resolve_protocol_slot_using(
+                descriptor, node, op, &reader, admission, checker, bounds, storage,
+            )
         };
         let slot = resolve(descriptor)?;
-        let root = match admission.0 {
-            Some(caller) => caller.key(graph, slot.root)?,
-            None => graph
-                .key(slot.root)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?,
-        };
+        let root =
+            match admission.0 {
+                Some(caller) => caller.key(graph, slot.root)?,
+                None => graph.key(slot.root, bounds, storage).map_err(
+                    crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                )?,
+            };
         let visits = |root: &NodeKey,
                       sources: &[BareSource]|
          -> Result<ReaderVisitCounts, preparation::SlotFailure> {
@@ -1366,6 +1445,8 @@ impl<'p> BarePackage<'p> {
         reader: &TypeReader<'node>,
         admission: &preparation::SlotAdmission<'_>,
         checker: bool,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Resolved<'node>, preparation::SlotFailure> {
         let package = reader.admitted;
         let graph = reader.graph;
@@ -1408,12 +1489,13 @@ impl<'p> BarePackage<'p> {
         let mut sources: Vec<BareSource> = Vec::new();
         for binder in found {
             let id = &binder.node_id;
-            let key = match admission.0 {
-                Some(caller) => caller.key(graph, id)?,
-                None => graph
-                    .key(id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
-            };
+            let key =
+                match admission.0 {
+                    Some(caller) => caller.key(graph, id)?,
+                    None => graph.key(id, bounds, storage).map_err(
+                        crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                    )?,
+                };
             let name = admission
                 .group(&binder.body, "name")?
                 .and_then(|term| text(term));
@@ -1552,6 +1634,8 @@ impl<'p> BarePackage<'p> {
     pub fn project_protocol_slot(
         &self,
         slot: &BareSlot,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
         let (_supply, identities) = self.witness()?;
         let walker = BareWalker::new(
@@ -1560,8 +1644,12 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?
         .with_populations(self);
         let binders: Vec<NodeKey> = slot
             .sources()
@@ -1579,8 +1667,13 @@ impl<'p> BarePackage<'p> {
                 WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
                 WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
             })?;
-        let world = self.world()?;
-        if projection.has_unrepresented_types(world.types()) {
+        let world = self.world(bounds, storage)?;
+        if projection
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 UnsupportedView::missing_type(self.package().name(), slot.root().clone()),
             )));
@@ -1598,8 +1691,10 @@ impl<'p> BarePackage<'p> {
     pub fn project_function(
         &self,
         name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        self.project_selected_function(FunctionSelector::Name(name))
+        self.project_selected_function(FunctionSelector::Name(name), bounds, storage)
     }
 
     /// [`Self::project_function`] for the function `AnalysisView::value_function`
@@ -1612,11 +1707,13 @@ impl<'p> BarePackage<'p> {
     pub fn project_value_function(
         &self,
         function: &crate::ValueFunction,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
         let Some(key) = self.node_key(&function.node) else {
             return Ok(None);
         };
-        self.project_selected_function(FunctionSelector::Node(&key))
+        self.project_selected_function(FunctionSelector::Node(&key), bounds, storage)
     }
 
     /// Project the selected value function using this owner's retained world.
@@ -1722,8 +1819,10 @@ impl<'p> BarePackage<'p> {
     pub fn function_body(
         &self,
         name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
-        self.selected_function_body(FunctionSelector::Name(name))
+        self.selected_function_body(FunctionSelector::Name(name), bounds, storage)
     }
 
     /// [`Self::function_body`] for the function `AnalysisView::value_function`
@@ -1736,16 +1835,20 @@ impl<'p> BarePackage<'p> {
     pub fn value_function_body(
         &self,
         function: &crate::ValueFunction,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
         let Some(key) = self.node_key(&function.node) else {
             return Ok(None);
         };
-        self.selected_function_body(FunctionSelector::Node(&key))
+        self.selected_function_body(FunctionSelector::Node(&key), bounds, storage)
     }
 
     fn selected_function_body(
         &self,
         function: FunctionSelector<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
         let (_, identities) = self.witness()?;
         let walker = BareWalker::new(
@@ -1754,10 +1857,14 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         walker
-            .function_body(function)
+            .function_body(function, bounds, storage)
             .map_err(|failure| SlotSelectionFailure::Fault(failure).into())
     }
 
@@ -1772,16 +1879,22 @@ impl<'p> BarePackage<'p> {
     pub fn project_clause_function(
         &self,
         node: &NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
-        self.project_selected_function(FunctionSelector::Node(node))?
+        self.project_selected_function(FunctionSelector::Node(node), bounds, storage)?
             .ok_or_else(|| SlotSelectionFailure::MissingNode(node.clone()).into())
     }
 
     fn project_selected_function(
         &self,
         function: FunctionSelector<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        self.project_selected_function_with_source_objects(function, None, None, false, None)
+        self.project_selected_function_with_source_objects(
+            function, None, None, false, None, bounds, storage,
+        )
     }
 
     fn project_selected_function_with_source_objects(
@@ -1795,6 +1908,8 @@ impl<'p> BarePackage<'p> {
         >,
         include_source_objects_in_world: bool,
         prepared_world: Option<&crate::BareWorld>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
         let (_, identities) = self.witness()?;
         let walker = BareWalker::new(
@@ -1803,8 +1918,12 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?
         .with_source_objects(source_object_ids, source_object_declarations);
         let world = || {
             if let Some(world) = prepared_world {
@@ -1848,7 +1967,7 @@ impl<'p> BarePackage<'p> {
             }
         }
         let projection = walker
-            .project_function(function)
+            .project_function(function, bounds, storage)
             .map_err(|failure| match failure {
                 WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
                 WalkFailure::FunctionParameterType { position, view } => {
@@ -1887,7 +2006,12 @@ impl<'p> BarePackage<'p> {
                 });
             }
         }
-        if projection.has_unrepresented_types(world.types()) {
+        if projection
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 UnsupportedView::missing_type(self.package().name(), selected.clone()),
             )));

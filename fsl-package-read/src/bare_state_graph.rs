@@ -70,11 +70,18 @@ impl<'p> BarePackage<'p> {
     pub fn direct_dense_state_graph_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PackageStateGraphForm, BareClauseRefusal> {
-        self.state_graph_claim_form(claim)
+        self.state_graph_claim_form(claim, bounds, storage)
     }
 
-    fn state_graph_parts(&self, claim: &OccurrenceKey) -> Result<Parts<'p>, BareSelectionFailure> {
+    fn state_graph_parts(
+        &self,
+        claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Parts<'p>, BareSelectionFailure> {
         let package = self.package();
         self.witness()?;
         let missing =
@@ -82,7 +89,9 @@ impl<'p> BarePackage<'p> {
         let root = resolve_state_graph_root(package, claim)
             .map_err(|failure| BareSelectionFailure::from(SlotSelectionFailure::Fault(failure)))?
             .map_err(|_| missing())?;
-        let node = self.node_by_key(claim.node())?.ok_or_else(missing)?;
+        let node = self
+            .node_by_key(claim.node(), bounds, storage)?
+            .ok_or_else(missing)?;
         let ordinal = claim.origin().ordinal();
         let row = package
             .claim_names()
@@ -100,13 +109,17 @@ impl<'p> BarePackage<'p> {
     pub(crate) fn node_by_key(
         &self,
         key: &NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<&'p CheckedSemanticNodeV2>, BareSelectionFailure> {
         let package = self.package();
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         for node in &package.resolved_graph().nodes {
-            let found = graph
-                .key(&node.node_id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?;
+            let found = graph.key(&node.node_id, bounds, storage).map_err(
+                crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+            )?;
             if found == *key {
                 return Ok(Some(node));
             }
@@ -142,8 +155,10 @@ impl<'p> BarePackage<'p> {
     pub fn state_graph_claim_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PackageStateGraphForm, BareClauseRefusal> {
-        let parts = self.state_graph_parts(claim)?;
+        let parts = self.state_graph_parts(claim, bounds, storage)?;
         let malformed = || {
             BareClauseRefusal::from(BareSelectionFailure::from(
                 SlotSelectionFailure::MalformedNode(claim.node().clone()),
@@ -152,7 +167,9 @@ impl<'p> BarePackage<'p> {
         let over = match parts.root.over() {
             None => None,
             Some(key) => {
-                let parameter = self.node_by_key(key)?.ok_or_else(malformed)?;
+                let parameter = self
+                    .node_by_key(key, bounds, storage)?
+                    .ok_or_else(malformed)?;
                 let name = group_member(&parameter.body, "name")
                     .and_then(text)
                     .ok_or_else(malformed)?;
@@ -184,11 +201,13 @@ impl<'p> BarePackage<'p> {
             .into_iter()
             .chain([(PredicateRole::Target, parts.root.target())]);
         for (role, key) in roles {
-            let node = self.node_by_key(key)?.ok_or_else(malformed)?;
+            let node = self
+                .node_by_key(key, bounds, storage)?
+                .ok_or_else(malformed)?;
             predicates.push(match self.predicate_shape(node).ok_or_else(malformed)? {
                 Shape::ConstantTrue => PackageStatePredicate::ConstantTrue { role },
                 Shape::Expression => {
-                    let read = self.project_state_graph_predicate(claim, role)?;
+                    let read = self.project_state_graph_predicate(claim, role, bounds, storage)?;
                     let index = crate::bare_term::declaration_index(
                         self.package(),
                         &parts.node.node_id,
@@ -234,9 +253,11 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &OccurrenceKey,
         role: PredicateRole,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
         let package = self.package();
-        let parts = self.state_graph_parts(claim)?;
+        let parts = self.state_graph_parts(claim, bounds, storage)?;
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
@@ -245,14 +266,18 @@ impl<'p> BarePackage<'p> {
             PredicateRole::Target => Some(parts.root.target()),
         }
         .ok_or_else(malformed)?;
-        let predicate = self.node_by_key(key)?.ok_or_else(malformed)?;
+        let predicate = self
+            .node_by_key(key, bounds, storage)?
+            .ok_or_else(malformed)?;
         if !matches!(self.predicate_shape(predicate), Some(Shape::Expression)) {
             return Err(malformed());
         }
         let mut keys = Vec::new();
         let mut names = Vec::new();
         if let Some(over) = parts.root.over() {
-            let parameter = self.node_by_key(over)?.ok_or_else(malformed)?;
+            let parameter = self
+                .node_by_key(over, bounds, storage)?
+                .ok_or_else(malformed)?;
             names.push(
                 group_member(&parameter.body, "name")
                     .and_then(text)
@@ -272,8 +297,12 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         let projection = walker
             .project_term(
                 key,
@@ -283,8 +312,13 @@ impl<'p> BarePackage<'p> {
                 },
             )
             .map_err(walk_failure)?;
-        let world = self.world()?;
-        if projection.has_unrepresented_types(world.types()) {
+        let world = self.world(bounds, storage)?;
+        if projection
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 UnsupportedView::missing_type(package.name(), key.clone()),
             )));

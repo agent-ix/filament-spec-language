@@ -68,11 +68,15 @@ impl BarePackage<'_> {
     /// [`BareSelectionFailure`] when a row's nodes, model type or condition
     /// do not read.
     #[implements("FR-940-AC-75")]
-    pub fn terminal_declarations(&self) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
+    pub fn terminal_declarations(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
         if self.package().terminal_rows().is_empty() {
             return Ok(Vec::new());
         }
-        self.terminal_declarations_in(&self.world()?)
+        self.terminal_declarations_in(&self.world(bounds, storage)?, bounds, storage)
     }
 
     /// Read terminal predicates against the original prepared model world,
@@ -81,18 +85,24 @@ impl BarePackage<'_> {
     pub fn terminal_declarations_in(
         &self,
         world: &crate::BareWorld,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
         let package = self.package();
         let rows = package.terminal_rows();
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         let key =
             |id: &filament_contract_model::CheckedNodeId| -> Result<NodeKey, BareSelectionFailure> {
                 graph
-                    .key(id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))
+                    .key(id, bounds, storage)
+                    .map_err(crate::BareSelectionFailure::wire(
+                        "bare-package-has-structural-keys",
+                    ))
             };
         let (_supply, identities) = self.witness()?;
         let walker = BareWalker::new(
@@ -101,8 +111,12 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(crate::protocol_selection::SlotSelectionFailure::Fault)?
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?
         .with_populations(self);
         let mut terminals = Vec::with_capacity(rows.len());
         for row in rows {
@@ -189,7 +203,12 @@ impl BarePackage<'_> {
                             },
                         )
                         .map_err(walk_failure)?;
-                    if projection.has_unrepresented_types(world.types()) {
+                    if projection
+                        .has_unrepresented_types(world.types(), bounds, storage)
+                        .map_err(crate::BareSelectionFailure::stopped(
+                            "bare-type-representation",
+                        ))?
+                    {
                         return Err(BareSelectionFailure::Unsupported(Box::new(
                             UnsupportedView::missing_type(package.name(), condition),
                         )));

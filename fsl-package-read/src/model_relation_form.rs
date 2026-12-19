@@ -226,6 +226,8 @@ impl crate::BarePackage<'_> {
     pub fn project_model_relation(
         &self,
         form: &PackageModelRelationForm,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareModelRelation, crate::BareSelectionFailure> {
         use crate::protocol_selection::SlotSelectionFailure;
         use crate::protocol_view::{group_member, text};
@@ -294,8 +296,12 @@ impl crate::BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         let body = self.node_key(&form.body.body).ok_or_else(malformed)?;
         let projection = walker
             .project_term(

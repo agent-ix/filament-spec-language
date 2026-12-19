@@ -98,14 +98,24 @@ impl BarePackage<'_> {
     ///
     /// A [`ProbabilisticReadFault`] when an admitted node's body does not
     /// read, which admission rules out.
-    pub fn probabilistic(&self) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
-        read(self.package())
+    pub fn probabilistic(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
+        read(self.package(), bounds, storage)
     }
 }
 
-fn read(package: &CheckedPackageV2) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
+fn read(
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
     let fault = ProbabilisticReadFault;
-    let graph = wire_graph(package).map_err(|_| fault("node-ids-rebuild-structural-keys"))?;
+    let graph = wire_graph(package, bounds, storage).map_err(crate::BareSelectionFailure::wire(
+        "node-ids-rebuild-structural-keys",
+    ))?;
     let key = |term: &CheckedTerm| match term {
         CheckedTerm::Reference { target } => graph.key(target).ok(),
         _ => None,

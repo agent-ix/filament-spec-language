@@ -62,6 +62,8 @@ impl BarePackage<'_> {
         &self,
         claim: &OccurrenceKey,
         condition: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareClauseRefusal> {
         let form = self.projection_inputs(claim)?;
         let conjunct = form
@@ -76,8 +78,12 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(crate::protocol_selection::SlotSelectionFailure::Fault)
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))
         .map_err(crate::BareSelectionFailure::from)?
         .with_populations(self);
         let projection = walker
@@ -110,6 +116,8 @@ impl BarePackage<'_> {
         &self,
         claim: &OccurrenceKey,
         atom: usize,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareHyperTerm, BareClauseRefusal> {
         let form = self.projection_inputs(claim)?;
         let (_, root, _) = form
@@ -191,8 +199,12 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(crate::protocol_selection::SlotSelectionFailure::Fault)
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))
         .map_err(crate::BareSelectionFailure::from)?
         .with_populations(self);
         let projection = walker
