@@ -76,14 +76,7 @@ pub fn read_with_cancel(
     maximum: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<u8>, AdmissionError> {
-    let poll = || match cancel.cause() {
-        Some(cause) => Err(AdmissionError {
-            message: "route cancelled".to_owned(),
-            kind: AdmissionFailureKind::Cancelled(cause),
-        }),
-        None => Ok(()),
-    };
-    poll()?;
+    poll(cancel)?;
     let relative = Path::new(path);
     if relative.is_absolute() {
         return Err(AdmissionError::invalid(
@@ -119,7 +112,7 @@ pub fn read_with_cancel(
     .map_err(|error| AdmissionError::io(format!("cannot open request directory: {error}")))?;
     let mut parent = root;
     for name in &names[..names.len() - 1] {
-        poll()?;
+        poll(cancel)?;
         parent = openat(
             &parent,
             Path::new(name),
@@ -141,10 +134,24 @@ pub fn read_with_cancel(
     .map_err(|error| {
         AdmissionError::invalid(format!("file is unavailable or a symlink: {error}"))
     })?;
-    copy_opened(descriptor, maximum)
+    copy_opened(descriptor, maximum, cancel)
 }
 
-fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
+fn poll(cancel: &filament_exact::Cancel) -> Result<(), AdmissionError> {
+    match cancel.cause() {
+        Some(cause) => Err(AdmissionError {
+            message: "route cancelled".to_owned(),
+            kind: AdmissionFailureKind::Cancelled(cause),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn copy_opened(
+    descriptor: std::os::fd::OwnedFd,
+    maximum: u64,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, AdmissionError> {
     let metadata = fstat(&descriptor)
         .map_err(|error| AdmissionError::io(format!("cannot inspect opened file: {error}")))?;
     if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
@@ -165,7 +172,7 @@ fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>
     let mut file = file.take(maximum.saturating_add(1));
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        poll()?;
+        poll(cancel)?;
         let count = file
             .read(&mut buffer)
             .map_err(|error| AdmissionError::io(format!("cannot copy opened file: {error}")))?;
@@ -174,7 +181,7 @@ fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>
         }
         bytes.extend_from_slice(&buffer[..count]);
     }
-    poll()?;
+    poll(cancel)?;
     let copied_size = u64::try_from(bytes.len()).map_err(|_| {
         AdmissionError::invalid("copied evidence size is not representable".to_owned())
     })?;
@@ -253,6 +260,9 @@ mod tests {
         std::fs::rename(&path, &moved).unwrap();
         std::fs::write(&path, b"replacement proof").unwrap();
 
-        assert_eq!(copy_opened(descriptor, 64).unwrap(), b"original proof");
+        assert_eq!(
+            copy_opened(descriptor, 64, &filament_exact::Cancel::new()).unwrap(),
+            b"original proof"
+        );
     }
 }

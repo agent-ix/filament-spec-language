@@ -2814,7 +2814,7 @@ fn a_deadline_expiring_mid_settlement_stops_opening() {
             &run_recorded,
             &run_cancel,
         );
-        let result = result.map_err(|error| error.to_string());
+        let result = result.map_err(|error| (error.category().exit_code(), error.value().unwrap()));
         let _ = finished.send(());
         (result, seen)
     });
@@ -2854,13 +2854,12 @@ fn a_deadline_expiring_mid_settlement_stops_opening() {
         }
     }
     let (summary, seen) = run.join().expect("the monitor thread completes");
-    let error = summary.expect_err("deadline expiry during settlement stops opening");
-    let value = error.value().unwrap();
+    let (exit, value) = summary.expect_err("deadline expiry during settlement stops opening");
     assert_eq!(recorded.calls(), 1, "the provider request was in flight");
     assert!(seen.is_empty());
     assert_eq!(value["code"], "cancelled", "{value}");
     assert!(value.to_string().contains("deadline"), "{value}");
-    assert_eq!(error.category().exit_code(), 22);
+    assert_eq!(exit, 22);
 }
 
 fn release_blocked_provider(
