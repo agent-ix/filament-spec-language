@@ -218,6 +218,7 @@ pub fn check_single_existential_capturing(
             cancel,
         );
     }
+    let walks = WalkMemo::new(system.cache_owner().clone());
     let mut run = Run {
         request: &request,
         system,
@@ -225,7 +226,7 @@ pub fn check_single_existential_capturing(
         seed,
         cancel,
         output_owner: RefCell::new(output_owner),
-        walks: WalkMemo::new(),
+        walks,
         phase0_started: false,
         accounting: accounting.map(RefCell::new),
     };
@@ -650,6 +651,10 @@ impl<'a> Run<'_, 'a, '_> {
         };
         let mut enabled: Vec<Vec<ModelTransition>> = Vec::with_capacity(loop_steps.len());
         for state in candidate.states.get(entry..).into_iter().flatten() {
+            // A loop served only from the walk memo still observes a cancel.
+            if let Some(halt) = cancelled(self.cancel) {
+                return Ok(Err(halt));
+            }
             let expansion = match self.walks.successors(&self.system, state) {
                 Ok(expansion) => expansion,
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
