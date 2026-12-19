@@ -2,7 +2,9 @@
 //! Hybrid equality against the prior derived term/formula shapes.
 use super::*;
 use ix_trace_rs::trace;
-use crate::check::test_exact::{bounds, copy_hybrid_formula, copy_hybrid_interval, copy_hybrid_term, exact, identifier, rational_of, storage};
+use crate::check::test_exact::{
+    copy_hybrid_formula, copy_hybrid_interval, copy_hybrid_term, exact, rational_of,
+};
 
 /// What the derived `Debug` of [`HybridTerm`] and [`HybridFormula`] was: a
 /// derived mirror the hand-written text is compared with.

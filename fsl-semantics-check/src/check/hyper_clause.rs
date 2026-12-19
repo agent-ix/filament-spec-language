@@ -4429,7 +4429,7 @@ pub fn check_hyper_clauses(
                         &scope,
                         function,
                         &location,
-                        super::exact_ops::Exact::new(bounds, storage),
+                        crate::check::exact_ops::Exact::new(bounds, storage),
                     )
                     .ok()?;
                 Some(super::check::Signature {

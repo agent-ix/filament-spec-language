@@ -5,9 +5,9 @@
 //! tests and the package emitter tests (FR-264-AC-2) both build their deep
 //! packages from here, so there is one list of forms.
 
-use filament_exact::{CollectionKind, Presence, ValueType};
+use filament_exact::{CollectionKind, NodeKey, Presence, ValueType};
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
 };
 use fsl_forms::{
     Accumulation, BinaryOperator, BinderQuery, BuiltinType, Expression, FunctionDeclaration,
@@ -15,8 +15,22 @@ use fsl_forms::{
 };
 
 use super::family::fixtures::fixture_source;
-use super::union_fixture::handle;
 use super::PackageDeclarations;
+
+thread_local! {
+    /// One roomy execution context per thread, under which the fixture's kernel
+    /// values are built.
+    static ROOM: &'static super::stage_exec::StageExec =
+        Box::leak(Box::new(super::stage_exec::StageExec::roomy()));
+}
+
+fn bounds() -> &'static filament_exact::Bounds {
+    ROOM.with(|room| room.bounds())
+}
+
+fn storage() -> &'static filament_exact::StorageBudget {
+    ROOM.with(|room| room.storage())
+}
 
 const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
@@ -66,9 +80,19 @@ pub fn function(
     )
 }
 
+fn handle(label: &str) -> NodeKey {
+    NodeKey::construct(
+        "fixture".to_owned(),
+        vec![filament_exact::PathSegment::Text(label.to_owned())],
+        0,
+        bounds(),
+        storage(),
+    )
+    .expect("a fixture node key is well formed")
+}
+
 /// `record N { v: Boolean; next: N?; }` and `tuple T(Boolean)`.
 pub fn types() -> TypeEnvironment {
-    let exec = super::stage_exec::StageExec::roomy();
     TypeEnvironment::bounded(
         vec![
             CompositeDeclaration::new(
@@ -90,9 +114,9 @@ pub fn types() -> TypeEnvironment {
             ),
         ],
         [],
-        TypeEnvironmentLimits::default(),
-        exec.bounds(),
-        exec.storage(),
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        bounds(),
+        storage(),
     )
     .expect("FR-143 admits N and T")
 }

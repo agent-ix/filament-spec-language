@@ -1278,7 +1278,8 @@ mod tests {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::super::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap();
         let exec = crate::check::stage_exec::StageExec::roomy();

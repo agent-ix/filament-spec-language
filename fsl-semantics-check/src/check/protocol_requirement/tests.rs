@@ -511,7 +511,6 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
 fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::check::assemble::AssemblyLimits;
-    use filament_exact::Cancel;
 
     let header = |profiles: &str| {
         format!(

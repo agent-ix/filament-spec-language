@@ -1864,7 +1864,7 @@ mod stack_safe_tests {
         ) else {
             panic!("the empty package normalizes");
         };
-        let mut model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+        let mut model = AdmittedModel::new(&package, &view, exact.bounds(), exact.storage()).expect("the view is the package's own");
         model.dimensions = dimensions;
         model
     }

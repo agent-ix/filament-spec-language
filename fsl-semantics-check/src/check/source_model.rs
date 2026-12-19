@@ -1351,6 +1351,7 @@ mod stack_safe_source_model_value_type_tests {
             identity: "m",
             declared_types: &declared,
             foreign: &[],
+            exact: crate::check::test_exact::exact(),
         };
         body(&model, &context)
     }

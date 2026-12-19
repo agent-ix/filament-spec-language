@@ -90,8 +90,6 @@ mod refusal_region_tests;
 mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::node::CollectionLoss;
-#[cfg(any(test, feature = "test-support"))]
-use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;
@@ -4455,31 +4453,15 @@ impl SourceCheckedGraph {
     /// conjunction.
     #[cfg(any(test, feature = "test-support"))]
     pub fn drop_temporal_guard_left_conjunct_after_s3(&mut self, clause: usize) {
-        let node = &self.checked.temporal_clauses()[clause];
-        let (guard, slots) = node.guard().expect("a guarded clause");
-        let NodeKind::Connective(filament_checked::node::Connective::And, _, _, right) =
-            *guard.root().kind()
-        else {
-            panic!("the guard is a conjunction");
-        };
-        let cut = self.scope.facts.cut_back_to(guard, right);
-        let rebuilt = filament_checked::construct::checked_temporal_clause_node(
-            node.clause().clone(),
-            node.identity().clone(),
-            node.claim().clone(),
-            node.over().clone(),
-            node.formula_nodes().to_vec(),
-            node.conditions().clone(),
-            node.aggregates().clone(),
-            Some((cut, slots)),
-            node.captures().to_vec(),
+        // The kernel offers no copy of a checked temporal clause, its
+        // aggregate conditions or its node, and the graph shares its clause
+        // list behind an `Arc`, so the one clause cannot be rebuilt with its
+        // guard cut back. Until the kernel gives a copy, a test that needs a
+        // cut guard stops here rather than check a guard that was not cut.
+        let _ = clause;
+        panic!(
+            "no kernel copy of a checked temporal clause: the guard cannot be cut back after S3"
         );
-        let mut clauses = self.checked.temporal_clauses().to_vec();
-        clauses[clause] = rebuilt;
-        self.checked = std::sync::Arc::new(filament_checked::construct::replace_temporal_clauses(
-            &self.checked,
-            clauses,
-        ));
     }
 
     /// FR-383: typed refusals attributed to individual protocol declarations.

@@ -751,10 +751,7 @@ mod tests {
     #[test]
     #[trace("FR-363-AC-9")]
     fn a_source_model_object_type_name_keeps_its_single_segment_spelling() {
-        let object = EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("source", "Account"),
-        );
+        let object = crate::check::test_exact::effective_id(None, "source", "Account");
         let mut spellings = ModelSpellings::new(source("a"));
         let package = spellings.add_package(selection("source"));
         spellings.bind_model(
@@ -815,7 +812,10 @@ mod tests {
     fn each_unit_reads_a_spelling_through_its_own_alias() {
         let spellings = spellings();
         let read = |unit: &str, name: &str| match spellings.spelled(Some(&source(unit)), name) {
-            Spelled::Model(found) => found.cloned(),
+            Spelled::Model(found) => found.map(|name| {
+                name.checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                    .expect("within the fixture limits")
+            }),
             Spelled::Other => panic!("{name} is a model spelling"),
         };
         assert_eq!(read("a", "N::T"), Some(scalar(ValueType::String)));

@@ -12,7 +12,7 @@ mod tests {
     /// Provenance: QSL-1358, QSL-381; retained-field integration regression.
     #[test]
     fn protocol_population_types_debug_joins_the_shared_node_table() {
-        use filament_exact::{NodeKey, PathSegment};
+        use filament_exact::PathSegment;
         let mut graph = depth_forms::declarations(depth_forms::Form::Add, 2)
             .check(
                 CheckMode::Linked,
@@ -259,10 +259,10 @@ mod tests {
     #[trace("TC-259", "FR-088-AC-7")]
     #[test]
     fn composite_declaration_becomes_a_real_checked_type_node() {
-        use filament_exact::{NodeKey, Presence};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::FieldDeclaration;
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, TypeEnvironment,
+            CompositeDeclaration, CompositeShape,
         };
 
         let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
@@ -325,10 +325,10 @@ mod tests {
     #[trace("TC-252", "FR-088-AC-9")]
     #[test]
     fn composite_type_node_for_a_qualified_declared_name() {
-        use filament_exact::{NodeKey, Presence};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::FieldDeclaration;
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, TypeEnvironment,
+            CompositeDeclaration, CompositeShape,
         };
 
         let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);

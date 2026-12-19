@@ -2839,7 +2839,7 @@ mod scope_view_tests {
     use ix_trace_rs::trace;
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new(
+        crate::check::test_exact::node_key_of(
             "evaluator-view",
             vec![PathSegment::Text(name.to_owned())],
             0,
@@ -2860,7 +2860,7 @@ mod scope_view_tests {
         let child_prefix = FieldDeclaration::new("prefix", ValueType::Integer, Presence::Required);
         let unrelated_field =
             FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
-        let types = TypeEnvironment::new(
+        let types = crate::check::test_exact::type_environment(
             [
                 CompositeDeclaration::new(
                     base_key.clone(),
@@ -2880,17 +2880,8 @@ mod scope_view_tests {
                 ),
             ],
             [],
-        )
-        .expect("the type environment admits the declarations");
-        let scope = Scope::new(
-            types,
-            OperationTable::default(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-            Vec::new(),
         );
+        let scope = crate::check::test_exact::scope_over(types);
 
         let values = filament_exact::ValueLimits {
             integer_bits: 1 << 16,
@@ -8300,10 +8291,7 @@ mod source_scope_tests {
                 package: package.to_owned(),
                 node: format!("ix://{package}/out"),
             },
-            EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new(package, format!("ix://{package}/Sys")),
-            ),
+            crate::check::test_exact::effective_id(None, package, &format!("ix://{package}/Sys")),
         )
     }
 

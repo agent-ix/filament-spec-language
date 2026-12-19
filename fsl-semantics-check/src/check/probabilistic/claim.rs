@@ -3487,6 +3487,8 @@ mod conversion_budget_tests {
             &built.selections().models,
             &packages,
             crate::model::accounting::ModelNormalizationLimits::default(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap();
         super::super::super::PackageDeclarations::assemble(
@@ -3495,6 +3497,8 @@ mod conversion_budget_tests {
             built,
             models,
             Vec::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap()
     }
@@ -3526,7 +3530,7 @@ mod conversion_budget_tests {
         let graph = units();
         let source = graph.scope().unit_named(None, "s").unwrap();
         let target = graph.scope().unit_named(None, "ms").unwrap();
-        let quantity = Quantity::new(Rational::from_integer(Integer::from(2_i64)), source);
+        let quantity = Quantity::new(crate::check::test_exact::exact().of_integer(&Integer::from(2_i64)).unwrap(), source);
         let units = graph.scope().types().units();
         let from = units.resolve(&quantity).unwrap();
         let to = units.get(target).unwrap();
@@ -3535,16 +3539,24 @@ mod conversion_budget_tests {
             &CheckingLimits::default().with_rational_bits(128),
             Cancel::new(),
         );
+        let converted = normalized_quantity_threshold(from, to, &exec, &location)
+            .unwrap_or_else(|_| panic!("the roomy conversion checks"));
+        let four = crate::check::test_exact::exact()
+            .of_integer(&Integer::from(4_i64))
+            .unwrap();
         assert_eq!(
-            normalized_quantity_threshold(from, to, &exec, &location).unwrap(),
-            Rational::from_integer(Integer::from(4_i64))
+            crate::check::test_exact::rational_text(&converted),
+            crate::check::test_exact::rational_text(&four)
         );
         let tight = StageExec::checking(
             &CheckingLimits::default().with_rational_bits(2),
             Cancel::new(),
         );
-        let error = normalized_quantity_threshold(from, to, &tight, &location)
-            .expect_err("actual quantity conversion must enforce its representation ceiling");
+        let Err(Unchecked::Refused(error)) =
+            normalized_quantity_threshold(from, to, &tight, &location)
+        else {
+            panic!("actual quantity conversion must enforce its representation ceiling");
+        };
         let CheckCause::ResourceExhausted(cause) = *error.cause else {
             panic!("actual conversion must retain its size denial");
         };
@@ -3560,7 +3572,10 @@ mod conversion_budget_tests {
             cancel.cancel(cause);
             let cancelled = StageExec::checking(&CheckingLimits::default(), cancel.clone());
             assert!(
-                normalized_quantity_threshold(from, to, &cancelled, &location).is_err(),
+                matches!(
+                    normalized_quantity_threshold(from, to, &cancelled, &location),
+                    Err(Unchecked::Stopped(_))
+                ),
                 "actual quantity conversion must stop on a cancelled handle"
             );
             assert_eq!(cancel.tripped(), Some(cause));

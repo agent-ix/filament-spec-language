@@ -2748,7 +2748,6 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod syntax_tests {
     use super::*;
-    use filament_exact::Identifier;
     use std::collections::BTreeMap;
 
     #[ix_trace_rs::trace("FR-304-AC-6")]
@@ -2758,10 +2757,10 @@ mod syntax_tests {
             package: "example/shop".to_owned(),
             node: "Order".to_owned(),
         };
-        let field = Identifier::new("id").expect("field key is an identifier");
+        let field = crate::check::test_exact::identifier("id");
         let operation = OperationKey {
             declaring: model.clone(),
-            operation: Identifier::new("pay").expect("operation key is an identifier"),
+            operation: crate::check::test_exact::identifier("pay"),
         };
         let bindings = [
             AuthoredBinding::Object {

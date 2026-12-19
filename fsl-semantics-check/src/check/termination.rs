@@ -521,7 +521,7 @@ fn component_obligations<'m>(
 mod tests {
     use std::collections::BTreeSet;
 
-    use filament_exact::{Integer, IntegerInterval};
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -606,6 +606,7 @@ mod tests {
         check_components(
             members,
             &Components::new(closure_components(members), members.len()),
+            crate::check::test_exact::exact(),
         )
     }
 
@@ -742,7 +743,9 @@ mod tests {
     const PARAMETERS: usize = 3;
 
     fn parameters() -> Vec<(String, ValueType)> {
-        let bounded = IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap();
+        let bounded = crate::check::test_exact::exact()
+            .interval(Integer::from(0_i64), Integer::from(9_i64))
+            .unwrap();
         vec![
             ("n".to_owned(), ValueType::Int(bounded)),
             ("m".to_owned(), ValueType::Integer),
@@ -785,7 +788,7 @@ mod tests {
                             body.finish(
                                 NodeDraft {
                                     kind: NodeKind::Tuple {
-                                        declaration: filament_exact::NodeKey::new(
+                                        declaration: crate::check::test_exact::node_key_of(
                                             "fixture".to_owned(),
                                             vec![filament_exact::PathSegment::Text(
                                                 "n3".to_owned(),
@@ -857,7 +860,7 @@ mod tests {
             let members = measured_members(&names, &parameters, &measures, &calls);
             let expected = closure_components(&members);
             assert_eq!(recursive_components(&members).list, expected, "seed {seed}");
-            let refusals = check(&members);
+            let refusals = check(&members, crate::check::test_exact::exact());
             let expected_refusals = closure_check(&members);
             assert_eq!(refusals.len(), expected_refusals.len(), "seed {seed}");
             for (actual, expected) in refusals.iter().zip(&expected_refusals) {
@@ -986,7 +989,7 @@ mod scaling {
                 })
                 .collect();
             let start = std::time::Instant::now();
-            let refusals = check(&members);
+            let refusals = check(&members, crate::check::test_exact::exact());
             let elapsed = start.elapsed();
             assert_eq!(refusals.len(), count);
             println!(
