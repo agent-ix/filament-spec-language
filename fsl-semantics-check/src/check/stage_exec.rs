@@ -62,13 +62,6 @@ impl StageExec {
         value_limits.integer_bits = limits.rational_bits();
         Self::new(value_limits, cancel)
     }
-    /// A context under which no operation computes anything: every value
-    /// limit is zero, so the first operation is refused (`Typer::power`
-    /// types its unit without evaluating a power).
-    pub(crate) fn admitting_nothing() -> Self {
-        Self::new(Self::uniform(0), Cancel::new())
-    }
-
     /// A context whose value limits no source literal reaches, observing
     /// `cancel`.
     pub(crate) fn observing(cancel: Cancel) -> Self {

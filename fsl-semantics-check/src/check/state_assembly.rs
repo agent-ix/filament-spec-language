@@ -297,7 +297,7 @@ impl StateModelAssembly for StateModel {
         let Some(view) = found else {
             return Ok(None);
         };
-        let model = crate::check::lowering::AdmittedModel::from_view(&view.view, exact)?;
+        let model = crate::check::lowering::AdmittedModel::from_view(&view.view, exact.bounds(), exact.storage())?;
         Ok(crate::check::TimedModelDraft::direct_dense(
             &model,
             view.view.domain_package().model_selection.identity.clone(),

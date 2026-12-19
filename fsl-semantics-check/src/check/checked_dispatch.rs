@@ -1048,7 +1048,7 @@ pub(crate) fn checked_dispatch_core(
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut steps = FamilySteps::new(&root.key, meter.limits().family_steps);
     let domain_package = view.domain_package();
-    let model = AdmittedModel::from_view(view, exact).map_err(DispatchBridgeRefusal::Stopped)?;
+    let model = AdmittedModel::from_view(view, exact.bounds(), exact.storage()).map_err(DispatchBridgeRefusal::Stopped)?;
     let outcome = link_dispatch_counted(view, &root.key, root.closure, meter, &mut steps);
     let type_identities = view.type_identities();
     let table = match outcome {
@@ -1416,7 +1416,7 @@ pub fn checked_dispatch_selected_operation(
     let exact = super::exact_ops::Exact::new(bounds, storage);
     for (position, entry) in entries.iter().enumerate() {
         if position != ordinal {
-            let model = AdmittedModel::from_view(&entry.view, exact)
+            let model = AdmittedModel::from_view(&entry.view, exact.bounds(), exact.storage())
                 .map_err(DispatchBridgeRefusal::Stopped)?;
             declarations.models.push(model);
         }

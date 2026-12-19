@@ -34,7 +34,7 @@ use super::{
 use crate::check::check::ScopedHistory;
 use crate::check::lowering::AdmittedModel;
 use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
-use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::exact_ops::Exact;
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
@@ -45,9 +45,6 @@ use filament_checked::model::protocol::CheckedActivation;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::refinement::{
     CheckedChannelStepKind, CheckedMemoryStepKind, CheckedProtocolStepKind, CheckedRoleStepKind,
-};
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 
 /// What the refinement checker knows of a provider memory step kind.

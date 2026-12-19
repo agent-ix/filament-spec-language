@@ -354,12 +354,6 @@ pub struct DeclarationRegions {
 }
 
 impl DeclarationRegions {
-    /// The source region for an authored span, including an embedded
-    /// specification document when one supplied the declaration.
-    pub(crate) fn at_span(&self, span: Span) -> Option<SourceRegion> {
-        region(&self.source, self.embedding.as_deref(), span)
-    }
-
     /// `span` as a region of the unit `location` was read from: a kept
     /// operation clause's original text, else the unit that owns `location`'s
     /// origin (QSL-4609), not the primary unit.

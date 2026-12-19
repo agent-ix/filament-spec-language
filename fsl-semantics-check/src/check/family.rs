@@ -59,7 +59,6 @@ use fsl_forms::{
 #[cfg(all(test, not(feature = "test-heavy")))]
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
-use fsl_foundation::Setting;
 // The relocated function-application/-declaration checking code
 // below needs `check.rs`'s own `Typer`/`Signature`/`bind_parameters` (the
 // general typer this family delegates to for a body or a call's
@@ -2760,6 +2759,7 @@ pub(crate) mod checking_tests {
         empty_scope, fill_key, limits, measure_resolved, root_location,
     };
     use super::*;
+    use fsl_foundation::Setting;
     use crate::check::stage_exec::StageExec;
     use crate::family::{
         CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,

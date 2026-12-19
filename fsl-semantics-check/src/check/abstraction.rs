@@ -1595,7 +1595,6 @@ impl SourceCheckedGraph {
                         )))
                     })?
                     .into_iter()
-                    .map(|(field, type_node)| (field, type_node))
                     .collect::<BTreeMap<_, _>>();
                 let object_context = self.checked.object_types().get(&key).ok_or_else(|| {
                     Box::new(AbstractionRefusal::Internal(InternalFault::new(
@@ -2842,16 +2841,17 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// The kernel [`Stop`] of keying a node under `exact`; inside it, an
-    /// [`AbstractionNodeRefusal`] when a binding names no object type node
-    /// or a Rust path has no segments.
+    /// The kernel [`Stop`] of keying a node under `bounds` and `storage`;
+    /// inside it, an [`AbstractionNodeRefusal`] when a binding names no
+    /// object type node or a Rust path has no segments.
     #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
     pub fn abstraction_nodes(
         &self,
         relation: &CheckedAbstractionRelation,
-        exact: super::exact_ops::Exact<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Result<AbstractionNodes, AbstractionNodeRefusal>, Stop> {
-        match self.relation_nodes(relation, exact) {
+        match self.relation_nodes(relation, Exact::new(bounds, storage)) {
             Ok(nodes) => Ok(Ok(nodes)),
             Err(NodesFailure::Refused(refusal)) => Ok(Err(refusal)),
             Err(NodesFailure::Stopped(stop)) => Err(stop),
@@ -2892,7 +2892,6 @@ impl SourceCheckedGraph {
                             )))
                         })?
                         .into_iter()
-                        .map(|(name, type_node)| (name, type_node))
                         .collect::<BTreeMap<_, _>>();
                     let authored_views = relation
                         .value_views(&AbstractionKey::Object(declaration.clone()))

@@ -32,8 +32,7 @@ use crate::check::call_target::{resolve_target, ResolvedTarget};
 use crate::check::family::Application;
 use crate::check::ir::IntegerRange;
 use crate::check::refusal::{
-    CheckCause, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode, KeyFault, Obligation,
-    SemanticCheckRefusal, StageLimitCause,
+    CheckCause, IdentityForm, IdentityNode, KeyFault, Obligation, SemanticCheckRefusal,
 };
 use crate::check::source_facts::NodeDraft;
 use crate::check::sum_case::{ArmHead, CaseBuilder, UnionMember, UnionRef};

@@ -110,10 +110,6 @@ impl<'a> Exact<'a> {
         self.rational(RationalArithmetic::Add(left, right))
     }
 
-    pub(crate) fn rational_sub(&self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
-        self.rational(RationalArithmetic::Subtract(left, right))
-    }
-
     pub(crate) fn rational_mul(&self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
         self.rational(RationalArithmetic::Multiply(left, right))
     }

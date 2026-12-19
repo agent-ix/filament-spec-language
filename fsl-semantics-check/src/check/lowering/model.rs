@@ -1294,7 +1294,8 @@ impl AdmittedModel {
     pub fn new(
         domain_package: &DomainPackage,
         view: &EffectiveView,
-        exact: Exact<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ModelAdmissionFailure> {
         if view.model_selection() != &domain_package.model_selection {
             return Err(ForeignView {
@@ -1303,14 +1304,18 @@ impl AdmittedModel {
             }
             .into());
         }
-        Ok(Self::assemble(domain_package, view, exact)?)
+        Ok(Self::assemble(domain_package, view, Exact::new(bounds, storage))?)
     }
 
     /// `view`'s own domain package, admitted with `view`: the package the
     /// view was normalized from, so there is no second package whose
     /// selection could differ.
-    pub fn from_view(view: &EffectiveView, exact: Exact<'_>) -> Result<Self, Stop> {
-        Self::assemble(view.domain_package(), view, exact)
+    pub fn from_view(
+        view: &EffectiveView,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
+        Self::assemble(view.domain_package(), view, Exact::new(bounds, storage))
     }
 
     fn assemble(

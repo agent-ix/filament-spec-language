@@ -623,7 +623,7 @@ impl PackageProbabilisticStateModel for StateModel {
             declaring.clone(),
             crate::check::declaration_copy::operation(operation, bounds, storage)?,
         );
-        let operation_key = crate::check::AdmittedModel::from_view(&view.view, exact)?
+        let operation_key = crate::check::AdmittedModel::from_view(&view.view, exact.bounds(), exact.storage())?
             .operation_key(&resolved)
             .cloned()
             .ok_or_else(unknown)?;

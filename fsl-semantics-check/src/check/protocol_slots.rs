@@ -51,7 +51,7 @@ use fsl_forms::{
     ProtocolDeclarationForm, ProtocolMemberForm, ReplicatedRoleForm, RoleForm, RoleLifetime,
     TerminalForm,
 };
-use fsl_foundation::{diagnostic::Locus, PopulationName, Span};
+use fsl_foundation::{PopulationName, Span};
 
 use super::check::{NamedScope, Scope};
 use super::lowering::{protocol_location, ProtocolSite};
@@ -1196,7 +1196,6 @@ pub(crate) fn check(
     attempts: &[BoundAttempt],
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
-    regions: &crate::check::DeclarationRegions,
     profile: Option<&str>,
     profiles: &[fsl_foundation::selection::AuthoredProfileSelection],
 ) -> Slots {
@@ -1619,7 +1618,7 @@ pub(crate) fn check(
         ) {
             continue;
         }
-        match partition(choice, &guards, &mut cx, regions) {
+        match partition(choice, &guards, &mut cx) {
             Ok(None) => {}
             Ok(Some(refused)) => {
                 checker.refusals.push((refused.span(), refusal(refused)));
@@ -2263,7 +2262,6 @@ fn partition(
     choice: &fsl_forms::ChoiceForm,
     guards: &[&ExpressionForm],
     cx: &mut CheckContext<'_, Scope>,
-    regions: &crate::check::DeclarationRegions,
 ) -> Result<Option<ProtocolAnchorCause>, SemanticCheckRefusal> {
     let atoms = atoms(&choice.visible, guards);
     let guard_atom_indices = guards

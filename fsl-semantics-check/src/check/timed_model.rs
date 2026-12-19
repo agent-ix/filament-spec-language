@@ -44,7 +44,7 @@ use std::rc::Rc;
 use super::exact_ops::Exact;
 use super::stage_exec::StageExec;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, Integer, NodeKey, Rational, ValueType};
+use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::temporal::StateClauseKind;
 use filament_walk::drop_children;
@@ -6007,6 +6007,7 @@ mod tests {
 
     use super::stack_safe_fixture::{located, with_checking, Fixture, Tree};
     use super::*;
+    use filament_exact::Integer;
 
     fn assert_temporal_result_eq<T: PartialEq + std::fmt::Debug>(
         old: Result<T, TemporalCause>,

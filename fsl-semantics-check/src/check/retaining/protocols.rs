@@ -267,7 +267,6 @@ struct ClauseContext<'u> {
     /// The header's temporal profiles with their aliases, in source order:
     /// an `await` reads its clock role under one of them.
     temporal_aliases: Vec<(&'u str, TemporalProfile)>,
-    regions: &'u DeclarationRegions,
 }
 
 /// The names of the protocol declarations seen so far.
@@ -365,7 +364,6 @@ pub(in crate::check) fn check(
             &mut refinements,
             &clauses.0,
             &functions.function_kinds,
-            &remaining.regions,
             protocol_check_refusals,
         )?;
         Ok((protocols, clauses, access_views))
@@ -629,7 +627,6 @@ fn check_protocols<'a>(
     refinements: &mut Refinements<'a>,
     clauses: &Clauses,
     function_kinds: &[(String, fsl_forms::DeclarationKind)],
-    regions: &DeclarationRegions,
     protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
 ) -> Result<CheckedClauses<'a>, Vec<SemanticCheckRefusal>> {
     let unit = typing.unit;
@@ -651,7 +648,6 @@ fn check_protocols<'a>(
                 ))
             })
             .collect(),
-        regions,
     };
     let mut found = CheckedClauses::default();
     let mut names = ProtocolNames::default();
@@ -915,7 +911,6 @@ fn check_slots<'d>(
             bound,
             &slot_declarations,
             &mut slot_cx,
-            context.regions,
             context.profile,
             &unit.profile_selections,
         )

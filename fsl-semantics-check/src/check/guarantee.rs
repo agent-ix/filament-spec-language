@@ -1235,7 +1235,7 @@ impl SourceCheckedGraph {
             .as_ref()
             .ok_or_else(|| internal("guarantee-relation-is-checked"))?;
         let relation_node = self
-            .abstraction_nodes(relation, exact)?
+            .abstraction_nodes(relation, exact.bounds(), exact.storage())?
             .map_err(
                 |reason| match super::abstraction::classify_node_refusal(reason) {
                     Err(fault) => GuaranteeRefusal::Internal(fault),
@@ -1640,7 +1640,9 @@ impl SourceCheckedGraph {
         let Some(relation) = relation else {
             return Err(missing_relation()?.into());
         };
-        let Ok(relation_nodes) = self.abstraction_nodes(relation, exact)? else {
+        let Ok(relation_nodes) =
+            self.abstraction_nodes(relation, exact.bounds(), exact.storage())?
+        else {
             return Err(missing_relation()?.into());
         };
         let relation_key = relation_nodes.relation().key();

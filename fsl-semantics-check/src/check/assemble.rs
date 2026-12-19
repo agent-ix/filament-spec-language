@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
     Bounds, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
-    EnumShape, FloatType, IeeeWidth, Integer, IntegerInterval, InvalidNodeKey, LimitKind, Needed,
+    EnumShape, FloatType, IeeeWidth, Integer, IntegerInterval, LimitKind, Needed,
     NodeKey, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBox,
     StorageBudget, ValueType,
 };
@@ -120,7 +120,7 @@ use filament_semantic_value::declaration::{
     TypeEnvironmentLimits, UnionMemberDeclaration,
 };
 use filament_semantic_value::semantic_node::{
-    IdentityRefusal, InvalidSemanticGraph, SemanticGraphCause,
+    IdentityRefusal, InvalidSemanticGraph,
 };
 use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
 use units::Assembled;
@@ -4310,21 +4310,6 @@ fn admit_enum(
     )?)
 }
 
-fn nominal_key_refusal(refusal: InvalidNodeKey) -> NominalRefusal {
-    match refusal {
-        InvalidNodeKey::Allocation { requested } => {
-            NominalRefusal::Stopped(Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: requested,
-            }))
-        }
-        InvalidNodeKey::EmptyPackage
-        | InvalidNodeKey::EmptyPath
-        | InvalidNodeKey::OrdinalOutOfRange => NominalRefusal::Graph(InvalidSemanticGraph {
-            cause: SemanticGraphCause::NonCanonicalPreimage,
-        }),
-    }
-}
-
 /// Values stage 0 hands to the later stages.
 struct AssemblyStage0<'a> {
     source: RawSourceRef,
@@ -5626,7 +5611,7 @@ impl PackageDeclarations {
             }) else {
                 continue;
             };
-            let admitted = AdmittedModel::from_view(&model.view, exact)
+            let admitted = AdmittedModel::from_view(&model.view, exact.bounds(), exact.storage())
                 .map_err(|stop| stopped(selection.span, stop))?
                 .with_alias(&selection.alias);
             package_bearing.extend(admitted.clock_bearing_record_names());
@@ -5781,7 +5766,7 @@ impl PackageDeclarations {
             }) else {
                 continue;
             };
-            let admitted = AdmittedModel::from_view(&model.view, exact)
+            let admitted = AdmittedModel::from_view(&model.view, exact.bounds(), exact.storage())
                 .map_err(|stop| stopped(selection.span, stop))?
                 .with_alias(&selection.alias);
             selected.push((admitted, selection.span));
@@ -5882,7 +5867,7 @@ impl PackageDeclarations {
                 });
                 continue;
             };
-            let mut declared = AdmittedModel::from_view(&model.view, exact)
+            let mut declared = AdmittedModel::from_view(&model.view, exact.bounds(), exact.storage())
                 .map_err(|stop| stopped(selection.span, stop))?
                 .with_alias(&selection.alias);
             if super::source_model::is_source_alias(&selection.alias) {
