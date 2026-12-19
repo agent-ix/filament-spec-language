@@ -127,74 +127,42 @@ pub enum UseSourceRefusal {
 }
 
 impl UseSourceRefusal {
-    /// Stable cause spelling without allocating a diagnostic envelope.
-    #[implements("FR-531-AC-69")]
-    pub fn catalog_cause(&self) -> &'static str {
+    /// The caller's stop this refusal retains, if a stop refused the read.
+    fn stop(&self) -> Option<&filament_exact::Stop> {
         use crate::wire_id::StructuralKeyMaterializationError as Key;
         match self {
             Self::Source(OccurrenceSourceRefusal::Use(
-                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
-                    charge,
-                    ..
-                },
-            )) => match charge.resource {
-                filament_contract_model::PackageReadResource::Work => "exhausted_work",
-                filament_contract_model::PackageReadResource::ReadStorage => "exhausted_storage",
-            },
-            Self::Native(error) => match error.denied() {
-                Some(denied) => match denied.kind {
-                    crate::native_row::NativeChargeKind::Work => "exhausted_work",
-                    crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
-                },
-                None => "invalid-value",
-            },
-            Self::Key(Key::Budget { denied, .. }) => match denied.kind {
-                crate::native_row::NativeChargeKind::Work => "exhausted_work",
-                crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
-            },
-            Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => "allocation-failed",
-            Self::SizeOverflow => "size-overflow",
-            Self::SetupAccountingUnavailable { .. } => "helper-unavailable",
-            Self::Source(_) | Self::Key(Key::Wire(_)) => "invalid-value",
+                filament_contract_model::CheckedUseLocationReadError::Stopped(stop),
+            ))
+            | Self::Key(Key::Stopped { stop, .. }) => Some(stop),
+            Self::Native(error) => error.stop(),
+            _ => None,
         }
     }
+
+    /// Stable cause spelling without allocating a diagnostic envelope.
+    #[implements("FR-531-AC-69")]
+    pub fn catalog_cause(&self) -> &'static str {
+        self.catalog_entry().1
+    }
+
     /// The stable existing catalog family of the untouched owner refusal.
     #[implements("FR-531-AC-69")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        let (code, cause) = self.catalog_entry();
+        filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
+    }
+
+    fn catalog_entry(&self) -> (fsl_foundation::Code, &'static str) {
         use crate::wire_id::StructuralKeyMaterializationError as Key;
         use fsl_foundation::Code;
-        let (code, cause) = match self {
+        if let Some(stop) = self.stop() {
+            return (stop_code(stop), stop_cause(stop));
+        }
+        match self {
             Self::Source(OccurrenceSourceRefusal::Use(
-                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
-                    charge,
-                    ..
-                },
-            )) => (
-                Code::StageLimitExceeded,
-                match charge.resource {
-                    filament_contract_model::PackageReadResource::Work => "exhausted_work",
-                    filament_contract_model::PackageReadResource::ReadStorage => {
-                        "exhausted_storage"
-                    }
-                },
-            ),
-            Self::Native(error) => match error.denied() {
-                Some(denied) => (
-                    Code::StageLimitExceeded,
-                    match denied.kind {
-                        crate::native_row::NativeChargeKind::Work => "exhausted_work",
-                        crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
-                    },
-                ),
-                None => (Code::InvalidPackage, "invalid-value"),
-            },
-            Self::Key(Key::Budget { denied, .. }) => (
-                Code::StageLimitExceeded,
-                match denied.kind {
-                    crate::native_row::NativeChargeKind::Work => "exhausted_work",
-                    crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
-                },
-            ),
+                filament_contract_model::CheckedUseLocationReadError::VisitLimit { .. },
+            )) => (Code::StageLimitExceeded, "exhausted_work"),
             Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => {
                 (Code::ResourceExhausted, "allocation-failed")
             }
@@ -202,9 +170,35 @@ impl UseSourceRefusal {
             Self::SetupAccountingUnavailable { .. } => {
                 (Code::UnknownRequiredFeature, "helper-unavailable")
             }
-            Self::Source(_) | Self::Key(Key::Wire(_)) => (Code::InvalidPackage, "invalid-value"),
-        };
-        filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
+            Self::Source(_) | Self::Native(_) | Self::Key(_) => {
+                (Code::InvalidPackage, "invalid-value")
+            }
+        }
+    }
+}
+
+/// The catalog family of a read the caller's owners stopped with `stop`.
+fn stop_code(stop: &filament_exact::Stop) -> fsl_foundation::Code {
+    use fsl_foundation::Code;
+    match stop {
+        filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+        filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+        filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+        filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+    }
+}
+
+/// The closed cause tag of a read the caller's owners stopped with `stop`.
+fn stop_cause(stop: &filament_exact::Stop) -> &'static str {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Physical(PhysicalStop::Allocation { .. }) => "allocation-failed",
+        Stop::Physical(PhysicalStop::Capacity { .. }) => "reservation-size-overflow",
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            "insufficient-next-charge"
+        }
+        Stop::Cancelled { .. } => "cancelled",
+        Stop::Semantic(_) => "established-invariant-broken",
     }
 }
 
@@ -603,18 +597,31 @@ pub(crate) fn occurrence_key(
 }
 
 /// Validate a complete body visit through the existing lending cursor before
-/// resolving its occurrence. Returns cumulative cursor work so callers can
-/// debit their shared allowance without resetting it between selections.
+/// resolving its occurrence. The cursor observes the caller's cancellation and
+/// reserves its working storage from the caller's live owner.
 #[doc(hidden)]
 pub fn body_source(
     package: &CheckedPackageV2,
     coordinate: BodySourceCoordinate<'_>,
     selected: Option<&SourceRegion>,
-    work_limit: u64,
-) -> Result<(OccurrenceSource, u64), OccurrenceSourceRefusal> {
-    let mut cursor = package.body_locations(coordinate.function, work_limit)?;
+    owner: &mut NativeJoinBudget,
+) -> Result<OccurrenceSource, UseSourceRefusal> {
+    use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
+    let mut ledger =
+        NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("body_source"))?;
+    let refused = |error: CursorError<filament_exact::Stop>| match error {
+        CursorError::Read(error) => UseSourceRefusal::from(OccurrenceSourceRefusal::from(error)),
+        CursorError::Budget(stop) => crate::row_ledger::stopped("body_source")(stop).into(),
+        CursorError::Allocation { requested, source } => UseSourceRefusal::Allocation {
+            additional: requested as u128,
+            source,
+        },
+    };
+    let mut cursor = package
+        .body_locations_with_budget(coordinate.function, &mut ledger)
+        .map_err(refused)?;
     let mut found = false;
-    while let Some(view) = cursor.next_location()? {
+    while let Some(view) = cursor.next_location().map_err(refused)? {
         let row = view.row;
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &row.location.origin;
         if function == coordinate.function
@@ -627,13 +634,12 @@ pub fn body_source(
         }
     }
     if !found {
-        return Err(CheckedBodyLocationReadError::MissingRow.into());
+        return Err(OccurrenceSourceRefusal::from(CheckedBodyLocationReadError::MissingRow).into());
     }
-    let source = occurrence_source(
+    Ok(occurrence_source(
         package,
         coordinate.application,
         coordinate.occurrence,
         selected,
-    )?;
-    Ok((source, cursor.work_consumed()))
+    )?)
 }
