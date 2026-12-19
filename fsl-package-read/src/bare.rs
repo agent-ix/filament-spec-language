@@ -2522,7 +2522,7 @@ impl ReadIdentityRows {
                     if !is_declared_unit_kind(&unit.kind) {
                         return Err(malformed(IdentityMember::ExactIdentity));
                     }
-                    SelectedExactIdentity::DeclaredUnit(UnitId::declared(key(
+                    SelectedExactIdentity::DeclaredUnit(UnitId::Declared(key(
                         &unit.node,
                         IdentityMember::Declarations,
                         index,

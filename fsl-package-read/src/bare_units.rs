@@ -45,10 +45,10 @@ impl UnitDefinitions {
         use filament_semantic_value::quantity::QuantityUnit;
         let source = self
             .admitted
-            .get(filament_exact::UnitId::declared(source.clone()))?;
+            .get(filament_exact::UnitId::Declared(source.clone()))?;
         let target = self
             .admitted
-            .get(filament_exact::UnitId::declared(target.clone()))?;
+            .get(filament_exact::UnitId::Declared(target.clone()))?;
         if !source.converts_to(target) {
             return None;
         }

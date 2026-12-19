@@ -8802,7 +8802,7 @@ mod declared_unit_tests {
         let key = NodeKey::new("p", vec![PathSegment::Text("ms".to_owned())], 0).unwrap();
         assert_eq!(
             declared_unit_of(&identities, &declaration, || Some(key.clone())),
-            Some(UnitId::declared(key))
+            Some(UnitId::Declared(key))
         );
         assert_eq!(declared_unit_of(&identities, &declaration, || None), None);
     }
