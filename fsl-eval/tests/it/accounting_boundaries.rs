@@ -17,8 +17,8 @@ use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_exact::{
     admit_text, form_collection, AdmittedCharge, Cancel, CardinalityBound, Charge, ChargePoint,
     CollectionKind, CollectionType, Decimal, Incomplete, InjectedDenial, Integer, IntegerInterval,
-    LimitKind, Meter, Outcome, Rational, ScalarLimits, Text, TextPayload, TextProfile, TextType,
-    Value, ValueType,
+    LimitKind, Meter, Outcome, ScalarLimits, Text, TextPayload, TextProfile, TextType, Value,
+    ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -116,7 +116,6 @@ const UNIT: &str = "dimension Time;\n\
  record Chain { head: Int[0, 9]; tail: Chain?; }\n\
  function integer_sum using v(a: Integer, b: Integer): Integer pure { a + b }\n\
  function decimal_sum using v(a: Decimal[0, 2000000; 0, 3; exact], b: Decimal[0, 2000000; 0, 3; exact]): Decimal[0, 2000000; 0, 3; exact] pure { a + b }\n\
- function rational_sum using v(a: Rational[0, 1; 1, 100], b: Rational[0, 1; 1, 100]): Rational[0, 2; 1, 100] pure { a + b }\n\
  function text_order using v(a: Text[0, 16; nfd], b: Text[0, 16; nfd]): Boolean pure { a < b }\n\
  function unit_chain using v(): Boolean pure { convert<Quantity<s>>(5 us) = 5 s }\n\
  function two_elements using v(): Sequence<Integer>[0, 16] pure { sequence[1, 2] }\n\
@@ -826,44 +825,6 @@ fn every_accounting_counter_has_zero_exact_and_one_short_evidence() {
     for case in &cases {
         exercise(&package, case);
     }
-    let rational = call(
-        &package,
-        "rational_sum",
-        vec![
-            Value::Rational(
-                Rational::new(Integer::from(1_i64), Integer::from(2_i64))
-                    .expect("a nonzero denominator"),
-            ),
-            Value::Rational(
-                Rational::new(Integer::from(1_i64), Integer::from(4_i64))
-                    .expect("a nonzero denominator"),
-            ),
-        ],
-        HIGH_FINITE_LIMITS,
-    );
-    assert!(matches!(rational.outcome, Outcome::Completed(_)));
-    let rational_log = rational.log();
-    let integer_bits = rational.meter.consumed(LimitKind::IntegerBits);
-    let points = [
-        ChargePoint::RationalArithmeticOperands,
-        ChargePoint::RationalArithmeticArithmetic,
-        ChargePoint::RationalArithmeticNormalize,
-        ChargePoint::RationalArithmeticResultRetain,
-    ]
-    .into_iter()
-    .map(|point| {
-        let peak = rational_log
-            .iter()
-            .filter(|charge| charge.point == point)
-            .filter_map(|charge| requested(charge, LimitKind::IntegerBits))
-            .max();
-        format!("{point:?}={peak:?}")
-    })
-    .collect::<Vec<_>>()
-    .join(",");
-    eprintln!(
-        "QSL4938 value-measure route=fsl-eval function=rational_sum setting=integer_bits peak={integer_bits} charge_points=[{points}] location=fsl-eval/tests/it/accounting_boundaries.rs::rational_sum"
-    );
 }
 
 /// TC-137 / FR-049-AC-7: a fixture that charges none of nine counters
