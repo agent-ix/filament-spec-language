@@ -539,9 +539,16 @@ impl Lowering<'_> {
                 BindingValue::ExecutionPoint(point.clone()),
             ));
         }
+        let exact = self.exact();
+        let operation_copy = crate::check::declaration_copy::operation(
+            anchor.operation,
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(super::stopped(location))?;
         let selected_operation = filament_checked::construct::clause_operation(
             anchor.declaring.clone(),
-            anchor.operation.clone(),
+            operation_copy,
         );
         let anchor = self.insert(
             location,

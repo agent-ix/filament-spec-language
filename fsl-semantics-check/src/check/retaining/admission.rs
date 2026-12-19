@@ -43,11 +43,13 @@ pub(in crate::check) fn admit(
 ) -> Result<Admitted, Vec<SemanticCheckRefusal>> {
     verification_plans(&declarations)?;
     synthesis_domains(&declarations)?;
-    let time_sources = admit_timed_declarations(&declarations, &run.limits)?;
-    declarations.time_sources.extend(time_sources);
-    // The checking stage's context, created before the timed reader so
-    // its unfoldings and every later charge draw on the one budget.
+    // The checking stage's context, created before the time sources and the
+    // timed reader so their keys, unfoldings and every later charge draw on
+    // the one budget.
     let mut exec = run.stage_exec();
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+    let time_sources = admit_timed_declarations(&declarations, &run.limits, exact)?;
+    declarations.time_sources.extend(time_sources);
     let timed_drafts = timed_drafts(&mut declarations, &run.limits, &mut exec)?;
     // FR-096: a family limit's locus resolves through the unit's spans.
     let regions = declarations.regions();
@@ -117,6 +119,7 @@ fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<Seman
 fn admit_timed_declarations(
     declarations: &PackageDeclarations,
     limits: &CheckingLimits,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<Vec<ModelTimeSource>, Vec<SemanticCheckRefusal>> {
     // FR-230: S2 retains every timed declaration independent of header
     // selection. S3 owns the facet gate and keeps incomplete timed
@@ -176,6 +179,7 @@ fn admit_timed_declarations(
                         owner,
                         &mut seen_time_sources,
                         limits,
+                        exact,
                     ) {
                         Ok(time_source) => {
                             time_sources.push(time_source);
@@ -220,22 +224,30 @@ fn admit_time_source<'a>(
     owner: &str,
     seen_time_sources: &mut BTreeMap<(Option<&'a String>, &'a str), Span>,
     limits: &CheckingLimits,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<ModelTimeSource, SemanticCheckRefusal> {
     // FR-480 "Selections and imports": the model the
     // time source's own unit binds its alias to.
     let alias = source.model.name.as_str();
     let unit = declarations.source_owners.get(owner);
-    let timed = declarations
+    let stopped = |stop: filament_exact::Stop| {
+        crate::check::stage_exec::stop_refusal(&owned_location(owner), &stop)
+    };
+    let mut timed = declarations
         .model_spellings
-        .model(&declarations.models, unit, alias)
-        .or_else(|| {
-            if source.owner.is_some() {
-                return None;
+        .model(&declarations.models, unit, alias);
+    if timed.is_none() && source.owner.is_none() {
+        for model in declarations.models.iter().filter(|model| model.visible_in(unit)) {
+            if model
+                .source_object_time_node(alias, exact)
+                .map_err(stopped)?
+                .is_some()
+            {
+                timed = Some(model);
+                break;
             }
-            declarations.models.iter().find(|model| {
-                model.visible_in(unit) && model.source_object_time_node(alias).is_some()
-            })
-        });
+        }
+    }
     // FR-230: at most one `time` member per state model, so
     // two aliases of one package are one key; an alias
     // that did not resolve keys by its spelling.
@@ -270,12 +282,17 @@ fn admit_time_source<'a>(
             return Err(missing(member));
         };
         model
-            .qualified_time_node(member, binding.object.as_ref())
+            .qualified_time_node(member, binding.object.as_ref(), exact)
+            .map_err(stopped)?
             .map_err(refuse)?
-    } else if let Some(node) = model.source_object_time_node(alias) {
+    } else if let Some(node) = model.source_object_time_node(alias, exact).map_err(stopped)? {
         node
     } else {
-        match model.object_type_model_node_keys().as_slice() {
+        match model
+            .object_type_model_node_keys(exact)
+            .map_err(stopped)?
+            .as_slice()
+        {
             [] => return Err(missing(&source.model)),
             [node] => node.clone(),
             _ => {
@@ -328,14 +345,16 @@ fn admit_time_source<'a>(
                 &target,
                 limits,
             )?;
-            if source.owner.is_some()
-                && model
-                    .operation_anchor_declaration(resolved)
-                    .and_then(|(id, _)| model.type_key(id))
-                    .and_then(|key| model.model_node_key(key))
-                    .as_ref()
-                    != Some(&model_node)
+            let declaring_node = match model
+                .operation_anchor_declaration(resolved)
+                .and_then(|(id, _)| model.type_key(id))
             {
+                Some(key) if source.owner.is_some() => {
+                    model.model_node_key(key, exact).map_err(stopped)?
+                }
+                _ => None,
+            };
+            if source.owner.is_some() && declaring_node.as_ref() != Some(&model_node) {
                 return Err(refuse(TemporalCause::MissingTickOperation {
                     name: operation.name.clone(),
                     span: operation.span,

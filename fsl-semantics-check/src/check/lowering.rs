@@ -5243,12 +5243,12 @@ impl<'a> Lowering<'a> {
         };
         let result_type = if let Some(key) = control_range {
             NodeRef::from(key)
-        } else if matches!(&*lowered_type, ValueType::Float(_)) {
+        } else if matches!(lowered_type, ValueType::Float(_)) {
             match node.kind() {
                 NodeKind::Negate(operand) => self.lowering_type_ref(node.at(*operand))?,
                 _ => self.lowering_type_ref(node)?,
             }
-        } else if lowered_type.as_ref() == node.value_type() {
+        } else if lowered_type == node.value_type() {
             self.lowering_type_ref(node)?
         } else {
             // The application lowers at the Integer node, so its checked
@@ -7581,8 +7581,8 @@ impl<'a> Lowering<'a> {
                     .then(|| node.children().into_iter().nth(fact.operand_position))
                     .flatten()
                     .filter(|child| child.value_type() == &fact.value_type)
-                    .map(|child| self.scope.facts.lowered_value_type(child).into_owned());
-                self.type_node(lowered.as_ref().unwrap_or(&fact.value_type), &location)
+                    .map(|child| self.scope.facts.lowered_value_type(child));
+                self.type_node(lowered.unwrap_or(&fact.value_type), &location)
                     .map(|node| super::ir::EqualityOperandTypeIdentity {
                         operand_position: fact.operand_position,
                         role: fact.role,
@@ -7952,7 +7952,7 @@ impl<'a> Lowering<'a> {
                     // the value reaches it unconverted when its type is contained.
                     let value_type = match self.scope.facts.binder_annotation(frame.node) {
                         Some(annotation)
-                            if self.scope.facts.lowered_value_type(frame.value).as_ref()
+                            if self.scope.facts.lowered_value_type(frame.value)
                                 == frame.value.value_type() =>
                         {
                             self.type_ref(&annotation, frame.node.location())?
@@ -8196,7 +8196,7 @@ impl<'a> Lowering<'a> {
         };
         let selector = node.at(*index);
         if !matches!(
-            self.scope.facts.lowered_value_type(selector).as_ref(),
+            self.scope.facts.lowered_value_type(selector),
             ValueType::Int(_)
         ) {
             return Ok(term);

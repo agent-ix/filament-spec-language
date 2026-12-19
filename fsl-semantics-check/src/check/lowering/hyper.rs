@@ -206,7 +206,11 @@ impl Lowering<'_> {
         let claim_record =
             self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
         if self.scope.authoring.is_some() {
-            self.authoring_body(clause.typed_body().root().location(), claim_record, std::iter::empty());
+            self.authoring_body(
+                clause.typed_body().root().location(),
+                claim_record,
+                std::iter::empty(),
+            );
         }
         self.capture_owner(
             claim_record,
@@ -263,17 +267,22 @@ impl Lowering<'_> {
             self.record(binding.anchor.clone(), OccurrenceRole::Anchor, at.clone());
             let mut parameters = Vec::new();
             let receiver_type = ValueType::Reference(anchor.declaring.clone());
-            let mut parameter_specs = vec![("self".to_owned(), receiver_type)];
+            let mut parameter_specs: Vec<(&str, &ValueType)> = vec![("self", &receiver_type)];
             if let Some(value_type) = anchor.operation.result() {
-                parameter_specs.push(("result".to_owned(), value_type.clone()));
+                parameter_specs.push(("result", value_type));
             }
-            parameter_specs.extend(anchor.operation.parameters().iter().cloned());
+            parameter_specs.extend(
+                anchor
+                    .operation
+                    .parameters()
+                    .iter()
+                    .map(|(name, value_type)| (name.as_str(), value_type)),
+            );
             let has_result = anchor.operation.result().is_some();
             for (parameter_index, (name, value_type)) in parameter_specs.into_iter().enumerate() {
                 let parameter_at = claim.clone();
-                let semantic_type = self.binder_type(&value_type, None, &parameter_at)?;
-                let key =
-                    self.parameter(&name, next_level, semantic_type.clone(), &parameter_at)?;
+                let semantic_type = self.binder_type(value_type, None, &parameter_at)?;
+                let key = self.parameter(name, next_level, semantic_type.clone(), &parameter_at)?;
                 self.record(semantic_type, OccurrenceRole::Type, parameter_at.clone());
                 self.record_binder(
                     super::BinderSite {
@@ -283,10 +292,18 @@ impl Lowering<'_> {
                     key.clone(),
                 );
                 if let Some(query) = &self.scope.authoring {
-                    let site = crate::check::authoring::binding_site(relation.typed_body.root().location(), next_level);
+                    let site = crate::check::authoring::binding_site(
+                        relation.typed_body.root().location(),
+                        next_level,
+                    );
                     self.authoring_bound_parameter(site.clone(), &parameter_at, &key);
                     if let Some(index) = parameter_index.checked_sub(1 + usize::from(has_result)) {
-                        query.relation_parameter(site, &anchor.declaring, anchor.operation.name(), index);
+                        query.relation_parameter(
+                            site,
+                            &anchor.declaring,
+                            anchor.operation.name(),
+                            index,
+                        );
                     }
                 }
                 parameters.push(LeafTerm::reference(key.clone()));
@@ -447,8 +464,11 @@ impl Lowering<'_> {
                 )))
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-        let declaration = Identifier::new(relation.name.clone())
-            .map_err(|_| stage_fault(&claim, "step-relation-name-is-identifier"))?;
+        let declaration = self.stage_identifier(
+            &relation.name,
+            &claim,
+            "step-relation-name-is-identifier",
+        )?;
         let body = BodyTerm::aggregate(vec![
             MemberTerm::binding("subjects", BindingValue::Group(GroupTerm::new(subjects))),
             MemberTerm::binding(
@@ -639,14 +659,26 @@ impl Lowering<'_> {
             }
             query.with_state(|state| {
                 for (index, quantifier) in clause.quantifiers().iter().enumerate() {
-                    let Some(subject) = clause.aliases().iter().position(|alias| {
-                        alias == quantifier.model_alias()
-                    }) else { continue; };
-                    let Some(root) = input.subject_roots.get(subject) else { continue; };
-                    if !state.charge(1, core::mem::size_of::<(Location, crate::check::HyperBindingSlot, NodeKey)>()) {
+                    let Some(subject) = clause
+                        .aliases()
+                        .iter()
+                        .position(|alias| alias == quantifier.model_alias())
+                    else {
+                        continue;
+                    };
+                    let Some(root) = input.subject_roots.get(subject) else {
+                        continue;
+                    };
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(Location, crate::check::HyperBindingSlot, NodeKey)>(),
+                    ) {
                         return;
                     }
-                    state.hyper_domains.insert((claim.clone(), crate::check::HyperBindingSlot::Trace(index)), root.clone());
+                    state.hyper_domains.insert(
+                        (claim.clone(), crate::check::HyperBindingSlot::Trace(index)),
+                        root.clone(),
+                    );
                 }
             });
         }
@@ -706,8 +738,8 @@ impl Lowering<'_> {
                 let location = hyper_location(input.index, Site::Fairness(position, index));
                 let operation = constraint.operation();
                 let declaration = self.object_node(operation.declaring_type(), &location)?;
-                let name = Identifier::new(operation.name().to_owned())
-                    .map_err(|_| stage_fault(&location, "fairness-operation-named"))?;
+                let name =
+                    self.stage_identifier(operation.name(), &location, "fairness-operation-named")?;
                 let node = self.fairness_node(
                     constraint.kind(),
                     constraint.granularity(),
@@ -784,6 +816,24 @@ impl Lowering<'_> {
             members.push(GroupMember::Leaf(term.term));
         }
         Ok((GroupTerm::new(members), captured))
+    }
+
+    /// `text` as an identifier admitted under the stage bounds; a `text`
+    /// that is not one is the stage fault `invariant`.
+    fn stage_identifier(
+        &self,
+        text: &str,
+        location: &Location,
+        invariant: &'static str,
+    ) -> Result<Identifier, SemanticCheckRefusal> {
+        let exact = self.exact();
+        if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())
+            .map_err(super::stopped(location))?
+        {
+            return Err(stage_fault(location, invariant));
+        }
+        Identifier::construct(text.to_owned(), exact.bounds(), exact.storage())
+            .map_err(super::stopped(location))
     }
 }
 

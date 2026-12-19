@@ -99,6 +99,7 @@ pub(crate) fn content(
     alias_names: &BTreeMap<String, AliasKind>,
     scope: &Scope,
     models: &[crate::check::lowering::AdmittedModel],
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Vec<SemanticCheckRefusal> {
     let refusal = |cause| {
         let mut found = super::refusal(cause);
@@ -143,18 +144,21 @@ pub(crate) fn content(
             && types.named_types(&role.context.name).is_empty()
             && types.model_port(&role.context.name).is_none()
         {
-            let declared = role
-                .context
-                .name
-                .split_once("::")
-                .and_then(|(alias, member)| {
-                    scope
-                        .declared_model(models, &protocol.name.name, alias)?
-                        .export_candidates(member)
-                        .into_iter()
-                        .next()
-                })
-                .is_some();
+            let model = role.context.name.split_once("::").and_then(|(alias, member)| {
+                Some((scope.declared_model(models, &protocol.name.name, alias)?, member))
+            });
+            let declared = match model {
+                Some((model, member)) => match model.export_candidates(member, exact) {
+                    Ok(candidates) => !candidates.is_empty(),
+                    Err(stop) => {
+                        let location = Location::root(Origin::TypeDeclaration {
+                            name: protocol.name.name.clone(),
+                        });
+                        return vec![crate::check::stage_exec::stop_refusal(&location, &stop)];
+                    }
+                },
+                None => false,
+            };
             refusals.push((
                 role.context.span,
                 refusal(if declared {

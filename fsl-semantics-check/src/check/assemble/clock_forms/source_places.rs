@@ -4,7 +4,7 @@
 use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{CollectionKind, NodeKey, ValueType};
+use filament_exact::{CollectionKind, NodeKey, Stop, ValueType};
 use fsl_forms::{BuiltinType, DeclarationForm, TypeForm, TypeFormHead};
 
 use crate::check::lowering::{
@@ -107,7 +107,8 @@ pub(in crate::check::assemble) fn source_places(
         })
         .collect();
     let mut result = inherited.clone();
-    let render = |form: &TypeForm| type_identity(form, names, inherited, &declarations);
+    let render =
+        |form: &TypeForm| type_identity(form, names, inherited, &declarations, names.exact());
     for (name, declaration) in &declarations {
         let [ValueType::Composite(key)] = names.named_types(name) else {
             continue;
@@ -237,8 +238,8 @@ fn clock_entry(
     form: &TypeForm,
     optional: bool,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-    render: &impl Fn(&TypeForm) -> Result<String, filament_exact::Stop>,
-) -> Result<Option<SourceClockEntry>, filament_exact::Stop> {
+    render: &impl Fn(&TypeForm) -> Result<String, Stop>,
+) -> Result<Option<SourceClockEntry>, Stop> {
     let mut current = form;
     let mut collections = Vec::new();
     for _ in 0..64 {
@@ -289,8 +290,8 @@ fn clock_entry(
 fn clock_members(
     declaration: &DeclarationForm,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-    render: &impl Fn(&TypeForm) -> Result<String, filament_exact::Stop>,
-) -> Result<Option<SourceClockMembers>, filament_exact::Stop> {
+    render: &impl Fn(&TypeForm) -> Result<String, Stop>,
+) -> Result<Option<SourceClockMembers>, Stop> {
     let entry = |form: &TypeForm, optional: bool| clock_entry(form, optional, declarations, render);
     let members = match declaration {
         DeclarationForm::Record(record) => SourceClockMembers::Record(
@@ -298,14 +299,14 @@ fn clock_members(
                 .fields
                 .iter()
                 .map(|field| Ok((field.name.clone(), entry(&field.type_form, field.optional)?)))
-                .collect::<Result<_, filament_exact::Stop>>()?,
+                .collect::<Result<_, Stop>>()?,
         ),
         DeclarationForm::Tuple(tuple) => SourceClockMembers::Tuple(
             tuple
                 .elements
                 .iter()
                 .map(|form| entry(form, false))
-                .collect::<Result<_, _>>()?,
+                .collect::<Result<_, Stop>>()?,
         ),
         DeclarationForm::Union(union) => SourceClockMembers::Union(
             union
@@ -319,10 +320,10 @@ fn clock_members(
                             .iter()
                             // The payload's own `Option` is part of its rendering.
                             .map(|form| entry(form, false))
-                            .collect::<Result<_, _>>()?,
+                            .collect::<Result<_, Stop>>()?,
                     ))
                 })
-                .collect::<Result<_, filament_exact::Stop>>()?,
+                .collect::<Result<_, Stop>>()?,
         ),
         _ => return Ok(None),
     };
@@ -341,8 +342,8 @@ fn members<'a>(
     at: SourceClockPlace,
     visiting: Vec<&'a str>,
     pending: &mut Vec<Pending<'a>>,
-    render: &impl Fn(&TypeForm) -> Result<String, filament_exact::Stop>,
-) -> Result<(), filament_exact::Stop> {
+    render: &impl Fn(&TypeForm) -> Result<String, Stop>,
+) -> Result<(), Stop> {
     match declaration {
         DeclarationForm::Record(record) => {
             for field in &record.fields {
@@ -411,7 +412,8 @@ fn type_identity(
     names: &impl TypeNames,
     inherited: &BTreeMap<NodeKey, SourceClockLayout>,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-) -> Result<String, filament_exact::Stop> {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<String, Stop> {
     enum Part<'a> {
         Form(&'a TypeForm),
         Text(&'static str),
@@ -426,21 +428,11 @@ fn type_identity(
                 continue;
             }
         };
-        match crate::check::type_form::resolve_form(names, form) {
-            Ok(value_type) => {
-                if let Some(identity) = clock_type_identity(
-                    &value_type,
-                    |key| inherited.get(key).map(|layout| layout.identity.clone()),
-                    names.exact(),
-                )? {
-                    output.push_str(&identity);
-                    continue;
-                }
-            }
-            Err(error) => {
-                if let crate::check::type_form::TypeFormFault::Stopped(stop) = error.fault {
-                    return Err(stop);
-                }
+        if let Ok(value_type) = crate::check::type_form::resolve_form(names, form) {
+            let nominal = |key: &NodeKey| inherited.get(key).map(|layout| layout.identity.clone());
+            if let Some(identity) = clock_type_identity(&value_type, nominal, exact)? {
+                output.push_str(&identity);
+                continue;
             }
         }
         match &form.head {

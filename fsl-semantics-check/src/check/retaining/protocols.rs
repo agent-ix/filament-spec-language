@@ -807,12 +807,15 @@ fn check_declared_parts(
 ) -> bool {
     let unit = typing.unit;
     let environment = typing.environment;
+    let exec = &typing.budget.contract_exec;
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
     let refusals = &mut typing.refusals;
     let content = protocol_clause::content(
         protocol,
         &unit.alias_names,
         &environment.scope,
         &environment.models,
+        exact,
     );
     let content_refused = !content.is_empty();
     refusals.extend(content);
@@ -831,7 +834,9 @@ fn check_declared_parts(
             refusals.extend(memory_refusals.into_iter().map(|(_, refusal)| refusal))
         }
     }
-    match protocol_relationship::check(protocol, &environment.models, &environment.scope) {
+    let relationships =
+        protocol_relationship::check(protocol, &environment.models, &environment.scope, exact);
+    match relationships {
         Ok(found) => (checked.relationships, checked.relationship_spans) = found,
         Err(relationship_refusals) => refusals.extend(
             relationship_refusals
