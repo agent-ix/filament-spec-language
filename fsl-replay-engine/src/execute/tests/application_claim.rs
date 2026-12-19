@@ -473,9 +473,9 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
                 value: int(0),
             }]),
         );
-        // No charge is possible before a call: even no budget refuses alike.
+        // No call runs before the key resolves: even no budget refuses alike.
         limited.accounting_limits = ValueLimits {
-            work_units: 0,
+            value_occurrences: 0,
             ..unlimited()
         };
         let refused = replay_function_control(limited, ReplayLimits::default()).unwrap_err();

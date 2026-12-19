@@ -23,10 +23,15 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
         obligation: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
         package: crate::request_fixture::raw_package_descriptor("fixture", &[]),
         function: Some(
-            fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
+            {
+                let bounds = fsl_replay_spine::route::test_bounds();
+                let exec = fsl_replay_spine::route::route_exec(&bounds);
+                fsl_foundation::QualifiedName::unqualified("f", exec.bounds(), exec.storage().budget())
+                    .expect("a valid name")
+            },
         ),
         source: fsl_replay_base::result::ReplaySource::Input(assignments),
-        limits: filament_exact::ScalarLimits {
+        limits: filament_exact::ValueLimits {
             integer_bits: 1,
             decimal_digits: 1,
             scale_expansion: 1,
@@ -35,9 +40,6 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
             normalized_scalars: 1,
             unit_edges: 1,
             value_occurrences: 1,
-            work_units: 1,
-            result_units: 1,
-            projection_bytes: 1,
         },
         occurrence_key: None,
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),

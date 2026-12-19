@@ -1362,7 +1362,7 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     ));
     site.occurrence = OccurrenceKey::new(
         claim.node.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("expression"), 1_u64 << 60),
+        super::origin("expression", 1_u64 << 60),
     );
     assert!(matches!(
         identity_tie(&zero, &compiled, &site, &claim),
@@ -1460,7 +1460,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
     // An occurrence the node has in no body, and one it has in another
     // function.
     let mut absent = at(1);
-    absent.occurrence = filament_exact::Origin::new(filament_exact::Role::new("expression"), 99);
+    absent.occurrence = super::origin("expression", 99);
     let mut elsewhere = at(1);
     elsewhere.occurrence = unit.occurrence_n("f", 0);
     for claim in [absent, elsewhere] {

@@ -162,6 +162,11 @@ pub(super) fn package_required_clauses(
         source: NativeJoinLocusSource::Package,
         form: "protocol-required-occurrences",
     };
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::AccountingLimits::default().0,
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let check = || {
         admit_recording_read_charge(original, cancel, NativeJoinChargeKind::Work, 0, locus)
             .map_err(RequiredRefusal::Native)
@@ -245,10 +250,11 @@ pub(super) fn package_required_clauses(
                     .saturating_mul(core::mem::size_of::<PackageRequirement>()),
             ))
         })?;
-        let occurrence = OccurrenceKey::new(
-            key,
-            Origin::new(Role::new("claim"), row.temporal_occurrence.ordinal),
-        );
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let claim = Role::construct("claim".to_owned(), bounds, storage)
+            .and_then(|role| Origin::construct(role, row.temporal_occurrence.ordinal, bounds, storage))
+            .map_err(|_| check().err().unwrap_or(RequiredRefusal::Broken))?;
+        let occurrence = OccurrenceKey::new(key, claim);
         let temporal = usize::try_from(row.temporal_declaration_position)
             .map_err(|_| RequiredRefusal::Broken)?;
         let form =

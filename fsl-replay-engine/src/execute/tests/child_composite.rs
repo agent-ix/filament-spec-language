@@ -105,11 +105,13 @@ fn composite(label: &str) -> ValueType {
 
 /// The one argument `value` converted at the parameter type `declared`.
 fn converted(value: WitnessValue, declared: ValueType) -> Result<Value, usize> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     match convert_arguments(
         &package(),
         &[declared],
         &[value],
-        &unlimited(),
+        &exec,
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {

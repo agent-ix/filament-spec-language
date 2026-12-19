@@ -242,7 +242,7 @@ mod tests {
     #[trace("FR-895-AC-61", "FR-895-AC-71", "FR-990-AC-21")]
     fn duplicate_effect_decisive_owner_remaps_every_reference_or_refuses() {
         let instance = WorkflowInstanceKey::try_new("test".into(), vec![1]).unwrap();
-        let anchor = NodeKey::new("fixture", vec![PathSegment::Text("Paid".into())], 0).unwrap();
+        let anchor = crate::protocol_analysis::fixture_node_key("Paid");
         let row = RecordingObligation {
             publication_key: PublicationKey::new(
                 Subject::DuplicateEffect(NodeSubject {

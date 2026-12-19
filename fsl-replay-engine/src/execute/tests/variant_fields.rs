@@ -98,11 +98,13 @@ fn converted(
     value: WitnessValue,
     slot: ValueType,
 ) -> Result<Value, usize> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     match convert_arguments(
         package,
         &[slot],
         &[value],
-        &unlimited(),
+        &exec,
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {

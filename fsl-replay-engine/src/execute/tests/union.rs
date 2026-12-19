@@ -52,13 +52,15 @@ fn convert(
     value: &WitnessValue,
     limits: &ValueLimits,
 ) -> Result<Value, Stopped> {
+    let bounds = fsl_replay_spine::route::route_bounds(*limits, &filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let types = fixture::types(fsl_replay_base::test_support::fixture_effective(9));
     convert_arguments_in(
         &types,
         Vec::new(),
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        limits,
+        &exec,
         &mut default_run(),
         &ReferenceModel::unselected(),
     )

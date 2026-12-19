@@ -342,12 +342,14 @@ fn convert_one(
     value: &WitnessValue,
     limits: &ValueLimits,
 ) -> Result<filament_exact::Value, argument::Stopped> {
+    let bounds = fsl_replay_spine::route::route_bounds(*limits, &filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
     let converted = argument::convert_arguments(
         &fixture.compiled.package,
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        limits,
+        &exec,
         &mut default_run(),
         &argument::ReferenceModel::unselected(),
     );
@@ -412,11 +414,13 @@ fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
         scale_expansion: 64,
         ..unlimited()
     };
+    let bounds = fsl_replay_spine::route::route_bounds(limits, &filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let stopped = argument::convert_arguments(
         &fixture.compiled.package,
         &[ValueType::Quantity(declared_unit)],
         &[value],
-        &limits,
+        &exec,
         &mut default_run(),
         &argument::ReferenceModel::unselected(),
     );
@@ -1198,4 +1202,83 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
             assert!(named.contains(expected), "{expected}: {named}");
         }
     }
+}
+
+/// R8: a handle cancelled before the replay, by request or by its deadline,
+/// stops the replay with the stop record of that cause. The replay settles
+/// no verdict and refuses no input.
+#[test]
+fn a_cancelled_handle_stops_the_replay_and_settles_no_verdict() {
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::{StopClass, StopCause};
+    for (cause, expected) in [
+        (CancelCause::Requested, StopCause::Cancelled),
+        (CancelCause::Deadline, StopCause::Deadline),
+    ] {
+        let fixture = fixture(NESTED);
+        let value = outer(&fixture, int(7), vec![int(1), int(2)]);
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(cause);
+        let result = crate::replay_jobs::replay_with_cancel(
+            fixture.input("p", value),
+            ReplayLimits::default(),
+            &cancel,
+        );
+        let Err(ReplayRefusal::Stopped(record)) = result else {
+            panic!("a cancelled handle stops the replay: {result:?}");
+        };
+        assert_eq!(record.cause, expected);
+        assert_eq!(record.cause.class(), StopClass::Interrupted);
+    }
+}
+
+/// R8: a route whose storage owner holds no bytes stops the argument
+/// conversion with a storage stop record, never a wrong-value refusal.
+#[test]
+fn an_exhausted_storage_owner_stops_the_argument_conversion() {
+    use filament_exact::{StorageBudget, StorageClass};
+    use fsl_foundation::exec::{Exec, StorageOwner};
+    use fsl_foundation::stop_record::StopCause;
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = Exec::route_root(
+        &bounds,
+        StorageOwner::new(
+            StorageBudget::new(StorageClass::Builder, 0),
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+        ),
+    );
+    let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
+    let declared = ValueType::Integer;
+    let value = WitnessValue::Integer(1 << 40);
+    let stopped = argument::convert_arguments(
+        &fixture.compiled.package,
+        std::slice::from_ref(&declared),
+        std::slice::from_ref(&value),
+        &exec,
+        &mut default_run(),
+        &argument::ReferenceModel::unselected(),
+    );
+    let Err(argument::Stopped::Refusal(refusal)) = stopped else {
+        panic!("a storage stop, not a conversion: {stopped:?}");
+    };
+    let ReplayRefusal::Stopped(record) = *refusal else {
+        panic!("a stop record");
+    };
+    assert_eq!(record.cause, StopCause::StorageLimit);
+}
+
+/// Argument conversion refuses one occurrence over `value_occurrences` and
+/// admits the value at the limit.
+#[test]
+fn the_occurrence_limit_refuses_one_over_and_admits_the_boundary() {
+    let fixture = fixture(NESTED);
+    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
+    let (fits, _) = occurrence_boundary(&fixture, &value);
+    let at = |occurrences: u64| {
+        let mut wire = fixture.input("p", value.clone());
+        wire.accounting_limits.value_occurrences = occurrences;
+        replay(wire, ReplayLimits::default()).expect("the replay settles")
+    };
+    assert!(at(fits).pre_call_limit().is_none(), "the boundary admits");
+    assert!(at(fits - 1).pre_call_limit().is_some(), "one over stops");
 }

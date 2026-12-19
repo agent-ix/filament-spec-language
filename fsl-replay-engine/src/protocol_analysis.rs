@@ -381,3 +381,18 @@ pub use structure::*;
 
 #[cfg(test)]
 mod tests;
+
+/// A fixture node key of `label` under the test bounds.
+#[cfg(test)]
+pub(crate) fn fixture_node_key(label: &str) -> filament_exact::NodeKey {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    filament_exact::NodeKey::construct(
+        "fixture".to_owned(),
+        vec![filament_exact::PathSegment::Text(label.to_owned())],
+        0,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("a fixture node identity is well formed")
+}

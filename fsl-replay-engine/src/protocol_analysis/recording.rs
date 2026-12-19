@@ -8643,8 +8643,7 @@ mod walk_tests {
         let row = |anchor: &str, kind: &str, cause, witness: Vec<usize>| RecordingObligation {
             publication_key: PublicationKey::new(
                 Subject::Control(super::super::obligation_order::NodeSubject {
-                    anchor: NodeKey::new("fixture", vec![PathSegment::Text(anchor.into())], 0)
-                        .unwrap(),
+                    anchor: crate::protocol_analysis::fixture_node_key(anchor),
                     member: None,
                 }),
                 Occurrence::Static,
@@ -9424,8 +9423,7 @@ mod walk_tests {
     }
 
     fn node_key(seed: usize) -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text(format!("r{seed}"))], 0)
-            .expect("a fixture node identity is well formed")
+        crate::protocol_analysis::fixture_node_key(&format!("r{seed}"))
     }
 
     /// Random JSON for a random type over two records, compared with the
