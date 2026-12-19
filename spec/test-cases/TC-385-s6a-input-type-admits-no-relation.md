@@ -30,7 +30,8 @@ and a third `FamilyOutcome` arm added for a result nothing produces.
    `FamilyOutcome<Value>`, with the two arms `Evaluated(_)` and
    `FamilyEvaluated(_)`.
 3. For each variant step 1 names, pass it to the S6a seam's dispatch with a
-   checked package that declares no item of that family, and a meter.
+   checked package that declares no item of that family, and caller bounds
+   sufficient to reach dispatch.
 
 Tag the test `#[trace("FR-090-AC-4", "TC-385")]`.
 

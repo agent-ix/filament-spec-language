@@ -18,7 +18,7 @@ Scope: FR-192-AC-1 to FR-192-AC-4, FR-192-AC-6, FR-192-AC-9.
 
 Fixtures: synthetic `StatisticalOutcome` values for each row; FR-189-AC-1's and FR-190-AC-1's results; a request with `P95` and the `2 ms` claim.
 
-1. Map each outcome row, including a `ConfidenceBeyondPrecision` refusal, two `Stopped` outcomes by an expansion naming `EvaluationMeter`, one whose exhausted counter is `work_units` under a meter budget whose `work_units` is 4096 and one whose exhausted counter is `value_occurrences` under a budget whose `value_occurrences` is 7, a `Stopped` by an expansion naming `MaxCandidates` under `max_candidates` 2, and two expansion stops naming no limit, one an internal failure and one not.
+1. Map each outcome row, including a `ConfidenceBeyondPrecision` refusal, evaluator-bound stops carrying common `StopRecord`s, a `Stopped` by an expansion naming `MaxCandidates` under `max_candidates` 2, and two expansion stops naming no limit, one an internal failure and one not.
 2. Settle FR-189-AC-1's Okamoto and SPRT results and FR-190-AC-1's result; inspect each verdict's `bound`.
 3. Gate the two-item request, then the request without the rejected item; read the proof summary.
 4. Read EN-4's manifest; run EN-4's gate (FR-195) on the checked claims: an every-scheduler claim, `NoFault` without confidence and an `expected accumulate` claim.
@@ -29,7 +29,7 @@ Tag the tests `#[trace("TC-627", "FR-192-AC-n")]`.
 
 ## Expected Results
 
-- Step 1: each row as FR-192's table states, with no truth and no basis; the `ConfidenceBeyondPrecision` refusal settles `unsupported`, `confidence-beyond-precision`; the meter stop naming `work_units` under a `work_units` budget of 4096 settles `incomplete`, `limit-reached` with limit `work_units`, value 4096 and setting the `work_units` counter's FR-255 accounting setting name, the meter stop naming `value_occurrences` under a budget of 7 settles with limit `value_occurrences`, value 7 and that counter's setting name, and the candidate stop under `max_candidates` 2 settles with limit `max_candidates`, value 2 and setting `expansion.max_candidates`; the internal unnamed stop settles `failed`, `runtime_invariant`/`established-invariant-broken`; the non-internal unnamed stop settles `failed` carrying the stop's own `ExpansionStop.cause` (FSL FR-120) as its one diagnostic.
+- Step 1: each row as FR-192's table states, with no truth and no basis; the `ConfidenceBeyondPrecision` refusal settles `unsupported`, `confidence-beyond-precision`; evaluator-bound stops preserve their common `StopRecord`; the candidate stop under `max_candidates` 2 settles with limit `max_candidates`, value 2 and setting `expansion.max_candidates`; the internal unnamed stop settles `failed`, `runtime_invariant`/`established-invariant-broken`; the non-internal unnamed stop settles `failed` carrying the stop's own `ExpansionStop.cause` (FSL FR-120) as its one diagnostic.
 - Step 2: the values of FR-192-AC-2; accepted, rejected and undecided verdicts each carry the exact comparison and threshold from their checked claim.
 - Step 3: the gate fails as on one violation, then passes; 0 proved.
 - Step 4: the manifest equals the one FR-280-AC-4 fixes; `EveryScheduler`, `MissingConfidence`, `ExactOnlyForm`, each `unsupported` with no sample drawn.

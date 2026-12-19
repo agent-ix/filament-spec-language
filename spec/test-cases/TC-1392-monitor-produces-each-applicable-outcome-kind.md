@@ -20,7 +20,8 @@ Run `monitor` over each applicable cell's input: FR-283-AC-2's lasso with
 `q` at a loop position; FR-283-AC-1's trace; FR-283-AC-3's trace whose
 second snapshot fails admission; FR-283-AC-6's fairness clause alone;
 FR-283-AC-1's request with a handle cancelled `Deadline`, then `Requested`,
-before the call; FR-283-AC-12's `work_units` 0.
+before the call; FR-283-AC-12 with a caller value or storage bound below
+the evaluation's need.
 
 Tag the tests `#[trace("TC-1392", "FR-564-AC-5")]`.
 
@@ -29,4 +30,5 @@ Tag the tests `#[trace("TC-1392", "FR-564-AC-5")]`.
 `tested` exit 0; violation exit 10; the admission refusal exit 20;
 unsupported `missing-fairness-premise` exit 21;
 `StageFailure::Cancelled(Deadline)` and `StageFailure::Cancelled(Requested)`,
-exit 22; `Incomplete` naming `work_units`, exit 22.
+exit 22; `Incomplete` carrying the common stop record with the configured
+setting, bound and needed size, exit 22.

@@ -61,7 +61,7 @@ A request file `{"format": "native-replay/1", "request": R}`, where `R` is a
 closed object whose members are exactly FSpec FR-336's "Replay request file"
 top-level members (`profile_selections`, `package`, `dependencies`,
 `replay_target`, `source`, `obligation_identity`, `backend`,
-`state_environment`, `accounting_limits`, `stage_limits`,
+`state_environment`, `evaluation_bounds`, `stage_limits`,
 `supplied_limits`, `object_environment`, `declared_domains`,
 `byte_provision`), each with that mapping's value. Each `byte_provision` row's
 `bytes_path` is resolved against the request file's directory, under the

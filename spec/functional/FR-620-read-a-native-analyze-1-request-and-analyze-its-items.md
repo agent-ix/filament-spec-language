@@ -70,8 +70,8 @@ A `native-analyze/1` request document. FSpec FR-520 "Document members"
 defines its request members and its analysis-item members, their
 multiplicities and spellings: the program or package selection, `models`,
 `libraries`, `refinement_internals`, `documents`, `memory`, `subject`,
-`items`, `diagnostics`, `limits`, `deadline_ms` (0 to 2^53 - 1 milliseconds, absent
-meaning `DeadlineSupply::Unbounded`) and `integer_division`, the program's
+`items`, `diagnostics`, `limits`, `deadline_ms` (0 to 2^53 - 1 milliseconds;
+absent means FR-255's finite default deadline) and `integer_division`, the program's
 integer-division law name, also admitted on each `libraries` entry
 ([FR-767](FR-767-supply-the-integer-division-law-from-a-command-option-or-request-member.md)) and `require_certified`, a boolean selecting FR-281's `CertificationPolicy` ([FR-1052](FR-1052-settle-a-proof-that-is-not-certified-inconclusive-when-the-request-requires-certified-proofs.md)); and per item `claim`, `kind` (an FSpec
 FR-290 kind or `simulation`, FR-634), `backend`, `required`, the FSpec FR-331
@@ -205,13 +205,18 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   seven counters above. A limit that bounds no work would be accepted and
   range-checked while changing nothing, so a caller who set it would believe
   a cost was bounded that does not exist; refusing it names the mistake.
-- `deadline_ms` arms `AnalyzeLimits::deadline`. Cancellation is not a
-  document member: the driver's cancel handle (FR-287) is the `&Cancel` the
-  run takes. A cancellation or deadline observed before the first item runs
-  settles the whole outcome incomplete with the handle's cause, exit 22; one
-  observed while items run settles each open item `incomplete` with the
-  cancellation or deadline cause and keeps every record already settled, as
-  FR-281 states.
+- `deadline_ms` arms `AnalyzeLimits::deadline`; when omitted, the boundary
+  supplies FR-255's finite default deadline (`TBD(measurement)`). A value of
+  zero means the deadline is already reached, not that the deadline is
+  disabled. Cancellation is not a document member: the driver's cancel
+  handle (FR-287) is the `&Cancel` the run takes. A cancellation or deadline
+  observed before the first item runs stops the whole outcome as incomplete,
+  with its direct cause and exit 22; one observed while items run settles
+  each open item `incomplete` with that cause, keeps every record already
+  settled, and produces no proved, refuted or measured verdict for an open
+  item, as FR-281 states. External replay and independent checking always
+  retain a finite deadline; only an explicitly trusted local run may select
+  `DeadlineSupply::Unbounded`.
 
 ### Engines
 
@@ -257,7 +262,7 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-3 | An item carrying `request_index`, `extent`, `candidates`, `temporal.fairness` or an unknown member, and a request carrying an unknown member, and a request whose `deadline_ms` is 9007199254740992 (2^53), each refuse the whole request at the request stage with `invalid-request`, exit 20, naming the member, and run no item. | Test (TC-1580) |
 | FR-620-AC-4 | A document with the items `{"claim": "Bounded"}` and `{"claim": "Missing"}` settles the second item `invalid-request` with `invalid_capability`/`unknown-claim` naming `Missing`, settles the first `proved`, and exits 20. | Test (TC-1580) |
 | FR-620-AC-5 | The Counter document without `items` gives one item per checked claim in declaration order followed by the subject's derived deadlock-freedom item. | Test (TC-1580) |
-| FR-620-AC-6 | `deadline_ms` 0 settles every item `incomplete` with the deadline cause and exits 22; the same document without `deadline_ms` settles `Bounded` `proved`. | Test (TC-1580) |
+| FR-620-AC-6 | `deadline_ms` 0 stops every open item incomplete with the direct deadline cause and exits 22; no stopped item has a proved, refuted or measured verdict, and records already settled remain unchanged. Omitting `deadline_ms` uses FR-255's finite default deadline (`TBD(measurement)`) inherited at intake. External replay and independent checking always retain a finite deadline and cannot disable it. Only an explicitly trusted local run may select `DeadlineSupply::Unbounded` to disable its default deadline. | Test (TC-1580) |
 | FR-620-AC-7 | Two items over `Bounded`, the second with `temporal.limits.max_states` 1, settle `proved` and `incomplete` `LimitReached{max_states}` respectively: the second item's limit does not reach the first. | Test (TC-1580) |
 | FR-620-AC-8 | `Engines::fsl()`'s registrations include `en-7` advertising `schedulability`. | Test (TC-1580) |
 | FR-620-AC-9 | A `native-analyze/1` document handed to the run reader, and a `native-run/1` document handed to the analyze reader, each refuse at the request stage with `invalid-request`, exit 20. | Test (TC-1580) |

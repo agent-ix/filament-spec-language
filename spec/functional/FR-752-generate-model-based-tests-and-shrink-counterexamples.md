@@ -96,7 +96,7 @@ pub fn run_model_based_test(
   or fall back to the package route. Both variants supply the existing
   `ModelCheckInput`; package evaluation retains the admitted
   `BarePackage`, dependency closure, witness supply and invocation's original
-  native-join ledger. The entry SHALL use the same preparation, generator,
+  execution context. The entry SHALL use the same preparation, generator,
   oracle, replay and shrinker for both inputs, with no source compilation or
   reconstructed source checked graph on the package route.
 - A package caller SHALL prepare its selected native target through the
@@ -122,43 +122,43 @@ pub fn run_model_based_test(
 - Prepared target facts SHALL be private to their genuine admitted input
   owner and exact resolved claim occurrence, including the declaring
   dependency owner. Reuse SHALL match every limit that affects projection,
-  including the temporal `position_limit`, the original shared ledger handle
+  including the temporal `position_limit`, the original shared execution context
   and identity limits, and the input's retained cancellation context. Only a
   complete successful preparation may be published. A failed attempt SHALL
   NOT authorize its target or limit tuple using a previous success. A changed
   limit SHALL require its own preparation; a generous cached preparation
   SHALL NOT authorize an insufficient smaller bound. Every lookup SHALL
-  preserve cancellation and its required native visit/storage charges on the
-  original ledger. `with_reference_budget` SHALL NOT transfer model-based
-  preparation authority to a different ledger or identity policy: a rebind
+  preserve cancellation and its required native visit counts and storage
+  bounds under the original context. Rebinding caller limits SHALL NOT transfer model-based
+  preparation authority to a different context or identity policy: a rebind
   makes that input ineligible for further model-based preparation/testing,
   with the same typed `package` binding refusal. Reattaching the identical
-  original handle and identity limits is not a rebind.
+  original context and identity limits is not a rebind.
   Consuming an already prepared target at the sole tester, or reading its
   retained temporal facts, SHALL also preserve that original context's native
-  lookup charges and cancellation before use. A valid prepared hit that stops
+  lookup counts and cancellation before use. A valid prepared hit that stops
   there SHALL retain the original typed preparation failure and run no case;
   an absent or wrong-target preparation remains the request refusal above
   after a completed authority lookup. Request/owner/selector validation still
-  precedes native work. If native funding stops the authority lookup itself,
-  the original native failure SHALL survive; it SHALL NOT be labelled a
+  precedes native work. If a value, storage or visit bound stops the authority
+  lookup itself, the original typed stop SHALL survive; it SHALL NOT be labelled a
   completed lookup or an absent preparation. Failed preparation or consuming
   reads SHALL not publish authorization for the failed target/limit tuple.
 - Parameter facts used by plan input classification SHALL come from the same
   checked callable signature used by the tester. On the package route,
   `PackageModelInput::value_world_for(&self, package: &BarePackage<'_>) ->
   Result<Arc<BareWorld>, PendingPackageForm>` SHALL lend the existing owning
-  world/cache under the invocation's original native budget and cancellation;
+  world/cache under the invocation's original caller limits and cancellation;
   it SHALL reject a package outside the admitted closure and SHALL NOT create
   another allowance. The root world is the original admitted world and each
   dependency world is prepared once on that same context.
-  This boundary and funded declaration lookup SHALL check the input's original
-  binding before any cached hit, native work, lock of a replacement ledger or
-  new preparation. A changed ledger or identity policy SHALL return the typed
+  This boundary and bounded declaration lookup SHALL check the input's original
+  binding before any cached hit, native work, lock of a replacement context or
+  new preparation. A changed context or identity policy SHALL return the typed
   `PendingPackageForm::InvalidBinding` (`invalid_model_binding`/
   `malformed-declaration` naming `package`), without spending the replacement
   allowance or authorizing a hit. Identical original reattachment retains its
-  ordinary hit charges and original cancellation.
+  ordinary bounded lookup behavior and original cancellation.
   `BarePackage::value_function_parameters_in_world(&self, function:
   &ValueFunction, declaration: &OccurrenceKey, world: &BareWorld,
   preparation: &mut InputPreparation<'_>) ->
@@ -166,12 +166,12 @@ pub fn run_model_based_test(
   SHALL read admitted parameter names, declaration nodes and types without
   projecting or evaluating the body. The supplied world SHALL belong to the
   actual declaring package, and the exact declaration and occurrence SHALL
-  match that document. It SHALL use the existing funded reader's
+  match that document. It SHALL use the existing reader's
   `LookupPreparation`/native type provision over the passed original context;
   room, key copying, lookup, text and retained parameter allocation SHALL be
-  charged before they happen. `CallableReadFailure` SHALL retain the
+  bounded before they happen. `CallableReadFailure` SHALL retain the
   original `InputPreparationFailure` separately from the original selection
-  failure or a foreign-world/occurrence mismatch; a native denial or
+  failure or a foreign-world/occurrence mismatch; a typed limit stop or
   cancellation SHALL NOT become `None`, a denied marker, missing input or a
   generic fault. `None` means only an absent callable. This query and full
   callable projection SHALL share one parameter reader;
@@ -190,7 +190,7 @@ pub fn run_model_based_test(
   by actual declaring owner and exact declaration/occurrence for repeated
   consumer classification; it SHALL not publish a partial or failed read.
   The signature SHALL be resolved before runtime input admission, so its own
-  native denial or cancellation after world acquisition is not masked by a
+  typed limit stop or cancellation after world acquisition is not masked by a
   runtime-input error. A missing `max_value_bits` for an unbounded Integer
   parameter SHALL be detected from those signature facts before an unsupported
   body projection can replace that request refusal. The actual declaring
@@ -210,24 +210,23 @@ pub fn run_model_based_test(
   authenticate the actual declaring world and declaration occurrence, then
   lend the same context to the existing reader's index construction, body
   and reached-function traversal, ID maps, type and identity copies, retained
-  allocation and body-location traversal. Every actual visit, comparison,
-  native copy and allocation SHALL pay before it happens and preserve the
-  first original denial or cancellation; a funded signature or index alone
-  SHALL NOT authorize an unfunded body traversal. The existing native input
+  allocation and body-location traversal. Each stage's finite visit count and
+  value/storage bounds SHALL be checked before the corresponding traversal or
+  retention; the first typed stop or cancellation is preserved. A successful
+  signature or index alone SHALL NOT authorize a body traversal that exceeds
+  its own bound. The existing native input
   primitives SHALL remain native input admission, without constructing a
-  diagnostic retained-backing ledger, another allowance or another evaluator.
+  second allocation-accounting structure, another allowance or another evaluator.
   Package target metadata SHALL reuse the authenticated retained signature
   and projection facts, or fund any required actual native copy through that
   same context. A body-read failure SHALL remain its original typed selected-
   step preparation failure and SHALL publish no complete target authorization.
-- If the supplied source input carries a `ReferenceBudget`, preparation,
-  `ModelSystem` construction and evidence production SHALL retain that same
-  original shared ledger and its remaining allowance. The entry SHALL not
-  substitute a new ledger, reconstruct one from its limits or consumption,
-  or create a separate preparation entry. Absence of that optional context
-  in a direct source input SHALL remain absence; it SHALL not be an implicit
-  request to create an additional allowance. The input owns or borrows its
-  normal shared handle; the original invocation remains the budget owner.
+- Preparation, `ModelSystem` construction and evidence production SHALL
+  retain the invocation's original caller limits and cancellation context.
+  The entry SHALL not substitute a new context or reconstruct limits from
+  prior consumption, or create a separate preparation entry. A direct source
+  input SHALL use its supplied context and SHALL not acquire an additional
+  allowance. The original invocation remains the limits owner.
 - The clause identity names a state clause or temporal clause of the checked
   package; a value clause of the checked package or of a package it imports
   directly, which runs over that package's own checked declarations; or the
@@ -259,9 +258,9 @@ pub fn run_model_based_test(
   and the limits, that is `packages` (FR-056), `snapshots` (the FR-106
   provision), `initial` (the initial snapshots) and `universes`. A value
   clause has none.
-- The limits are the scalar accounting limits of every evaluation the run
-  makes (FSpec FR-461 `accounting.*`), the observation and normalization
-  limits the subject is admitted under (FR-106), an `ExpansionLimits`
+- The limits are the caller's finite value and storage limits for each
+  evaluation, the observation and normalization limits the subject is
+  admitted under (FR-106), an `ExpansionLimits`
   `max_candidates` allowance for each model expansion, the reachability
   exploration limits (`explore.states` and `explore.transitions`), the
   generated trace-step limit (`simulation.max_steps`), and the separate model
@@ -272,13 +271,12 @@ pub fn run_model_based_test(
   model-domain `position_limit` defaults to 10000.
 - A direct `model_based_test` request member is run with the
   `expansion.max_candidates` default 200000, the `simulation.max_steps` in
-  force, and with the caller's accounting
-  limits, `accounting.work_units` defaulting to 1000000; the command route
-  SHALL pass these and no fixed value of its own (FR-255).
+  force, and the caller's value and storage limits; the command route SHALL
+  pass these and no fixed value of its own (FR-255).
 - The entry SHALL build the run's model system itself. For a clause over a
   state model it builds FR-120's `ModelSystem` from the package and the
   subject, giving it the size-bounded domain of each root with no finite
-  bound ("Behavior"), the request's accounting meter, its expansion limits
+  bound ("Behavior"), the request's value and storage limits, its expansion limits
   and its observation and normalization limits, so every bound the request
   states reaches the system. For a value clause it builds no
   `ModelSystem`: the generator draws the clause's parameters and the oracle
@@ -286,9 +284,9 @@ pub fn run_model_based_test(
 - `ModelBasedTestError::Fault(InternalFault)` SHALL retain an actual
   authority, cache-borrowing or contract-evidence-construction invariant
   failure and its original invariant identity and named cause. A poisoned
-  original cache or ledger is such a tool invariant, not a user binding
+  original cache or execution context is such a tool invariant, not a user binding
   refusal, limit denial or cancellation. This error SHALL not authorize a
-  replacement ledger or publish an accepted result without its required
+  replacement context or publish an accepted result without its required
   evidence. The command and plan callers SHALL retain the internal-failure
   category and original fault. When it belongs to a selected plan step, both
   routes SHALL retain it as that step's `failed` disposition and original
@@ -426,7 +424,7 @@ pub fn run_model_based_test(
   `limit-reached{limit: max_states, value, setting: explore.states}`.
 - Every expansion made by a model-based-test run, including reachability
   exploration, SHALL use the request's `ExpansionLimits.max_candidates` as a
-  local per-expansion ceiling. When a candidate's charge would exceed that
+  local per-expansion ceiling. When the next candidate would exceed that
   ceiling, FR-120 SHALL stop before allocating its successor and return no
   partial successor set as completed. A stopped expansion SHALL NOT end the
   run's case generation: partition search, the sampled trace up to the stopped
@@ -478,15 +476,13 @@ pub fn run_model_based_test(
   FR-141 compares them; under `nfc`, `nfd`, `nfkc` and `nfkd` the domain
   holds normal forms only, so the generator never produces a value the type
   cannot retain.
-- The generator SHALL charge a Text root's work to the run's
-  `accounting` meter before it allocates, as FSpec FR-190 "Text domains"
-  states: one `work_units` per cell of the root's count table, charged whole
-  when the root's domain is prepared before the run's first case, and one
-  `normalized_scalars` per scalar of every Text value it builds. A charge the
-  budget cannot cover settles the run `incomplete` with
-  `limit-reached{limit, value, setting: accounting.<counter>}`; the
-  generator never panics, never narrows the declared domain and never
-  settles `unsupported` because a Text root is large.
+- The generator SHALL use bounded exact arithmetic to rank a Text root without
+  materializing the domain's count table. It SHALL apply the configured text
+  value-size limit to each generated value and reserve storage under the
+  owning storage bound before retaining it. If either bound is exceeded, the
+  run settles `incomplete` with a typed stop naming the setting, bound, needed
+  amount and generation location; it never panics, narrows the declared domain
+  or settles `unsupported` because a Text root is large.
 - Filtering disabled argument vectors out of a `ModelSystem` expansion SHALL
   remain the construction of the enabled set: it produces no case and no
   count.
@@ -543,12 +539,12 @@ pub fn run_model_based_test(
 | FR-752-AC-7 | Over a counter with `value` in `Int[0, 5]` (initial 0), `inc(by: Int[1, 6])` (enabled when `value + by <= 5`) and `jam()` (enabled when `value > 5`), the postcondition clause `Inc` of `inc`, seed 7, `max_cases` 100 and `max_trace_length` 8: cases 0 to 7 are the partitions of `value` (-1, 0, 5, 6) followed by those of `by` (0, 1, 6, 7); the cases for `value` -1 and 6 and `by` 0 and 7 are refusal cases discarded `domain-refusal` with their partitions `refused`; the `by` 6 case is discarded `precondition-false` and its partition is `uncovered` with reason `precondition-false` and `bounds` `[]`; `cases.generated` is 100 and equals `passed + failed + discarded`; the run is `tested`. The precondition clause of `inc` over the same model has `discarded_by.precondition-false.count` 0, because a false precondition is a defined, passing point. The postcondition clause of `jam` discards all 100 cases, with `discarded_by` `domain-refusal` `{count: 4, first_case: 0}`, `precondition-false` `{count: 1, first_case: 6}` (the `by` 6 partition case), `invariant-false` `{count: 0, first_case: null}` and `no-check-point` `{count: 95, first_case: 1}`, has `cases.passed` 0, and settles `inconclusive` with cause `no-evaluated-case`, never `tested`; as step `j` of a plan whose step `k` has `depends [j]`, `k` is `blocked` by `j` and the exit is `22`. | Test (TC-2102) |
 | FR-752-AC-8 | Over AC-7's model with a test-double `RootAdmission` passed to `run_model_based_test` that accepts `by` 7, the entry returns `Ok` with a record settled `failed` with `{"type": "tool-failure", "defect": "oracle-disagreement"}`, exit `30`, and writes no `tested` record. Two runs of AC-7 with equal inputs give byte-equal `cases`, `checks`, `partitions` and `partition_coverage`. | Test (TC-2102) |
 | FR-752-AC-9 | Over a value clause `Label` with parameter `t: Text[0, 4; nfc]` and body `size(t) <= 4`, seed 7 and `max_cases` 30, run through `run_model_based_test` with no subject, the first cases are `t`'s partitions in FSpec FR-190-AC-19's order: the empty text, U+0000, U+0000 repeated 4 times, the `upper-refusal` refusal case of length 5 (discarded `domain-refusal`), then U+00E9, U+1E0D U+0307, U+AC00, U+00C5 and U+FB01; every seeded case is an `nfc`-normalized member of length at most 4; the run is `tested`. The same clause over `Text[0, 4; unicode-scalars]` has the eight witness spellings as eight distinct cases, U+00E9 and U+0065 U+0301 among them. Over `t: Text[0, 13; unicode-scalars]` the run draws 30 cases and is never `unsupported`. The generator's `unrank` gives FSpec FR-190-AC-18's values. With seed 7 the first seeded `x` of `Square` (`max_value_bits` 8) is 53 and the first seeded `t` over `Text[0, 2; unicode-scalars]` is U+D51A9 U+87AC9, the values FSpec FR-190-AC-21 computes. | Test (TC-2102) |
-| FR-752-AC-10 | Over a value clause `Huge` with parameter `t: Text[0, 1099511627776; nfc]` (`max` 2^40) and body `size(t) >= 0`, seed 7, `max_cases` 30, no subject, `max_trace_length` `None` and `accounting.work_units` 1000000, `run_model_based_test` returns `Ok` with a record settled `incomplete`, cause `{"type": "limit-reached", "limit": "work_units", "setting": "accounting.work_units", "value": 1000000}`, and `cases.generated` 0; it does not panic or abort, the record is not `unsupported`, and `provenance.size_bounded` is empty. The same clause over `Text[0, 1099511627776; unicode-scalars]` settles the same way. Over `Text[0, 4; nfc]` with the same limits the run is `tested` with `cases.generated` 30, and with `accounting.work_units` 2559, one below the 2560 FSpec FR-190 "Text domains" charges for its count table, it settles `incomplete` naming `accounting.work_units` with `cases.generated` 0. | Test (TC-3068) |
+| FR-752-AC-10 | Over a value clause `Huge` with parameter `t: Text[0, 1099511627776; nfc]` (`max` 2^40) and body `size(t) >= 0`, seed 7 and `max_cases` 30, generation ranks the declared domain without materializing its count table. A generated Text value exceeding `value.text_scalars` returns a typed value-limit stop naming the setting, bound, needed amount and generation locus; the record is `incomplete`, `cases.generated` is 0, and the run neither panics nor reports `unsupported`. The same applies over `unicode-scalars`. Over `Text[0, 4; nfc]` with sufficient value and storage limits the run is `tested` with `cases.generated` 30. | Test (TC-3068) |
 | FR-752-AC-11 | `run_model_based_test` returns `Err(ModelBasedTestError::RequestRefused(...))` with the original `ModelBasedTestRefusal` naming the member, and runs no case, for `max_cases` 0, `max_trace_length` `Some(0)`, an unknown clause identity, and `invalid_model_binding`/`malformed-declaration` for a clause over an empty domain. For AC-7's clause `Inc` it returns `invalid_runtime_input`/`missing-member` naming `max_trace_length` when that is `None`, and naming `subject` when the subject is `None`; for the value clause `Square` with a subject it returns `invalid_runtime_input`/`unknown-member` naming `subject`, and with `max_trace_length` `None` it runs. With `NativeAdmission`, AC-7's clause `Inc` (package, subject with `initial` value 0, seed 7, `max_cases` 100, `max_trace_length` `Some(8)`) returns `Ok` settled `tested`, and its `by` 0 and `by` 7 refusal cases are refused by `admit_arguments` over the argument vector `[by]`. The same request with `explore.states` 1 returns `Ok` settled `tested`; its `by` 6 partition is `uncovered` with reason `undetermined` naming `{"limit": "max_states", "setting": "explore.states", "value": 1}` (FR-255-AC-13), no case is generated for it, and `jam`'s `operations` entry is `undetermined` naming the same limit. As a `model_based_test` plan step running `Inc` with `AnalyzeLimits.simulation` `max_states` 1, the step's record equals that direct run's. | Test (TC-3068) |
 | FR-752-AC-12 | Over package `test/no-initial`, whose successful `NoInitial` model declares only `cells: Population<Cell>` of object type `ix://test/no-initial/Cell` with `value: Int[0,1]`, the Cell declaration's model node key is `{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/Cell"],ordinal:0}` by FR-322. With `universe_snapshot` row `cells` `complete: true` and object keys `[c1,c2]`, a state-clause model-based-test request with no initial snapshots, seed 7, `max_cases` 100 and `max_trace_length` 8 settles `tested`; every case's initial state belongs to the four-state product domain `{((c1,0),(c2,0)),((c1,0),(c2,1)),((c1,1),(c2,0)),((c1,1),(c2,1))}`, and reachability uses that same domain. The first seeded initial state is the uniform draw at FR-190 `step` 0, `choice` 0; repeated equal requests produce byte-equal records. No other object key or population is present. In a separate refusal fixture, the model declares `cells` of `Cell` followed by class-P root `unbounded_cells` of distinct object type `UnboundedCell`, also with `value: Int[0,1]`, and the snapshot has `cells` complete with `[c1,c2]` and `unbounded_cells` `complete: false` with no objects. That request returns `RequestRefused` containing `ModelBasedTestRefusal { member: "subject", code: "requires_bound", cause: "requires-bound", details: {domains: [{key: DomainKey::Population {member_type: {package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0}, ordinal: 1}, kind: Population(None)}]} }` before any case runs. | Test (TC-3018) |
 | FR-752-AC-13 | For the holding-claim fixture from FR-753-AC-7, the successful package `example/config-version` has model `Config::ConfigVersion` with fields `x: Int[0,1000]` and `y: Int[0,1000]`; the complete initial snapshot contains objects `root` and `child`, each with `x = 0` and `y = 0`; and operation `ix://example/config-version/ConfigVersion/attemptUpdate` independently modifies both fields. Its two-receiver successor domain contains 2,004,002 candidates (two receivers × 1001 `x` values × 1001 `y` values). A `model_based_test` plan step with no caller candidate override receives `AnalyzeLimits.expansion.max_candidates = 200000`, `simulation.max_states = 10000000`, `simulation.max_transitions = 100000000`, `simulation.max_steps = 16777216` and `position_limit = 10000`. An expansion that would exceed 200000 candidates stops before allocating the over-limit candidate, returns no partial successor set, and settles the plan step `incomplete` with cause `limit-reached{limit: max_candidates, value: 200000, setting: expansion.max_candidates}`; the plan exit is 22. | Test |
 | FR-752-AC-14 | The measured holding-claim fixture has a successful `example/config-version` package, `Config::ConfigVersion` fields `x: Int[0,1000]` and `y: Int[0,1000]`, both independently modified by `ix://example/config-version/ConfigVersion/attemptUpdate`, and a complete snapshot containing objects `root` and `child` with both fields 0. Its `Ready { true }` model-based-test plan uses seed 7, bound 20 and `max_trace_length` 8. In the debug test profile, the same exact filtered direct integration-test binary was run once at each configured ceiling under a 12 GiB virtual-memory cap (`ulimit -v 12582912`); each run reported one passed test and 1255 filtered tests. At `expansion.max_candidates = 50000`, `/usr/bin/time -v` reported peak RSS 355896 kB and wall time 1:50.52 (test duration 110.48 s); the test reached `used = max_candidates = 50000` at the candidate-limit branch 121 times. At `expansion.max_candidates = 200000`, `/usr/bin/time -v` reported peak RSS 1078156 kB and wall time 10:32.00 (test duration 631.83 s); the test reached `used = max_candidates = 200000` at that branch 121 times. In the 200000 observation, the plan reported status `passed`, 20 generated and 20 passed cases, partial operation coverage with `attemptUpdate` uncovered at candidate limit value 200000, and `cause: null`; this observed result does not assert that the required over-limit `incomplete` settlement in AC-13 is already implemented. From these two capped measurements, the slope is `(1078156 - 355896) / 150000 = 4.81507 kB` per configured candidate, with an intercept of approximately 115143 kB. Linear extrapolation predicts 3726443 kB (about 3.55 GiB) at 750000 and 4930209 kB (about 4.70 GiB) at 1000000; 4 GiB is 4194304 kB. The selected plan-step default is 200000, directly measured below 4 GiB; 750000 is a projection and 1000000 projects above the threshold. | Analysis |
-| FR-752-AC-15 | A direct `model_based_test` request member run with no caller setting gives the entry `expansion.max_candidates` 200000 and `accounting.work_units` 1000000. With the caller override `accounting.work_units=5` the run stops at that bound, settling `incomplete` with a `limit-reached` cause naming `work_units`, value 5 and setting `accounting.work_units`. | Test |
+| FR-752-AC-15 | A direct `model_based_test` request member run with no candidate override receives `expansion.max_candidates` 200000 and uses the caller's value and storage limits. A caller value limit below a generated value's required size or a storage limit below a required reservation settles `incomplete` with the typed stop's setting, bound, needed amount and locus; candidate expansion remains independently bounded by `expansion.max_candidates`. | Test |
 | FR-752-AC-16 | AC-13's holding-claim fixture, run as a direct `model_based_test` request member with no caller candidate setting, settles `incomplete` with cause `limit-reached{limit: max_candidates, value: 200000, setting: expansion.max_candidates}`. | Test |
 | FR-752-AC-17 | AC-13's holding-claim fixture with the clause body `false` in place of the holding claim, run with no caller candidate setting, settles `refuted` with a 1-minimal, replay-reproduced counterexample of zero invocations, and its `attemptUpdate` operation is `uncovered` with reason `undetermined`, limit `candidates` and value 200000; this holds for a direct `model_based_test` request member and for a `model_based_test` plan step. | Test |
 | FR-752-AC-18 | Over a counter with `value` in `Int[0, 5]` incremented one step at a time, the temporal clause `always[0,5] holds(c.value <= 5)` under the false-extension profile, run with `expansion.max_candidates` below what an expansion of its initial state needs, settles `incomplete` with cause `limit-reached{limit: max_candidates, value, setting: expansion.max_candidates}` and no counterexample; the same holds for `eventually[0,5] holds(c.value >= 4)`. | Test |
@@ -557,9 +553,9 @@ pub fn run_model_based_test(
 | FR-752-AC-21 | AC-3's direct run, written as a result and strictly read by `read_model_based_test_result` under `max_input_bytes` and `max_working_bytes` bounds, returns the record form with label `native-model-based-test-result/1`, `result` `tested`, no `status`, `evidence`, `verdict`, `domain` or `counterexample` member and `cases.generated` at most 50, and writing the read value again gives the same canonical bytes. The reader returns the command-error form for AC-11's `max_cases` 0 refusal (`native-run-result/2`), refuses a `native-run-result/2` clause-run document, and refuses the label for `read_native_run_result` as an unsupported format naming `native-model-based-test-result/1`. It refuses a record member given as a JSON array (`cases` as `[...]` in declared order), an unknown member `x`, a removed always-written member (`cases`) and a removed nullable member (`provenance.max_value_bits`), each naming `model_based_test` and that member, and an input over `max_input_bytes` or a working size over `max_working_bytes`. | Test (TC-2102) |
 | FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `explore.states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `explore.states`, with no retained counterexample. With the complete four-state closure admitted, the same false generated-root invariant settles `refuted` with the correct canonical initial index and without an invented anchored finding; the native finding consumer still refuses that unanchored state. An undefined generated-root invariant retains `InvariantUndetermined` rather than `missing-required-artifact` or a false verdict. | Test (TC-3018) |
 | FR-752-AC-23 | Source and admitted-package inputs of `app` selecting dependency `lib`'s exact `Nonneg` node produce the same test record with `package` `app` and `clause.package` `lib`; a bare string `Nonneg` in `app` does not select that imported clause. A direct exact frame node and a plan step bound to that frame settle the same unsupported frame diagnostic without an implementation binding; the frame node is not replaced by its operation anchor. A failing contract case retains its exact claim occurrence and operation anchor on both routes. | Test |
-| FR-752-AC-24 | A direct `Source(ModelCheckInput::source(package))` caller retains the same clause behavior as the admitted-package caller. A source input with `source` cleared or replaced by another checked package, or with a foreign type/evaluator authority, refuses `invalid_model_binding`/`malformed-declaration` naming `package` before subject admission or any case. With all source/evaluator/type pointers intact, replacing just a contract row's claim with another occurrence of the same package gives that same typed `package` refusal before selection, subject admission or any case; the intact input retains the exact original claim occurrence in its contract evidence. Altering any other consumed execution/evidence fact also refuses before use. A source input carrying the invocation's previously consumed `ReferenceBudget` lends that same shared owner and remaining allowance to model preparation and evidence; at a measured native charge boundary it retains the original first unpaid charge instead of succeeding with a new allowance. The source plan passes its retained input into the sole entry. A direct input with no `ReferenceBudget` does not acquire a new one at this entry. | Test |
+| FR-752-AC-24 | A direct `Source(ModelCheckInput::source(package))` caller retains the same clause behavior as the admitted-package caller. A source input with `source` cleared or replaced by another checked package, or with a foreign type/evaluator authority, refuses `invalid_model_binding`/`malformed-declaration` naming `package` before subject admission or any case. With all source/evaluator/type pointers intact, replacing just a contract row's claim with another occurrence of the same package gives that same typed `package` refusal before selection, subject admission or any case; the intact input retains the exact original claim occurrence in its contract evidence. Altering any other consumed execution/evidence fact also refuses before use. Preparation and evidence production retain the invocation's original caller limits and cancellation context. A changed or absent context cannot authorize a cached preparation or create additional allowances; a typed limit stop retains its original setting, bound, needed amount and locus. The source plan passes its retained input into the sole entry. | Test |
 | FR-752-AC-25 | A direct library caller prepares an admitted imported `lib::Nonneg` target and then runs the sole tester with that exact request: it retains the outer app package and exact library clause identity and normal tested evidence. Calling without preparation or preparing A then requesting B instead returns the typed `package` binding refusal in `RequestRefused` before subject admission or any case, with no panic. Invalid request members retain their original request refusal before native preparation work. An actual native preparation stop is returned by its original typed owner and is never returned as `ModelBasedTestRefusal` by the tester. After a genuine target is warmed, a test-induced observer panic during actual cache-hit preparation poisons the original preparation cache; a subsequent sole-entry call returns `Fault` with the original invariant identity and poison cause, internal-failure category and zero root-admission callbacks. It publishes no accepted model-test record and obtains no replacement allowance; request-invalid and wrong-target controls remain `RequestRefused`. | Test |
-| FR-752-AC-26 | Prepare a temporal claim at a sufficient high position limit, then at an insufficient lower one; the lower attempt has the same typed refusal, limit and locus as a fresh owner's cold lower attempt. Calling the tester at the lower limit cannot reuse the higher success and runs no case. After a successful preparation, a failed attempt publishes no authorization for its target/limit tuple. Rebinding `with_reference_budget` to a different ledger or identity policy prevents further model-based preparation/testing with the typed `package` binding refusal; repeating the identical original binding preserves valid preparation. Successful cache hits retain original-handle charges and cancellation, and a native denial preserves the first unpaid charge without a new allowance. Warm world, signature and declaring-key lookups reject a fresh-ledger or changed-identity rebind before any replacement spend or hit; identical reattachment retains charged/cancellable hits. After genuine world and signature acquisition, a complete value-body projection of an actual callable and its reached helper succeeds; a measured one-short body traversal and cancellation at its final native observation retain the original body-reader locus, configured limit, paid prefix and first unpaid charge where applicable, distinct from a signature stop. The failed target publishes no preparation authorization and a subsequent sole-entry call refuses that absent preparation without admission callbacks. A blocked tester never performs the body read. A healthy warmed target's direct sole-entry hit is itself charged and obeys the retained original cancellation handle even when the caller passes another healthy handle; a denial or cancellation at that hit retains its original preparation owner and runs no case. | Test |
+| FR-752-AC-26 | Prepare a temporal claim at a sufficient high position limit, then at an insufficient lower one; the lower attempt has the same typed refusal, limit and locus as a fresh owner's cold lower attempt. Calling the tester at the lower limit cannot reuse the higher success and runs no case. After a successful preparation, a failed attempt publishes no authorization for its target/limit tuple. Rebinding the caller limits or identity policy prevents further model-based preparation/testing with the typed `package` binding refusal; repeating the identical original context preserves valid preparation. Successful cache hits retain the original context and cancellation. A reached limit preserves the first typed stop without adding a new allowance. Warm world, signature and declaring-key lookups reject a changed limits or identity context before any replacement context is used; identical reattachment retains bounded lookup behavior. After genuine world and signature acquisition, a complete value-body projection of an actual callable and its reached helper succeeds; a body traversal exceeding its own value or storage bound and cancellation at its final native observation retain the original body-reader locus and typed cause, distinct from a signature stop. The failed target publishes no preparation authorization and a subsequent sole-entry call refuses that absent preparation without admission callbacks. A blocked tester never performs the body read. A healthy warmed target's direct sole-entry hit obeys the retained original cancellation context even when the caller passes another healthy handle; a limit stop or cancellation at that hit retains its original preparation owner and runs no case. | Test |
 
 ## Dependencies
 

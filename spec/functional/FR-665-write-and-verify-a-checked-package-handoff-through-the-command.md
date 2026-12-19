@@ -67,7 +67,7 @@ The `handoff` member, a closed record:
   `StateClauseExecutionPoints` that `package_inputs` takes (FR-517); absent
   is `{}`, and the FR-517 sidecar records the same object;
 - `corpus`: optional, `"none"` or `"standard"` (FR-518); absent is `"none"`;
-- `native_join`: required, `{"work_units": n, "storage": n}`, the identity
+- `native_join`: required, `{"visits": n, "storage_bytes": n}`, the identity
   file's native join budget (FR-531), which has no default.
 
 The unit, libraries and domain package documents are the compile
@@ -192,7 +192,7 @@ caller wrote it, and its `member` and `pointer` SHALL be:
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-665-AC-1 | `fsl_command::command::compile` over a `native-compile/1` request for `tests/fixtures/spine-compile.native` carrying `handoff` `{"directory": "handoff", "package_name": "spine", "native_join": {"work_units": 1000000, "storage": 1000000}}` exits 0 and writes `handoff/` holding `checked-package.json` equal to the compile's package bytes, `selection.json` whose `format` is `filament.checked-handoff.selection/1`, `identities.json`, `equality.json` and `inventory.json`, and no `mutations/`. | Test (TC-1748) |
+| FR-665-AC-1 | `fsl_command::command::compile` over a `native-compile/1` request for `tests/fixtures/spine-compile.native` carrying `handoff` `{"directory": "handoff", "package_name": "spine", "native_join": {"visits": 1000000, "storage_bytes": 1000000}}` exits 0 and writes `handoff/` holding `checked-package.json` equal to the compile's package bytes, `selection.json` whose `format` is `filament.checked-handoff.selection/1`, `identities.json`, `equality.json` and `inventory.json`, and no `mutations/`. | Test (TC-1748) |
 | FR-665-AC-2 | `verify` over AC-1's directory returns category success with operation `inspect`; over a copy whose `selection.json` names one node count more it refuses with the `SelectionRefusal` axis of that count. Over copies whose `checked-package.json` has its first byte changed to `!`, is empty, or is the single byte `0xFF`, it refuses with the strict reader's typed refusal, written by `inspect` as `handoff-reader` at `member` `checked-package.json`, `pointer` `null`; for the first-byte and `0xFF` copies that refusal is `malformed_wire` with no pointer (filament-contract-ir FR-038-AC-509). Over a copy whose first `source_map` region ends one later, which the reader admits and the sidecar accepts, it returns success (FSpec FR-301). | Test (TC-1748) |
 | FR-665-AC-3 | AC-1's request without `native_join`, with `corpus` `"all"`, and with an unknown member `digest` each refuse `invalid-request` at stage `request` naming the member and write no directory; AC-1's request run a second time refuses naming the existing `handoff` path and leaves its files unchanged. | Test (TC-1748) |
 | FR-665-AC-4 | A handoff request over `tests/fixtures/parent.native` with `execution_points` `{"CanAttempt": {"kind": "pre", "operation": "attempt"}}` writes a directory whose `selection.json` records that object, and the same request with `execution_points` absent records `{}`; with `{"CanAttempt": {"kind": "loop", "name": "x"}}` it refuses `invalid-request` at stage `request` at `/handoff/execution_points/CanAttempt`, exit 20; with `{"Missing": {"kind": "pre", "operation": "attempt"}}` it refuses `missing_declaration`/`missing-name` at stage `check` at the unit's source-start region (FR-104-AC-15); neither writes a directory. | Test (TC-2627) |

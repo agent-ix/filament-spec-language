@@ -31,7 +31,7 @@ objects that a declared navigation relationship has in that state as
 relationship instances. It SHALL refuse an instance set that is not a
 well-formed set of links of the declared relationship. When a clause navigates
 a relationship end, the evaluator SHALL take its targets from a read-only view
-of those instances alone, and SHALL decide the refusals and charges
+of those instances alone, and SHALL decide refusals and bounded outcomes
 filament-specification [FR-152](ix://agent-ix/filament-specification/FR-152)'s
 "Navigation" section states. When it must tell a missing object that is
 dangling from one it cannot decide, it SHALL read a population manifest that
@@ -41,7 +41,7 @@ closed manifest.
 
 This requirement is FSL's own contract for the runtime half of FR-152's
 "Navigation" section, which [FR-085](FR-085-resolve-relationship-end-references.md)
-leaves out of its scope. FR-152 says what navigation returns and charges; it
+leaves out of its scope. FR-152 says what navigation returns; it
 does not say how an observation carries the instances navigation reads. This
 requirement says that, and [FR-106](FR-106-admit-snapshots-and-invocations.md)
 binds it to the snapshot document.
@@ -304,8 +304,8 @@ key with both end types (from the authenticated declarations) and both `unique`
 flags, and no multiplicity bound and no identity the store minted; the extents
 in the order supplied; and the population enumerator. The store admits the
 extents under conditions 1 to 4, builds the manifest, and answers `complete`,
-`targets`, `sources` and `resolve` with the read contract below. It decides no
-charge, reads no document and authenticates no source: the bundle's key is the
+`targets`, `sources` and `resolve` with the read contract below. It reads no
+document and authenticates no source: the bundle's key is the
 model layer's.
 
 ### The read contract: what the evaluator may rely on
@@ -323,8 +323,8 @@ exactly these reads, and no other:
 Reference equality is equality of the whole reference key (universe, type,
 object identity), never of the object identity alone or of a display name.
 
-Every read is pure and total: it charges nothing (charges belong to the
-evaluator), reads no field value, no population member list, no path, clock or
+Every read is pure and total: it reads no field value, no population member
+list, no path, clock or
 global, and returns the same result for the same observation. No read mutates
 the observation: an extent is fixed when admitted, and a navigation leaves the
 observation equal to what it was. `targets` and `sources` of an unlisted or
@@ -340,17 +340,14 @@ is never read as a link and a link is never read as a field: a name matching
 both is refused at checking, not here. The evaluator SHALL then, stopping at
 the first outcome:
 
-1. charge `model.navigate`;
+1. resolve the receiver's extent;
 2. if `complete(R)` is `false`, return `incomplete_population`/
-   `incomplete-scope`, retaining `R` and the receiver, with no further
-   charge;
+   `incomplete-scope`, retaining `R` and the receiver;
 3. take the selected references in ascending reference-key order;
-4. for a single-valued end (`[0,1]` or `[1,1]`), decide with no charge each
-   selected reference's `resolve`, in order, then the count bound, and return;
-5. for a multi-valued end, decide each selected reference's `resolve` with no
-   charge and then charge one `collection.visit` for it, in order; after the
-   last charge `collection.bound`, decide the count bound with no charge, and
-   charge `collection.result-retain`.
+4. for a single-valued end (`[0,1]` or `[1,1]`), decide each selected
+   reference's `resolve`, in order, then the count bound, and return;
+5. for a multi-valued end, decide each selected reference's `resolve` in
+   order, then decide the count bound and return.
 
 A `resolve` of `dangling` is `dangling_reference`/
 `absent-target-in-complete-population`, retaining the reference and the
@@ -371,9 +368,9 @@ the kind its `unique` flag gives, whichever bound failed. The refusal retains
 no element. The selected references are taken in ascending reference-key
 order, which decides the first one for the `resolve` decisions above; a
 repeated instance of a non-unique end counts once per instance, so the count
-of a `Bag` can exceed the number of distinct targets. A refusal makes no later charge, so a multi-valued bound refusal
-charges no `collection.result-retain` and returns no value. A denied charge is
-the incomplete outcome of the charge point, with no value.
+of a `Bag` can exceed the number of distinct targets. A refusal returns no
+value. A reached search or storage bound returns the typed stopped outcome
+with no value.
 
 The result is the multiplicity-determined value of FR-152: `[1,1]` the one
 `Reference<U>`; `[0,1]` the `Option<Reference<U>>`, `none` for count 0 and the
@@ -418,14 +415,14 @@ FR-363; a navigation site reaches the evaluator already resolved.
 | FR-364-AC-2 | Admission compares no count with a bound: an extent giving one object four targets through an end `{0,3}`, an object with no instance through an end `{1,1}`, and an extent with no instance at all each admit. | Test (TC-1033) |
 | FR-364-AC-3 | `targets` and `sources` return references in ascending reference-key order whatever order the extent was built in, `sources` returns the references of the opposite end of the same instances `targets` returns, a repeated instance of a non-unique relationship returns its reference twice and adjacently, and two references with equal object identity in different universes are not equal. | Test (TC-1033) |
 | FR-364-AC-4 | An unlisted extent and an incomplete extent give `complete(R)` `false`, a complete extent with no instance gives `true` with empty `targets`; the three are never read as one another. Reading leaves the observation equal to what it was, and two evaluations of one navigation give equal results. | Test (TC-1033) |
-| FR-364-AC-5 | Navigating a multi-valued end `{0,3}` with two targets returns the `Set<Reference<U>>[0,3]` in reference-key order after `model.navigate`, two `collection.visit`, `collection.bound` and `collection.result-retain`, and a work-unit limit equal to that schedule completes identically while one unit fewer is incomplete at `collection.result-retain`. A non-unique end holding one target twice returns the `Bag<Reference<U>>[0,3]` with that target twice. | Test (TC-1034) |
-| FR-364-AC-6 | A count above a finite `upper` refuses `cardinality_out_of_bound`/`above-maximum` after `model.navigate`, one `collection.visit` per selected reference and `collection.bound`, with no `collection.result-retain` and no value; a count below `lower` refuses `below-minimum` at the same point; a single-valued end with count 0 through `[1,1]` refuses `below-minimum` and with count 2 refuses `above-maximum`, each after only `model.navigate`. The retained collection type of a cardinality refusal is `Set` for a `unique: true` destination end and `Bag` for a `unique: false` one, for a single-valued end as for a multi-valued end, and a repeated instance of a non-unique single-valued end counts once per instance. | Test (TC-1034) |
-| FR-364-AC-7 | A single-valued end returns its `Reference<U>`, and for `[0,1]` the present `Option` or `none`, after `model.navigate` alone; a traversal from the target end returns the `sources` of the same extent. | Test (TC-1034) |
-| FR-364-AC-8 | A dangling target of a model-layer extent refuses `dangling_reference`/`absent-target-in-complete-population` before the count bound: with four selected targets through `{0,3}` the fourth absent, the refusal comes after `model.navigate` and three `collection.visit` and no cardinality refusal is returned. A target absent from a population not held complete gives `incomplete_population`/`incomplete-scope`. | Test (TC-1034) |
-| FR-364-AC-9 | Navigating through an unlisted extent and through an incomplete extent each give `incomplete_population`/`incomplete-scope` after `model.navigate` and no later charge, while the complete empty extent returns the empty collection or `none`. | Test (TC-1034) |
+| FR-364-AC-5 | Navigating a multi-valued end `{0,3}` with two targets returns the `Set<Reference<U>>[0,3]` in reference-key order; a non-unique end holding one target twice returns the `Bag<Reference<U>>[0,3]` with that target twice. | Test (TC-1034) |
+| FR-364-AC-6 | A count above a finite `upper` refuses `cardinality_out_of_bound`/`above-maximum` with no value; a count below `lower` refuses `below-minimum`; a single-valued end with count 0 through `[1,1]` refuses `below-minimum` and with count 2 refuses `above-maximum`. The retained collection type of a cardinality refusal is `Set` for a `unique: true` destination end and `Bag` for a `unique: false` one, for a single-valued end as for a multi-valued end, and a repeated instance of a non-unique single-valued end counts once per instance. | Test (TC-1034) |
+| FR-364-AC-7 | A single-valued end returns its `Reference<U>`, and for `[0,1]` the present `Option` or `none`; a traversal from the target end returns the `sources` of the same extent. | Test (TC-1034) |
+| FR-364-AC-8 | A dangling target of a model-layer extent refuses `dangling_reference`/`absent-target-in-complete-population` before the count bound, and no cardinality refusal is returned. A target absent from a population not held complete gives `incomplete_population`/`incomplete-scope`. | Test (TC-1034) |
+| FR-364-AC-9 | Navigating through an unlisted extent and through an incomplete extent each give `incomplete_population`/`incomplete-scope`, while the complete empty extent returns the empty collection or `none`. | Test (TC-1034) |
 | FR-364-AC-10 | The manifest has one row per declared population in ascending declaration-key order, with the declared member types as covered types: a bound population and a population listed complete are complete rows, and a declared population the observation does not bind or list, and one listed incomplete, are incomplete rows. An enumerator that reports normal exhaustion, including exactly at its row limit, gives a closed manifest, and one stopped by a failure gives a partial manifest that holds the rows read. The row limit is the package's declaration count, so a partial manifest arises only from an enumerator failure. | Test (TC-1041) |
 | FR-364-AC-11 | `resolve` of a missing reference gives `dangling` only from a closed manifest in which every row covering its type is complete and at least one row covers it. It gives `undecidable` when a covering row is incomplete (even beside a complete covering row), when no row covers the type (a type no declared population names, and a parent type whose declared children are covered), and under a partial manifest. A held object is `present` under any manifest. | Test (TC-1041) |
-| FR-364-AC-12 | Navigation over a model-layer extent whose target is missing and undecidable gives `incomplete_population`/`incomplete-scope` after `model.navigate` and the `collection.visit` of the targets before it, and no cardinality refusal even when the count is above `upper`; the first selected target that is not present decides between `dangling` and `undecidable`. | Test (TC-1041) |
+| FR-364-AC-12 | Navigation over a model-layer extent whose target is missing and undecidable gives `incomplete_population`/`incomplete-scope`, and no cardinality refusal even when the count is above `upper`; the first selected target that is not present decides between `dangling` and `undecidable`. | Test (TC-1041) |
 | FR-364-AC-13 | Condition 3 checks the type of every end of a model-layer extent whether the object is held or not: a missing `Tank` at the `Pump` end refuses `wrong-value-kind` naming the end, `Tank` and `Pump`; a missing `Pump` at that end admits and is decided by `resolve`; a reference whose type is no object type of the model refuses `wrong-value-kind`. A snapshot document end naming an unlisted key skips condition 3 and is decided by the closure rule. | Test (TC-1041) |
 | FR-364-AC-14 | A bundle is refused `invalid_runtime_input`/`conflicting-identity`, naming the first part (`manifest`, `closure`, `types`) whose key differs from the selected key, the selected key and the differing one, when that part carries another source identity under the same authority, another selected clause, another selected document identity, or another observation (a `pre` manifest with a `post` closure of one source and clause); a bundle whose parts all carry the selected key resolves a missing reference by its manifest. | Test (TC-1041) |
 | FR-364-AC-15 | For a relationship whose target end is ordered `{0,3}`, a snapshot entry whose instances for source `o1` carry `positions.target` `"7"`, `"2"` and `"5"` navigates from `o1` to the three targets in ascending numeric position, whatever order the entry lists them in. If the second instance omits `positions.target`, condition 5 refuses `invalid_runtime_input`/`invalid-value` at `/relationships/0/instances/1`; if it supplies `positions.source` for the unordered source end, the refusal is at `/relationships/0/instances/1/positions/source`; and if the second of two instances of `o1` repeats target position `"2"`, the refusal is at `/relationships/0/instances/1/positions/target`. A non-object `positions` refuses `wrong-value-kind` at `/relationships/0/instances/1/positions`; a JSON-number target position refuses `wrong-value-kind` at `/relationships/0/instances/1/positions/target`; a noncanonical or out-of-range decimal string refuses `invalid-value` at that target member; an unknown key `other` refuses `unknown-member` at `/relationships/0/instances/1/positions/other`. The missing, extraneous and duplicate position cases are condition 5, after condition 3 end-type and condition 4 repeated-instance checks. Over an unordered unique `{1,unbounded}` end, a complete extent with no instance at the receiver refuses `cardinality_out_of_bound`/`below-minimum` and one with four instances returns the four references in reference-key order with no `above-maximum` decision. | Test (TC-1902) |
@@ -439,8 +436,7 @@ FR-363; a navigation site reaches the evaluator already resolved.
   supplies the navigation relationship, its ends and its multiplicity;
   [FR-082](FR-082-resolve-conformance-subsetting-and-redefinition.md) supplies
   conformance. filament-specification FR-152 owns the navigation result types,
-  the traversal rule, the refusals and the `model.navigate` schedule of
-  `filament.value.accounting/v1`; AD-006 owns the decision to keep populations in
+  traversal rule, refusals and bound behavior; AD-006 owns the decision to keep populations in
   the model view.
 - **Downstream:** [FR-106](FR-106-admit-snapshots-and-invocations.md) binds
   extent admission to the snapshot document and decides the dangling and

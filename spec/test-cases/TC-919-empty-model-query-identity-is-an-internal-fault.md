@@ -22,18 +22,19 @@ an admitted ObjectReference that the ObjectId constructor forbids.
    object identity is the empty string, a matching universe and maximum one.
    Call and evaluate a checked `allInstances<T>(p)` through the public package
    APIs with a recorded binding identity and matching maximum. Observe the
-   actual bridge failure, diagnostic and meter events separately for call
-   and evaluate; use a body containing only this query and no nested call.
+   actual bridge failure and diagnostic separately for call and evaluate;
+   use a body containing only this query and no nested call.
 2. Reach that same bridge from the selected-key path and the successful
    lookup-key path using private raw-key fixtures. For lookup use an empty
    `ReferenceKey` at the raw query/bridge seam, not a forged ObjectId. Record
-   the bare and Option result retention variants separately.
+   the bare and Option result variants separately.
 3. Repeat with a nonempty object identity as a completing control. Repeat
    step 1 with unknown population identity and mismatched maximum through
    public admission. Repeat with selected cardinality above maximum.
-4. Repeat the empty-key runs with cancellation or a denied charge at each
-   earlier query charge point. For every reached bridge run compare its event
-   list with the identical successful query prefix through retention.
+4. Repeat the empty-key runs with cancellation before evaluation and with a
+   caller storage bound below the result's required bytes. The cancellation
+   and storage-bound stop remain their own outcomes before the bridge runs;
+   with sufficient storage, the bridge fault remains unchanged.
 5. Drive the empty-key public evaluation fault through the existing replay
    fault path and inspect its terminal diagnostic and replay basis.
 
@@ -43,25 +44,19 @@ Step 1 reaches S6a and returns `CallFailure::Fault`, code `runtime_invariant`,
 category internal failure, stage `S6a`, invariant
 `model-query-object-identity-empty`. There is no Evaluation, refusal record,
 partial successful collection, fabricated identity or synthetic kernel cause.
-For `CheckedPackage::call`, the event prefix is entry FunctionCall, then
-PopulationVisit, CollectionBound and CollectionResultRetain. For
-`CheckedPackage::evaluate`, Machine has no entry FunctionCall charge: the
-prefix is PopulationVisit, CollectionBound and CollectionResultRetain only.
-Both APIs retain these actual query charges in order, and retention accounts
-for the two result units (the collection and its single selected member),
-exactly once, before the bridge fails. Neither adds a bridge/fault charge;
-evaluate does not acquire call's entry charge and call does not charge entry
-twice.
+For both `CheckedPackage::call` and `CheckedPackage::evaluate`, the fault
+preserves the same query invariant and location. Neither API reports a
+synthetic query-accounting outcome or fabricates a successful collection.
 
-Step 2 returns the same S6a fault. Lookup preserves LookupKey and the already
-performed LookupResultRetain charge (one result unit bare, two for Option),
-without rerunning lookup or charging bridge conversion. Direct bridge calls
-with no query prefix add no meter event. Step 3's valid key completes; unknown
+Step 2 returns the same S6a fault. Lookup preserves the selected key path and
+the bare and Option result variants without rerunning lookup or adding a
+bridge conversion. Direct bridge calls with no query prefix return the same
+typed fault. Step 3's valid key completes; unknown
 identity and maximum mismatch remain `CallFailure::Input` before S6a, and
 above-maximum remains a model family refusal, not an identity fault.
 
-Step 4 retains every earlier Incomplete outcome and its existing budget or
-cancellation data when the bridge is not reached. Reached faults retain only
-the ordinary charge prefix, with no fault-specific event or later retention.
+Step 4 retains the caller's cancellation or storage-bound stop when it occurs
+before the bridge; with sufficient storage, the reached bridge fault remains
+the same typed fault.
 Step 5 produces `TerminalValue::Failed` with the same stage and invariant,
 internal-failure diagnostic and unavailable replay basis, not Inconclusive.

@@ -29,6 +29,6 @@ Scope: FR-302-AC-2, FR-302-AC-3, FR-302-AC-4.
    `D`, both candidates and the dominance pairs; no checked package.
 2. Refused at S3, `ambiguous_dispatch`/`no-applicable`, naming `A`; no
    checked package.
-3. One refusal naming both failures, in charge order: the operations by
+3. One refusal naming both failures, in deterministic order: the operations by
    ascending root operation key and the subtypes of each by ascending
    effective identity, not in the order the calls are written.

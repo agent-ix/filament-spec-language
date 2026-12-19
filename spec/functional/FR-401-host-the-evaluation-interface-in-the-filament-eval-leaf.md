@@ -29,7 +29,7 @@ evaluation interface: register a host body, begin an application, step a
 session, resume a body. It places that interface in an FSL-owned leaf crate in
 its own repository, with no dependency on FSL's checker, package, model
 intake, routing, replay or backend crates. The interface's inputs and results
-are FSL's existing evaluation vocabulary: the meter, the cancellation handle,
+are the caller's finite execution limits and cancellation context,
 the evaluation, the call failure and its arm payloads, the input refusal, the
 object environment, the callable identity and its admitted signature. The
 leaf may not depend on the crates that define several of them: `fsl-eval`
@@ -122,7 +122,7 @@ FSL and preserves the S4/E dependency boundary.
 
 | Type | Owner and path | Moved by |
 | --- | --- | --- |
-| `Meter`, `Charge`, `ChargePoint`, `Incomplete`, `ScalarLimits` (the `filament.value.accounting/v1` meter the evaluator charges) | K, `filament_exact` | none. `fsl-semantics`' `model::accounting::NormalizationMeter` is FR-150's normalization meter, not the evaluation meter, and is not part of the interface |
+| Finite execution limits and typed stopped outcomes | E, `filament_eval` | S0, new |
 | `Cancel`, `CancelCause` | K, `filament_exact` | none |
 | `Value`, `ValueType`, `Outcome`, `NodeKey` | K, `filament_exact` | none |
 | `InputRefusal` | SV, `filament_semantic_value::call` | none |
@@ -173,14 +173,13 @@ SHALL snapshot cancellation when it converts the SV result to `BodyFailure`;
 it SHALL include a cause only when the exact `Cancel` handle supplied to the
 SV operation reports a trip at that point, retaining that handle's exact
 `CancelCause`; otherwise it SHALL include no cause. Thus
-`Limit(WorkUnits)` with no cancellation cause is an ordinary work ceiling,
-while `Limit(WorkUnits)` with a cause is cancellation. `Limit(AncestorSteps)`
-has no cancellation cause. `CallFailure::category()` SHALL classify
+ A reached finite bound remains a bound result; a cancellation cause is present
+only when the supplied handle reports cancellation. `Limit(AncestorSteps)`
+retains the ancestor-step setting and reached amount. `CallFailure::category()` SHALL classify
 `Refused` as refusal, `Limit`, `Allocation` and `Capacity` as incomplete, and
 `Fault` as internal failure. A body-side SV failure has no expression
 `Location`: `EnvironmentFailure` carries none and the result is a call
-failure, not an `Evaluation`. Charges admitted before the failure remain
-recorded; the failure itself adds no charge.
+failure, not an `Evaluation`.
 
 The public SV `TypeEnvironment` API SHALL provide a reservation-control
 entry point for tests of environment construction and membership at the same
@@ -243,10 +242,9 @@ no FSL crate, so that edge closes no cycle.
 
 `CallFailure` has the arm `Limit(PrepareLimitReached)`: a `PrepareLimits`
 bound that `execute`'s `prepare` reached (FR-279, FR-294).
-`PrepareLimitReached { setting, bound, actual }` holds a `PrepareSetting`
-(`CompileWorkUnits` or `CodeBytes`, whose `name()` is
-`prepare.compile_work_units` or `prepare.code_bytes`), the configured bound
-and the counter the refused charge reached, as `u64`s, and no `Locus`, so
+`PrepareLimitReached { setting, bound, needed }` holds a `PrepareSetting`
+(`TranslationNodes` or `CodeBytes`), the configured bound and the needed
+amount as `u64`s, and no `Locus`, so
 the leaf depends on no FSL crate for it. `CallFailure::category` returns
 `Category::Incomplete` for the arm, and its catalog code is
 `stage_limit_exceeded`. No evaluator in the leaf returns it; only `execute`
@@ -274,12 +272,11 @@ supplies for one checked closure, and read the closure only through it:
 3. **Checked input and environment.** The checked-expression input and the
    admitted object environment are types the implementation supplies through
    the contract. The leaf moves them into a session and never inspects them.
-   The contract's call admission and expression admission take the
-   session's meter beside the input and environment, so the
-   implementation's supplied-value run polls the meter's installed handle
-   (FR-262 Begin). A closure built over arguments its caller has already
-   admitted (FR-262's pre-admitted Begin) admits nothing at Begin: its call
-   and expression admission poll no handle and return no failure.
+   The contract's call admission and expression admission receive the
+   session's finite limits and cancellation context beside the input and
+   environment. A closure built over arguments its caller has already
+   admitted (FR-262's pre-admitted Begin) performs no second argument
+   admission at Begin.
 4. **Interpreted transitions.** The contract SHALL advance an interpreted
    application or expression by one finite transition, returning a
    continuation, a child request or a terminal `Evaluation` /
@@ -313,21 +310,13 @@ refuses it by name (TC-196 D07). `CheckedPackageEvaluation`'s `call` and `evalua
 `QualifiedName` or checked expression in the adapter and drive one session of
 the leaf to terminal, with their existing results and input refusals.
 
-`call` and `evaluate` admit their arguments through a supplied-value run
-of their own over a handle no caller holds, then begin the session with
-FR-262's pre-admitted Begin. `call_supplied` admits its arguments under the
-caller's run alone, polling only that run's handle, then begins the same
-way. None of the three polls the meter's installed handle before the
-application's first meter charge, and none returns the pre-charge
-`CallFailure::Cancelled` for a cancelled meter handle. When the meter's
-handle is cancelled, that first charge is denied: the result is `Ok` with
-the charge's located incomplete result (`limit_kind: work_units`, `limit`
-equal to `consumed`), the charge unrecorded and `tripped()` reporting the
-cause. For `call` that charge is the call's `function.call`. An evaluation
-that makes no meter charge returns the result it returns with an
-uncancelled meter. The meter's handle is polled only at meter charges, so a
-handle that trips at its n-th poll stops at the n-th charge. FR-262-AC-12
-binds `filament-eval`'s Begin with contract admission, not these entries.
+`call` and `evaluate` admit their arguments once before beginning the session.
+`call_supplied` admits arguments under the caller's supplied-value context,
+then begins with the pre-admitted entry. Cancellation and deadline outcomes
+retain their own cause and stop information at the point observed by the
+execution context. The interface does not prescribe interpreter-work polling
+points or expose charge prefixes. FR-262-AC-12 binds `filament-eval`'s Begin
+with contract admission, not these entries.
 
 Which of C's checked terms the leaf's contract names, and the
 representation the `no_std` evaluator reads, are fixed by S6 (IR-590), not
@@ -372,15 +361,15 @@ model index, which are not leaf vocabulary. No slice of this requirement moves
 | FR-401-AC-1 | `filament-eval`'s manifest names as normal dependencies only crates from `filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `thiserror` and `ix-trace-rs`, each with default features off, and only those its source names an item of, and names no FSL crate in any table; its crate root is `#![no_std]`, its manifest forbids unsafe code, and it builds for `thumbv7em-none-eabi`. | Test |
 | FR-401-AC-2 | In FSL, TC-390's table check asserts that `fsl-eval` and `fsl-replay` name `filament-eval` in `[dependencies]` and that `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package` and `fsl-route` name it in no table; a fixture manifest in which `fsl-semantics` depends on `filament-eval` fails the check, naming the crate and the table. | Test |
 | FR-401-AC-3 | `filament_eval::{Evaluation, CallFailure, FamilyOutcome, FamilyResult, EvalOutcome}`, `filament_semantic_value::catalog::{Category, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedRecord, UndefinedReason, InternalFault}`, `filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedStop, UnsupportedHelperStop}` and `filament_semantic_value::call::WrongSnapshotCause` resolve; `fsl_eval::value::Evaluation`, `fsl_eval::value::CallFailure`, `fsl_semantics::family::FamilyOutcome`, `fsl_semantics::family::FamilyResult`, `fsl_semantics::family::EvalOutcome`, `fsl_foundation::diagnostic::InternalFault`, `fsl_foundation::InternalFault`, `fsl_semantics::value::supplied::SuppliedStop`, `fsl_semantics::check::WrongSnapshotCause` and `fsl_replay::Category` each fail to compile from another crate. | Test |
-| FR-401-AC-4 | With no edit to any expected value, the `fsl-eval`, `fsl-replay` and `fsl-analyze` suites, `fsl-bench`'s build, the FR-262 tests, the FR-096 refusal-record tests and the FSL conformance run over the FSpec checked-package fixtures pass: every `Evaluation` outcome, location and loss list (including the located `incomplete` result of a charge a cancelled handle denies, which FR-262 keeps as an evaluation rather than `CallFailure::Cancelled`), every `CallFailure` arm and category, and every refusal record built through the `fsl-foundation` and `fsl-eval` functions that replace the two moved methods equal the values before the move. | Test |
+| FR-401-AC-4 | With no edit to any expected value, the `fsl-eval`, `fsl-replay` and `fsl-analyze` suites, `fsl-bench`'s build, the FR-262 tests, the FR-096 refusal-record tests and the FSL conformance run over the FSpec checked-package fixtures pass: completed semantics, refusal records, typed value/search-limit outcomes, `CallFailure` categories and moved refusal-record construction remain equal across the move. Deadline and cancellation positions are not part of backend parity. | Test |
 | FR-401-AC-5 | Through the reference adapter over a checked package with a function `f(x: Int[0, 9]): Boolean`, an FR-151 dispatched member call whose synthesized dispatch candidate is not callable by name, and a dependency package with a function `g(): Integer`, each registration into a fresh registry returns: for `f`'s `NodeKey` with signature `([Int[0, 9]], Boolean)`, `Accepted`; for `f`'s key with `([Int[0, 10]], Boolean)`, `SignatureMismatch`; for `g`'s key with `([], Integer)`, `Accepted`; for the synthesized candidate's key with its recorded signature, `CallableNotAdmitted`; for a `NodeKey` no function of the closure has, `CallableNotAdmitted`. | Test |
 | FR-401-AC-6 | The Begin operation takes the registry and no separate closure or `Cancel` argument, and `filament-eval`'s source names no item of an FSL crate, including `CheckedPackage`, `ObjectEnvironment` and FR-400's checker-side record. | Inspection |
 | FR-401-AC-7 | FR-059's direction check reports an RT resolved graph with a normal edge to `filament-eval` sourced from `agent-ix/filament-eval` as clean, and reports no FB-11 cycle through it. | Test |
-| FR-401-AC-8 | Through an evaluator that implements the closure contract's interpreted transition by returning each source application as a child request, over a checked package with `f(x: Int[0, 9]): Integer`, whose body is `x`, and an interpreted `g(x: Int[0, 9]): Integer` whose body is `f(x) + 1`, with a host body registered for `f`'s `NodeKey` that returns `7`: a session over `f(3)` returns `7`; a session over `g(3)` returns `8`; and a session over a second registered body that requests `f(3)` resumes that body with `7`. In each run the factory for `f` is invoked once per application of `f`, `f`'s interpreted body makes no charge, and each application of `f` makes one `function.call` charge. The test fails if any run evaluates `f`'s interpreted body. Through the std reference evaluator, the runs over `f(3)` and over the requesting body hold as stated, and the run over `g(3)` is not part of this criterion. | Test |
-| FR-401-AC-9 | With a meter whose installed handle is cancelled with `Requested` or `Deadline` before the call: over the TC-918 `Compare` package (`equality_matrix.rs`, `invariants.rs`), `call` returns `Ok` with `FamilyOutcome::Evaluated(Outcome::Incomplete(record))` where `record.charge_point` is `ChargePoint::FunctionCall`; over the FR-090 population query of `model_reference_queries.rs`, `call` and `evaluate` each return `Ok` with `FamilyOutcome::Evaluated(Outcome::Incomplete(_))`. In every run no charge is admitted, `tripped()` equals the cause and no run returns `CallFailure::Cancelled`. Over the population query, with a handle that trips at its n-th poll, `call` and `evaluate` stop at the n-th charge point of the suite's expected prefix, with the prefix before it admitted. | Test (TC-1191) |
-| FR-401-AC-10 | Over a package whose call's first meter charge is `function.call` (the TC-918 `Compare` package, and the two-argument `g(x: Int[0, 9], y: Int[0, 9]): Boolean` package): `call_supplied` with a supplied-value run over an uncancelled handle and a meter whose installed handle is a different handle cancelled with `Requested` or `Deadline` returns `Ok` with `FamilyOutcome::Evaluated(Outcome::Incomplete(record))` where `record.charge_point` is `ChargePoint::FunctionCall`; no charge is admitted, the meter's `tripped()` equals the cause, the run's handle is not tripped, and the result is never `CallFailure::Cancelled`. With the caller's run over a handle cancelled with `Requested` and the meter's handle not cancelled, `call_supplied` returns `CallFailure::Cancelled` with cause `Requested`, since admission under the caller's run polls that run's handle at FR-277's poll points; the meter's consumed counters are all zero and no charge is admitted. | Test (TC-1191) |
+| FR-401-AC-8 | Through an evaluator that implements the closure contract's interpreted transition by returning each source application as a child request, over a checked package with `f(x: Int[0, 9]): Integer` whose body is `x`, and an interpreted `g(x: Int[0, 9]): Integer` whose body is `f(x) + 1`, with a host body registered for `f`'s `NodeKey` that returns `7`: sessions over `f(3)`, `g(3)` and a registered body that requests `f(3)` return `7`, `8` and `7`. The factory runs once for each application of `f`, and the test fails if any run evaluates `f`'s interpreted body. The std reference adapter gives the specified root-call and requesting-body results. | Test |
+| FR-401-AC-9 | A cancellation present before `call` or `evaluate` begins returns the cancellation result defined by the caller context and does not invoke a host body. A deadline stop preserves the configured deadline cause and the observed stop location. Tests do not assert parity of deadline or cancellation positions. | Test (TC-1191) |
+| FR-401-AC-10 | `call_supplied` observes cancellation from its supplied-value context during argument admission and returns `CallFailure::Cancelled` with the original cause; cancellation in the subsequent execution context retains its own cause. A successful context remains usable after either result. | Test (TC-1191) |
 | FR-401-AC-11 | `filament_eval::{UnsupportedEntry, UnsupportedCause, UntranslatableConstruct, ExecutionBackendChoice}` resolve; `filament_eval::CallFailure::Unsupported(UnsupportedEntry { backend: ExecutionBackendChoice::Jit, cause: UnsupportedCause::Untranslatable { construct: UntranslatableConstruct::ExpressionForm("let"), location } })` constructs from an SV `ExpressionLocation`, and with cause `NotSupplied`; for both, `category()` is `Category::Unsupported` and the catalog code is `unimplemented_capability`; `cargo tree -p filament-eval` lists no FSL crate; and the `no_std` evaluator's suite over FR-403's vectors returns no `CallFailure::Unsupported`. Serialized in an FR-286 document, the `Untranslatable` arm's diagnostic has code `unimplemented_capability`, cause `untranslatable-entry`, `backend` `jit`, `construct` `expression-form`, `construct_name` `let` and `location` the constructed `ExpressionLocation`; with `ValueType(Decimal)` and `Operation(k)`, `construct` is `value-type` with `construct_name` `Decimal`, and `operation` with `construct_name` the node key `k`; and the `NotSupplied` arm's has cause `backend-not-supplied`, `backend` `jit` and no `location`. | Test |
-| FR-401-AC-12 | A public `Body` returns each SV `EnvironmentFailure` variant through `BodyFailure::FsvEnvironment`, and the scheduler returns it as `CallFailure::Body` with the same variant and payload; `BodyFailure::Fault` remains a distinct internal fault. `Refused` is refusal, `Limit`/`Allocation`/`Capacity` are incomplete, and membership `Ok(false)` remains distinct from every error. For `Limit(WorkUnits)`, the exact supplied handle's `CancelCause` appears only when that handle is tripped; an ordinary work ceiling remains cause-free. No body-side SV failure creates an `Evaluation` or expression location; preceding meter charges remain admitted and the failure itself adds none. | Test |
+| FR-401-AC-12 | A public `Body` returns each SV `EnvironmentFailure` variant through `BodyFailure::FsvEnvironment`, and the scheduler returns it as `CallFailure::Body` with the same variant and payload; `BodyFailure::Fault` remains a distinct internal fault. `Refused` is refusal, `Limit`/`Allocation`/`Capacity` are incomplete, and membership `Ok(false)` remains distinct from every error. A cancellation cause appears only when the exact supplied handle reports cancellation; an ordinary finite bound remains cause-free. No body-side SV failure creates an `Evaluation` or expression location. | Test |
 | FR-401-AC-13 | A public SV `TypeEnvironment` reservation-control entry point exercises the actual construction and membership reservation sites and produces typed `Allocation` and `Capacity` failures without a caller-constructed failure or fabricated declaration. An external FSL application consumer uses this entry point to drive both variants through `BodyFailure` and `CallFailure::Body`; production constructors continue to use their ordinary reservation policy. | Test |
 
 ## Dependencies

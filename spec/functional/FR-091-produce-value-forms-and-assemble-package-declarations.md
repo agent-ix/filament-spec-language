@@ -989,9 +989,10 @@ errors, a bound refusal is reported with every other error of the unit. A
 refused integer never reaches field refinement, keying, lowering or the IR:
 no `PackageDeclarations` and no checked package holds it.
 
-Runtime values are not type bounds. The evaluator's `ScalarLimits` budget
-the size of the values a run computes; they never narrow a declared bound
-or refuse a literal that this rule admits.
+Runtime values are not type bounds. Caller-owned value-size limits bound
+values a run computes; they never narrow a declared bound or refuse a
+literal that this rule admits. Evaluator effort is bounded by finite
+stage-local visit counts, not a shared work budget.
 
 ### Native scalar literals
 

@@ -21,24 +21,24 @@ the `config_history` population, and `ConfigVersion` fields `versionNumber`
 and `parent`. Its `attemptUpdate` operation has parameter `p`, a result, and
 `modifies`, `creates` and `deletes` frame entries. The three top-level
 declaration records (two types and one population), two fields and one
-operation total 6; the parameter, result and frame entries are nested and add
-no charges.
+operation total 6 declaration records; the parameter, result and frame entries
+are nested and do not add to that discrete count.
 
 | Row | Setting and input | Expected |
 | --- | --- | --- |
 | 1 | `model.declaration_records` 6, L0 | admitted |
-| 2 | `model.declaration_records` 5, L0 | `resource_exhausted` at `model.declaration_records`, no declaration published |
-| 3 | `model.declaration_records` 0, L0 | `resource_exhausted` |
+| 2 | `model.declaration_records` 5, L0 | common `StopRecord` at `model.declaration_records`, needed count 6, no declaration published |
+| 3 | `model.declaration_records` 0, L0 | common `StopRecord`; zero does not disable the bound |
 | 4 | defaults; field maximum 10000; option of sequence maximum 10000; unused declaration maximum 10000 | all admitted |
-| 5 | defaults; the three of row 4 at 10001, one package each | each `resource_exhausted` naming `model.sequence_maximum`, 10000, 10001 (unused one included), `resource_exhausted`/`intake-limit-exceeded`, exit 22 |
+| 5 | defaults; the three of row 4 at 10001, one package each | each common `StopRecord` names `model.sequence_maximum`, bound 10000 and needed maximum 10001 (unused one included), cause `intake-limit-exceeded`, exit 22 |
 | 6 | `model.sequence_maximum` 10001, the three of row 5 | all admitted |
-| 7 | `model.sequence_maximum` 0, a package with any collection | `resource_exhausted` |
-| 8 | `model.sequence_maximum` 3 with maximum 3, then 4 | 3 admitted, 4 refused |
+| 7 | `model.sequence_maximum` 0, a package with any collection | common `StopRecord`; zero does not disable the bound |
+| 8 | `model.sequence_maximum` 3 with maximum 3, then 4 | 3 admitted; 4 stops with common `StopRecord` |
 | 9 | Text `maxLength` 1048576, then 1048577 | admitted, then `unsupported_construct`/`declaration-form` naming the bound |
-| 10 | `intake.input_bytes` equal to L0's document bytes, one byte over, 0 | admitted, `resource_exhausted` naming it, `resource_exhausted` |
-| 11 | `s3.nodes` at exact usage, one node over, and 0 | admitted, refused naming `s3.nodes`, refused; identity-byte boundaries are covered at actual identity-producing inputs under FR-259, not model structural keys |
+| 10 | `intake.input_bytes` equal to L0's document bytes, one byte over, 0 | admitted; the over-bound and zero cases return a common `StopRecord` naming the setting, bound and needed byte count |
+| 11 | `s3.nodes` at exact usage, one node over, and 0 | admitted; over-bound and zero return a common `StopRecord` naming `s3.nodes`, bound and needed node count; identity-byte boundaries are covered at actual identity-producing inputs under FR-259, not model structural keys |
 | 12 | row 2, 5, 10, 11 refusals | none contains `model roles limit exceeded`, `model entries limit exceeded` or `model nodes limit exceeded` |
-| 14 | `model.sequence_maximum` 3 through the builder, `stage_limits` and the settings operand; maximum 4, then 3 | `resource_exhausted`/`intake-limit-exceeded` with `kind`, `bound` 3, `actual` 4, `setting`; then admitted |
+| 14 | `model.sequence_maximum` 3 through the builder, `stage_limits` and the settings operand; maximum 4, then 3 | common `StopRecord` with cause `intake-limit-exceeded`, setting, bound 3 and needed maximum 4; then admitted |
 | 15 | `model.sequence_maximum` 4294967295 with a declared maximum 4294967295; operand `model.sequence_maximum=4294967296` | admitted; usage refusal naming the operand, cause `not an integer that fits a bound`; no limit changes |
 | 13 | defaults; model 200 levels deep of option and sequence value types | admitted |
 

@@ -29,16 +29,18 @@ path. From the admitted checked package, select the
 registration/activation captures, trigger guard, retry relation and recovery
 predicate by their exact protocol slots. Supply the corresponding `ProtocolSlot`
 and typed `ProtocolSupply` cases from TC-1070 and evaluate through
-`CheckedPackageEvaluation::evaluate_protocol_slot` with the shared meter.
-Repeat the same slot calls over the checked package before emission. Compare
-results and charge logs. Cross one slot with another slot's supply and verify
-admission refusal before charge. Do not construct an artifact-value state graph.
+`CheckedPackageEvaluation::evaluate_protocol_slot` under the same caller value,
+storage and deadline bounds. Repeat the same slot calls over the checked
+package before emission. Compare semantic results and common stop records.
+Cross one slot with another slot's supply and verify admission refusal before
+evaluation. Do not construct an artifact-value state graph.
 
 ## Expected Results
 
 The strict reader's checked package selects and evaluates the same exact
-compensation slots as the source-checked package, with equal typed results and
-charge logs. A crossed slot/supply refuses before charge. All protocol
-expression, typed-failure, unavailable-input and budget boundaries are the
+compensation slots as the source-checked package, with equal typed results
+and equal common stop records when the same caller bound is reached. A crossed
+slot/supply refuses before evaluation. All protocol expression, typed-failure,
+unavailable-input and caller-bound cases are the
 single cases specified by TC-1070 through TC-1073; this integration case adds
 only the emitted V2/read-back round trip.

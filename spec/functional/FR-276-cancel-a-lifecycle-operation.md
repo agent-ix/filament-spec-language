@@ -1,6 +1,6 @@
 ---
 id: FR-276
-title: "Cancel a lifecycle operation through a caller-owned handle"
+title: "Cancel a lifecycle operation at explicit poll checkpoints"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-spec-language/US-029
@@ -16,13 +16,13 @@ relationships:
   - target: "ix://agent-ix/filament-specification/FR-300"
     type: depends_on
 ---
-# FR-276: Cancel a lifecycle operation through a caller-owned handle
+# FR-276: Cancel a lifecycle operation at explicit poll checkpoints
 
 ## Description
 
 `Cancel` is a cloneable handle the caller owns (ADR-029 LC-3). Every FSL
-lifecycle operation (FR-275) SHALL poll it wherever it charges a work meter
-or a stage limit, so a cancelled run stops within one charge. A cancellation
+lifecycle operation (FR-275) SHALL poll it at its defined cancellation
+checkpoints, independently of value, storage, search or stage counters. A cancellation
 carries a `CancelCause`: `Requested`, when the caller asks for it, or
 `Deadline`, when the frontend that owns the timer reaches its deadline. The
 library reads no clock.
@@ -49,19 +49,16 @@ Every cancelled outcome is O-16 category incomplete, which exits 22
 
 ## Behavior
 
-- Each lifecycle operation shall check the `Cancel` handle at every charge of
-  a work meter or a stage limit.
+- Each lifecycle operation shall check the `Cancel` handle at its defined
+  cancellation checkpoints.
 - When the handle is cancelled, each lifecycle operation shall stop at its
-  next charge and return its cancelled failure with the handle's
+  next checkpoint and return its cancelled failure with the handle's
   `CancelCause`.
 - When an operation is called with a handle that is already cancelled, the
-  operation shall return its cancelled failure before its first charge.
-- When a charge of the evaluation meter is denied because the handle is
-  cancelled, the evaluator beneath the operation (`call`, `evaluate` and the
-  FR-262 session) shall return that charge's located `incomplete` result, with
-  `limit_kind: work_units` and `limit` equal to `consumed`, and the operation
-  that holds the handle shall read the handle's `tripped()` cause and return
-  its cancelled failure with that cause and no value.
+  operation shall return its cancelled failure before producing output.
+- When cancellation is observed during evaluation, the evaluator and the
+  lifecycle operation shall preserve the same cancellation cause. They shall
+  return no value or partial artifact.
 - When an operation is cancelled, the operation shall return no output
   artifact and no partial artifact.
 - When the handle is cancelled during `analyze`, the operation shall settle
@@ -74,13 +71,13 @@ Every cancelled outcome is O-16 category incomplete, which exits 22
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-276-AC-1 | Each of `parse`, `select`, `check`, `package`, `analyze`, `monitor`, `replay`, `inspect` and `render`, called over its FR-275-AC-1 input with a handle already cancelled with `Requested`, returns `StageFailure::Cancelled(Requested)` and no output; `execute` returns `CallFailure::Cancelled(Requested)`. | Test (TC-757) |
-| FR-276-AC-2 | A `check` over a generated source of 200,000 declarations, cancelled with `Deadline` from a second thread once the test's work-meter observer has seen 1,000 charges, returns `StageFailure::Cancelled(Deadline)`, no `CheckedPackage`, and the observer records at most one charge after the cancellation. | Test (TC-757) |
-| FR-276-AC-3 | An `execute` of a function whose evaluation charges more than 10,000,000 work units, run with every accounting limit at `u64::MAX` and cancelled from a second thread after the observer has seen 1,000 charges, returns `CallFailure::Cancelled(Requested)` and no value. | Test (TC-757) |
+| FR-276-AC-1 | Each of `parse`, `select`, `check`, `package`, `analyze`, `monitor`, `replay`, `inspect` and `render`, called over its FR-275-AC-1 input with a handle already cancelled with `Requested`, returns `StageFailure::Cancelled(Requested)` and no output before performing operation work; `execute` returns `CallFailure::Cancelled(Requested)`. | Test (TC-757) |
+| FR-276-AC-2 | A `check` over a generated source of 200,000 declarations is paused at a defined cancellation checkpoint. Cancelling with `Deadline` from a second thread and releasing the checkpoint returns `StageFailure::Cancelled(Deadline)` and no `CheckedPackage`; cancellation is observed directly at that checkpoint. | Test (TC-757) |
+| FR-276-AC-3 | An `execute` evaluation paused at a defined cancellation checkpoint is cancelled from a second thread with `Requested`, then resumed. It returns `CallFailure::Cancelled(Requested)` and no value. | Test (TC-757) |
 | FR-276-AC-4 | An `analyze` request of two items, where the test engine settles the first and then blocks on the second until the handle is cancelled, returns the first item's record unchanged and the second settled `incomplete` with cause cancelled. | Test (TC-757) |
 | FR-276-AC-5 | The category of `StageFailure::Cancelled` of each cause and of `CallFailure::Cancelled` is incomplete, and its exit code is 22. | Test (TC-757) |
-| FR-276-AC-6 | `call` of FR-262-AC-1's `count` with `3`, over a meter whose installed handle is already cancelled with `Requested`, returns an evaluation whose outcome is `incomplete` at the `function.call` charge with `limit_kind: work_units` and `limit` equal to `consumed`, with no admitted charge, and the handle's `tripped()` returns `Requested`. `execute` of the same function with the same handle returns `CallFailure::Cancelled(Requested)` and no value. | Test (TC-757) |
-| FR-276-AC-7 | For each lifecycle operation listed in FR-276-AC-1, cancellation immediately before a work-meter or stage-limit charge stops at that charge and returns the operation's cancelled failure carrying the exact cause installed on the handle; no charge after cancellation is admitted and no partial output artifact is returned. | Test (TC-757) |
+| FR-276-AC-6 | `call` of FR-262-AC-1's `count` with `3`, using a handle already cancelled with `Requested`, returns an evaluation stopped for cancellation with the common cancellation cause and no value; `execute` of the same function with the same handle returns `CallFailure::Cancelled(Requested)` and no value. | Test (TC-757) |
+| FR-276-AC-7 | For each lifecycle operation listed in FR-276-AC-1, cancellation at its defined poll checkpoint returns the operation's cancelled failure carrying the exact cause installed on the handle; no partial output artifact is returned. | Test (TC-757) |
 
 ## Dependencies
 

@@ -115,8 +115,8 @@ current snapshot with every population complete: `nodes` holds `n5`
 the node named by its source name (`Refund` is the node of `compensate Refund`,
 `Applied` the `effect`, `Committed` the `commit`, `Closed` the `finish`,
 `Refunds` the clause). A supply is the list of `binder = value` pairs; a
-captured value is supplied under its capture's binder name. The meter is the
-default meter.
+captured value is supplied under its capture's binder name. Each call uses its
+own default finite limits unless a row states otherwise.
 
 ## Test Procedure
 
@@ -126,13 +126,13 @@ values are what rows 4 to 21 supply as captured values.
 
 | # | Slot | Supply | Expected |
 | --- | --- | --- | --- |
-| 1 | `Refunds.activation.guard` | `opened = Tick(ready true, count 2)` | true; `result_units` zero by S6a (forwarded scalar) |
-| 2 | `Refunds.captures[0]` | `view = n5` | 5, type `M::Total`; `result_units` zero by S6a (forwarded scalar) |
-| 3 | `Refund.registration_captures[0]` | `forward = Receipt(total 5)` | 5; `result_units` zero by S6a (forwarded scalar) |
+| 1 | `Refunds.activation.guard` | `opened = Tick(ready true, count 2)` | true |
+| 2 | `Refunds.captures[0]` | `view = n5` | 5, type `M::Total` |
+| 3 | `Refund.registration_captures[0]` | `forward = Receipt(total 5)` | 5 |
 | 4 | `Refund.trigger.guard` | `trigger = Flag(ready false)`, `target = 5` | true |
 | 5 | `Refund.trigger.guard` | `trigger = Flag(ready true)`, `target = 5` | false |
-| 6 | `Refund.activation_captures[0]` | `trigger = Flag(ready true)` | true; `result_units` zero by S6a (forwarded scalar) |
-| 7 | `Refund.activation_captures[0]` | `trigger = Flag(ready false)` | false; `result_units` zero by S6a (forwarded scalar) |
+| 6 | `Refund.activation_captures[0]` | `trigger = Flag(ready true)` | true |
+| 7 | `Refund.activation_captures[0]` | `trigger = Flag(ready false)` | false |
 | 8 | `Refund.retry.relation` | `earlier = Attempt(tally 0)`, `later = Attempt(tally 1)`, `target = 5`, `activated = false` | true |
 | 9 | `Refund.retry.relation` | row 8 with `activated = true` | false |
 | 10 | `Refund.retry.relation` | row 8 with `earlier = Attempt(tally 3)` | false |
@@ -146,18 +146,18 @@ values are what rows 4 to 21 supply as captured values.
 | 18 | `Partial.recovery.predicate` | row 17 with `partialRecovered = Receipt(total 9)` | false |
 | 19 | `Partial.recovery.predicate` | row 17 with `partialActivated = true` | false |
 | 20 | `Applied.constraint` | `order = 5` | true (`order >= 0`) |
-| 21 | `Committed.constraint` | `committed = Flag(ready true)` | true; `result_units` zero by S6a (forwarded scalar) |
-| 22 | `Closed.constraint` | none | true; `result_units` zero by S6a (literal constant) |
-| 23 | the registration capture of row 3 again with `forward = Receipt(total 9)`, then the recovery predicate of row 12 with `recovered = Receipt(total 9)` and `target = 5` | the capture slot gives 9 with `result_units` zero by S6a (forwarded scalar); the recovery predicate gives false at its existing S6a retain points: the total registered earlier (5) is the one it reads, whatever the record now holds |
+| 21 | `Committed.constraint` | `committed = Flag(ready true)` | true |
+| 22 | `Closed.constraint` | none | true |
+| 23 | the registration capture of row 3 again with `forward = Receipt(total 9)`, then the recovery predicate of row 12 with `recovered = Receipt(total 9)` and `target = 5` | the capture slot gives 9; the recovery predicate gives false at its existing S6a retain points: the total registered earlier (5) is the one it reads, whatever the record now holds |
 | 24 | `Refund.recovery.predicate` | `recovered = Receipt(total 9)`, `target = 9`, `activated = false` | true: the evaluator reads the captured value it is given and recomputes nothing |
 | 25 | `Refund.retry.relation` | none | refuses `invalid_runtime_input`/`missing-member` naming `target`, the lowest source |
 | 26 | each of `Refund.trigger.guard`, `Refund.recovery.predicate`, `Partial.retry.relation`, `Partial.recovery.predicate` | none | refuses `missing-member` naming `target` (`partialTarget`) |
 | 27 | `Refund.registration_captures[0]` and `Refund.activation_captures[0]` | none | refuses `missing-member` naming `forward` and `trigger` |
 | 28 | `Refund.retry.relation` | row 8's supply and `forward = Receipt(total 5)` | refuses `unknown-member` naming `forward`: the retry relation does not read it |
-| 29 | `Got.related.from[0]` (L) | `view = n5` | the reference `n5`; `result_units` zero by S6a (forwarded reference, no retain point) |
-| 30 | `Got.related.to[0]` (L) | `view = n5` | the reference `n5`; `result_units` zero by S6a (forwarded reference, no retain point) |
-| 31 | `Decide.visible[0]` (L) | `got = Flag(ready true)` | true (`got.ready`); `result_units` zero by S6a (forwarded scalar) |
-| 32 | `Decide.cases.guard[0]` and `[1]` (L) | `got = Flag(ready true)` | false (`no`, with `boolean.result-retain`), true (`yes`, `result_units` zero by S6a as a forwarded scalar), in UTF-8 label order |
+| 29 | `Got.related.from[0]` (L) | `view = n5` | the reference `n5` |
+| 30 | `Got.related.to[0]` (L) | `view = n5` | the reference `n5` |
+| 31 | `Decide.visible[0]` (L) | `got = Flag(ready true)` | true (`got.ready`) |
+| 32 | `Decide.cases.guard[0]` and `[1]` (L) | `got = Flag(ready true)` | false (`no`), true (`yes`), in UTF-8 label order |
 | 33 | `Decide.cases.guard[0]` (L) | `got = Flag(ready false)` | true (`no`, with `boolean.result-retain`) |
 
 Row 26's four refusals name `target`, the lowest source of each slot (its level
@@ -210,20 +210,20 @@ slot, and its binder `m` or `choice` is shared with no other slot.
 
 | # | Slot | Supply | Expected |
 | --- | --- | --- | --- |
-| C1 | each slot of AC-28 (fixtures E and L), rows 4 to 22 and 29 to 33 supplies | as in those rows | reader value, outcome category and ordered charge log equal the checked package's (AC-28); `read_node` returns a `NodeRead` for every walk position (AC-29) |
+| C1 | each slot of AC-28 (fixtures E and L), rows 4 to 22 and 29 to 33 supplies | as in those rows | reader value, outcome category and completed value and semantic outcome equal the checked package's (AC-28); `read_node` returns a `NodeRead` for every walk position (AC-29) |
 | C2 | `Refund.retry.relation`, handles of `earlier.tally` | row 8's supply | two distinct handles; their `Location` values equal the in-process `Location` of the term in `earlier.tally < 3` and in `earlier.tally + 1`, and differ (AC-31) |
 | C3 | `Refund.retry.relation` | `earlier` unavailable, `later = Attempt(tally 1)`, `target = 5`, `activated = false` | halts at the first `earlier.tally` visit; the reader result's `Location` equals the in-process one, that of the term in `earlier.tally < 3` (AC-32) |
 | C4 | C2's handles on the package with the two retry-origin `earlier.tally` rows' `Location` values swapped | row 8's supply | the handles read the swapped locations; row 8's value is unchanged (AC-33) |
 | C4a | C3 on the package of C4 | C3's supply | the halt reports the location of the term in `earlier.tally + 1` (AC-34) |
 | C5 | package with the retry-origin `earlier.tally` row keyed to occurrence 1 removed | any | `ViewFailure::Unsupported`/`MissingLocationProjection` at the `Node` locus of the `earlier.tally` application, retry origin of `Refund`, visit number 1, two visits, one row (AC-35) |
-| C5a | the package of C5 | any slot, any meter | no slot has a view; the meter is unchanged (AC-36) |
-| C6 | package with a retry-origin `earlier.tally` row inserted directly after the occurrence-1 `earlier.tally` row, keyed to occurrence 1 at `term_ordinal` 1 | any | `MissingLocationProjection` at the `Node` locus of the `earlier.tally` application; no meter charge (AC-37) |
-| C6a | package with a retry-origin row added at `term_ordinal` 1 for `order >= 0` of `Applied.constraint` | any | `MissingLocationProjection` at the `Node` locus of that application; no meter charge (AC-38) |
+| C5a | the package of C5 | any slot, default limits | no slot has a view (AC-36) |
+| C6 | package with a retry-origin `earlier.tally` row inserted directly after the occurrence-1 `earlier.tally` row, keyed to occurrence 1 at `term_ordinal` 1 | any | `MissingLocationProjection` at the `Node` locus of the `earlier.tally` application; no partial view (AC-37) |
+| C6a | package with a retry-origin row added at `term_ordinal` 1 for `order >= 0` of `Applied.constraint` | any | `MissingLocationProjection` at the `Node` locus of that application; no partial view (AC-38) |
 | C7 | package with the occurrence-1 retry-origin `earlier.tally` row's `term_ordinal` changed from 0 to 1 | any | refused at I2 by the FSpec reader, `invalid_package`/`invalid-value` at `/checked_term_data/protocol_locations`; view creation not attempted (AC-39) |
 | C7a | package with a retry-origin `earlier.tally` row duplicated | any | refused at I2 with `invalid_package`/`conflicting-definition` at `/checked_term_data/protocol_locations/<index of the duplicate>`; view creation not attempted (AC-40) |
-| C8 | package whose `Refund.recovery.predicate` slot descriptor holds the real `CheckedBody` of `Refund.retry.relation`, taken through the checked package's existing API | row 12's supply | the reader value, `NodeRead` values and charge log equal the unaltered view's (AC-30) |
+| C8 | package whose `Refund.recovery.predicate` slot descriptor holds the real `CheckedBody` of `Refund.retry.relation`, taken through the checked package's existing API | row 12's supply | the reader value, `NodeRead` values and completed result equal the unaltered view's (AC-30) |
 | C9 | Inspection: list FR-322's admitted expression operation identities and FR-400's `NodeKind` variants | n/a | every identity maps to a variant; no identity is left to `MissingOperationProjection` (AC-41) |
-| C10 | `Composed.let`, `Composed.if`, `Composed.case` (E-C) | `m = Mix(ready true, count 4, note present 2, items [4])`, `choice = Left(3)`; then the `ready false` and `Right(true)` variants | value and ordered charge log equal the checked package's; each position's `Location` equals the checked package's (AC-42) |
+| C10 | `Composed.let`, `Composed.if`, `Composed.case` (E-C) | `m = Mix(ready true, count 4, note present 2, items [4])`, `choice = Left(3)`; then the `ready false` and `Right(true)` variants | value and completed value and semantic outcome equal the checked package's; each position's `Location` equals the checked package's (AC-42) |
 | C10a | `Composed.deref`, `Composed.arith`, `Composed.coerce` (E-C) | `view = n5` and C10's `m` | as C10 (AC-43) |
 | C10b | `Composed.option`, `Composed.coll`, `Composed.record` (E-C) | C10's supplies | as C10 (AC-44) |
 | C11 | `Composed.let` | as C10 | `m.count` has one visit and one row; the two `c` reads are leaves (AC-45) |
@@ -246,7 +246,7 @@ slot, and its binder `m` or `choice` is shared with no other slot.
 | C14f | the package of C14e | any | the `Picked` constraint's visit is paired and not reported unpaired (AC-58) |
 | C15 | every slot of fixtures E, E-C and L, selected on the source route and on the bytes route | the slot's supply | the same triple (node, member, index), root, binders and origin; the bytes descriptor carries no span; `Decide.visible[0]` and `Decide.cases.guard[1]` select distinct origins (AC-65) |
 | C16 | a bare package with no supply, with identity rows of another package, with rows naming no identity; a missing node; a missing member | any | the three witness refusals report `CallAdmissionLocus::Package` and the in-process view the `Package` locus of `UnsupportedView`; the node and member refusals report `Node` and `Member`; no witness refusal reports `Node` or `Binder` (AC-66) |
-| C17 | a package with unsupported projections of several reasons at once | any | the first by locus (`Package` before `Node`), then node key, then reason order: `ForeignIdentityWitness` over a `Node` `MissingTypeRepresentation`; `MissingEqualityWitness` over a `Node` `MissingLiteralProjection`; `ForeignIdentityWitness` over `MissingEqualityWitness`; the three equality reasons in the order Missing, Unknown, Foreign; no charge (AC-67) |
+| C17 | a package with unsupported projections of several reasons at once | any | the first by locus (`Package` before `Node`), then node key, then reason order: `ForeignIdentityWitness` over a `Node` `MissingTypeRepresentation`; `MissingEqualityWitness` over a `Node` `MissingLiteralProjection`; `ForeignIdentityWitness` over `MissingEqualityWitness`; the three equality reasons in the order Missing, Unknown, Foreign. (AC-67) |
 
 ## Rational literal and division reader vectors
 
@@ -254,7 +254,7 @@ These rows run over the emitted-and-admitted package of fixture E, with only the
 activation guard of `Refunds` replaced, and with the profile `v`
 (`filament.value.complete/v1`) and the declarations shown ahead of the protocol.
 Each runs the source route first and requires `Completed(true)` before the
-reader view is built, then compares value, outcome, losses and charge log with
+reader view is built, then compares value, outcome, losses and completed result with
 the reader view. The supply is `opened = Tick(ready true, count 2)`. They
 verify FR-390-AC-75 only.
 
@@ -263,7 +263,7 @@ verify FR-390-AC-75 only.
 | R1 | `function between using v(x: Rational[0, 20; 1, 2], lo: Rational[0, 20; 1, 2], hi: Rational[0, 20; 1, 2]): Boolean pure { lo < x and x < hi }` | `opened.ready and between(rational(1, 2), rational(0, 1), rational(1, 1))` | a bounded `Rational` literal the reader refuses or truncates |
 | R2 | `function half using v(x: Rational[0, 20; 1, 2], d: Rational[2, 2; 1, 1]): Rational[-100, 100; 1, 4] pure { x / d }` | `opened.ready and half(rational(1, 1), rational(2, 1)) = rational(1, 2)` | Rational operands of `filament.op.rational.div` read as integers |
 | R3 | `function inv using v(x: Int[1, 9]): Rational[0, 1; 1, 9] pure { 1 / x }` | `opened.ready and inv(2) = rational(1, 2)` | integer operands under a Rational expected type read as Rational |
-| R4 | `profile d = "filament.value.integer-division.truncating/v1";` and `function q using v(a: Int[-7, 7], b: Int[1, 3]): Int[-7, 7] pure { a div b }` | `opened.ready and q(7, 2) = 3 and q(-7, 2) = -3` | integer `div` outcome or charge drift |
+| R4 | `profile d = "filament.value.integer-division.truncating/v1";` and `function q using v(a: Int[-7, 7], b: Int[1, 3]): Int[-7, 7] pure { a div b }` | `opened.ready and q(7, 2) = 3 and q(-7, 2) = -3` | integer `div` semantic outcome |
 
 ## Fixture E-P: reference-population provenance extension
 
@@ -315,21 +315,21 @@ All `Other` objects carry `next` absent unless a row gives it a reference.
 Each listed `OtherLinks` extent is complete; absent instances mean an empty
 extent. An instance end's population label maps to its exact checked
 population declaration in the admitted model.
-All rows evaluate one slot per call with a fresh default meter unless stated
+All rows evaluate one slot per call with a fresh default limits unless stated
 otherwise.
 
 | # | Slot / case | Supplied value and occurrence metadata | Observation state | Expected |
 | --- | --- | --- | --- | --- |
-| 34 | `Got.related.from[0]` (L), root reference | `view = n5`; path `[]` maps to checked declaration `nodes` | `nodes` complete with `n5` | Reference `n5`; forwarded-reference `result_units` zero by S6a |
+| 34 | `Got.related.from[0]` (L), root reference | `view = n5`; path `[]` maps to checked declaration `nodes` | `nodes` complete with `n5` | Reference `n5` with the expected source location |
 | 35 | `Refund.registration_captures[0]`, complete nested references | `forward = Receipt(total 5, peer ghost, bundle PeerBundle(nested nested-1, optional present option-1, sequence [sequence-1]))`; metadata has the four `forward` path/declaration rows above | `nodes`, `otherNodes` and `otherSpare` complete; all named objects present in their attributed populations | Evaluated value 5; admission completes despite the initializer reading only `forward.total` |
-| 36 | same slot and supplied value as row 35, incomplete seeded population with a matching key elsewhere | `forward.peer` path maps to `otherSpare`; remaining `forward` paths retain row 35 metadata | `otherSpare` is explicitly listed empty and incomplete; `otherNodes` is complete and contains `ghost` | `Incomplete`, `incomplete_population`/`incomplete-scope` naming the exact `otherSpare` declaration node; no charge |
-| 37 | same slot and supplied value as row 35, unlisted seeded population | `forward.peer` path maps to `otherSpare`; remaining `forward` paths retain row 35 metadata | `otherSpare` is unlisted; `otherNodes` is complete and contains `ghost` | `Incomplete`, `incomplete_population`/`incomplete-scope` naming the exact `otherSpare` declaration node from the closed manifest; no charge |
-| 38 | same slot and supplied value as row 35, complete empty target population | all four `forward` paths retain row 35 metadata | `otherSpare` is explicitly listed, complete and empty; `otherNodes` is complete and contains `ghost` | Refused, `dangling_reference`/`absent-target-in-complete-population` at `forward.peer`, naming `ghost` and `otherSpare`; no charge |
+| 36 | same slot and supplied value as row 35, incomplete seeded population with a matching key elsewhere | `forward.peer` path maps to `otherSpare`; remaining `forward` paths retain row 35 metadata | `otherSpare` is explicitly listed empty and incomplete; `otherNodes` is complete and contains `ghost` | `Incomplete`, `incomplete_population`/`incomplete-scope` naming the exact `otherSpare` declaration node. |
+| 37 | same slot and supplied value as row 35, unlisted seeded population | `forward.peer` path maps to `otherSpare`; remaining `forward` paths retain row 35 metadata | `otherSpare` is unlisted; `otherNodes` is complete and contains `ghost` | `Incomplete`, `incomplete_population`/`incomplete-scope` naming the exact `otherSpare` declaration node from the closed manifest. |
+| 38 | same slot and supplied value as row 35, complete empty target population | all four `forward` paths retain row 35 metadata | `otherSpare` is explicitly listed, complete and empty; `otherNodes` is complete and contains `ghost` | Refused, `dangling_reference`/`absent-target-in-complete-population` at `forward.peer`, naming `ghost` and `otherSpare`. |
 | 39 | same slot and supplied value as row 35, all targets present in attributed populations | all four `forward` paths retain row 35 metadata | `otherSpare` is complete and contains `ghost` and `option-1`; other targets are in `otherNodes`; `elsewhereNodes` is incomplete and unreferenced | Evaluated value 5 |
-| 40 | same slot and value as row 39, foreign model declaration | replace `forward.peer`'s population key with `N::externalOthers` | admitted authority remains bound to `M` | Refused `invalid_model_binding`/`wrong-model-selection`, retaining the existing admission record; no charge |
-| 41 | same slot and value as row 39, wrong effective member type | replace `forward.peer`'s population key with `M::elsewhereNodes` | `elsewhereNodes` is a declaration of selected model `M` | Refused `invalid_runtime_input`/`wrong-value-kind` at `forward.peer`; no charge |
-| 42 | same slot as row 35, recursive completeness from a target object's reference field | all four supplied `forward` references explicitly map to `otherSpare`; `otherSpare::ghost.next` names `field-child` in `otherNodes` | `otherSpare` is complete with all four supplied keys; `otherNodes` is explicitly listed incomplete and contains `field-child`; `OtherLinks` is complete and empty | `Incomplete`, `incomplete_population`/`incomplete-scope` naming `otherNodes`' exact declaration node; no charge |
-| 43 | same slot as row 35, recursive completeness from a relationship end | all four supplied `forward` references explicitly map to `otherSpare`; `otherSpare::ghost.next` is absent; `OtherLinks` instance 0 has source `otherSpare::ghost` and target `otherNodes::edge-child` | `otherSpare` is complete with all four supplied keys; `otherNodes` is explicitly listed incomplete and contains `edge-child`; `OtherLinks` is complete | `Incomplete`, `incomplete_population`/`incomplete-scope` naming `otherNodes`' exact declaration node; no charge |
+| 40 | same slot and value as row 39, foreign model declaration | replace `forward.peer`'s population key with `N::externalOthers` | admitted authority remains bound to `M` | Refused `invalid_model_binding`/`wrong-model-selection`, retaining the existing admission record. |
+| 41 | same slot and value as row 39, wrong effective member type | replace `forward.peer`'s population key with `M::elsewhereNodes` | `elsewhereNodes` is a declaration of selected model `M` | Refused `invalid_runtime_input`/`wrong-value-kind` at `forward.peer`. |
+| 42 | same slot as row 35, recursive completeness from a target object's reference field | all four supplied `forward` references explicitly map to `otherSpare`; `otherSpare::ghost.next` names `field-child` in `otherNodes` | `otherSpare` is complete with all four supplied keys; `otherNodes` is explicitly listed incomplete and contains `field-child`; `OtherLinks` is complete and empty | `Incomplete`, `incomplete_population`/`incomplete-scope` naming `otherNodes`' exact declaration node. |
+| 43 | same slot as row 35, recursive completeness from a relationship end | all four supplied `forward` references explicitly map to `otherSpare`; `otherSpare::ghost.next` is absent; `OtherLinks` instance 0 has source `otherSpare::ghost` and target `otherNodes::edge-child` | `otherSpare` is complete with all four supplied keys; `otherNodes` is explicitly listed incomplete and contains `edge-child`; `OtherLinks` is complete | `Incomplete`, `incomplete_population`/`incomplete-scope` naming `otherNodes`' exact declaration node. |
 | 44 | same slot as row 35, check-8 ordering across a reference field and relationship end | all four supplied `forward` references map to `otherSpare`; `otherSpare::ghost.next` names absent `field-ghost` in `otherNodes`; `OtherLinks` instance 0 has source `otherSpare::ghost` and target absent `edge-ghost` in `otherNodes` | `otherSpare` and `otherNodes` are complete; both referenced target keys are absent | Refused by check 8 as `dangling_reference`/`absent-target-in-complete-population` for `field-ghost` at `otherSpare::ghost.next`, before the relationship-end defect |
 | 45 | same slot as row 35, relationship-end closure defect after field closure succeeds | all four supplied `forward` references map to `otherSpare`; `otherSpare::ghost.next` names present `field-child` in `otherNodes`; `OtherLinks` instance 0 has source `otherSpare::ghost` and target absent `edge-ghost` in `otherNodes` | `otherSpare` and `otherNodes` are complete; `field-child` is present and `edge-ghost` is absent | Refused by check 8 as `dangling_reference`/`absent-target-in-complete-population`, naming `OtherLinks`, instance 0, end `target`, `edge-ghost` and `otherNodes` |
 | 46 | same slot as row 35, recursive closure complete | all four supplied `forward` references map to `otherSpare`; `otherSpare::ghost.next` names `field-child` in `otherNodes`; `OtherLinks` instance 0 has source `otherSpare::ghost` and target `otherNodes::edge-child` | `otherSpare` and `otherNodes` are complete; both `field-child` and `edge-child` are present | Evaluated value 5 |
@@ -362,7 +362,7 @@ recursive closure and evaluates successfully.
 
 These cases run with a present refused observation result as well; source
 selection, value shape/type and occurrence errors retain their earlier
-precedence, and every refusal leaves the meter unchanged. A second incomplete
+precedence, and every refusal leaves the no evaluation. A second incomplete
 population that is not named by any occurrence or recursive closure leaves
 row 39 admissible, as `elsewhereNodes` demonstrates. A reference in a target object's field or in a parsed
 relationship end extends the FR-106 check-7 closure; after all required

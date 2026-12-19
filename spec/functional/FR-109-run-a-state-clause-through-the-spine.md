@@ -31,8 +31,8 @@ FR-100's `fsl_replay::spine::run`. It compiles a `1-draft` unit through the
 spine (S1 to S4, the same `spine::compile` CLI `compile` and FR-100 use),
 selects one state clause, or one Boolean function run as a claim, by name,
 admits the supplied observations (FR-106), evaluates through S6a (FR-107 or
-`CheckedPackage::call`) and returns one `ClauseRunReport`: a typed
-disposition, the compiled `package_id` and the usage. It is the one
+`CheckedPackage::call`) and returns one `ClauseRunReport`: the typed
+disposition and compiled `package_id`. It is the one
 clause execution path (ADR-011 §5).
 
 FR-100 owns the spine run's typed public argument binding and S6a outcome
@@ -65,8 +65,8 @@ A `ClauseRunRequest`:
   References and population selections resolve against the current snapshot
   named by `snapshot`; FR-106 and FR-650 own their admission and refusal
   behavior;
-- `SpineLimits`, `ObservationLimits` and the evaluation meter budget
-  (FR-100's `accounting`).
+- `SpineLimits`, `ObservationLimits` and the caller-owned value, search,
+  storage, live-frame and deadline bounds (FR-100, FR-277).
 
 The request has no check-mode input. `CheckMode::Kernel` stays internal to
 function bodies, and every declared clause is checked under `Linked` (FR-952
@@ -106,7 +106,6 @@ selection, admission or evaluation result is a report.
   run that completes a Boolean, `Produced(events)` or a typed `Refused`; for
   a completed `Temporal` verdict, `Refused(temporal-clause)`. See "Consequent
   source events" below;
-- usage: the admission work and the evaluation meter charges, separately.
 
 The report's `package_id` identifies the compiled FSL package. The report
 does not authenticate generated Rust, its source map or coverage-producer
@@ -196,8 +195,9 @@ binding receipt when CG consumes the serialized result.
   record (20, 21 for an unsupported code such as
   `unknown_required_feature`, 22 for an incomplete code); and incomplete
   (22) for an `admit` incomplete result.
-- Each call SHALL build fresh admission and evaluation meters from the
-  request's limits. The entry SHALL read no path, environment variable,
+- Each call SHALL create fresh operation state under the request's explicit
+  owner limits and inherited finite deadline. A reached bound returns the
+  common stop record. The entry SHALL read no path, environment variable,
   clock or search location: every byte arrives in the request.
 - `run_clause` SHALL NOT be reachable by CG: FR-060's T12-A rule already
   refuses any CG reference into `fsl_replay::spine`. Like FR-100's `run`, no
@@ -238,11 +238,12 @@ A clause with no implication reports `Produced` with an empty list. These
 refusals remain the behavior of the ordinary `run_clause` entry.
 
 `run_clause` of a `ClauseRun` with `consequent_limits` SHALL run the same pipeline with
-FR-107's explicit caller-owned consequent observation byte/work limits.
+FR-107's explicit caller-owned consequent observation byte and visit limits.
 When the ordinary static derivation can produce a stream, this entry SHALL
 preserve that entire stream, including indices and states, even if unused
 additional observation exhausted a limit. Root static metadata remains
-bounded by checked-source admission, independently of semantic work limits.
+bounded by checked-source admission and its owning storage limit; the finite
+operation deadline bounds total effort.
 
 Where the ordinary stream refuses a reachable binder or call, the observed
 entry SHALL instead publish the native observed stream when complete. Each
@@ -260,9 +261,9 @@ Observation exhaustion/overflow/allocation denial SHALL report
 `consequent-events-observation-limit`; unavailable/ambiguous native source
 attribution SHALL report `consequent-events-source-region-unavailable`.
 Neither case SHALL publish a partial Produced stream or change the run's
-truth, usage, first stop or witness. Missing native decisions SHALL remain a
+truth, first stop or witness. Missing native decisions SHALL remain a
 typed refusal, never guessed NotReached. Event conversion SHALL consume the
-remaining FR-107 observation byte/work allowance before retaining each
+remaining FR-107 observation byte/visit allowance before retaining each
 expanded output event. Temporal and direct Function selection behavior
 remains as defined below.
 
@@ -272,9 +273,9 @@ remains as defined below.
 |----|----------|--------------|
 | FR-109-AC-1 | The healthy-parent request reports stage `evaluate`, `success`, `truth: true`, exit code 0, with the compiled `package_id`; violating-parent reports `violation`, `truth: false`, exit 10. | Test |
 | FR-109-AC-2 | missing-model (no package supplied) reports stage `compile`, `refusal`, `missing_import`/`missing-selection`, exit 20, with no `package_id`; a `Clause` selection naming `Absent`, and one naming the function `sameIdentity`, each report stage `select`, `missing_declaration`/`missing-name`. | Test |
-| FR-109-AC-3 | dangling-parent reports stage `admit`, `refusal`, `dangling_reference`, exit 20; incomplete-population reports stage `admit`, `incomplete`, `incomplete_population`, exit 22; exhausted-work (budget zero) reports stage `evaluate`, `incomplete`, FR-100's `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22; none carries `truth`. | Test |
+| FR-109-AC-3 | dangling-parent reports stage `admit`, `refusal`, `dangling_reference`, exit 20; incomplete-population reports stage `admit`, `incomplete`, `incomplete_population`, exit 22; a caller value or search bound reached during evaluation reports stage `evaluate` and FR-100's common stopped outcome, exit 22; none carries `truth`. | Test |
 | FR-109-AC-4 | A `Function` selection of `sameIdentity` with arguments `{b: child, a: root}` (given in that order) over the distinct-identities snapshot reports `violation`, `truth: false`; with `a` = `b` = `child`, `success`; with `b` naming `ghost`, stage `admit`, `invalid_runtime_input`/`wrong-role-mapping`; with an argument naming `c`, stage `admit`, FR-100's refusal for an unknown parameter; a function returning `Integer` reports stage `select`, `ill_typed`/`type-mismatch`, before any call. | Test |
-| FR-109-AC-5 | Running one request twice gives equal reports, including usage. For each S6a outcome other than `Completed`, the report's `outcome` member and exit code equal what FR-100's mapping gives for the same outcome (checked over the outcomes FR-100-AC-9 constructs); for the kernel `CheckedInvariant` and a `CallFailure::Fault`, which FR-100 handles as an internal failure, the report is stage `evaluate`, category `internal-failure`, carrying the fault's stage and invariant, with no `outcome` member and FR-100's internal-failure exit status. | Test |
+| FR-109-AC-5 | Running one request twice gives equal semantic reports. For each S6a outcome other than `Completed`, the report's `outcome` member and exit code equal what FR-100's mapping gives for the same outcome (checked over the outcomes FR-100-AC-9 constructs); for the kernel `CheckedInvariant` and a `CallFailure::Fault`, which FR-100 handles as an internal failure, the report is stage `evaluate`, category `internal-failure`, carrying the fault's stage and invariant, with no `outcome` member and FR-100's internal-failure exit status. | Test |
 | FR-109-AC-6 | The healthy-parent request whose unit is an I3 extracted source reports `success`, exit 0, with the `package_id` its extracted body compiles to; violating-parent over the same source reports `violation`, exit 10; missing-model over the same source reports stage `compile`, `refusal`, `missing_import`/`missing-selection`, exit 20; the same unit in an `ix:formal` fence reports stage `compile`, `refusal`, `unknown_language`, exit 20, with no `package_id`. | Test |
 | FR-109-AC-7 | Over the model `M` of FR-107-AC-19 (`ready` with effective precondition `false`) and the clause `pre F using v on M::A::ready { self.ready() }`, run over a snapshot holding `r1` selecting `F`, the entry reports stage `evaluate`, category `violation`, `truth` false, `UndefinedEvaluation{cause: precondition-false}`, exit 10. | Test |
 | FR-109-AC-8 | **RETIRED (misowned CG behavior).** Campaign binding of a serialized result, its external receipt, and generated-source/source-map association are consumed by CG and are owned by FR-267-AC-4 and FR-267-AC-6; FSL's state-clause run does not own or assert those checks. Route this criterion to the CG owner; no FSL criterion replaces it. | Test, retired |
@@ -282,11 +283,11 @@ remains as defined below.
 | FR-109-AC-10 | FR-115's forbidden-parent-change `Frame` run reports stage `evaluate`, category `violation`, `truth: false`, and a `refusal` record with `frame_violation`/`unauthorized-change` and its complete `FrameWitness` as `frame_witness`; it carries no `outcome` or FR-351 separating `witness`. The same frame's changed-version run reports `success` with no `refusal` or `frame_witness`. | Test |
 | FR-109-AC-11 | For a legacy local-only `Clause` run completing a Boolean over nested implication, conjunction, disjunction and negation (`(false implies (true implies false))` under `and`, an implication under `or` and under `not`), either entry's `consequent_source_events` is the same `Produced` stream with one event per `implies` node in pre-order, value-independent `index` equal to position, the report's `package_id`, `implication` and `consequent` regions equal to the checked package source map's regions of those nodes, and the `Entered`, `Skipped` or `NotReached` state native evaluation gave each, for both a true and a false verdict; a clause with no implication reports `Produced` with no events. | Test |
 | FR-109-AC-12 | For the ordinary `run_clause` entry over a clause whose implication is under a `forall` or `exists` binder, or whose body calls a function, `consequent_source_events` is `Refused` with `consequent-events-under-binder` or `consequent-events-called-function`, never `NotReached`, and the report's disposition and `truth` equal those of the same run without the events. The observed entry extends these cases under AC-15 to AC-17. | Test |
-| FR-109-AC-13 | A run that completes no Boolean truth (such as an exhausted work budget) and a `Function` selection report `Unavailable`; a completed `Temporal` verdict reports `Refused` with `consequent-events-temporal-clause`; a pending temporal verdict reports `Unavailable`. | Test |
+| FR-109-AC-13 | A run that completes no Boolean truth (including a caller-bound or deadline stop) and a `Function` selection report `Unavailable`; a completed `Temporal` verdict reports `Refused` with `consequent-events-temporal-clause`; a pending temporal verdict reports `Unavailable`. | Test |
 | FR-109-AC-14 | Over the outcomes FR-100-AC-9 constructs, as AC-5 checks them, a constructed `Outcome::Undefined(Undefined::SumOutOfDomain)` passed through `run_clause`'s mapping reports stage `evaluate`, category `violation`, `truth` false and `UndefinedEvaluation{cause: sum-out-of-domain}`, exit 10, and its cause is present, never null. A state clause `invariant S using v on Config::ConfigVersion at current { sum<Int[1, 9]>(x in seq(i in 0 .. 1: i): x) >= 1 }` added to the step 1 unit reports stage `compile`, `undefined_expression`/`unproved-range` at the `sum`, exit 20, and admits and evaluates nothing; a `sum<Int[0, 9]>` over the same sequence runs and holds, exit 0. | Test (TC-2830) |
 | FR-109-AC-15 | The observed entry over forall, exists, comprehension, fold and seq with alternating antecedents reports complete ordered native per-element Entered/Skipped/NotReached events, exact owning occurrence/source regions and distinct actual contexts, including equal elements and nested binders. Empty domains and early quantifier exits report no fictional later contexts/events. | Test (TC-1269) |
 | FR-109-AC-16 | The observed entry over repeated/nested local calls, calls under binders, an imported call and selected dispatch bodies/preconditions reports the actual entered bodies with their own package/source identity and distinct contexts. A short-circuited call contributes no callee context. Indices equal stream positions; root report package identity is unchanged. | Test (TC-1269) |
-| FR-109-AC-17 | Exhausted observation bytes/work or missing/ambiguous attribution refuses the whole required expanded stream, with no partial Produced and unchanged truth, usage and witness. At the smallest successful native budget, a clause with many statically NotReached implications, skipped binder/call subtrees or a binder with no implication retains its full legacy Produced stream even with both observation limits zero. Native non-Boolean outcomes, temporal selections and direct Function selections retain AC-13 behavior. | Test (TC-1269) |
+| FR-109-AC-17 | Exhausted observation byte or visit bounds, or missing/ambiguous attribution, refuses the whole required expanded stream, with no partial Produced and unchanged truth and witness. At the smallest successful native bounds, a clause with many statically NotReached implications, skipped binder/call subtrees or a binder with no implication retains its full legacy Produced stream even with both observation limits zero. Native non-Boolean outcomes, temporal selections and direct Function selections retain AC-13 behavior. | Test (TC-1269) |
 
 ## Dependencies
 
@@ -294,8 +295,8 @@ remains as defined below.
   typed-public-call amendment supplies the Value-call boundary only;
   [TC-792](../test-cases/TC-792-state-model-causes-render-with-their-own-prefix.md)
   retains this claim runner for its separate dispatched-clause step 2.
-  QSL-656 owns the accounting setting member; this amendment does not take
-  ownership of TC-951.
+  QSL-656 owns the request's operation-limit member; this amendment does not
+  take ownership of TC-951.
 - FR-100 (the spine run's argument binding, outcome mapping, internal-failure
   handling and exit statuses), FR-106, FR-107 (admission and evaluation), FR-099 and FR-027
   (the spine compile), FR-098, FR-060 (the CG

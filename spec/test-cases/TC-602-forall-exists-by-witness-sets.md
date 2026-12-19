@@ -25,7 +25,8 @@ Fixtures: §8.2's `Opaque` over the leaky and secure vaults; FR-177-AC-3's two-e
 3. The two-existential clause over both vaults.
 4. `Opaque` over the leaky vault with `max_witness_set` 0 and with the default.
 5. `Opaque` over the secure vault with FR-177-AC-5's existential `match` conjunct; replay its counterexample, then the same envelope with `b`'s trace removed.
-6. `Opaque` with FR-177-AC-6's meter-exhausting `match` conjunct.
+6. `Opaque` with FR-177-AC-6's `match` conjunct stopped by the caller's
+   value bound.
 7. `Opaque` over FR-177-AC-7's guarded vault, then with a refused `μ_U` entering position 2.
 8. `Opaque` over the leaky vault with FR-177-AC-8's late undefined `μ_U`, and with a refused `μ_E` into position 1.
 9. Step 1's lasso, then `Opaque` over FR-177-AC-9's resetting vault under `fair { weak V::Vault::reset }` on `a`.

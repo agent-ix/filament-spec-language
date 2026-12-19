@@ -57,7 +57,8 @@ The contract's six parts (ADR-012 §2):
 3. **Checked input (typing context).** A family's `check` SHALL receive a
    mutable typing context through which resolved declarations, the type
    environment and limits are read-only, and through which only a
-   work-budget meter, a diagnostic sink and a scope stack are mutable.
+   discrete `s3.work_units` visit counter, a diagnostic sink and a scope stack
+   are mutable.
    `check` SHALL read no global or thread-local state.
 4. **Requirements.** A pure function of a checked item SHALL yield one
    `Requirements` value (its one capability kind, its declared extent, and
@@ -69,10 +70,11 @@ The contract's six parts (ADR-012 §2):
 5. **Structured outcome.** A family's `check` SHALL return the checked node,
    or a refusal carrying a family-owned typed cause that maps to a catalog
    code through one exhaustive function with no fallback arm; a `check` that
-   reaches a limit SHALL return a limit outcome naming the exhausted limit
-   kind (input bytes, node count or work budget), distinct
+  reaches a limit SHALL return a limit outcome naming the exhausted limit
+  kind (input bytes, node count or stage-local visit count), distinct
    from a refusal. A family's `evaluate` hook (stage S6a) SHALL be the only
-   hook that returns `Incomplete` (a meter-budget outcome). `check` SHALL
+   hook that returns an evaluation `Incomplete` for a caller-bound stop.
+   `check` SHALL
    NOT return `Incomplete`; it SHALL instead return a `Limit` outcome when a
    limit is what it reached. The S4 v2 emitter SHALL NOT return
    `Incomplete`.
@@ -102,10 +104,10 @@ a family that sits out the stage SHALL have an explicit arm that returns
 
 - Parsed forms produced by a family's own grammar productions (ADR-012 §3).
 - The mutable typing context (`CheckContext`): resolved declarations, the
-  type environment, limits, a work-budget meter, a diagnostic sink, a scope
+  type environment, limits, the discrete `s3.work_units` visit counter, a diagnostic sink, a scope
   stack.
-- For evaluation: the checked node, an evaluation environment and a
-  work-budget meter.
+- For evaluation: the checked node, an evaluation environment and caller
+  value, storage and search bounds.
 
 ## Outputs
 
@@ -153,38 +155,40 @@ structurally identical node without changing the node's identity.
 
 `check` SHALL be given no way to read a resolved declaration, the type
 environment or a limit except through the typing context parameter. `check`
-SHALL be given no way to mutate anything except the meter, the diagnostic
+SHALL be given no way to mutate anything except the visit counter, the diagnostic
 sink and the scope stack the typing context exposes.
 
 ### Explicit resource limits bound every stage entry, at any depth
 
 Every stage entry (`check`, and every other stage ADR-011 §2.3 names) SHALL
-take explicit resource limits: input bytes, node count and work budget, as
+take explicit resource limits: input bytes, node count and stage-local visit
+count, as
 that stage needs them. The checking stage's default limits are finite and
 recorded with each checked result
 ([NFR-011](../non-functional/NFR-011-bound-value-checking-work.md)). Every
 walk a stage makes over its input SHALL run over an explicit heap stack whose
-growth those limits charge, and SHALL NOT use native recursion that grows
+retained storage is bounded by its owning storage limit, and SHALL NOT use native recursion that grows
 with the input (ADR-030 D-1,
 [FR-258](FR-258-check-and-lower-expressions-at-any-depth.md)). A family's
 `check` called on a form of any nesting depth (for example, nested function
-application) SHALL check it, or stop with a limit outcome naming the input
-bytes, node count or work budget it reached.
+application) SHALL check it, or stop with the common stop record naming the
+input bytes, node count or stage-local visit bound it reached.
 
 The expression-node budget a caller configures for checking a package
 (`CheckingLimits::new(nodes)`) bounds the package as a whole: the
 expression nodes of every declaration in the package count against that one
 budget. No per-declaration node count is compared before typing: the budget
-is charged per node, at the node. When the package's declarations together exceed the package
+counts each node at its entry. When the package's declarations together exceed the package
 budget, package checking SHALL stop with a stage limit: the contract's
-`check` returns `StageFailure::Limit` with kind node count, the caller's
-configured limit as bound, the actual count and the locus of the node whose
+`check` returns the common stop record with kind node count, the caller's
+configured limit as bound, needed count and the locus of the node whose
 entry failed ([FR-096](FR-096-stage-limits-refusal-records-and-readers-carry-a-locus.md)),
 reported as `stage_limit_exceeded`/`node-count-exceeded`, including when
 each declaration alone is within the budget. The `CheckingLimits` ceilings
-are caller-configured stage limits, distinct from the caller work-budget meter: the `filament.native.diagnostics/v1` `stage_limit_exceeded` row covers a family `check`
-and compiler stages S1 to S4, and the `resource_exhausted` row is the work-budget code, saying that a maximum fixed by the language is not a
-caller work budget.
+are caller-configured S3 stage limits, distinct from evaluator value, storage
+and search bounds. The `filament.native.diagnostics/v1` `stage_limit_exceeded`
+row covers a family `check` and compiler stages S1 to S4; its stage-local
+work-budget cause does not define an evaluator-kernel work counter.
 
 ### Packaging is all-or-nothing
 
@@ -395,16 +399,16 @@ condition.
 | --- | --- | --- |
 | FR-062-AC-1 | The contract exposes exactly the six parts (identity, provenance, checked input, requirements, structured outcome, stage hooks) as one set of associated types and methods that a family implements once. Its stage hooks are `check` and `requirements` (`FamilyContract`) and `evaluate` (`ReferenceEvaluation`). A family implementation that omits the checked-input parameter type on `check` or the `requirements` method fails to compile. `evaluate` is a member of `ReferenceEvaluation`, a trait crate-private to `fsl-eval`, so an external implementor cannot name or supply it and its omission is not a case outside `fsl-eval`; inside `fsl-eval` the compiler requires it of the one implementor (`ValueFunctionFamily`). Identity and provenance are structural properties of the `Checked` node type and the package's source map, not separate trait items a family can individually omit; they are instead enforced behaviorally by FR-062-AC-2. A correct-looking implementation that instead defines its own free-standing `check`/`requirements`/`evaluate` functions with no shared associated-type binding does not satisfy this criterion. | Test (TC-160) |
 | FR-062-AC-2 | Given two parsed forms with identical structure checked into the same package, the checker mints one identity for both, and given the same node occurring twice in the source, the source map carries two distinct occurrence keys (identity, role, ordinal) for the one identity. Reordering the two source occurrences changes only their ordinal, never the identity. | Test (TC-160) |
-| FR-062-AC-3 | A family's `check` compiles with no path to global or thread-local state, and a test that mutates only the typing context's meter, diagnostic sink and scope stack observes those mutations reflected in the returned outcome; a test that constructs two typing contexts from the same resolved declarations and checks the same form through each produces identical checked output, showing no hidden shared mutable state. A per-check counter is not global or thread-local state: a running total held as a field of one check's scope (`fsl_foundation::tally::Tally`, an atomic only so that a shared `&Scope` can count, starting at zero in each new scope and copied, not shared, by a clone) is allowed (FR-284's monotonic-counter allowance is the same distinction). This is a design rule: the held counter is no `static`, starts at zero in each scope and is copied by a clone. The scan enforces only that the scanned source has no `static mut`, `thread_local!` or `lazy_static!` item and names none of the std interior-mutable, lazy and atomic types. | Test (TC-160) |
+| FR-062-AC-3 | A family's `check` compiles with no path to global or thread-local state, and a test that mutates only the typing context's S3 visit counter, diagnostic sink and scope stack observes those mutations reflected in the returned outcome; a test that constructs two typing contexts from the same resolved declarations and checks the same form through each produces identical checked output, showing no hidden shared mutable state. A per-check visit counter is not global or thread-local state: a running total held as a field of one check's scope (`fsl_foundation::tally::Tally`, an atomic only so that a shared `&Scope` can count, starting at zero in each new scope and copied, not shared, by a clone) is allowed (FR-284's monotonic-counter allowance is the same distinction). This is a design rule: the held counter is no `static`, starts at zero in each scope and is copied by a clone. The scan enforces only that the scanned source has no `static mut`, `thread_local!` or `lazy_static!` item and names none of the std interior-mutable, lazy and atomic types. | Test (TC-160) |
 | FR-062-AC-4 | A claim form with no FR-057 capability kind yields no `Requirements` value from the pure requirements function, and each claim with a kind yields exactly one `Requirements` value naming that kind at its checked site: a function declaration whose body is `b and c` over Boolean parameters yields none, and one whose body is `x + y` over `Int[0, 9]` parameters yields exactly one, `value-validity`, at the `+` application. Calling the requirements function twice on the same checked item yields equal values. | Test (TC-160) |
-| FR-062-AC-5 | A `check` that reaches a limit (input bytes, node count or work budget) returns a `Limit` outcome naming that limit kind, and a test asserts the returned value is not a refusal, not a checked node and not `Incomplete`; a family's `evaluate` hook that exhausts its meter budget returns `Incomplete`, and a test asserts that neither `check` nor the S4 v2 emitter (`fsl_package::emit`) returns `Incomplete` across each stage's fixture set. | Test (TC-160) |
-| FR-062-AC-6 | The `Relation` family has no evaluation hook, and S6a's input type admits no `Relation` node, so a `Relation` node never reaches evaluation and yields neither a panic, a silently omitted call, nor a successful evaluated result (FR-090-AC-4). Every other family's evaluation hook, invoked on a checked node built only from checked input, returns without reading any CST, token or display string. A display string is rendered text (`Display` or `Debug` output, diagnostic text, source spelling), not a declared name carried on a checked node; this is verified by a scan that the evaluator has no path to source text and calls nothing that renders text or reads a string-shaped accessor of the checked package, and by a test that renaming every declared name in a package leaves the evaluation outcome, loss count and metered work unchanged. | Test (TC-160) |
+| FR-062-AC-5 | A `check` that reaches a limit (input bytes, node count or stage-local visit count) returns a `Limit` outcome naming that limit kind, and a test asserts the returned value is not a refusal, not a checked node and not `Incomplete`; a family's `evaluate` hook stopped by a caller value, storage or search bound returns `Incomplete` carrying the common stop record. A test asserts that neither `check` nor the S4 v2 emitter (`fsl_package::emit`) returns an evaluation `Incomplete` across each stage's fixture set. | Test (TC-160) |
+| FR-062-AC-6 | The `Relation` family has no evaluation hook, and S6a's input type admits no `Relation` node, so a `Relation` node never reaches evaluation and yields neither a panic, a silently omitted call, nor a successful evaluated result (FR-090-AC-4). Every other family's evaluation hook, invoked on a checked node built only from checked input, returns without reading any CST, token or display string. A display string is rendered text (`Display` or `Debug` output, diagnostic text, source spelling), not a declared name carried on a checked node; this is verified by a scan that the evaluator has no path to source text and calls nothing that renders text or reads a string-shaped accessor of the checked package, and by a test that renaming every declared name in a package leaves the semantic evaluation outcome and loss records unchanged. | Test (TC-160) |
 | FR-062-AC-7 | Given a fixture of N expression nodes nested N deep (for example, `not` applied N - 1 times to `true`), checking it with the `CheckingLimits` node limit configured to N - 1 returns a `Limit` outcome naming the node-count limit, bound N - 1, count N and setting `s3.nodes`. Checking the identical fixture with the limit configured to N, one greater and nothing else changed, checks it. A test holds the fixture fixed and varies only the configured limit by exactly one, so the limit value, not the fixture's depth or the host's available stack, is shown to be the proximate cause of the refusal. | Test (TC-378) |
 | FR-062-AC-8 | A family `Cause` enum's `catalog_code()` mapping contains no fallback arm; this is verified by FR-063's seam probe reporting `E0004` at that mapping under the `seam-probe` feature (S4), never by inspecting the source for the absence of a `_` arm. | Test (TC-161) |
 | FR-062-AC-9 | Given a checked package holding two functions, one of whose body names a node the emitter omits and one that names no omitted node: `emit` omits the first function's declaration node and each node on its path to the omitted node, each with cause `NamesOmittedNode`; it writes the second function and its body; and FSL's I2 read of the bytes reads back Verified and exports the second function and not the first. Given the same package with an occurrence the region conversion cannot place, `emit` with caller-placed regions returns `EmitRefusal::UnlocatedOccurrence` and no bytes. | Test (TC-160) |
 | FR-062-AC-10 | The layer-6 `replay` facade's function-selection key, when it calls a family's widened `evaluate` hook, is a typed `QualifiedName`; a test that attempts to call the facade's entry point with a bare `&str` in place of a `QualifiedName` fails to compile, and a call with an unresolvable `QualifiedName` returns a typed refusal rather than falling back to a string comparison against a display name. | Test (TC-166) |
 | FR-062-AC-11 | The package-wide `CheckingLimits` node budget counts the nodes of every declaration together, and exceeding it is a `Limit` outcome with kind node count, reported as `stage_limit_exceeded`/`node-count-exceeded`. Given declarations `a() -> Integer = 1 + 1` and `b() -> Integer = 1 + 1`: package checking with `CheckingLimits::new(4)` admits a package holding `a` alone; with `CheckingLimits::new(100)` it admits a package holding both; with `CheckingLimits::new(4)` it stops on the package holding both with `StageFailure::Limit` of kind node count, bound 4. | Test (TC-381) |
-| FR-062-AC-12 | A family `check` that reaches one of its two stage-entry limits returns `StageFailure::Limit` naming the limit kind, the configured bound and the actual counter: the measured preimage byte length for input bytes and the cumulative spend the denied charge would reach for work budget. Configured one below that counter, or at 0 for a declaration whose counter exceeds 1, `check` returns that same counter; configured at it, that limit does not stop `check`. A family `check` compares no measured node count before typing: its node limit is `CheckingLimits::nodes`, charged at the node (FR-062-AC-7). With a work budget of exactly one declaration's charge `w`, the first check passes and the second returns counter `2w`. | Test (TC-432) |
+| FR-062-AC-12 | A family `check` that reaches its input-byte or stage-local visit bound returns the common stop record with cause, setting, bound and needed amount/count. A bound one below the preimage bytes or visits stops before the corresponding work; a bound equal to the amount needed completes that operation. `s3.nodes` remains the distinct package-wide node count, compared at each node as FR-062-AC-7 specifies. | Test (TC-432) |
 | FR-062-AC-13 | `CheckedGraph::requirements` is the S3 stage output's requirement records (ADR-012 §13.5, ADR-011 E7), one per claim site, not dropped after `check`, and `fsl_package::CheckedPackage::graph().requirements()` reaches the same records from S4 (ADR-012 §2's package row). For each fixture RR-1 to RR-17 of this requirement's "Requirement records of a value function", the map holds exactly the records the fixture lists and no other: each `value-validity`, keyed by its application node's `expression` occurrence at its own site, with the listed extent, result bound, direct conversion context and path condition. Where a fixture has two records at one node (RR-5, RR-15, RR-16), the keys differ only in ordinal, in source order, and each record's extent, result bound, direct conversion context and guards are those of its own occurrence. RR-16's two records retain their own narrow occurrence identities along with bounds `Int[0, 10]` and `Int[0, 20]`; no conversion identity is recovered by looking up the shared application node alone. A record whose result bound is the application's own result type has no conversion context. For a narrowed bound, zero or multiple matching direct narrow occurrences cause `KeyFault::UnkeyableRequirements` and no checked package. Checking the same unit twice gives equal maps. ADR-012 §13.5's authored bound (#222) is not yet a `Requirements` member; #222 owns adding it. | Test (TC-160, TC-449) |
 | FR-062-AC-14 | For each fixture RR-1 to RR-17, every record has exactly one owner, the qualified name of the function that holds its claim site; for RR-5's three records the owner is `sq`. The `operation-contract` records of the clause `post Q using v on Config::ConfigVersion::attemptUpdate { true }` over the ConfigVersion domain package and the `temporal-satisfaction` record the check stage writes into the map for the temporal clause `temporal Reaches using t over (c: Config::ConfigVersion) clock "model-steps" on origin { eventually holds(c.versionNumber = 2) }` in the unit of TC-1089 step 6 (TC-842, FR-332-AC-1) each have no owner; a state-graph claim's record, held on the checked claim and not in the map, is not read here. | Test (TC-1089) |
 | FR-062-AC-15 | `RequirementRecord::extent_roots()` returns: for RR-3's `x + y`, the parameter nodes of `x` and `y`, though its extent is `Bounded` and names no domain; for RR-7's `t * 2`, the parameter node of `x`, read through `t`'s bound value; for RR-8's `1 + 1`, the empty set; for RR-11's `integer.le`, the parameter node of `n`, which it reads in its argument and in its guard; for each of RR-14's records, the binder `v`'s node and not `s`'s; for `function u using v(x: Int[0, 9], y: Int[0, 9]): Integer pure { 10 mod x }`'s `mod`, the parameter node of `x` alone; for `size(filter(v in s: v > 0)) + 1` over `s: Sequence<Integer>[0, 5]`, `v`'s node for the `>` and `s`'s node alone for the `+`; and for a state clause's `operation-contract` record, the empty set. | Test (TC-160) |

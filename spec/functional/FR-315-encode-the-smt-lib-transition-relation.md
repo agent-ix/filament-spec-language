@@ -115,8 +115,10 @@ pub struct SmtEncodingLimits {
 }
 ```
 
-The call takes no meter. The encoding evaluates no clause: it prints terms
-over the subject's state copies, so FR-107's meter has nothing to charge.
+Encoding does not evaluate a clause's semantic result. It emits terms over
+the subject's state copies and is bounded by its finite encoding limits,
+deadline and cancellation control. Any value or search stop uses the common
+stop record; no shared evaluator meter is part of this request.
 Its size limits are the request's `SmtEncodingLimits` (Size limits). The
 limits decide only whether a script is printed, never its bytes: two calls
 that both print a script print the same bytes whatever their limits. CG's
@@ -810,9 +812,9 @@ pub enum ModelCheckLimit {
   item's SMT method cannot go on under the request's limits. CG's SMT map
   SHALL settle an item whose next query the encoding refuses `too-large`,
   with no earlier query of the run having settled it, as V-7, `failed`,
-  execution `resource-incomplete`, `Incomplete(LimitReached{limit, value,
-  setting})`, naming the measure's `ModelCheckLimit`, the configured value
-  and the setting (ADR-018 V-7, FR-127), and never as `unsupported`, V-5 or
+  execution `resource-incomplete` with the common `StopRecord` naming the
+  measure's `ModelCheckLimit` cause, setting, configured bound and needed
+  amount (ADR-018 V-7, FR-127), and never as `unsupported`, V-5 or
   V-6. Raising the named setting to fit lets the same query encode. FR-182
   settles an HP-2 `EncodingRefused` outcome carrying `too-large` the same
   way.
@@ -859,18 +861,16 @@ pub struct SmtRunLimits {
   names `max_solver_steps` and `max_solver_time`.
 - **A stop under either settles V-7.** When the solver stops a query because
   it reached one of these limits, CG SHALL report the stop as
-  `LimitStopped{limit: ReachedLimit{limit, value}}` (FR-126's
-  `ReachedLimit`), `limit` `SmtMaxSolverSteps` or `SmtMaxSolverTime` and
-  `value` its configured bound, and it settles V-7, `failed`, execution `resource-incomplete`,
-  `Incomplete(LimitReached{limit, value, setting})`, with `limit`
-  `max_solver_steps` or `max_solver_time`, `value` the configured bound and
-  `setting` `smt.max_solver_steps` or `smt.max_solver_time`, never
+  the corresponding FR-126 typed stop internally, and serialize it in the
+  common `StopRecord` with the cause, setting (`smt.max_solver_steps` or
+  `smt.max_solver_time`), configured bound and needed amount. It settles V-7,
+  `failed`, execution `resource-incomplete`, never
   `InductionNotClosed`, `BoundReached` or `TimedOut` (ADR-018 V-6, V-7).
   Raising the named setting lets the same query run further.
 - **Stop order.** A solver stop of a single-subject item and of an HP-2
   item SHALL settle by the first of FR-182's stop rules that applies:
   cancellation (`Cancelled{source}`), then the backend's own wall-clock
-  limit (`TimedOut`), then these two limits (`LimitReached`), then the
+  limit (`TimedOut`), then these two request limits (a common `StopRecord`), then the
   solver's own undecided answer, an internal resource stop that no request
   limit names included (`InductionNotClosed{depth}`). A stop under
   `max_solver_time` is rule 3, not rule 2: the backend's own wall clock is
@@ -1096,8 +1096,9 @@ pub struct HyperQueryRequest<'a> {
     pub clause: &'a CheckedHyperClause, // FR-172
     pub subjects: &'a [ModelSubject],   // one per alias, in `clause.aliases` order
     pub instance: &'a [(Name, Key)],    // FR-183's object-parameter binding
-    pub meter: &'a mut Meter,           // FR-107's meter, charged by `μ_U`
-    pub encoding: SmtEncodingLimits,    // the request's encoding limits (Size limits)
+    pub encoding: SmtEncodingLimits,    // discrete encoding/search limits
+    pub deadline: Deadline,             // finite operation deadline
+    pub cancellation: &'a Cancellation, // checked directly at bounded work points
 }
 
 pub struct HyperQuery {
@@ -1118,7 +1119,7 @@ holds one `(parameter, key)` pair per member of `clause.parameters`, in
 parameter order, each key drawn from FR-125's instancing of a hyper clause.
 It is the same binding FR-183's `HyperCounterexample.instance` carries.
 
-The request has these five members and no other. It carries no evaluator
+The request has these six members and no other. It carries no evaluator
 seam: no `StepMatch`, no `HyperLetters` and no other caller-supplied
 reader of the body or of `μ`. The body's `holds` atoms and `μ_U`'s conjuncts
 are read from the checked nodes that
@@ -1127,14 +1128,11 @@ lowers, which `clause` holds. Two readers do this, and they differ in what
 they produce:
 
 - **`μ_U` is evaluated.** It reads step labels only (HS-5). The encoder
-  evaluates it, once per tuple, through FR-487's `CheckedStepMatch`, which it
-  builds as `CheckedStepMatch::new(package, clause)` over the one checked
-  package of the request's subjects (see Product identity, "One checked
-  package"), `package` being the first subject's. `CheckedStepMatch` reads no
-  state and no instance, so the encoder passes one `ParameterBinding` per
-  `clause.parameters` member, in parameter order, whose population is a
-  population of that parameter and whose key is the request's key, and the readings
-  do not depend on them.
+  evaluates it once per tuple through FR-487's `CheckedStepMatch`, using the
+  evaluator's caller value/search limits. Those limits and stops remain
+  independent of the discrete `encoding.max_applications` tuple count. A
+  value or search stop returns the common stop record with its setting, bound,
+  needed amount and tuple position.
 - **The body's atoms are not evaluated.** An atom is read symbolically. The
   encoder reads `clause.condition(atom)` and `clause.component_reads(atom)`
   through this requirement's expression reader (`Reader::boolean`), with
@@ -1146,19 +1144,13 @@ they produce:
   evaluated for an atom, which is why the request needs, and has, no
   `HyperLetters`. HM-4's indexed atom `e @ t` is that read in `t`'s copy.
 
-`meter` is the budget for evaluating `μ_U` while the query is encoded. The
-caller sets it. The meter is borrowed mutably, so the caller reads what the
-encoding consumed from the same `Meter` after the call, refusal or not. It is
-one cumulative budget across every tuple and conjunct of the call, not a fresh
-budget per tuple. `HyperProductIdentity::of` takes the request by shared
-reference and never touches it. The encoding evaluates `μ_U` once per tuple, in the
-joint-step order below, through `CheckedStepMatch::universal`, which charges
-`meter` as FR-487 states: its conjuncts in index order, each once, stopping
-at the first that is not `Completed(true)`. The encoder charges nothing
-else.
-`μ_U` reads no state, so one evaluation serves every step `i`, and the
-charge does not depend on `depth`. `depth` counts joint steps, the length ADR-023
-HV-3 reads.
+`encoding.max_applications` bounds the discrete joint disjuncts emitted by
+the query. The encoder checks cancellation and the finite deadline directly
+while walking tuples. A value/search limit, deadline or cancellation stop carries
+the common `StopRecord`, including tuple position; it never becomes a
+`match-conjunct` refusal. `HyperProductIdentity::of` does not execute the
+query or alter its execution controls. `depth` counts joint steps, the length
+ADR-023 HV-3 reads.
 
 - **Copies.** The query SHALL declare, for each position `0..=depth` and
   each trace variable `t` in quantifier order, one copy of `t`'s subject:
@@ -1274,9 +1266,8 @@ HV-3 reads.
   - `subject-binding`, when `subjects` does not hold exactly one subject
     per alias of `clause.aliases` with that alias's model, at the first
     alias that has none or the wrong one;
-  - `match-conjunct`, when `CheckedStepMatch::universal` returns `Refused`
-    or `Err(MatchIncomplete)` on some tuple (a conjunct evaluates refused, or
-    `meter` ran out during its one evaluation), at the conjunct it names (its
+  - `match-conjunct`, when a conjunct's checked symbolic form is not
+    encodable, at the conjunct it names (its
     index in `mu_universal()` and its site `hyper <c> match <k>`), naming
     the first such tuple in the joint-step order by its component disjuncts
     in quantifier order, each as the operation's declared name applied to its
@@ -1303,7 +1294,7 @@ HV-3 reads.
   object parameter that names an alias the clause's `aliases` do not hold,
   because the clause's aliases hold every alias its parameters name; it
   returns that fault in place of `instance-binding`.
-- Equal requests, with meters of equal budget, and equal kinds SHALL give
+- Equal requests, with equal encoding limits, and equal kinds SHALL give
   byte-equal scripts or equal refusals. The encoder owns its readers, so this
   depends on no caller behaviour. No AC drives a Faults arm of the encoding stages: a well-formed
   request cannot break those invariants, as for FR-315-AC-29's single-subject
@@ -1362,7 +1353,7 @@ impl HyperProductIdentity {
   constructor from members, so a caller cannot mint one (ADR-013 O-09: no
   re-mint of a clause identity). CG keeps the value it receives and passes
   it unchanged to `settle_hyper_smt` with the outcome.
-- **What it leaves out.** The query kind, the depth, the meter, the
+- **What it leaves out.** The query kind, the depth, the value/search limits, the
   encoding limits and every run limit SHALL be no part of the identity: they choose a query of the
   product, or decide whether a run finishes, and `HyperQuery.kind` names the
   query. Two clauses that differ only in a fairness set give byte-equal
@@ -1420,8 +1411,8 @@ impl HyperProductIdentity {
   `match-conjunct` stage, an atom's at the `out-of-fragment` stage, and it
   takes the place of any `Refused` code of that stage. For one request, the two calls
   therefore give the same refusal whenever `of` refuses.
-  `HyperProductIdentity::of` SHALL evaluate no `μ_U` conjunct and charge
-  nothing to `meter`.
+  `HyperProductIdentity::of` SHALL not evaluate `μ_U` or change encoding
+  limits, deadline or cancellation state.
 - **Outcome handoff.** CG SHALL return every SMT result for an HP-2 item,
   EN-3's and EN-2's alike, to FSL as FR-182's `HyperSmtOutcome`, whose
   `product` is the `product` of the `HyperQuery` values it answers, or
@@ -1450,10 +1441,10 @@ impl HyperProductIdentity {
 | FR-315-AC-7 | Over ADR-023 §8's secure vault and its §1 `NonInterference` clause for the instance `v`, `encode_hyper_query` with `InductionBase{depth: 1}` declares, in order, `s0.a.v.h`, `s0.a.v.l`, `s0.b.v.h`, `s0.b.v.l`, `s1.a.v.h`, `s1.a.v.l`, `s1.b.v.h`, `s1.b.v.l`, all `Int`, and no `m<i>`; asserts `a`'s initial-state predicate on copy 0 and then `b`'s; and asserts for step 0 to 1 one disjunction of exactly three joint disjuncts, `(step(0), step(0))`, `(step(1), step(1))`, then `(stutter, stutter)`. Each component's disjunct order is `step(0)`, `step(1)`, `stutter`, and `μ_U` holds on `(stutter, stutter)` because both operations are `stutter` and both arguments are absent. With the `match` block removed, the disjunction has all nine tuples in lexicographic order, `(step(0), step(0))` first and `(stutter, stutter)` last. Encoding either twice gives byte-equal scripts, and every term is linear. | Test (TC-1120) |
 | FR-315-AC-8 | For the same clause, `InductionStep{depth: 1}` asserts no initial-state predicate, the property `v.l @ a = v.l @ b` at position 0, the joint states at positions 0 and 1 distinct, and its violation at position 1; `InductionStep{depth: 2}` asserts positions 0, 1 and 2 pairwise distinct. The same clause with `fair { weak V::Vault::step }` on `a` gives byte-equal scripts to it for both kinds. | Test (TC-1120) |
 | FR-315-AC-9 | `NonInterference` over the secure vault with FR-176-AC-4's added Linked `match` conjunct calling its genuine Kernel-checked `q` (`1 mod x`, FR-495, FR-952), which is undefined on every tuple whose `a` step is `step(0)`, keeps `(step(0), step(0))` as a joint disjunct, and `InductionBase{depth: 1}` makes the negated property hold when that disjunct holds between copies 0 and 1. The unproved divisor remains in the helper body, not inline in the Linked `match`. | Test (TC-1120) |
-| FR-315-AC-10 | Each call refuses `SmtEncodingRefusal` and writes no script: an HP-3 clause (`forall trace a of V exists trace b of V`, FR-177) names `hyper-form`; FR-176-AC-3's clause `forall trace a of V { always eventually holds(v.l @ a = 0) }` names `hyper-body`; `Unrolling{depth: 1}` for `NonInterference` names `query-kind`; ADR-023 §1's `SavesPower` with one subject, for `S`, names `subject-binding` at alias `N`; `NonInterference` with a `match` conjunct that calls a function whose evaluation exhausts the request's `meter` names `match-conjunct` at that conjunct and the tuple `(step(0), step(0))`, the first in the joint-step order. The same request with an equal budget gives the same refusal. | Test (TC-1120) |
+| FR-315-AC-10 | Each call refuses `SmtEncodingRefusal` and writes no script: an HP-3 clause (`forall trace a of V exists trace b of V`, FR-177) names `hyper-form`; FR-176-AC-3's clause `forall trace a of V { always eventually holds(v.l @ a = 0) }` names `hyper-body`; `Unrolling{depth: 1}` for `NonInterference` names `query-kind`; ADR-023 §1's `SavesPower` with one subject, for `S`, names `subject-binding` at alias `N`; a `NonInterference` match conjunct with a semantic refusal names `match-conjunct` at that conjunct and tuple `(step(0), step(0))`. A match conjunct stopped by its value/search limit returns the common stop record, with the same tuple location, rather than a semantic refusal. Repeated calls with equal request limits give equal refusals or stop records. | Test (TC-1120) |
 | FR-315-AC-11 | Over the secure vault, a matched joint step sets `l` to the same input `i` in both copies, so `InductionBase{depth: 1}` and `InductionStep{depth: 1}` for `NonInterference` are both unsatisfiable, the HP-2 outcome `Inductive{depth: 1}` that FR-182-AC-7 settles. Over a vault whose post clause is `self.l = self.h`, `InductionBase{depth: 1}` is satisfiable from the initial tuple `((0, 0), (1, 0))` with the joint step `(step(0), step(0))`. That model is a matched bad prefix, not a `HyperCounterexample`: it has no lasso, so no outcome follows from it alone, and the clause is refuted only through EN-2's lasso and FR-183's replay. | Analysis (TC-1120) |
-| FR-315-AC-12 | Over ADR-023 §8's secure vault with the `vaults` universe `{v, w}`, `NonInterference`'s `InductionBase{depth: 1}`, `InductionStep{depth: 1}` and `InductionStep{depth: 2}` queries for instance `v` carry three equal `product` values, each equal to `HyperProductIdentity::of` over the same request. Its `clause()` is the `claim` occurrence of the clause's `hyperproperty` node in the vault package's checked-package v2 emission; its `subjects()` holds one member, equal to FR-336's projection of the vault subject; its `instance()` is the one pair binding the clause's parameter to `v`. The request for instance `w` gives an identity that differs only in `instance()`. The clause with `fair { weak V::Vault::step }` on `a` gives byte-equal scripts and an identity that differs in `clause()` and in the checked package of `subjects()`, because the clause is a node of the subject's checked package, and not in `instance()`. A subject that differs only in a proof bound gives an identity that differs only in `subjects()`. Meters of different budgets give equal identities. | Test (TC-1190) |
-| FR-315-AC-13 | Each of these requests is refused `SmtEncodingRefusal` with the same code by both `HyperProductIdentity::of` and `encode_hyper_query`, with no identity and no script: `NonInterference` with an empty `instance` names `instance-binding` at the clause's parameter; with the key `x`, outside the universe `{v}`, it names `instance-binding` at that parameter; ADR-023 §1's `SavesPower` with its `N` subject over a checked package other than the `S` subject's names `subject-binding` at alias `N`; the HP-3 clause of FR-315-AC-10 names `hyper-form`; FR-176-AC-3's liveness clause with an empty `instance` names `instance-binding`, not `hyper-body`. `HyperProductIdentity::of` over `NonInterference` with a `match` conjunct whose evaluation exhausts the request's `meter` returns the identity and leaves the meter's consumed counters at zero. | Test (TC-1190) |
+| FR-315-AC-12 | Over ADR-023 §8's secure vault with the `vaults` universe `{v, w}`, `NonInterference`'s `InductionBase{depth: 1}`, `InductionStep{depth: 1}` and `InductionStep{depth: 2}` queries for instance `v` carry three equal `product` values, each equal to `HyperProductIdentity::of` over the same request. Its `clause()` is the `claim` occurrence of the clause's `hyperproperty` node in the vault package's checked-package v2 emission; its `subjects()` holds one member, equal to FR-336's projection of the vault subject; its `instance()` is the one pair binding the clause's parameter to `v`. The request for instance `w` gives an identity that differs only in `instance()`. The clause with `fair { weak V::Vault::step }` on `a` gives byte-equal scripts and an identity that differs in `clause()` and in the checked package of `subjects()`, because the clause is a node of the subject's checked package, and not in `instance()`. A subject that differs only in a proof bound gives an identity that differs only in `subjects()`. Different value/search limits, deadlines and cancellation controls give equal identities. | Test (TC-1190) |
+| FR-315-AC-13 | Each of these requests is refused `SmtEncodingRefusal` with the same code by both `HyperProductIdentity::of` and `encode_hyper_query`, with no identity and no script: `NonInterference` with an empty `instance` names `instance-binding` at the clause's parameter; with the key `x`, outside the universe `{v}`, it names `instance-binding` at that parameter; ADR-023 §1's `SavesPower` with its `N` subject over a checked package other than the `S` subject's names `subject-binding` at alias `N`; the HP-3 clause of FR-315-AC-10 names `hyper-form`; FR-176-AC-3's liveness clause with an empty `instance` names `instance-binding`, not `hyper-body`. `HyperProductIdentity::of` returns the same identity regardless of request limits and does not evaluate the match conjunct or change deadline/cancellation state. | Test (TC-1190) |
 | FR-315-AC-14 | A crate whose only FSL dependency is `fsl-replay` names `fsl_replay::HyperProductIdentity`, `HyperQuery`, `HyperQueryRequest` and `SubjectIdentity` from its `replay` module, calls `encode_hyper_query` and `HyperProductIdentity::of` there, and compiles. In that crate a struct literal of `HyperProductIdentity` fails to compile with E0451, and serializing one and deserializing one each fail with E0277. `HyperSmtOutcome` and `settle_hyper_smt` are the settle half of the facade, checked by FR-182-AC-16. | Test (TC-1190) |
 | FR-315-AC-15 | Over the `Tally` subject of FR-315-AC-4 under infinite-trace, each step assertion of `Unrolling{depth: 3}` for `always holds(t.tally < 2)` is the disjunction of exactly two disjuncts, `bump`'s and then the proof-query stutter. The stutter between copies `i` and `i+1` is the conjunction of `(= s<i+1>.t.next s<i>.t.next)` and `(= s<i+1>.t.tally s<i>.t.tally)` and holds no other conjunct: no precondition, enabledness or candidate term. | Test (TC-900) |
 | FR-315-AC-16 | Read by a `QF_LIA` solver: over `Tally`, `Unrolling{depth: 3}` and `InductionBase{depth: 3}` for `always holds(t.tally < 2)` are satisfiable, the path `(0, 1)`, `(1, 2)`, `(2, 3)` reaching the violation at position 2 and depth 3 by the stutter at `(2, 3)`, where `G` holds and no candidate satisfies `C`. `InductionBase{depth: 1}` and `InductionStep{depth: 1}` for `always holds(t.tally < 3)` are both unsatisfiable. For `Tally`'s deadlock-freedom item, with no `terminal` declaration, `InductionBase{depth: 2}` is satisfiable, `(2, 3)` being a deadlock at position 2, and `InductionBase{depth: 1}` is unsatisfiable; with DL-1's `terminal when P` for `P` the state predicate `t.tally = 2`, `InductionBase{depth: 3}` is unsatisfiable. | Analysis (TC-900) |
@@ -1481,15 +1472,15 @@ impl HyperProductIdentity {
 | FR-315-AC-38 | Over a `Counter` subject with the universe `{c, d}`, both objects initially 0, and the operation `inc` with frame `modifies self.value` (FR-154's receiver scope), under infinite-trace, the TP-3 claim `always (holds(x.value = 1) implies eventually[0,1] holds(x.value = 2))` with `over (x: Counter)` has the instances `c` (index 0) and `d` (index 1). `Unrolling{depth: 2}` declares, at each position `i`, `s<i>.c.value`, `s<i>.d.value`, `m<i>.0`, `m<i>.1` in that order; asserts the monitor implications at each position for instance 0, whose letters read `s<i>.c.value`, and then for instance 1, whose letters read `s<i>.d.value`, both from the item's one tabulation; and its negated property has, at each position `p`, `(= m<p>.0 r)` and then `(= m<p>.1 r)`. `InductionStep{depth: 1}`'s distinctness assertion is `(not (and (= s1.c.value s0.c.value) (= s1.d.value s0.d.value) (= m1.0 m0.0) (= m1.1 m0.1)))`. FR-315-AC-23's TP-3 item over this subject encodes with `m<i>.0` and `m<i>.1` and is not refused. | Test (TC-1201) |
 | FR-315-AC-39 | Read by a `QF_LIA` solver: a model of AC-38's `Unrolling{depth: 2}` that applies `c.inc` and then `d.inc`, reaching `(1, 0)` and then `(1, 1)` as `(c, d)`, fails at position 2, where only instance 0's monitor rejects: `c` is 1 at position 1 and not 2 at position 2. CG names `over_binding` `c` (rule 4c) and reads the prefix of the two steps, which has no stutter, and FR-128 replays it to `refuted`. Rule 4c reads the model that applies `d.inc` and then `c.inc` as naming `d`; rule 4d's search with `First(1)` then reports `over_binding` `c` with the prefix `c.inc`, `d.inc`, whichever model the solver gives first: the other model that rejects `c` at position 2, `c.inc` and then the proof-query stutter, is no candidate and is excluded before CG asks again. | Analysis (TC-1201) |
 | FR-315-AC-40 | Over FR-315-AC-1's `Counter` under event-position false-extension, `Unrolling{depth: 3}` for `always[0,3] holds(c.value <= 3)`, whose script declares eight constants, encoded under `SmtEncodingLimits` with `max_constants` 8 gives a script byte-equal to the one the defaults give; with `max_constants` 7 it refuses `too-large` naming the measure `constants`, value 8, limit 7 and setting `smt_encoding.max_constants`, with no script; with `max_script_bytes` 1 it refuses `too-large` naming `script-bytes`, limit 1 and setting `smt_encoding.max_script_bytes`. FR-315-AC-23's TP-3 item with `max_monitor_states` 1 refuses `too-large` naming `monitor-states`, a value above 1, limit 1 and setting `smt_encoding.max_monitor_states`. FR-315-AC-21's `Unrolling{depth: 1048576}` under the defaults names the setting `smt_encoding.max_constants` with its measure, value and limit. ADR-023 §8's `NonInterference` `InductionBase{depth: 1}` for instance `v`, whose script declares eight constants (FR-315-AC-7), with `encoding.max_constants` 7 refuses `too-large` naming `constants`, value 8, limit 7 and `smt_encoding.max_constants`, and its `HyperProductIdentity::of` equals the identity under the default encoding limits. Each call twice gives equal results. | Test (TC-1250) |
-| FR-315-AC-41 | CG's SMT map, read against these vectors: AC-40's `max_constants` 7 refusal, the item's next query with no earlier query having settled it, settles `failed`, execution `resource-incomplete`, `Incomplete(LimitReached{limit: SmtMaxConstants, value: 7, setting: smt_encoding.max_constants})`, never `unsupported`, V-5 or V-6, and its terminal record states the encoding limits used. For `always holds(c.value <= 3)` over `Counter`, an `InductionBase{depth: 1}` query that the solver stops at `max_solver_steps` 1 settles `Incomplete(LimitReached{max_solver_steps, 1, smt.max_solver_steps})`, and one stopped at `max_solver_time` 1 settles `Incomplete(LimitReached{max_solver_time, 1, smt.max_solver_time})`, each never `InductionNotClosed` or `TimedOut`; the same step-limit stop with the cancellation handle tripped settles `Incomplete(Cancelled{source})`, and with the backend's own wall-clock limit expired `Incomplete(TimedOut)`; a solver `unknown` with no limit reached settles `InductionNotClosed{depth: 1}`. Two requests that differ only in `max_solver_time` have equal request identity, and two that differ only in `max_solver_steps` differ. | Analysis (TC-1250) |
+| FR-315-AC-41 | CG's SMT map, read against these vectors: AC-40's `max_constants` 7 refusal, the item's next query with no earlier query having settled it, settles `failed`, execution `resource-incomplete`, with the common `StopRecord` naming cause `SmtMaxConstants`, setting `smt_encoding.max_constants`, bound 7 and the next required amount, never `unsupported`, V-5 or V-6; its terminal record states the encoding limits used. For `always holds(c.value <= 3)` over `Counter`, an `InductionBase{depth: 1}` query stopped at `max_solver_steps` 1 or `max_solver_time` 1 settles with a common `StopRecord` naming the corresponding cause, setting, bound and needed amount, never `InductionNotClosed` or `TimedOut`; the same step-limit stop with the cancellation handle tripped settles with the cancellation stop record, and with the backend's own wall-clock limit expired with its timeout stop record; a solver `unknown` with no limit reached settles `InductionNotClosed{depth: 1}`. Two requests that differ only in `max_solver_time` have equal request identity, and two that differ only in `max_solver_steps` differ. | Analysis (TC-1250) |
 | FR-315-AC-42 | A `ModelCheckRequest` (FR-126) for `always holds(c.value <= 3)` over `Counter` carries `smt_encoding` and `smt_run`, each `Default` when the caller sets no `smt_encoding.*` or `smt.*` setting. Two requests that differ only in `smt_encoding.max_constants` (7 and 8) have different request identities; two that differ only in `smt.max_solver_time` have equal ones. The `CertificateRequest` that the settlement builds for an SMT proof of that item carries `smt_encoding` equal to the run's `ModelCheckRequest.smt_encoding`. | Test (TC-1250) |
 | FR-315-AC-43 | Over ADR-023 §8's secure vault at instance `v`, `NonInterference` with the body `always (holds(v.h @ a = v.h @ b) implies always holds(v.l @ a = v.l @ b))`, which is in the safety fragment but is not `always` over a state predicate, is read through a monitor. `InductionBase{depth: 1}` declares at each position `i` the copies `s<i>.a.v.h`, `s<i>.a.v.l`, `s<i>.b.v.h`, `s<i>.b.v.l` and then `m<i>`. It asserts `(and (<= 0 m<i>) (<= m<i> s-1))` at each position, `s` being the states of the FR-487 tabulation of the body with the initial state numbered 0. At position 0 it asserts one implication `(=> L (= m0 y))` per letter from the initial state, and at position 1 one implication `(=> (and (= m0 x) L) (= m1 y))` per tabulated move. Each `L` is built over the two atoms' terms `(= s<i>.a.v.h s<i>.b.v.h)` and `(= s<i>.a.v.l s<i>.b.v.l)`, bit `j` being the table's atom `j`. The violation at each position `p` is `(= m<p> r)`, `r` being the rejecting state's number. `InductionStep{depth: 1}` asserts no position-0 implication, and its distinctness assertion includes `(= m1 m0)`. Encoding either twice gives byte-equal scripts. With `encoding.max_monitor_states` 1, the request refuses `too-large` naming `monitor-states`, with no script. | Test (TC-1264) |
 | FR-315-AC-44 | Over FR-315-AC-1's `Counter` with `Unrolling{depth: 3}` for `always[0,3] holds(c.value <= 3)`, whose canonical script declares 8 constants, direct calls with `max_constants` 8 and the default produce byte-equal scripts; limits 7 and 0 each refuse `too-large` with measure `constants`, value 8, the corresponding limit and setting `smt_encoding.max_constants`, and no script. With `max_script_bytes` 0, the query refuses `too-large` at value 1, limit 0 and setting `smt_encoding.max_script_bytes`; raising it to exactly the canonical script length succeeds, and lowering it by one refuses at the first byte past the limit. | Test (TC-1250) |
 | FR-315-AC-45 | For FR-315-AC-1's `Counter`, direct calls with `max_applications` 1 and `max_candidates` 4 produce the default script; values 0 and 3 respectively refuse `too-large` with the measure's value 1 or 4, the supplied limit and corresponding `smt_encoding.*` setting. For the TP-3 item `always (holds(c.value = 3) implies always holds(c.value = 3))`, whose monitor letter has two atoms and whose tabulation reaches three states, limits `max_monitor_atoms` 2 and `max_monitor_states` 3 produce the default script; limits 1 and 2 respectively refuse `too-large` with values 2 and 3 and their corresponding setting names. | Test (TC-1250) |
-| FR-315-AC-46 | `fsl_replay::HyperQueryRequest` is built by a struct literal with exactly the members `clause`, `subjects`, `instance`, `meter` and `encoding`, and has no member of type `StepMatch`, `HyperLetters` or any `dyn` reader. Over the secure vault, `encode_hyper_query` for `NonInterference` at instance `v` and `InductionBase{depth: 1}` leaves the `Meter` that the request borrows with the consumed counters that one fresh `Meter` of the same budget has after nine `CheckedStepMatch::universal` calls on it in sequence, one per tuple of FR-315-AC-7's nine in lexicographic order with the labels the encoder gives that tuple, and no other charge. `InductionBase{depth: 3}`, `InductionStep{depth: 1}` and the same request at instance `w` leave the same counters. The consumed counters of `HyperProductIdentity::of` for the request stay at zero. The vault here holds only the instance's vault in its `vaults` universe (`{v}`, and `{w}` for the request at `w`), so the nine tuples are those of one receiver, unlike FR-315-AC-12's universe `{v, w}`. | Test (TC-1120) |
-| FR-315-AC-47 | `NonInterference` with a third conjunct 2 that the kernel refuses, is refused `SmtEncodingRefusal` `match-conjunct` with no script by `InductionBase{depth: 1}` and `InductionStep{depth: 1}`, naming conjunct 2 of `mu_universal()`, its site `hyper <c> match 2` and the tuple `(step(0), step(0))`, the first tuple in joint-step order on which conjuncts 0 and 1 hold. The refused conjunct is the exhausting-function conjunct of FR-315-AC-10, which names that tuple, and the refusal is given again with an equal budget. FR-487-AC-5's `filament::value::ieee::sqrt` comparison under `Float64[exact]`, which the kernel refuses `ieee_not_exact`, takes the `Refused` arm of the same code path and names the same fields; no test here authors it, because S2 represents no float literal, and the arm is checked when it does. Both give the same refusal when repeated with an equal budget. `HyperProductIdentity::of` returns its identity and charges nothing. | Test (TC-1120) |
-| FR-315-AC-48 | `NonInterference` with FR-176-AC-5's Linked body `always holds(q(1 - v.h @ a) = q(1 - v.h @ b))`, where `q` is that criterion's Kernel-checked `1 mod x` helper and its divisor is not a literal, is refused `SmtEncodingRefusal` `out-of-fragment` with no script by `InductionBase{depth: 1}` and `InductionStep{depth: 1}`, located at the atom's site `hyper <c> holds <n>`. A bare unproved divisor in the Linked atom instead refuses at check under FR-495 and FR-952, before an SMT request is built. The same helper-calling clause with a `match` conjunct that exhausts the meter is refused `match-conjunct`, not `out-of-fragment`, the refusal order being as this requirement states. The scripts of FR-315-AC-7 and FR-315-AC-9 and the base script of FR-315-AC-43 are accepted by a `QF_LIA` solver. | Test (TC-1120) |
-| FR-315-AC-49 | `HyperProductIdentity::of` and `encode_hyper_query` over `NonInterference` as S3 checked it, before any package assembled it (`assembled_occurrence()` is `None`), each refuse `SmtEncodingRefusal` `product-identity` at the clause, with no identity and no script, charging nothing to the meter. The same request over the assembled clause returns the identity of FR-315-AC-12. | Test (TC-1190) |
+| FR-315-AC-46 | `fsl_replay::HyperQueryRequest` has the members `clause`, `subjects`, `instance`, `encoding`, `deadline` and `cancellation`, and no member of type `StepMatch`, `HyperLetters` or any `dyn` reader. Over the secure vault, `encode_hyper_query` for `NonInterference` at instance `v` and `InductionBase{depth: 1}` emits the same completed semantic relation and script regardless of diagnostic step observations. `InductionBase{depth: 3}`, `InductionStep{depth: 1}` and the same request at instance `w` produce the corresponding completed semantics. A finite `max_applications` bound below the needed tuple count returns the common stop record naming `max_applications`, its bound, the needed tuple count and position; changing value/search limits changes only a deterministic typed stop when that limit is reached, and never changes a completed semantic result. `HyperProductIdentity::of` leaves request execution controls unchanged. The vault here holds only the instance's vault in its `vaults` universe (`{v}`, and `{w}` for the request at `w`). | Test (TC-1120) |
+| FR-315-AC-47 | `NonInterference` with a third conjunct 2 that has a semantic refusal returns `SmtEncodingRefusal` `match-conjunct` with no script by `InductionBase{depth: 1}` and `InductionStep{depth: 1}`, naming conjunct 2 of `mu_universal()`, its site `hyper <c> match 2` and the tuple `(step(0), step(0))`, the first tuple in joint-step order on which conjuncts 0 and 1 hold. FR-487-AC-5's `ieee_not_exact` refusal takes the same semantic refusal path. A function that reaches its caller value or search limit returns the common stop record, not `match-conjunct`. Equal requests with equal settings give equal refusals or stop records. `HyperProductIdentity::of` returns its identity without evaluating the match conjunct. | Test (TC-1120) |
+| FR-315-AC-48 | `NonInterference` with FR-176-AC-5's Linked body `always holds(q(1 - v.h @ a) = q(1 - v.h @ b))`, where `q` is that criterion's Kernel-checked `1 mod x` helper and its divisor is not a literal, is refused `SmtEncodingRefusal` `out-of-fragment` with no script by `InductionBase{depth: 1}` and `InductionStep{depth: 1}`, located at the atom's site `hyper <c> holds <n>`. A bare unproved divisor in the Linked atom instead refuses at check under FR-495 and FR-952, before an SMT request is built. A value/search stop while evaluating a match conjunct returns the common stop record and retains its tuple location. The scripts of FR-315-AC-7 and FR-315-AC-9 and the base script of FR-315-AC-43 are accepted by a `QF_LIA` solver. | Test (TC-1120) |
+| FR-315-AC-49 | `HyperProductIdentity::of` and `encode_hyper_query` over `NonInterference` as S3 checked it, before any package assembled it (`assembled_occurrence()` is `None`), each refuse `SmtEncodingRefusal` `product-identity` at the clause, with no identity and no script. The same request over the assembled clause returns the identity of FR-315-AC-12, unchanged by value/search limits, deadline or cancellation state. | Test (TC-1190) |
 | FR-315-AC-50 | **RETIRED (the MonitorTable equality check was a golden-comparison ceremony).** | Test (TC-1264), retired |
 | FR-315-AC-51 | Over ADR-023 §8's secure vault, `encode_hyper_query` for `NonInterference` at instance `v` over a subject that FR-120 does not admit (its `snapshots` provision lacks the document an initial state names) is refused `SmtEncodingRefusal` `subject-binding` at alias `V`, with no script, after `HyperProductIdentity::of` has returned the identity for the same request. | Test (TC-1190) |
 | FR-315-AC-52 | Inside `fsl-replay`'s tests, with the request's checked clause altered after S3 so that an object parameter names an alias the clause does not hold, `HyperProductIdentity::of` returns `Fault` and not `instance-binding`, and `encode_hyper_query` returns the same `Fault`. | Test (TC-1190) |

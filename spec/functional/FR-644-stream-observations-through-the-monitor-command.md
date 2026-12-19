@@ -160,6 +160,18 @@ entry (FR-635 "One rule for every provider-routing entry"), and the caller's
 negotiator as `negotiate: &dyn Negotiate`, the one `analyze_with_providers`
 and `run` take (FR-961 "The negotiator is a parameter").
 
+`RunLimits` SHALL carry a finite monotonic per-call deadline, defaulting to
+FR-255's finite default (`TBD(measurement)`). The command SHALL apply it to
+session open or resume and independently to processing each input record,
+including each batch-file record. The frontend arms the corresponding
+`Cancel` handle; the command reads no clock. A stream's total lifetime may
+span many bounded record calls, but neither a record call nor open/resume may
+be unbounded. A deadline stop returns the direct cancellation cause and a
+summary for the admitted prefix with an incomplete/cancelled status; it never
+creates a satisfied, violated or other clause verdict for unfinished work.
+The protocol and provider-routed paths use the same finite deadlines, and
+their request members cannot disable them.
+
 ### Provider-routed items
 
 A provider receives a checked package and request items (FSpec FR-331); no
@@ -484,7 +496,7 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-15 | An AC-1 `native-monitor/1` request without `target` admits and streams as before; with `monitor.preparation_work_units=0` and `monitor.preparation_storage=0`, it performs no plan preparation and the same events and summary are returned. | Test (TC-721) |
 | FR-644-AC-16 | The `timed` `Ack` request for FR-251-AC-1's clause and target, with `target.max_event_rate: null` and `monitor.max_activations=8`, prepares one plan before reading the first record, uses the default event rate and activation capacity 8, and obtains the selected plan and package only through the authority returned by `PlanRoot::admit_authority`; the request at tick 0, `ack` at tick 2998 and completeness assertion through tick 2999 produce the same settled result as FR-251-AC-1. No plan is prepared before request validation or after the first record. | Test (TC-721) |
 | FR-644-AC-17 | A present `target` with an unknown or repeated member, a missing required member, wrong member type, invalid counter, invalid unit, out-of-range width, invalid uncertainty, invalid non-null rate or zero reading gap is refused `invalid-request`, stage `request`, exit 20, with message `invalid request member /request/target: invalid MonitorTarget`, details `{"path":"/request/target"}` and a diagnostic naming `target`; the monitor reads no record and the sink receives no event. A `null` `max_event_rate` is admitted. | Test (TC-721) |
-| FR-644-AC-18 | With AC-16's target and measured preparation work W, `monitor.preparation_work_units=W-1` returns `stage_limit_exceeded` before records with `kind` `work_units`, `bound` W-1, `actual` W and `setting` `monitor.preparation_work_units`; at W the plan is admitted and the stream runs. | Test (TC-721) |
+| FR-644-AC-18 | With AC-16's target and W discrete preparation visits, `monitor.preparation_work_units=W-1` returns `stage_limit_exceeded` before records with cause `search-limit`, bound W-1, needed count W and setting `monitor.preparation_work_units`; at W the plan is admitted and the stream runs. This limit counts only this stage's own visits. | Test (TC-721) |
 | FR-644-AC-19 | With AC-16's target and measured preparation storage S, `monitor.preparation_storage=S-1` returns `stage_limit_exceeded` before records with `kind` `storage`, `bound` S-1, `actual` S and `setting` `monitor.preparation_storage`; at S the plan is admitted and the stream runs. | Test (TC-721) |
 | FR-644-AC-20 | With the `native-monitor/1` request `examples/rover/requests/monitor-event-position.json` (clause `ReachesWithin2Events`) and records `examples/rover/records/monitor-event-position.jsonl` (levels 0, 1, 2; closed progress through event position 2; `end: true`), `command::monitor` returns exit 0 and `summary.clauses[0].category` is `success`; the sink receives at least one `success` event. | Test (TC-1668) |
 | FR-644-AC-21 | With the request of AC-20 and `examples/rover/records/monitor-event-position-late.jsonl` (levels 0, 1, 1; closed progress through event position 2; `end: true`), `command::monitor` returns exit 10 and `summary.clauses[0].category` is `violation`; the sink receives at least one `violation` event. | Test (TC-1668) |
@@ -500,9 +512,10 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-31 | An await with no reading stays `pending` through unrelated records and becomes `violated` `missing` at a `closed` closure. A later reading outside the window decides it `violated` at that record. | Test |
 | FR-644-AC-32 | A malformed observation between two good records gives one refusal event naming the record and the pointer; later events equal those of the stream without it. | Test |
 | FR-644-AC-33 | An obligation with no deciding observation is `pending` while the closure is open and `violated` `missing` once it is closed (FR-895-AC-52 through the stream). | Test |
-| FR-644-AC-34 | A `Cancel` fired during a protocol stream gives the summary of the admitted prefix with `cancelled`; no satisfied row is made up. | Test |
+| FR-644-AC-34 | A `Cancel` fired during a protocol stream gives the summary of the admitted prefix with `cancelled`; no satisfied, violated or other verdict row is made up for unfinished work. | Test |
 | FR-644-AC-35 | A protocol request is refused at open, before any record, with the command-error envelope, exit 20 and no event, when its emission is refused by its `clocks` selections (FSpec FR-331 `package-not-emitted`) or when it names a protocol the admitted package does not hold; no source-route assessment is attempted. | Test |
 | FR-644-AC-36 | A protocol request without `assessed_root`, or whose `assessed_root` lacks `observation`, `subject` or a required object-subject member, streams its rows and settles its summary `declined` `invalid-input` with `invalid_runtime_input`/`missing-member` naming that member, as FR-896-AC-12 settles the finite item; a request without `recording` is refused `invalid-request` before any record. | Test |
+| FR-644-AC-37 | A deadline expiring during open or resume produces no session, event or verdict. A deadline expiring while a record is admitted returns the summary of the prior admitted prefix with the direct deadline cancellation cause; batch-file records have the same per-record bound, and neither the protocol nor provider-routed request may opt out. | Test |
 
 ## Dependencies
 

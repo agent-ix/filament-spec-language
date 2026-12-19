@@ -1,27 +1,27 @@
 ---
 id: TC-2628
-title: "An incremental monitor session reports its own per-step and cumulative usage"
+title: "Incremental monitor outcomes use caller bounds without charge totals"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-643
     type: verifies
 ---
-# TC-2628: An incremental monitor session reports its own per-step and cumulative usage
+# TC-2628: Incremental monitor outcomes use caller bounds without charge totals
 
 ## Description
 
-Verify that a monitor session's clause report carries `usage` as a closed `{cumulative, step}` object whose members are each one FR-109 `ClauseRunUsage`, that `usage` is excluded from batch equality while every verdict member is compared, and that meter limits are charged per advance.
+Verify that incremental clause reports preserve their semantic batch results, expose no admission/evaluation charge totals, and stop at caller-owned retained-state bounds or the finite deadline with their typed outcomes.
 
 Scope: FR-643-AC-12.
 
 ## Test Procedure
 
-1. Open a `Finite` session over `always holds(c.value <= 1)`; `step` observations with `c.value` 0, 1, 1; read each report's `usage` and compare every other member with `B(k)` from FR-283's `monitor` over the same prefix.
-2. Reopen the session with a per-step work limit one unit below the second call's `step` from Step 1; `step` the same three observations.
+1. Open a `Finite` session over the `Recent` clause of FR-643-AC-5, with levels 0, 1, 0 and `retained_positions` 2. Compare each report's semantic members with `B(k)` from FR-283's `monitor` over the same prefix; inspect the report shape for absence of per-step and cumulative usage totals.
+2. Open the same session with a `Cancel` handle already carrying `Deadline`, call `step`, then inspect the session checkpoint.
 
 Tag the tests `#[trace("TC-2628", "FR-643-AC-12")]`.
 
 ## Expected Results
 
-- Step 1: each `usage` has exactly `cumulative` and `step`, each one FR-109 `ClauseRunUsage` with its admission work and evaluation meter charges; `step` is that call's charge and `cumulative` the running sum of `step`; category, truth, disposition, counterexample or witness, settlement and positions equal `B(k)`.
-- Step 2: the first call reports as in Step 1; the clause settles `incomplete` with `trigger` `limit` at the second call.
+- Step 1: reports expose no charge-total field; category, truth, disposition, counterexample or witness, settlement and positions equal `B(k)` through the first two observations. The third settles `Recent` `incomplete` with the `monitor.retained_positions` stop and no truth; other clause results are unaffected.
+- Step 2: `step` returns the deadline cancellation outcome and the checkpoint is byte-equal to the state before the call.

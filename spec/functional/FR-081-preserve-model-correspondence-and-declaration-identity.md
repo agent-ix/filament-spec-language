@@ -46,7 +46,8 @@ it.
   declaration carries as an inline property (never a second producer record).
 - The selected `filament.model.complete/v1` definition and its rule manifest
   `filament.model.complete.rules/v1`.
-- `ModelNormalizationLimitsV1` of `filament.value.accounting/v1`.
+- The caller's `ModelNormalizationLimitsV1`, including its model-local
+  declaration, derivation, ancestor-edge and normalization-visit bounds.
 
 The selection identities above stay as they are: no consumer's selection
 changes, so FR-056 and every requirement or test that selects them keep their
@@ -54,9 +55,10 @@ text. Only the identity domains `filament.model.effective-declaration/v2`,
 `filament.model.effective-view/v2` and `filament.model.object-universe/v2` and the
 rule identities `filament.model.normalize.inherit/v2`, `.subset/v2` and
 `.redefine/v2` are new. `filament.model.complete/v1`,
-`filament.model.complete.rules/v1`, `filament.value.accounting/v1` and the
-selection identities of `complete/v1` stay at `/v1` and are edited in place in
-filament-specification to carry them.
+`filament.model.complete.rules/v1` and the selection identities of
+`complete/v1` stay at `/v1` and are edited in place in filament-specification
+to carry them. Model normalization limits are FSL stage limits and do not use
+the kernel value-accounting contract.
 
 ## Outputs
 
@@ -87,7 +89,7 @@ applies only to the kinds selected by FSpec `model-complete.md`; a scalar,
 clause or population without a qualify rule remains an original without a
 fabricated effective entry or fact. Every effective entry and fact input SHALL
 refer to a key from this inventory. Retention introduces no additional
-effective-declaration charge and no effective preimage member.
+effective-declaration visit and no effective preimage member.
 
 Each effective declaration's identity is the structural pair
 `{owner_effective_type, original}` of the `filament.model.effective-declaration/v2`
@@ -212,14 +214,14 @@ accessor SHALL return nothing for a key that names no state machine type of the
 package. A state or transition has no effective identity: they are not members,
 so the accessor adds no entry to `declarations()`, no `normalize.inherit` or
 `qualify` fact, no preimage member and no byte to any identity, and reading it
-charges no normalization work.
+adds no normalization visits.
 
 The view SHALL expose `EffectiveView::conforms(S, T)`, true exactly when `S`
 conforms to `T` by FR-082's closed-graph reachability over the declared
 `supertypes` edges, for any two declared types of the package, and false for
 two types that share only a display name. The relation is read from the edges
-the view retains; reading it adds no normalization charge and no limit
-outcome, because normalization phase 3 already charged every declared
+the view retains; reading it adds no normalization visit and no limit
+outcome, because normalization phase 3 already counted every declared
 `supertypes` edge against the package's `ancestor_steps` limit when the view
 completed, so a read follows only admitted edges.
 
@@ -247,32 +249,32 @@ SHALL observe or be observed by another run's declarations. Given the same
 original keys, effective identities and correspondence ordering, whether the
 calls occur in the same process or in independent processes.
 
-### Charging and incompleteness
+### Discrete normalization visits and incomplete results
 
-The model binder SHALL charge normalization work under
-`ModelNormalizationLimitsV1` before exposing a derived fact. If a charge is
-denied, the binder SHALL return an incomplete result naming the exhausted
-charge point and SHALL expose no effective declaration for the run.
+The binder SHALL count its record and normalization visits against the
+corresponding `ModelNormalizationLimitsV1` stage bounds before exposing a
+derived fact. A denied count returns the common stop naming the setting,
+configured bound and attempted count, and exposes no effective declaration
+for the run. These are discrete model-normalization visits; they do not debit
+an evaluator budget or use a kernel charge-point type.
 
-Each direct supertype edge SHALL be charged once, as one `normalize.fact` and
-one `normalize.cycle-check` unit, however many paths reach its target; the
-binder SHALL NOT charge an ancestor path's length for an acyclic package.
-`derivation_facts` counts the retained facts, not the path-form facts of their
-expansion. An effective type's identity is built in phase 3, before
-phase 4, because phase 4's charge order uses it. That identity holds the
-type's own original key with a null owner; its direct edges are retained in
-the charged `inherit/v2` facts. FSL meters no hash and has no
-`hashed_bytes` limit: nothing in normalization is hashed (FSpec FR-150), so
-such a limit would bound nothing, and an analyze request that names one is
-refused (FR-620).
+Each direct supertype edge SHALL contribute one `normalize.fact` visit and
+one `normalize.cycle-check` visit, regardless of how many paths reach its
+target; an acyclic package does not count ancestor-path length. Independently,
+`ancestor_steps` counts distinct supertype edges. `derivation_facts` counts
+retained facts, not path-form facts of their expansion. An effective type's
+identity is built in phase 3, before phase 4, because phase 4's visit order
+uses it. That identity holds the type's own original key with a null owner;
+its direct edges are retained in the `inherit/v2` facts. FSL does not hash
+normalization inputs (FSpec FR-150), so `hashed_bytes` would bound nothing
+and remains unavailable (FR-620).
 
-The phase-4 charges are unchanged in kind and count a type's derivation facts
-as its retained facts, its qualify fact and one inherit fact per direct
-supertype: each redefining member charges one `normalize.redefinition-check`
-of `m + r` work units, and each (effective type, redefined member) reached by
-`c >= 2` redefiners charges one `normalize.conflict-check` of
-`Σ (c − 1) × f(o)` work units, as filament-specification
-`value-accounting.md` defines.
+In phase 4, count a type's derivation facts as its retained facts, its
+qualify fact and one inherit fact per direct supertype. Each redefining member
+contributes `m + r` visits to `normalize.redefinition-check`; each
+(effective type, redefined member) reached by `c >= 2` redefiners contributes
+`Σ (c − 1) × f(o)` visits to `normalize.conflict-check`. These are stage-local
+visit counts, replacing the former work-unit accounting contract.
 
 ## Constraints
 
@@ -293,10 +295,10 @@ of `m + r` work units, and each (effective type, redefined member) reached by
 | FR-081-AC-5 | Given the same `DomainPackage` value and the same limits, two independent binder invocations — including invocations in two separate process runs — produce byte-identical original keys, effective identities and correspondence ordering, with no observable interaction between the runs. | Test (TC-217) |
 | FR-081-AC-6 | Given two declared redefinitions of one member reaching the same effective type where neither redefining owner is a proper descendant of the other, normalization refuses derivation-conflict naming both redefiners and their owning types, and the correspondence exposes no effective member for either redefinition — not the winning one FR-081-AC-3's descendant case would pick, because no descendant exists here. | Test (TC-237) |
 | FR-081-AC-7 | Given the same `DomainPackage` value with its IR nodes presented in two different orders, normalization from each produces byte-identical original keys, effective identities and correspondence ordering. | Test (TC-238) |
-| FR-081-AC-8 | Given two object types, one field, one operation and one scalar admitted by FR-056, the retained original inventory contains exactly their admitted keys and origins. Effective-entry/fact origins are a subset; the scalar with no selected qualify rule creates no qualify fact, effective entry or extra declaration charge. | Test |
+| FR-081-AC-8 | Given two object types, one field, one operation and one scalar admitted by FR-056, the retained original inventory contains exactly their admitted keys and origins. Effective-entry/fact origins are a subset; the scalar with no selected qualify rule creates no qualify fact, effective entry or extra declaration visit. | Test |
 | FR-081-AC-9 | Expanding the retained facts of every effective declaration through its parent identities yields the path-form facts of an independent enumeration over the original declarations, in phase, input and rule order with multiplicity, for a chain, a diamond and a hidden redefinition; a link naming a declaration of the wrong kind, owner or original is refused. | Test (TC-1022) |
 | FR-081-AC-10 | Given two normalized views that differ by a source declaration key, parent edge or phase-4 derivation fact, each affected structural identity changes only when its `owner_effective_type` or `original` component changes, while the changed parent or phase-4 derivation is retained in the corresponding facts and changes the effective view; no two distinct effective declarations in either view share an identity. | Test (TC-1023) |
-| FR-081-AC-11 | **RETIRED (FSL computes no hash).** The closed formulas of this criterion metered the bytes of every identity, universe and view preimage; FSL meters none. | Test (TC-1024), retired |
+| FR-081-AC-11 | **RETIRED (FSL computes no hash).** The closed formulas of this criterion bounded the bytes of every identity, universe and view preimage; FSL computes each structurally without a hash-size limit. | Test (TC-1024), retired |
 | FR-081-AC-12 | For a deterministic single-inheritance chain of 10,000 edges (10,001 effective types) run on a thread with a 524,288-byte (512 KiB) stack, normalization at the NFR-012 default limits eagerly computes every effective identity and the complete view with 20,001 retained facts. | Test (TC-1025) |
 | FR-081-AC-13 | The FR-081-AC-12 case, run in an isolated process, has a peak resident set of at most 21,474,836,480 bytes and a wall time of at most 30 seconds in the release profile on the reference host Terra, each measured from package input admission through retention of the complete result. | Test (TC-1025) |
 | FR-081-AC-16 | Given a variant type with two cases, the effective view holds one effective type and two effective members of it, each derived from the key of its own declaration with one `qualify` fact; permuting the cases changes no effective identity or position. | Test (TC-1003) |

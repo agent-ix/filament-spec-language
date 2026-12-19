@@ -36,7 +36,8 @@ expression as the call locus instead of the dispatched call node.
    `a1` whose operation `size` has precondition `false` and no redefinition
    ancestor.
 2. Evaluate the checked clause expression holding the dispatched call
-   through `CheckedPackage::evaluate`, with an unlimited meter.
+   through `CheckedPackage::evaluate`, with finite caller-owned value,
+   search, frame and storage bounds sufficient for the call.
 3. Match the result as `Ok(e)` and `e.outcome` as
    `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`, and take
    `record = cause.undefined_record()`.

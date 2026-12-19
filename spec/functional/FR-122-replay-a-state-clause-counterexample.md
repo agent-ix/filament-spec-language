@@ -94,9 +94,9 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
   `Input` assignments bind nothing. The envelope's `obligation_identity` is
   CG's member; the executor does not read it and the result does not carry
   it.
-- FR-098's package reference, byte provision and limits: the request's
-  `filament.value.accounting/v1` limits build the evaluation meter, and its
-  stage limits bound the recompile as FR-098 states. Every document the
+- FR-098's package reference, byte provision and bounds: caller value,
+  search, live-frame and storage bounds constrain evaluation as FR-100 states,
+  and stage limits bound the recompile as FR-098 states. Every document the
   observation names (the invocation and both its snapshots, or the one
   snapshot of `PreCall` or `Current`) is an entry of the byte
   provision keyed by its identity. Each object in a snapshot carries every declared field
@@ -112,7 +112,8 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
   the identity of every document admission read, for a
   `PreCall` observation its self object and parameter values, the
   evaluated value when there is one, the post-state range violations when
-  there are any, and the evaluation charges.
+  there are any, and the common `StopRecord` when a caller bound stops
+  evaluation.
 - A result that reproduces (`false`) carries the FSpec FR-351 record FR-268
   re-derives exactly when the clause's settlement basis is decisive
   (FR-265), and no record otherwise. A result that settles `inconclusive`
@@ -151,8 +152,7 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
 - The executor SHALL admit the observation by FR-106 with the selection
   (`state_clause`, `observation`), reading every document only from the byte
   provision by its identity, under FR-106's default
-  `ObservationLimits` (no `filament.value.accounting/v1` counter names an
-  admission limit) with post-state witnessing selected
+  `ObservationLimits` with post-state witnessing selected
   (`post_state: Witness`). For an `Invocation` observation, admission runs
   FR-106's frame and delta check (check 11) over the pre and post
   snapshots; a `PreCall` observation has no post snapshot and admission
@@ -163,9 +163,9 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
   `complete` is FR-106's `Incomplete` (`incomplete_population`/
   `incomplete-scope`, check 7), so it refuses this way with that record and
   settles no result.
-- The executor SHALL evaluate the admitted clause once by FR-107, with a
-  fresh evaluation meter built from the request's
-  `filament.value.accounting/v1` limits, and compare verdicts as FR-072 does. The counterexample refuted the clause, so the
+- The executor SHALL evaluate the admitted clause once by FR-107 under the
+  request's caller bounds and compare verdicts as FR-072 does. A stopped
+  evaluation carries the common stop record. The counterexample refuted the clause, so the
   proved verdict is `violation`.
   - If the post snapshot holds no range violation, the evaluation completes
     `false` and FR-268's witness comparison and
@@ -193,7 +193,8 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
   - If the post snapshot holds no range violation and the evaluation completes no value (a `refused`, `incomplete` or
     `undefined` S6a outcome, or a family result), then the executor SHALL
     settle `inconclusive` with cause `NoValue` (FR-072). An exhausted
-    evaluation meter is an `incomplete` outcome and settles this way.
+    caller value/storage bound is an `incomplete` outcome carrying FR-277's
+    common `StopRecord` and settles this way.
   - If the post snapshot holds no range violation and the evaluation ends in an
     outcome FR-100 handles as an internal
     failure (the kernel `Refusal::CheckedInvariant`, or
@@ -211,7 +212,7 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-122-AC-1 | Over FR-108's ConfigVersion unit, an envelope for `VersionAdvances` whose observation is the changed-version invocation settles `reproduced-with-evaluated-witness`, and the same payload on an `Input`-arm envelope settles `reproduced-without-witness`. An envelope for `ParentOrder` whose observation is violating-parent's current snapshot (anchor `handler validate`, self `child`) settles `reproduced-with-evaluated-witness`. Each result holds the source identity, the `package_id`, the request's `state_clause`, the envelope's `clause_node` and `occurrence_key`, and the identity of every document admission read: the invocation and both snapshots, or the one current snapshot. Each clause's decision path ends at an authored comparison (FR-265), so each payload carries FR-266-AC-2's comparison record (`VersionAdvances`'s first `=`, `ParentOrder`'s `<`) with basis `decisive-counterexample`, each `Witness`-arm result holds that record, and each result holds the evaluated `false`. | Test (TC-517) |
-| FR-122-AC-2 | The `VersionAdvances` envelope over the unchanged-version invocation, and the `ParentOrder` envelope over healthy-parent's snapshot, each settle `inconclusive`, `Verdicts`, holding `violation` and `success` and the evaluated `true`; the witness comparison runs only on agreeing verdicts (FR-268), so no record is compared and the result carries none. The `ParentOrder` violating-parent envelope replayed with the request's `filament.value.accounting/v1` evaluation budget at zero settles `inconclusive`, `NoValue`. | Test (TC-517) |
+| FR-122-AC-2 | The `VersionAdvances` envelope over the unchanged-version invocation, and the `ParentOrder` envelope over healthy-parent's snapshot, each settle `inconclusive`, `Verdicts`, holding `violation` and `success` and the evaluated `true`; the witness comparison runs only on agreeing verdicts (FR-268), so no record is compared and the result carries none. The `ParentOrder` violating-parent envelope with caller bounds that stop before evaluation settles `inconclusive`, `NoValue` with the common stop record. | Test (TC-517) |
 | FR-122-AC-3 | Missing name: a `state_clause` naming `Absent`, and one naming the function `sameIdentity`, each refuse `missing_declaration`/`missing-name` naming the target. | Test (TC-517) |
 | FR-122-AC-4 | Precondition: over TC-466 step 3's `probe` unit (precondition `ReachesTarget`, `reaches(self, target, parent)`, over the chain `a -> b -> c`), an envelope whose observation is `PreCall` over the chain's pre snapshot with `self` `a` and `target` `a` settles `reproduced-with-evaluated-witness`, holding that one snapshot's identity and no post snapshot; with `target` `c` it settles `inconclusive`, `Verdicts`. The result holds `self` `a` and `target` `a` as the values it reproduced. Form mismatches refuse `wrong_snapshot`/`wrong-observation` with no admission (the observation's documents absent from the byte provision change none of these refusals): `ReachesTarget` with an `Invocation` observation over the `probe` invocation, `VersionAdvances` with a `PreCall` observation, and `VersionAdvances` with a `Current` observation over healthy-parent's snapshot. | Test (TC-517) |
 | FR-122-AC-5 | Admission refusals settle no result: the `VersionAdvances` envelope over the forbidden-parent-change invocation refuses with FR-106's `frame_violation`/`unauthorized-change` record naming `child` and `parent`; the changed-version envelope with its pre snapshot absent from the byte provision refuses with FR-106's `unavailable_observation` record; the `ParentOrder` envelope over incomplete-population's snapshot (`complete: false`) refuses with FR-106's `Incomplete` `incomplete_population`/`incomplete-scope` record. | Test (TC-517) |

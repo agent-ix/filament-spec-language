@@ -47,8 +47,10 @@ root items alone:
 - `RefinementQuerySubject`: one subject (the concrete or the abstract model):
   the domain package and snapshot provisions, the initial `DocumentRef`s, the
   `RefinementUniverse`s (a population's `DeclarationKey` and its object keys),
-  the per-expansion candidate bound, the normalization, observation and meter
-  limits and the proof bounds. The wrapper converts it into the `fsl_eval`
+  the per-expansion candidate bound, normalization and observation bounds,
+  caller-owned finite evaluator value, storage and discrete visit bounds, the
+  finite deadline and direct cancellation handle, and the proof bounds. The
+  wrapper converts it into the `fsl_eval`
   subject inside the entry.
 - `RefinementQueryKind`: `Initial` or `Step { row }`, converted to the
   `fsl_eval` kind inside the entry.

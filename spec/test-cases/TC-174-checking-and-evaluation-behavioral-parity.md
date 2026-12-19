@@ -12,7 +12,7 @@ relationships:
 
 Verify that moving checking to `check` and rewiring evaluation over `check`'s
 accessors changes no observable behavior: the same domain package, the same
-arguments, object environment and meter produce the same `CheckedPackage` (or
+arguments, object environment and caller bounds produce the same `CheckedPackage` (or
 the same refusal set) from checking, and the same `Evaluation` (or the same
 `InputRefusal`) from evaluation, before and after the move. This test catches
 a split whose module-shape criteria (TC-170 through TC-173) all pass but

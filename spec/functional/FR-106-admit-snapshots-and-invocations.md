@@ -186,9 +186,10 @@ existing `invalid_model_binding`/`wrong-model-selection` record.
 A successful authority SHALL
 own its admitted observation data and borrow its originating view; it SHALL
 borrow neither snapshot bytes nor caller-owned provisions. The entry SHALL
-accept no evaluation `Meter`, evaluate no expression and create no replacement
-meter. Its admission usage and limits SHALL remain FR-106's, separate from
-S6a charges. The authority SHALL expose `usage(&self) -> AdmissionUsage`,
+accept no evaluator controls, evaluate no expression and create no replacement
+admission state. Its admission usage and limits SHALL remain FR-106-owned,
+separate from S6a value/search limits. The authority SHALL expose
+`usage(&self) -> AdmissionUsage`,
 `identity(&self) -> &DocumentRef`, `model_selection(&self) -> &DomainPackageRef`
 and `environment(&self) -> &ObjectEnvironment` as read-only accessors.
 
@@ -222,7 +223,7 @@ The observation admission result SHALL retain a refused or incomplete FR-106
 record without constructing an authority. When FR-390 reaches its observation
 admission step, it SHALL preserve that record, including code, cause,
 document/population/object/field components, typed nested path and kernel
-construction cause, with no truth value and no evaluation charge. A rejected
+construction cause, with no truth value or evaluation. A rejected
 model selection SHALL remain `invalid_model_binding`/`wrong-model-selection`;
 the call SHALL NOT replace it with an inferred foreign-reference result.
 
@@ -253,8 +254,8 @@ supplied reference against the exact seeded population's retained objects,
 then use its existing walk order for reference fields and relationship ends.
 Both checks use the authority's selected-model provenance and immutable
 manifest/bundles; neither changes the shared `AdmissionRecord`,
-`ObservationAdmission`, `PathStep` vocabulary, object-reference identity or
-the meter. A defect retains the original shared record and the exact population
+`ObservationAdmission`, `PathStep` vocabulary or object-reference identity.
+A defect retains the original shared record and the exact population
 declaration node; no parallel checker or population inference is introduced.
 
 Shared FR-130 governs the FSV record and `filament-eval`'s downstream call-record
@@ -582,7 +583,7 @@ FSpec FR-829, using FR-230's canonical `place/v2` identity.
 > Ancestors are shared across sibling references, so retained metadata is
 > linear in admitted input bytes rather than reference-count times depth.
 > Stable-child selection uses the flat typed edge index with logarithmic
-> lookup and no separate evaluation charge; reconstructing a diagnostic
+> lookup and no separate evaluator work accounting; reconstructing a diagnostic
 > path walks only that selected path's actual depth. Typed supplied paths
 > are consumed once into the same backing, and frames share it immutably.
 
@@ -1400,11 +1401,12 @@ completeness.
    object, and any other element by every part of its value (every field of a
    record, the variant and payload of a union, a scalar), so `Pair(a: 1, b: 2)`
    and `Pair(a: 2, b: 1)` differ, and a nullary
-   union member is one element. The check is the metered `binding.subset-value`
-   check of binding admission (FR-151-AC-10), one definition for every route:
-   it charges each subsetting element once, before comparing it, and a denied
-   charge returns `resource_exhausted`/`insufficient-next-charge` before any
-   comparison. The first violation is the result, `invalid_runtime_input`/
+   union member is one element. The check uses the population admission's
+   stage-local discrete visit count, one definition for every route. Each
+   candidate member is counted before its subsetting value is compared. A
+   denied next visit returns the common `StopRecord` with setting, bound,
+   needed count and member position before any comparison. The first violation
+   is the result, `invalid_runtime_input`/
    `subsetting-violation` naming the object, the subsetting field and the
    subsetted field. The first-failure order is fixed per route:
    - Snapshot admission (a `current` snapshot, an initial state, a pre-call
@@ -1419,12 +1421,12 @@ completeness.
    - Binding admission (a population argument or a qualification vector):
      members in ascending reference-key order (FR-403-AC-8), fields as above.
      With two violating members listed `z` then `a`, the result names `a`.
-   The limit source differs by route. The caller-metered binding route charges
-   the caller's population admission limits, cumulatively across its
-   populations. Clause, initial and direct-invocation admission take no
-   population admission override, so they charge one meter per admission of
-   the published population admission defaults with the caller's
-   `ancestor_steps`, shared by an invocation's pre and post snapshots.
+   The limit source is owner-specific. Binding admission uses the caller's
+   population admission limits cumulatively across its populations. Clause,
+   initial and direct-invocation admission use the published population
+   admission defaults with the caller's `ancestor_steps`, shared by an
+   invocation's pre and post snapshots. These counts remain discrete and do
+   not form a per-binding accounting protocol.
    `invalid_runtime_input`/`subsetting-violation` naming the object, the
    subsetting field and the subsetted field.
 9. Self and context check. If the clause's receiver is an object and the
@@ -1700,7 +1702,7 @@ completeness.
 | FR-106-AC-90 | Over a unit that declares `object Order { c: Clock; r: Reference<Clock>; population orders; }` under a dense `time Order` source and selects no domain package, a snapshot whose `orders` population lists `o1` with `r` holding the canonical `place/v2` identity of the declared clock `c` of `o1` (its population and scope each a SourceOwner declaration) admits on the Source route. The admitted `r` reads back as that exact clock-place reference; the identity is not an object key and its target is not resolved as a population member. | Test (`fsl-eval/tests/it/source_clock_scope.rs::source_route_admits_transported_clock_data_of_a_source_declared_population`) |
 | FR-106-AC-91 | A model unit declaring `object Box { labels: Item [0, 3]; warnings: Item [0, 3] subsets labels; }` over `object Item { }`, run through `native-run/1`: a snapshot whose box `b1` has `labels` `{i1}` and `warnings` `{i2}` refuses `invalid_runtime_input`/`subsetting-violation` (exit `20`) naming object `b1`, subsetting field `warnings` and subsetted field `labels`; `labels` `{i1, i2}` with `warnings` `{i2}`, and `warnings` empty, admit (exit `0`). With violating boxes `z1` then `a1` listed in that order, the refusal names `z1`. Scalars compare by value: over `object Base { items: Integer [0, 5]; } object Child extends Base { few: Integer [0, 2] subsets items; }`, a child with `items` `{1}` and `few` `{2}` refuses the same way, and `items` `{1, 2}` with `few` `{2}` admits. Records compare whole: over a record `Pair { a: Integer; b: Integer; }` held in subsetting and subsetted collections, `Pair(a: 1, b: 2)` against `{Pair(a: 2, b: 1)}` refuses and an equal pair admits. The check follows checks 7 and 8: with `items` required and not complete the violating snapshot returns `incomplete_population`/`incomplete-scope`, and with a complete `items` row lacking `i2` it refuses `dangling_reference`/`absent-target-in-complete-population`. | Test |
 | FR-106-AC-92 | Over an operation of that `Box` with a `post` clause and an invocation document, an invocation whose pre snapshot violates `subsets` refuses `subsetting-violation` naming the pre object, one whose post snapshot violates it refuses the same for the post object, and a valid pair admits; when the pre snapshot violates and the post snapshot has an unclosed reference, the post `dangling_reference` is the result, and when both snapshots violate the pre violation is. | Test |
-| FR-106-AC-93 | The binding route and the snapshot routes charge different budgets for the same rule. Binding admission of the `r06` fixture (three members in one binding, one violating subsetting value) costs three `binding.member` charges and one `binding.subset-value` charge, four work units under the caller's population admission limits: 3 units deny the subset charge (`Incomplete`, no comparison) and 4 units reach the comparison and refuse `subsetting-violation`. With two violating members listed `z` then `a` the binding route names `a` (reference-key order, FR-403-AC-8) where snapshot admission of the same objects names `z`. Clause, initial and direct-invocation admission have no population admission override and charge the published defaults with the caller's `ancestor_steps`. | Test |
+| FR-106-AC-93 | Population admission uses discrete owner-local counts, not per-binder charge categories. Binding admission of the `r06` fixture counts its three candidate members under `admission.population_members` and the stage-local `admission.work_units` visit count. At the exact member and visit bounds it examines all three and reports the semantic `subsetting-violation`; one below either required bound returns the common `StopRecord` naming that setting, bound, needed count and the next member position, with no partial binding. With two violating members listed `z` then `a`, binding admission names `a` in reference-key order (FR-403-AC-8), while snapshot admission of the same objects names `z` in source order. Clause, initial and direct-invocation admission use their own published defaults and `admission.ancestor_steps`; no `binding.member` or `binding.subset-value` counters are exposed. | Test |
 
 ## Dependencies
 

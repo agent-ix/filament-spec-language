@@ -24,7 +24,8 @@ Build `ClauseRunRequest`s from FR-108's fixtures, in memory.
 2. missing-model (no domain package supplied); healthy-parent
    selecting the clause `Absent`; healthy-parent with a `Clause` selection
    naming the function `sameIdentity`.
-3. dangling-parent; incomplete-population; exhausted-work (`work_units` 0).
+3. dangling-parent; incomplete-population; `ParentOrder` with a value limit
+   below the predicate result's required size.
 4. `Function { name: sameIdentity, arguments: [{parameter: b, value: child},
    {parameter: a, value: root}], snapshot: distinct-identities }`; the same
    with both `child`; with `b` naming `ghost`; with an extra argument `c`; a
@@ -56,12 +57,13 @@ Tag the tests `#[trace("TC-468", "FR-109-AC-n")]`.
   no `package_id`; `select`, `missing_declaration`/`missing-name`, twice.
 - Step 3: `admit`, `refusal`, `dangling_reference`, exit 20; `admit`,
   `incomplete`, `incomplete_population`, exit 22; `evaluate`, `incomplete`,
-  `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22. None has `truth`.
+  typed value-limit stop with setting, bound, needed amount and evaluation
+  locus, exit 22. None has `truth`.
 - Step 4: `violation`, `truth: false`; `success`, `truth: true`; `admit`,
   `invalid_runtime_input`/`wrong-role-mapping`; `admit`, FR-100's
-  unknown-parameter refusal naming `c`; `select`, `ill_typed`/
-  `type-mismatch`, with an uncharged meter.
-- Step 5: equal reports including usage; every compared outcome gives the same `outcome`
+  unknown-parameter refusal naming `c`; `select`, `ill_typed`/`type-mismatch`
+  before evaluation limits apply.
+- Step 5: equal reports; every compared outcome gives the same `outcome`
   member and exit status in both mappings; `CheckedInvariant` and the
   `CallFailure::Fault` each report stage `evaluate`, category
   `internal-failure`, the fault's stage and invariant (for

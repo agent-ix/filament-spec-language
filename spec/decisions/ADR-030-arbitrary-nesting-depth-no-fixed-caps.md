@@ -210,8 +210,9 @@ under a larger limit.
    `s3.nodes`".
 6. **Catalogs.** The `stage_limit_exceeded` row of the native diagnostics
    catalog carries the setting name with the limit kind and bound (overlap
-   item O-5). An `incomplete` outcome names its accounting counter, which is
-   its setting at every entry point (FR-255, FSpec FR-461 Behavior 6).
+   item O-5). An incomplete evaluator outcome names its owner-specific finite
+   bound and setting, or the direct cancellation/deadline cause (FR-255,
+   FSpec FR-461 Behavior 6). Stage-local `work_units` remains a stage limit.
 
 ### D-4. Components in FSL's lane
 
@@ -351,12 +352,13 @@ fixed-depth path or the event API as D-4.4 states.
     the canonical writer from an explicit stack. `filament_exact::Value`
     implements it iteratively, and a fixed-shape key implements it through
     the fixed-depth serde path.
-- **Limit.** `work_units` fuel under `filament.value.accounting/v1`: one
-  `function.call` charge per call, with no call-depth counter (FR-146). A
-  denied charge is `incomplete { limit_kind: work_units, ... }`. Simulation
-  keeps its explicit exploration limits.
-- **Criterion.** A recursive function called 100,000 deep evaluates within a
-  work budget sized for it. A 100,000-long recursive list value evaluates,
+- **Limit.** Evaluation uses finite caller-supplied value-size, storage and
+  discrete call/step bounds, plus a finite deadline and direct cancellation.
+  A reached owner-specific bound or stop is the common typed incomplete
+  outcome (FR-146). Simulation keeps its explicit exploration bounds.
+- **Criterion.** A recursive function called 100,000 deep evaluates within
+  caller-supplied finite value and discrete call bounds sized for it. A
+  100,000-long recursive list value evaluates,
   keys as simulation state, compares, clones and drops.
 
 #### D-4.8 Replay
@@ -366,10 +368,11 @@ fixed-depth path or the event API as D-4.4 states.
   assignment values decode into `filament_exact::Value` from `filament-canonical`'s
   reader tree (D-4.5). Every identity over a value is the value
   itself and encodes, where canonical bytes are needed, through the event API.
-- **Limit.** The proving run's stage limits and accounting limits, carried in
-  the request, every stage limit passed through (D-3), and the request's
-  encoded-byte bound. Each is reported as the replay outcome FR-098 defines
-  for it, with the limit, its value and its setting.
+- **Limit.** The proving run's stage limits and owner-specific finite
+  evaluation bounds, plus its finite deadline and direct cancellation, are
+  carried in the request; every stage limit is passed through (D-3), together
+  with the request's encoded-byte bound. Each stop is reported by the replay
+  outcome FR-098 defines, with the bound and setting or the typed stop cause.
 - **Criterion.** A replay request whose source holds a 100,000-deep
   expression, and whose assignment carries a 100,000-deep value, replays to
   the same verdict as the proving run.

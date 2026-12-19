@@ -48,7 +48,8 @@ no automatic CI trigger.
 The candidate's evidence names the source revision, target, toolchain and
 backend, the generator seed and compared scope, and existing FR-563 finding
 totals. Its audit reads FR-568's confinement check and the current exec
-safety contract, including recursive activations, meter-cell lifetime,
+safety contract, including recursive activations, caller-bound and cancellation
+state lifetime,
 immutable pools, signature conversion and code lifetime. The dependency
 record is derived from the locked candidate graph and records sources,
 versions, licences and their AGPL-3.0-or-later compatibility disposition;

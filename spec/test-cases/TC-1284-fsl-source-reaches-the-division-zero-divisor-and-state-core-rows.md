@@ -28,11 +28,12 @@ through FSpec TC-266, FR-495-AC-5.
    `CheckMode::Linked`.
 2. Check the bounded-result forms of FSpec TC-192 DIV-05, DIV-06, DIV-12,
    DIV-15 and DIV-16 under `CheckMode::Kernel`, evaluate each with the operands
-   and `ScalarLimitsV1` tuple the row states, once per division definition, and
-   compare the outcome, cause, `expected` domain and charge point with the row.
+   and finite value/storage bounds the row states, once per division
+   definition, and compare the semantic outcome or typed stop, cause and
+   `expected` domain with the row.
 3. Check the divisions of FR-495-AC-3 under `CheckMode::Linked`, then check
    the same bodies under `CheckMode::Kernel` and evaluate them at a zero
-   divisor with the limit tuples of TC-185 D06 and D15, TC-192 DIV-01 and
+   divisor under the finite limits of TC-185 D06 and D15, TC-192 DIV-01 and
    DIV-11 and TC-187 U27.
 4. Under a header profile naming `filament.state.core/v1` alone, check the
    functions and the `invariant`, `pre` and `post` clauses of FR-495-AC-4; then
@@ -59,12 +60,13 @@ Vectors are referenced by FSpec row ID, never copied.
   `undefined_expression`/`unproved-range` at the operator; `s9` refuses
   `undefined_expression`/`unproved-nonzero`.
 - Step 2: every row gives the outcome its FSpec row states; the refused rows
-  expose no quotient or remainder and charge nothing after the domain charge.
+  expose no quotient or remainder, and a reached bound names its setting,
+  needed amount and location.
 - Step 3: each division refuses `undefined_expression`/`unproved-nonzero` at
   the operator under `CheckMode::Linked` unless its divisor range excludes zero
   or an exact nonzero guard holds; under `CheckMode::Kernel` each zero divisor
   evaluates to `Undefined::DivisionByZero` (`division-by-zero`) or to the
-  `incomplete` outcome of its row, with no value.
+  typed finite-bound stop of its row, with no value.
 - Step 4: each function declaration refuses
   `unsupported_construct`/`declaration-form` once and none of its operators is
   refused as an expression; each clause body refuses
@@ -92,7 +94,7 @@ controls `Int[-4,-1]`; choose concrete values from FSpec TC-192 that distinguish
 the laws. Inspect the checked capability and original emitted operation-law
 references, then run the existing source-backed FSL/CG agreement path with the
 same source, operands and admitted law. Require the owner-defined
-quotient/remainder, typed outcome and agreement charges required by the
+quotient/remainder and typed outcome semantics required by the
 IR-1391 cells. CG may strict-read the original emitted checked-package bytes
 through its existing intake. No new FSL byte-only execution entry is required,
 and no assignment to a private declarations field is this public-facade test.

@@ -110,8 +110,9 @@ and, per run, the count of boundary states reached.
 - **Truth at a state.** `holds_constraint` SHALL evaluate the clause with
   FR-107's `evaluate_clause` for each object of the state whose most-specific
   type conforms to the context type, in ascending reference-key order,
-  charging every evaluation to the run's meter, as FR-152 and FR-153 charge
-  the other reduction work. It SHALL return `Holds` when every evaluation is
+  evaluating each member once. This finite member visit is covered by the
+  stage's state and transition bounds. It SHALL
+  return `Holds` when every evaluation is
   `Completed(true)`; `Undefined{object, reason}` for the first object in key
   order whose evaluation is `Undefined`; and otherwise `Boundary` when some
   evaluation is `Completed(false)`. When `holds_constraint` returns
@@ -119,8 +120,8 @@ and, per run, the count of boundary states reached.
   `Violated` with cause `UndefinedEvaluation` at that state, with a
   counterexample ending there that replays (ADR-021 SC-2); that state is not
   a boundary state. A `Refused` evaluation SHALL stop the expansion with its
-  refusal. An `Incomplete` evaluation is the run's meter running out, and the
-  engine SHALL stop the run as a reached limit (FR-160). A `CallFailure` SHALL
+  refusal. A bound or deadline stop propagates its common stop record. A
+  `CallFailure` SHALL
   stop the expansion with `runtime_invariant`/`established-invariant-broken`.
 - **Resolution.** The pre-check SHALL resolve the request's constraint name
   to a checked `constraint` clause of the subject's package; a name that

@@ -1,6 +1,6 @@
 ---
 id: FR-327
-title: "Evaluate a temporal clause over a finite trace at S6a, with typed positions and metered work"
+title: "Evaluate a temporal clause over a finite trace at S6a, with typed positions and bounded visits"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-spec-language/US-033
@@ -26,14 +26,14 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/FR-330
     type: references
 ---
-# FR-327: Evaluate a temporal clause over a finite trace at S6a, with typed positions and metered work
+# FR-327: Evaluate a temporal clause over a finite trace at S6a, with typed positions and bounded visits
 
 ## Description
 
 The layer-5 TemporalTrace evaluator SHALL evaluate a checked temporal clause
 (FR-326) over a trace of observations, addressing positions by
-`TemporalPosition` (ADR-014 TR-2) and charging work on the caller's meter
-(TR-5). Under a bounded profile it SHALL evaluate a closed finite trace with
+`TemporalPosition` (ADR-014 TR-2) and applying the temporal stage's finite
+visit bound. Under a bounded profile it SHALL evaluate a closed finite trace with
 the profile's own meaning and closed-boundary rule (ADR-018 SM-1), and a
 protocol lasso whose loop has no counted step as FR-329 states. The
 infinite-trace profile's readings of a finite prefix and of a lasso are
@@ -46,7 +46,8 @@ formula's truth on a trace that replay, monitors and the model checker use
 An operator holds a recorded run of a system as a few observations and wants
 to know whether a bounded response property held on it. The evaluator
 decides it exactly, names the first position where it failed, and stops
-with an incomplete result, never a guess, when the work budget runs out.
+with a typed incomplete result, never a guess, when a configured value,
+storage, visit or deadline bound is reached.
 
 ## Inputs
 
@@ -55,7 +56,8 @@ with an incomplete result, never a guess, when the work budget runs out.
   observations, position 0 first, each with its anchor, read as a closed
   trace; and, for an infinite-trace lasso, a loop start (FR-329).
 - The binding of the clause's `over` parameter.
-- A kernel `Meter` (ADR-014 B-2).
+- Caller-supplied value and storage limits and the temporal stage's finite
+  visit count.
 
 ## Outputs
 
@@ -67,8 +69,8 @@ with an incomplete result, never a guess, when the work budget runs out.
   `TemporalPosition`; `InsufficientData{where, atom, count, min_count}`
   with `where` a `TemporalPosition`, `atom` the window aggregate atom's
   locus in the clause (as FR-330 names an undefined atom's), and `count` and
-  `min_count` the atom's `u64` values (FR-194); or `Incomplete` with its
-  charge point.
+  `min_count` the atom's `u64` values (FR-194); or a typed stop naming its
+  setting, bound, needed amount and locus.
 - `TemporalPosition` encodes into `fsl_replay::TracePosition` as decimal
   ASCII with no leading zero, `0` for position zero.
 
@@ -159,8 +161,9 @@ and neither is a truth value.
     position, in evaluation order, at which an atom was short of data and
     `atom` the first such atom there in clause-node order, in place of a
     truth value.
-  - Positions read after an activation that lacked data are charged as any
-    other (Work), and a denied charge returns `Incomplete`.
+  - Positions read after an activation that lacked data count toward the same
+    temporal-stage visit bound. If the next visit exceeds that bound, the
+    evaluator returns its typed stop and no truth value.
 - `InsufficientData` SHALL map to the O-16 category `undefined` with cause
   `insufficient-data{count, min_count}`, never `UndefinedEvaluation` and
   never violation (FSpec FR-414): the trace lacks the data to decide the
@@ -186,16 +189,13 @@ and neither is a truth value.
   reports that refused condition as an internal failure, as FR-100 maps
   it.
 
-### Work
+### Visit bounds
 
-- The evaluator SHALL charge `filament_exact::LimitKind::WorkUnits` once, at
-  the `temporal.visit` charge point (`filament.value.accounting/v1`; never
-  `graph.expand`), for each visit of a temporal node at a position
-  (ADR-014 TR-5). A temporal
-  node is a temporal operator or a `holds` atom of the clause's formula,
-  and a visit is one evaluation of that node at one position.
-- When a charge is denied, the evaluator SHALL stop and return `Incomplete`
-  with that charge point, and SHALL return no truth value.
+- The evaluator SHALL count each evaluation of a temporal operator or `holds`
+  atom at one position as one temporal-stage visit.
+- If the next visit would exceed the configured visit bound, the evaluator
+  SHALL stop before evaluating that node and return a typed stop naming the
+  setting, bound, needed count and position. No truth value is returned.
 
 ### Results
 
@@ -210,7 +210,7 @@ and neither is a truth value.
 | FR-327-AC-1 | Over the closed `Counter` trace with `c.value` 0, 1, 2 under event-position false-extension, `on origin`: `eventually[0,2] holds(c.value = 2)` is `Completed(true)`; `eventually[0,1] holds(c.value = 2)` is `Completed(false)` at position 0; `always[0,3] holds(c.value <= 2)` is `Completed(false)` (position 3 is past closure); `always[0,3] not holds(c.value > 2)` is `Completed(true)`. | Test (TC-837) |
 | FR-327-AC-2 | Over the same trace, `always[0,0] holds(c.value <= 1)` with activation `on each` is `Completed(false)` at position 2. | Test (TC-837) |
 | FR-327-AC-3 | `TracePosition` `0` and `2` decode to positions 0 and 2; `02`, `-1`, the empty string and `18446744073709551616` refuse `invalid_runtime_input`/`invalid-value`; position `3` on the three-position trace refuses `invalid_runtime_input`/`invalid-value` at reconstruction. Position 12 encodes as `12`. | Test (TC-837) |
-| FR-327-AC-4 | Over AC-1's trace, `eventually[0,2] holds(c.value = 2)` `on origin` makes 4 visits, each charged at `temporal.visit`: the `eventually` node at position 0 and the `holds` atom at positions 0, 1 and 2. With a meter of 3 work units it returns `Incomplete` at the `temporal.visit` charge point (`WorkUnits`) and no truth value; with a meter of 4 it returns `Completed(true)` and charges 4. | Test (TC-837) |
+| FR-327-AC-4 | Over AC-1's trace, `eventually[0,2] holds(c.value = 2)` `on origin` makes 4 visits: the `eventually` node at position 0 and the `holds` atom at positions 0, 1 and 2. A temporal visit bound of 3 returns a typed stop at the fourth visit and no truth value; a bound of 4 returns `Completed(true)`. | Test (TC-837) |
 | FR-327-AC-5 | Over the closed trace of the record subject `c: Counter` (attribute `level`) with `c.level` 0, 1, 2 under event-position false-extension, each clause checked by the temporal family alone, as the package check runs it before it types `holds` conditions, and its letter supplied by the test, which reads a zero divisor as undefined with cause `division-by-zero`: `always[0,2] holds(2 / (2 - c.level) >= 1)` `on origin` returns `Undefined{where: 2, cause: division-by-zero}`, category violation; `eventually[0,1] holds(2 / (2 - c.level) = 2)` reads positions 0 and 1 only and returns `Completed(true)`. S3 would refuse both conditions in a declared clause: an integer `/` with no `Rational` expected type is `ill_typed` (FR-100-AC-5, FR-109-AC-9). | Test (TC-847) |
 | FR-327-AC-6 | Over AC-1's trace with a `holds` atom whose S6a evaluation is `Completed(true)` at position 0 and a kernel `Outcome::Refused(IntegerOutOfDomain)` at position 1, `always[0,2] holds(...)` `on origin` returns the refused condition at position 1 with the record `integer_out_of_domain`/`outside-domain`, its `expected` field and the atom's locus, category refusal, and no truth value; with the refusal at position 1 and a false atom at position 0 it returns `Completed(false)` at position 0; with `Refusal::CheckedInvariant` at position 1 it returns the refused condition at position 1 carrying `CheckedInvariant`, not a `TemporalRefusal::Fault`, and FR-330 reports it as `internal-failure`. The same atom under infinite-trace over the prefix (FR-328) and over the lasso with an empty prefix and loop 0, 1 (FR-329) returns the refused condition at position 1. | Test (TC-1160) |
 | FR-327-AC-7 | Over the closed trace of the non-model subject `c: Counter` (a record with the attribute `level`, `Int[0, 9]`; FR-194 refuses a window aggregate over a model subject) with `c.level` 0, 1, 2 under event-position false-extension, each clause checked by the temporal family alone, as the package check runs it before it types `holds` conditions (S3 would refuse the possibly-zero `mod` conditions below, `unproved-nonzero`), and its `holds` atoms read by the test's letters, the window aggregates evaluated from the per-position samples the observation owner supplies (FR-516 "Window aggregate atoms"), with `A` the atom `count where holds(c.level != 2) over past[0, 0] min_count 1 >= 1` (true at positions 0 and 1, short of data at 2) and `B` the atom `count over past[0, 9] min_count 2 >= 1` (short of data at position 0, true at 1 and 2): `always[0,2] A` `on origin` returns `InsufficientData{where: 2, atom: A, count: 0, min_count: 1}`, category `undefined`, not a truth value and not `UndefinedEvaluation`; `always[0,0] (holds(c.level != 1) and A)` `on each` returns `Completed(false)` at position 1; `always[0,0] (holds(c.level != 2) and B)` `on each` returns `Completed(false)` at position 2, the later false activation winning over the earlier activation that lacked data; `always[0,0] (holds(3 mod (1 - c.level) >= 0) and A)` `on each` returns `Undefined(UndefinedEvaluation{where: 1, cause: division-by-zero})`; `always[0,0] (holds(3 mod (2 - c.level) >= 0) and B)` `on each` returns `UndefinedEvaluation` at position 2; `always[0,0] (holds(c.level <= 2) and B)` `on each` returns `InsufficientData{where: 0, atom: B, count: 1, min_count: 2}`, no activation being false; `always[0,2] (holds(c.level != 2) and B)` `on origin` returns `InsufficientData` at position 0, its one activation having no truth value. `always[0,0] (holds(c.level != 0) and B)` `on each` returns `InsufficientData{where: 0, atom: B, count: 1, min_count: 2}`, not `Completed(false)` at position 0: the false `holds` atom beside the short `B` in the one letter at position 0 does not make that activation false, and the activations at positions 1 and 2 are true. Over the one-position trace with `c.level` 2, `always[0,0] (holds(3 mod (2 - c.level) >= 0) and A)` and `always[0,0] (A and holds(3 mod (2 - c.level) >= 0))` `on each` each return `UndefinedEvaluation` at position 0. | Test (TC-847) |

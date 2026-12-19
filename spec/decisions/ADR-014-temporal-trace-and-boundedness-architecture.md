@@ -77,9 +77,11 @@ relationships:
   availability as `ExtentClassification.finite_bound_available` and computes
   none of it (CG `fsl-semantics-check/src/check/capability.rs:150-163`): it belongs to #222.
 - **FSpec, diagnostics** (`filament.native.diagnostics/v1`).
-  `stage_limit_exceeded` covers the limits of S1 to S4, the I2 reader, a
-  family `check`, `replay` and `route`. `resource_exhausted` is the caller's
-  work-budget meter, and "a maximum fixed by the language is not a caller work budget".
+  `stage_limit_exceeded` covers limits reached by S1 to S4, the I2 reader,
+  family `check`, `replay` and `route`. Runtime and stage owners report a
+  common `StopRecord` naming the cause, setting, bound, needed amount,
+  location, call stack, and position; build-specific steps are optional.
+  Finite deadlines and direct cancellation use this same record shape.
   There is no timeout, solver-absent or bound-exhausted code: those are FSpec
   FR-331 results.
 - **FSpec, kernel.** AD-016's Shared-type row lists the kernel types exactly,
@@ -89,13 +91,13 @@ relationships:
   (`:126`), and `ValueType::Population(u64)`. The spine grammar requires the
   `[uint, uint]` collection bound (`fsl-cst/src/grammar.rs:419-429`) and an
   interval on every temporal operator (`:1000-1017`). Limits: F
-  `diagnostic::LimitExceeded`/`LimitKind` (T-4), kernel
-  `Meter`/`Incomplete`/`filament_exact::LimitKind`. Capability: `Capability`,
+  `diagnostic::LimitExceeded`/`LimitKind` (T-4), typed runtime stop records
+  (FR-286). Capability: `Capability`,
   `fsl_route::Mode`, `BackendDescriptor`, `Registry::candidates`,
   `routing::RouteDisposition`. Outcomes: `filament_semantic_value::catalog::Category` (FR-401),
   `fsl_replay::proof_result::{IncompleteCause, UnavailabilityCause, InconclusiveCause}`. Replay:
   `WitnessEnvelope<P: FamilyPayload>` with an opaque `TracePosition`, a
-  `proof_bounds: ScalarLimits` member and `DeclaredDomain{parameter, domain:
+  `proof_bounds: Vec<ProofBound>` member and `DeclaredDomain{parameter, domain:
   String}`. Simulation: `explore::Outcome{Exhaustive, Bounded{frontier,
   limit}, Cancelled}` and `SampleProvenance{seed, trace, sampler}` (TR-1).
   The bounded temporal evaluator (`src/temporal`) and the native-v1 ceilings
@@ -117,19 +119,18 @@ converts into another kind.
 | ID | Kind | Meaning | Type and owner | Supplied by | When reached |
 | --- | --- | --- | --- | --- | --- |
 | B-1 | Authored semantic bound | Part of the meaning of a declaration: which values the type admits | Kernel `CollectionType.bound: Option<CardinalityBound>` and `ValueType::Population(Option<u64>)`, where `None` is unbounded; the `BoundedInteger` range of a `bounded_domain`; the TemporalTrace `TemporalInterval` (§3). The S3 checker builds them from forms | the source author | A value outside the bound refuses `cardinality_out_of_bound` or `BoundViolation` (FSpec FR-144). Never a resource outcome |
-| B-2 | Execution resource bound | How much work one evaluation, normalization or admission may spend | A ceiling of an accounting-contract limits type: kernel `ScalarLimits`/`Meter` (`filament.value.accounting/v1`, FSpec FR-323 `limits`), `ModelNormalizationLimitsV1`, `PopulationAdmissionLimitsV1`, the supplied-value limits type (FR-277) | the caller, per run | A denied charge yields `Incomplete` with its charge point, including FR-082 and NFR-012 `ancestor_steps` and `family_steps`, carrying `resource_exhausted` (or `cancelled`). A denied supplied-value phase event happens before any evaluation, so it yields FR-277's phase-marked pre-call limit record with no charge point |
-| B-3 | Stage limit | How much input and work a compiler stage or reader may take | A ceiling of a stage's own limits type (`CheckingLimits`, `TypeEnvironmentLimits`, the reader limits), reported as F `diagnostic::LimitExceeded` (ADR-013 T-4, FR-096) | the caller of the stage, or that type's published default | `StageFailure::Limit(LimitExceeded)`, `stage_limit_exceeded`. A stage failure, not an outcome category |
+| B-2 | Execution bound | The finite value size, search space, live recursion frames, storage, or owner-specific discrete visits an operation may use | The evaluator's value/search/live-frame/storage limits, or a stage's own discrete record/fact/candidate/edge/member limits; each owner publishes its settings and defaults | the caller, per operation or stage | Exhaustion, deadline, and cancellation produce the common `StopRecord`; each count is owned by its stage and is not converted into shared work fuel |
+| B-3 | Stage limit | How much input or how many stage-local records a compiler stage or reader may admit | A ceiling of a stage's own limits type (`CheckingLimits`, `TypeEnvironmentLimits`, the reader limits), reported as F `diagnostic::LimitExceeded` (ADR-013 T-4, FR-096) | the caller of the stage, or that type's published default | `StageFailure::Limit(LimitExceeded)`, serialized with the common stop fields where applicable; a stage failure, not an outcome category |
 | B-4 | Proof bound | A finite domain the caller substitutes for one unbounded domain of an item, to ask a bounded-mode backend | F `bound::ProofBound{domain: DomainKey, bound: FiniteBound}` (§4), built. On the wire: the item's `extent.bounds` (and, for a temporal subject, `temporal.subject.proof_bounds`) in the FR-331 request; the request has no request-level `domains`. In replay: `DeclaredDomain` holds a `ProofBound` | the caller of the request, explicitly | Not reached. It is part of the obligation identity (O-09), and a result qualifies only over it |
 | B-5 | Backend tool budget | How long and how deep a backend tool runs (Kani unwind, solver time) | IR `ResourceBounds`. Not an FSL type | the backend provider | FSpec FR-331 `incomplete` with `IncompleteCause::{TimedOut, ResourceExhausted}`. Amended by ADR-018 §1: a run that completes its search horizon `k` (an unrolling or exploration depth; EN-1's `max_depth`) settles `inconclusive`, `BoundReached{depth: k}`; a run stopped before it completes the horizon settles `incomplete`. For FSL's own explicit-state provider (ADR-018 EN-1) the budget type is FSL's `ModelCheckLimits`: FR-101's `Limits` and `max_automaton_states` Amended by ADR-025 MB-2: the model-check request also holds `max_store_buffer` and `max_messages` beside `max_depth`, method bounds on the explored state space like the `max_depth` horizon rather than resource limits, set by the request and 4 when unset; the result states the bound used and whether it was reached, and a run that completes with a store limited by either settles `inconclusive`, `MemoryBoundReached`, unless it finds a counterexample. Amended by ADR-028 LM-1, LM-2: for FSL's exact probabilistic provider (EN-5) the budget type is `ExactProbLimits`: the `ModelCheckLimits` members plus iteration, precision, rational-size, policy-iteration and witness-path budgets; a precision budget reached with the interval still straddling the threshold settles `incomplete`, `PrecisionBudget{lower, upper}`. |
 | B-6 | Profile ceiling | A maximum a selected profile fixes for every package | None on the spine. The native-v1 ceilings (`MAX_SEQUENCE_ITEMS`, `src/native_model/admission.rs:18`; `checked_handoff::MAX_POPULATION`; the `native_temporal` `MAX_*`; `NativeModelProfile`) are lane-private (ADR-013 §6) and retire with SEAM-1 and M-6c | none | Native-v1 admission keeps refusing until it retires. No spine stage reads a profile ceiling |
 
-**Classification rule.** A limit is classified by the type that carries it,
-not by the stage that reads it. A ceiling of an accounting-contract limits
-type is B-2 wherever it is read, including `ModelNormalizationLimitsV1`,
-which S3 `model` reads (FSpec FR-150, NFR-012, ADR-013 O-21). A ceiling of a
-stage's own limits type is B-3. On this rule the only reclassification is the
-expression checker's `TypeEnvironmentLimits{ancestor_steps, work_units}`: it
-is a check-stage limits type, so it is B-3. §12 amends FR-082, FR-096 and ADR-013 T-4 to say this rule.
+**Classification rule.** A limit belongs to the operation or stage that
+owns the bounded resource. Normalization, population admission, checking,
+encoding and evaluation each use their published discrete counts and bounds.
+No shared meter, work-unit pool or charge order joins these limits. Every
+limit, deadline or cancellation stop uses the common `StopRecord` shape;
+stage readers may additionally return their stage failure wrapper.
 
 A caller may set a B-2 ceiling and a B-3 ceiling from one configured number,
 for example the same `ancestor_steps` value for population admission and for
@@ -140,10 +141,9 @@ is already its own proof domain (AD-016 harness-domain rule). A B-4 value is
 used only to build a bounded request (§4). No B-2, B-3, B-5 or B-6 value
 ever becomes a B-1 or B-4 value.
 
-The replay envelope's `proof_bounds: ScalarLimits`
-(`fsl-replay/src/witness.rs:346`) holds the proving run's accounting limits,
-a B-2 value. S-6 renames it `run_limits` and types
-`DeclaredDomain` as a `ProofBound`.
+Replay keeps proof bounds separate from execution controls. Its envelope
+records the proving run's value and search limits and finite deadline as
+execution context; declared domains remain `ProofBound` values.
 
 ### 2. Absent bounds (Q222-2, first part)
 
@@ -170,8 +170,8 @@ invalid. No bound in FSL is "unspecified".
 | TR-1 | Trace identity | No new identity. A counterexample trace is identified by its packet (obligation identity O-09, occurrence key O-07) and compared lexically over its canonical encoding, as O-25 compares a transcript. A sampled trace is identified by `SampleProvenance{seed, trace, sampler}`: its seed, its trace index and the sampler's `DefinitionRef` (FR-101). An observation trace handed to S6a is an input value, not an identity | A trace never takes its identity from arrival order or storage position (ADR-013 R-05). FSpec FR-181 names the sampler by `DefinitionRef`. Amended by ADR-024 RP-1: a statistical run is identified by its provenance, the seed, the sampler and each test's trace-index range |
 | TR-2 | Trace position | Layer-5 TemporalTrace evaluator: `TemporalPosition(u64)`, the zero-based index into the represented trace, prefix first, then loop. It crosses replay in `fsl_replay::TracePosition` as decimal ASCII with no leading zero (`0` is position zero). Replay stores it and does not read it (O-25) | Only the TemporalTrace evaluate hook decodes it. A position outside the represented trace refuses at reconstruction, `invalid_runtime_input`/`invalid-value` |
 | TR-3 | Interval | Layer-3 TemporalTrace `check`: `TemporalInterval{lower: u64, upper: TemporalUpper}`, `TemporalUpper::{Finite(u64), Open}`, one validated constructor. It exists under a bounded profile and, amended by ADR-018 IV-1, on an interval operator under infinite-trace. Its key is FSpec FR-255's (`lower`, `upper`, profile identity, clock binding), and it is identified by the checked node id of the operator that carries it (O-04). A checked operator holds `Option<TemporalInterval>`: `Some` under a bounded profile; under infinite-trace `Some` for an interval operator and `None` for an unbounded one | `lower > upper`, a missing interval under a bounded profile, and `[a,*]` under a bounded profile each refuse as FSpec FR-091, FR-092 and FR-090 state. Under infinite-trace a closed interval and an `[a,*]` interval are admitted (amended by ADR-018 IV-1), and the key carries the infinite-trace profile identity. Bounded-profile and infinite-trace operators never share a representation |
-| TR-4 | Horizon | Derived, not stored. The TemporalTrace `check` computes the greatest reach of a bounded-profile formula's intervals with checked arithmetic. Overflow past `u64` refuses as a TemporalTrace `check` stage limit, `LimitExceeded` with limit kind work budget (`stage_limit_exceeded`), at the operator. An infinite-trace formula has no horizon | A horizon is a B-1 consequence, never a budget |
-| TR-5 | Evaluation budget | The kernel `Meter` (B-2). The S6a TemporalTrace evaluator charges `filament_exact::LimitKind::WorkUnits` once per (temporal node, position) visit | Running out yields `Incomplete`, never a truth value. The native `filament.native.temporal-work/1` counters retire with M-6c. Amended by ADR-024 WA-5: an aggregate atom also charges one unit per window position it visits |
+| TR-4 | Horizon | Derived, not stored. The TemporalTrace `check` computes the greatest reach of a bounded-profile formula's intervals with checked arithmetic. Overflow past `u64` is a checked horizon-range refusal at the operator; it is not an execution-work limit. An infinite-trace formula has no horizon | A horizon is a B-1 consequence, never a budget |
+| TR-5 | Evaluation visits | `temporal_evidence.evaluation_steps`, a discrete count owned by S6a. Each temporal node-position visit and each aggregate window position it visits increments this count once; ADR-024 WA-5 keeps aggregate visits in the same temporal-stage count | The finite visit bound, deadline, or cancellation produces the common `StopRecord`; no truth value is emitted for a stopped evaluation. Native-v1 `temporal-work/1` is lane-private and retires with M-6c |
 | TR-6 | Seed | `SampleProvenance.seed` in `fsl_eval::simulation`. Exhaustive exploration (`explore`) has no seed: it is deterministic given its `Limits` and the model | The same seed and sampler reproduce the same traces. Amended by ADR-024 RP-2: a statistical model-checking run (EN-4) carries a seed, and the same seed, sampler, subject, claim (its confidence parameters included) and method reproduce its samples and its decision |
 | TR-7 | Frontier | `fsl_eval::simulation::frontier::Frontier`, the unexplored states' canonical state keys (FR-101), in `explore::Outcome::{Bounded{stats, frontier, limit}, Cancelled{stats, frontier, cause}}` | An exploration that stops early reports its frontier and never claims exhaustive success (FSpec FR-181) |
 | TR-8 | Liveness capability | No new type. It is the FSpec FR-290 pair (`temporal-satisfaction`, `unbounded`) in `BackendDescriptor.advertises`, plus a CG `negotiate_*` arm that discharges the infinite-trace IR form. Amended by ADR-018 §3: FSL's explicit-state model checker (ADR-018 EN-1) is a registered liveness backend; its arm reads the property form and the model subject, and it runs in process at S6c | §6 |
@@ -307,7 +307,7 @@ driver uses the record's extent for it.
 | A-1 | **Parse.** S1 and S2 parse the bare unbounded operators (no interval) under every profile. Parsing selects no meaning. The spine grammar makes the interval optional on the unary and binary temporal operators (QSL-43). |
 | A-2 | **Admit.** The S3 TemporalTrace `check` admits a bare operator only when the unit's temporal profile selection is `filament.temporal.infinite-trace/v1` (FSpec FR-090-AC-7). Otherwise it refuses `unsupported_construct`/`expression-form`, located at the operator (ADR-012 §3). Under that profile it admits a closed interval or an `[a,*]` interval on any operator (TR-3, amended by ADR-018 IV-1). A unit selects exactly one temporal profile. The profile uses the event-position sequence authority without false-extension closure (FSpec FR-250-AC-6). The clause's authored fairness constraints are checked with it (FSpec FR-161). |
 | A-3 | **Record.** An admitted infinite-trace clause yields `Requirements{kind: temporal-satisfaction, extent: Unbounded{domains}}`, where `domains` names the formula. |
-| A-4 | **Execute.** Over a finite trace S6a uses three-valued finite-prefix evaluation and settles an infinite-trace claim from the prefix only where every extension agrees. As amended (QSL-2419), it returns holds when the prefix is a good prefix, one all of whose infinite extensions satisfy the formula at its activation position (`eventually p` once `p` has held), in or outside the safety fragment; a finite-replay item settles that holds `proved` with disposition kind `holds` (FR-941-AC-4), and a supplied-trace run reports it success with truth `true` (FR-328). It returns violation only when the formula is in the safety fragment (negation normal form over atoms, `and`, `or`, `always`, `release`, past operators and, amended by ADR-018 IV-4, every interval operator) and the prefix makes it false for every extension; it returns pending otherwise, the category pending, so a prefix that neither satisfies nor violates the formula for every extension never settles it (FSpec FR-161-AC-2 and FR-324-AC-2 call the same result inconclusive; FR-285 keeps the two categories apart). This rule is sound and incomplete: it never reports a false violation or a false holds, because each verdict is one every extension confirms. Over a lasso (a non-empty prefix or none, then a non-empty loop that re-enters at its first position) it first checks the shape: a lasso with an empty loop is refused with `invalid_runtime_input`/`invalid-value`. A supplied lasso, given as observations, carries no enabledness, so a clause with a non-empty fairness set over it has a missing fairness premise: its S6a result is O-16 category unsupported, cause `unsupported_projection`/`missing-fairness-premise` naming the clause's first fairness constraint, and no formula is evaluated (FSpec FR-362, FR-329). A lasso given as model steps (an initial state and transition identities, re-executed through FR-120 `ModelSystem`) is checked against the fairness set by FSpec FR-362's lasso rule: a constraint is taken at a loop step whose transition identity belongs to it and enabled where ADR-018 FA-2 holds, and an unfair one is refused as FR-329 states. A fair lasso is evaluated exactly, with work charged per visit under TR-5. A false result is a violation for that lasso. A true result is `tested`, evidence for that lasso only. This is replay of a given trace, not a liveness solver. Amended by ADR-018 SM-1: this lasso evaluation is the semantics every model-checking engine answers to, and every engine refutation is replayed through it. Amended by ADR-019 AM-6: the lasso fairness check covers strong constraints by ADR-019 SF-4 and reads enabledness at each loop position from the model subject (FR-120); a clause with any fairness constraint over a supplied trace, which carries no enabledness, settles `unsupported`, `MissingFairnessPremise{constraint}`; and `TemporalCounterexample.fairness` names each constraint with its kind, operation and granularity. Amended by ADR-023 HM-4: for a hyperproperty the evaluator takes a tuple of lassos, one per trace variable, read in lockstep; each indexed atom reads its own component at the joint position, read by ADR-018 SM-8, the joint behaviour's stem is the longest component stem and its period the least common multiple of the loop lengths, and work is charged per (temporal node, joint position) visit. |
+| A-4 | **Execute.** Over a finite trace S6a uses three-valued finite-prefix evaluation and settles an infinite-trace claim from the prefix only where every extension agrees. As amended (QSL-2419), it returns holds when the prefix is a good prefix, one all of whose infinite extensions satisfy the formula at its activation position (`eventually p` once `p` has held), in or outside the safety fragment; a finite-replay item settles that holds `proved` with disposition kind `holds` (FR-941-AC-4), and a supplied-trace run reports it success with truth `true` (FR-328). It returns violation only when the formula is in the safety fragment (negation normal form over atoms, `and`, `or`, `always`, `release`, past operators and, amended by ADR-018 IV-4, every interval operator) and the prefix makes it false for every extension; it returns pending otherwise, the category pending, so a prefix that neither satisfies nor violates the formula for every extension never settles it (FSpec FR-161-AC-2 and FR-324-AC-2 call the same result inconclusive; FR-285 keeps the two categories apart). This rule is sound and incomplete: it never reports a false violation or a false holds, because each verdict is one every extension confirms. Over a lasso (a non-empty prefix or none, then a non-empty loop that re-enters at its first position) it first checks the shape: a lasso with an empty loop is refused with `invalid_runtime_input`/`invalid-value`. A supplied lasso, given as observations, carries no enabledness, so a clause with a non-empty fairness set over it has a missing fairness premise: its S6a result is O-16 category unsupported, cause `unsupported_projection`/`missing-fairness-premise` naming the clause's first fairness constraint, and no formula is evaluated (FSpec FR-362, FR-329). A lasso given as model steps (an initial state and transition identities, re-executed through FR-120 `ModelSystem`) is checked against the fairness set by FSpec FR-362's lasso rule: a constraint is taken at a loop step whose transition identity belongs to it and enabled where ADR-018 FA-2 holds, and an unfair one is refused as FR-329 states. A fair lasso is evaluated exactly, subject to the finite temporal visit bound, deadline and cancellation in TR-5. A stopped evaluation returns the common `StopRecord` and no truth value. A false result is a violation for that lasso. A true result is `tested`, evidence for that lasso only. This is replay of a given trace, not a liveness solver. Amended by ADR-018 SM-1: this lasso evaluation is the semantics every model-checking engine answers to, and every engine refutation is replayed through it. Amended by ADR-019 AM-6: the lasso fairness check covers strong constraints by ADR-019 SF-4 and reads enabledness at each loop position from the model subject (FR-120); a clause with any fairness constraint over a supplied trace, which carries no enabledness, settles `unsupported`, `MissingFairnessPremise{constraint}`; and `TemporalCounterexample.fairness` names each constraint with its kind, operation and granularity. Amended by ADR-023 HM-4: for a hyperproperty the evaluator takes a tuple of lassos, one per trace variable, read in lockstep; each indexed atom reads its own component at the joint position, read by ADR-018 SM-8, the joint behaviour's stem is the longest component stem and its period the least common multiple of the loop lengths, and each (temporal node, joint position) visit increments the stage-local temporal count. |
 | A-5 | **Discharge.** Proof of an infinite-trace claim over its whole subject goes only through negotiation (§6); the one settlement from a finite trace is A-4's good prefix, which proves the claim over that supplied trace only. FSpec FR-360 results map to O-16: `proved` → success, `refuted` → violation, `inconclusive` → inconclusive, `unsupported` → unsupported, `failed` → incomplete when resource-incomplete, otherwise internal failure. |
 
 ### 6. Capability negotiation for liveness and quantifier-capable backends (ticket decision 5)
@@ -357,8 +357,8 @@ No new capability kind, flag or mode is added. FSL records; CG settles.
 | `requires-bound` | CG negotiation | `Disposition::RequiresBound` | FSpec FR-331 disposition; unsupported |
 | Solver or tool absence at the probe | the routed backend's probe (ADR-012 §7.4) | FSpec FR-331 result `unsupported`, `UnavailabilityCause::SolverAbsent` | `unsupported_projection`/`tool-unavailable`; unsupported |
 | Tool changed after a passing probe | the run | FSpec FR-331 result `failed` | `unsupported_projection`/`tool-unavailable`; internal failure |
-| Bound exhaustion, S6a charge | S6a meter | `Outcome::Incomplete` | `resource_exhausted`/`insufficient-next-charge`; incomplete |
-| Bound exhaustion, read-only B-2 ceiling | S3 model normalization and S6a population admission | `Incomplete` with `resource_exhausted`/`insufficient-next-charge` (FR-082) | `resource_exhausted`; incomplete (exit 22, FR-285) |
+| Bound exhaustion, S6a | S6a evaluator | Common `StopRecord` with the owning setting, bound, needed amount, location and position | typed stop; no truth value |
+| Bound exhaustion, owner-specific normalization or admission | S3 model normalization and population admission | Common `StopRecord` with the stage-local count and its setting/bound/needed/location | typed stop; no partial output |
 | Bound exhaustion, finite exploration | `fsl_eval::simulation::explore` | `Outcome::Bounded{stats, frontier, limit}`, `limit` `max_states` or `max_transitions` | incomplete; never success, never violation |
 | Completed search horizon, finite exploration | `fsl_eval::simulation::explore` | `Outcome::BoundReached{stats, depth, frontier}` (FR-101; ADR-018 §1: `max_depth` is the search horizon, not a limit) | inconclusive; never success, never violation |
 | Bound exhaustion, backend | backend | `IncompleteCause::ResourceExhausted` | FSpec FR-331 `incomplete`; incomplete |
@@ -435,8 +435,9 @@ wants a bounded claim declares a `bounded_domain` such as `Int[0, 9]`.
 2. **Unbounded collection declaration with bounded native evaluation.**
    `Set<Account>` parses (QSL-42's grammar change). S3 builds
    `CollectionType{bound: None}`. S4 emits it under the N-1 preimage. S6a evaluates a concrete set of any size: construction never refuses
-   for cardinality, it charges `collection.bound`, and it stops only with
-   `Incomplete`/`resource_exhausted` when the caller's meter runs out (B-2). A
+   for cardinality, it checks the caller's value and storage bounds, and an
+   exhausted bound produces the common `StopRecord` with its setting, bound,
+   needed amount and location. A
    claim over the declared type has extent `Unbounded`, and evaluating it on
    one input is a test of that input (§8). Native-v1 still refuses the
    declaration (B-6).
@@ -559,13 +560,10 @@ classification) and `routing::route`, which is unchanged.
   own limits type (§1); FR-096 gains a third no-region case for the
   type environment.
 - FR-057: the `requires-bound` row cites §4.
-- FR-082: the expression checker's type-environment ceilings are stage limits
-  (B-3), reported `stage_limit_exceeded` with limit kinds edge count
-  (`ancestor_steps`, a count of `supertypes` edges followed) and work budget
-  (`work_units`). The model's conformance walk and S6a population admission
-  keep `resource_exhausted` (B-2). The code change belongs to S-5b
-  (`LimitExceeded`), and TC-220's type-environment rows are pending until it
-  lands.
+- FR-082: type-environment walks use their own discrete edge and candidate
+  counts. Model normalization and population admission use their own
+  record/fact/member counts. Each stop uses the common stop record; no
+  shared evaluator meter crosses these stages.
 - `spec/spec.md`: index row.
 
 ### 13. Open dependencies
@@ -589,8 +587,8 @@ There is no open STD-12 dependency: FSpec#113 is fully on FSpec `main`.
 - A claim is never narrowed silently. FSL computes the extent from checked
   types, CG settles against Kani's bounded-only advertisement, and a bounded
   result joins only its own request.
-- `resource_exhausted` and `stage_limit_exceeded` separate by one rule: the
-  limits type. Only the type-environment ceilings change code.
+- Stage failures retain their wrapper, while limit details use the common
+  stop record across stages and evaluation.
 - Bounded corpora keep their meaning. Their expected identities change once,
   under the N-1 preimage. Claims over unranged `Int` settle `requires-bound` on
   Kani, as C-22 already requires.
@@ -620,6 +618,7 @@ There is no open STD-12 dependency: FSpec#113 is fully on FSpec `main`.
 - **Lift the native-v1 ceilings through `NativeModelProfile`, as the QSL-42
   body says.** Rejected. ADR-011 §10 scenario 3 forbids extending
   `NativeModelProfile`, and that lane retires with SEAM-1.
-- **Classify limits by the stage that reads them.** Rejected. It would
-  reclassify FSpec accounting-contract meters that S3 charges (FSpec FR-150),
-  which is FSpec's decision, not FSL's.
+- **Use a shared evaluator meter across owners.** Rejected. It couples
+  otherwise independent stage counts and makes stop order depend on a
+  cross-stage charge sequence; each owner instead enforces its published
+  discrete bounds and finite deadline.

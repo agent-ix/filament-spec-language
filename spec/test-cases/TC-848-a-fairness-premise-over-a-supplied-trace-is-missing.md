@@ -27,8 +27,9 @@ Scope: FR-328-AC-6, FR-329-AC-7, FR-330-AC-6.
 
 Fixture: the `Counter` unit (FR-124-AC-1), the prefix with `c.value` 0, 1,
 2, the observed `Counter` lasso with an empty prefix and loop 0, 1, 2, and
-ADR-018 §6's `upd(a)` lasso as `Lasso::Observed`. Each evaluation runs on a
-meter that records every position visit.
+ADR-018 §6's `upd(a)` lasso as `Lasso::Observed`. Each evaluation records the
+temporal stage's discrete position visits; a missing fairness premise
+evaluates no position.
 
 1. Evaluate FR-328-AC-6's clause over the prefix with `fair weak inc`, then
    with an empty fairness set.

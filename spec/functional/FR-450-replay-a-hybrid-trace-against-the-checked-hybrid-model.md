@@ -34,14 +34,13 @@ When FSL reads a hybrid trace, whether a plugin provider's or its own
 solver's, it SHALL replay that trace against the claim's checked hybrid model
 (FR-447) by FSpec FR-193 "Trace replay" before it settles the item. Static
 replay checks each trace in exact rational interval arithmetic within the
-trace's tolerance, using the caller's `HybridReplayMeter`, and records its
+trace's tolerance, using the caller's `HybridReplayBounds`, and records its
 outcome on the `inconclusive` record. Exact replay decides every eligible
-point trace through modes with polynomial flows exactly when its work fits the
-caller's meter. A trace it reproduces settles the item
-`refuted` with the trace as its counterexample. If the meter is exhausted,
-replay settles the item `incomplete` with the exhausted counter and its
-accounting setting, without a verdict or counterexample. This is ADR-026 HY-2's
-one refutation path for a hybrid item.
+point trace through modes with polynomial flows exactly when the caller's
+bounds permit. A trace it reproduces settles the item `refuted` with the
+trace as its counterexample. If a bound stops replay, it settles the item
+`incomplete` with the common stop record, without a verdict or counterexample.
+This is ADR-026 HY-2's one refutation path for a hybrid item.
 
 ## Use case
 
@@ -62,8 +61,8 @@ counterexample.
   "Solver result on the wire"), read through the plugin reader (FR-290) or
   returned by an in-process provider.
 - The item's `CheckedHybridClaim` and its `CheckedHybridModel` (FR-447).
-- The caller's FR-255 `accounting.work_units` bound, held by the
-  `HybridReplayMeter` used by both replay functions.
+- The caller's FR-255 `search` bound, held by the
+  `HybridReplayBounds` used by both replay functions.
 
 ## Outputs
 
@@ -88,11 +87,10 @@ pub enum ExactReplay {
 }
 pub enum HybridReplayRefusal {
     // Also carries the existing trace and package admission refusals.
-    ResourceExhausted { counter: WorkUnits },
+    Stopped { stop: StopRecord },
 }
-pub struct HybridReplayMeter {
-    pub work_units: u64, // caller's configured bound
-    pub consumed: u64,   // successfully charged work units
+pub struct HybridReplayBounds {
+    pub search: u64, // caller's configured search bound
 }
 pub enum ExactCheck { Initial, Dwell, Jump, Loop, Claim } // FSpec FR-193 exact checks 1 to 5; check 4 also holds the `end` dwell
 pub struct HybridCounterexample {
@@ -105,10 +103,10 @@ pub enum HybridTraceDisagreement {
 }
 ```
 
-`static_replay(graph, claim, trace, meter: &mut HybridReplayMeter) ->
+`static_replay(graph, claim, trace, bounds: &HybridReplayBounds) ->
 Result<StaticReplay, HybridReplayRefusal>` and
-`exact_replay(graph, claim, trace, meter: &mut HybridReplayMeter) ->
-Result<ExactReplay, HybridReplayRefusal>` take the caller's meter. The
+`exact_replay(graph, claim, trace, bounds: &HybridReplayBounds) ->
+Result<ExactReplay, HybridReplayRefusal>` take the caller's bounds. The
 `InconclusiveCause::SolverInconclusive { trace: Option<HybridTrace>, replay:
 Option<ReplayRecord> }` carries the static outcome and, when exact replay ran
 without reproducing the trace, its exact outcome. The stored FR-193 `replay`
@@ -141,20 +139,16 @@ item's `Counterexample`.
   intervals, each comparison widened by `delta` (0 when `None`), and SHALL
   return `Consistent` or `Inconsistent` at the first failing check in trace
   order, with the member's pointer. `static_replay` and `exact_replay` take
-  the caller's `HybridReplayMeter` and return a `HybridReplayRefusal` if the
-  meter denies a charge.
+  the caller's `HybridReplayBounds` and return a stopped outcome if a caller
+  bound prevents the next operation.
 - The interval evaluator SHALL be stack-safe: it SHALL evaluate nested terms
   and recursive calls iteratively or with an explicit stack, with no recursion
   depth limit. Neither replay function nor a helper it invokes SHALL impose a
-  fixed evaluation or iteration cap. One work unit is one static interval
-  evaluation step, including each definite recursive call expansion, or one
-  exact replay work step. Each exact replay `ClaimSegment` materialization is
-  a work step, including segments created by expanding a lasso repetition to
-  reach a finite interval. Before each charge, if `consumed` equals the
-  configured `work_units` bound, replay SHALL return
-  `HybridReplayRefusal::ResourceExhausted { counter: WorkUnits }`; otherwise,
-  it SHALL increment `consumed` by one. The bound is FR-255's
-  `accounting.work_units` setting.
+  fixed evaluation or iteration cap. The caller's finite `search` bound
+  limits interval evaluation, recursive expansion and exact trace expansion.
+  If the next operation would exceed that bound, replay SHALL stop before it
+  and return the common stop record naming the setting, bound and needed
+  amount.
 - Interval evaluation SHALL take every `HybridTerm` form: `Variable` over
   the state's interval, `Constant` as a point, `Arithmetic` and `Negate` by
   exact interval arithmetic, a division whose divisor interval contains 0 as
@@ -168,8 +162,8 @@ item's `Counterexample`.
   SHALL take the whole value range of the function's result type (the
   real line for an unbounded numeric type, undecided for `Boolean`). A call
   with a definite measure and base-case condition SHALL continue under the
-  supplied meter; its termination comes from FR-062's decreasing measure and
-  caller fuel, not a fixed evaluation cap.
+  supplied bounds; its termination comes from FR-062's decreasing measure,
+  not a fixed evaluation cap.
 - A check SHALL fail only when its value is definitely false.
 - Static replay SHALL settle no value: FSL SHALL keep the outcome as
   `SolverInconclusive{trace, replay: Some(outcome)}`, written on the stored
@@ -201,7 +195,7 @@ item's `Counterexample`.
   check `Loop` with the pointer `/end`; check 5 then reads the prefix ending
   at `end`.
 - Exact replay SHALL not substitute an approximate evaluation or a verdict
-  when its meter denies a charge.
+  when a caller bound stops the next operation.
 - Exact replay SHALL decide an `on each` claim under `model-time` whose
   body, guard or captures read the activation position's state (FSpec
   FR-193 "Activations and captures"), which creates one obligation at every
@@ -276,14 +270,13 @@ item's `Counterexample`.
   `UndefinedEvaluation` result for an expression evaluated on the replayed
   trace with a zero divisor. The decision SHALL have no fixed
   polynomial-degree or variable-count cutoff; the caller's
-  `accounting.work_units` bound limits its work. Coupled free variables
+  `search` bound limits its work. Coupled free variables
   SHALL NOT cause `NotExact`.
 - Before each projection, elimination, root-isolation or algebraic-sign
-  step, exact replay SHALL charge the caller's `HybridReplayMeter` for the
-  work of that step. When a charge is denied, replay SHALL return
-  `HybridReplayRefusal::ResourceExhausted { counter: WorkUnits }` before
-  taking the step, with the incomplete settlement below; no approximation,
-  verdict or unchecked continuation substitutes for the denied step.
+  operation, exact replay SHALL check the caller's `search` bound. When the
+  next operation would exceed it, replay SHALL stop before the operation and
+  return the common stop record; no approximation, verdict or unchecked
+  continuation substitutes for the denied operation.
 - A trace exact replay does not decide is `NotExact` exactly when it is not
   a point trace, dwells in a mode without a polynomial flow, or would
   evaluate a recursive call (FSpec FR-193 "Exact replay"); no other claim
@@ -334,14 +327,10 @@ item's `Counterexample`.
 - A `NotReproduced` trace, or a `NotExact` trace with no accepted
   `validated-witness`, from a `solver-inconclusive` cause SHALL leave the
   item `inconclusive`, `SolverInconclusive{trace, replay}`.
-- A `HybridReplayRefusal::ResourceExhausted { counter: WorkUnits }` from either replay
-  function SHALL settle the item
-  `incomplete`, `Incomplete(LimitReached{limit, value, setting})`, whether
-  the trace came from a `solver-inconclusive` cause or a provider's `refuted`
-  entry. `limit` SHALL be `work_units`, `value` the meter's configured
-  `work_units` bound, and `setting` `accounting.work_units`; the caller can
-  raise the bound through that
-  setting. The item SHALL carry no counterexample and no verdict.
+- A stopped outcome from either replay function SHALL settle the item
+  `incomplete` with the common stop record, whether the trace came from a
+  `solver-inconclusive` cause or a provider's `refuted` entry. The item SHALL
+  carry no counterexample and no verdict.
 - A `NotExact` trace whose entry, a provider's `refuted` entry or a
   `solver-inconclusive` cause, carries an FSpec FR-652 `validated-witness`
   that FR-751 accepts SHALL settle the item `refuted` (ADR-018 V-4) with
@@ -389,13 +378,10 @@ item's `Counterexample`.
   path exactly as to a `solver-inconclusive` trace. With no witness, a
   rejected one or a kind that does not agree, it settles
   `ReplayParity(DisagreementCause::HybridTrace(NotExact{counterexample}))`.
-- A witness check the work meter stops (`Rejected { rule: work-limit }`)
-  SHALL settle the item `incomplete`,
-  `Incomplete(LimitReached{limit, value, setting})` with `limit`
-  `work_units`, `value` the meter's bound and `setting`
-  `accounting.work_units`, as for a replay the meter stops, with the
-  witness recorded `certificate-rejected{work-limit, at}`; the item is never
-  `refuted` and never `replay-parity`, since the check decided nothing.
+- A witness check stopped by a caller bound SHALL settle the item
+  `incomplete` with the common stop record and the witness recorded as
+  `certificate-rejected{limit, at}`; the item is never `refuted` and never
+  `replay-parity`, since the check decided nothing.
 - No other path SHALL settle a hybrid item `refuted`.
 
 ## Acceptance Criteria
@@ -409,19 +395,19 @@ item's `Counterexample`.
 | FR-450-AC-4 | With `Moving`'s flow `v' = -v`, the AC-2 trace gives `NotExact` and is replayed statically only, settling `inconclusive`; with `Moving`'s flows `v' = -a` and `a' = -1 / 10` it is replayed exactly, with `a(t) = 2 - t / 10` and `v(t) = 20 - 2t + t^2 / 20`, and gives `NotReproduced` at check `Dwell` because `v(10) = 5`; with a flow `v' = drag(v)` over a recursive `drag`, it gives `NotExact`. | Test (TC-1221) |
 | FR-450-AC-5 | The AC-2 trace against `always [0, 12] holds(1 / (h.v - 5) != 0)`, true up to the undefined instant, replays `Reproduced` with kind `UndefinedEvaluation`, naming the instant at time 15/2 in `Moving`, where `v = 5`, and the division's locus, and settles `refuted` with cause `UndefinedEvaluation{where, cause}`; against `always [0, 12] holds(1 / (h.v - 5) < 100)`, false from time 1499/200 before that instant, it replays `Reproduced` with kind `Formula`, the decisive instant 1499/200; against a claim whose atom calls a recursive function it gives `NotExact`; static replay of a guard calling a recursive function whose measure interval is undecided terminates with that call's result range. | Test (TC-1221) |
 | FR-450-AC-6 | Over `Bounce`, `hybrid Bounce using p { mode Up invariant { x >= 0 and x <= 1 } flow { x' = 1; } transition to Down when { x = 1 } reset { true }; mode Down invariant { x >= 0 and x <= 1 } flow { x' = -1; } transition to Up when { x = 0 } reset { true }; }`, whose initial states are `Up` with `x` in `[0, 1]` at time 0, against `eventually always holds(h.x < 1)` under the infinite-trace profile, the point trace from `(Up, x = 0)` through `Down` at time 1 back to `(Up, x = 0)` at time 2 with `loop_to` 0 reproduces as a periodic behaviour, also with `fair Up;`; the same trace with `loop_to` 1, whose last state `(Up, x = 0)` is not the `Down` state it names, gives `NotReproduced` at check `Loop`; the same trace whose last state has `x = 1/2` gives `NotReproduced` at check `Jump`, the reset `true` keeping `x = 0`; and a `loop_to` 2, naming the last state, is refused `invalid_result`/`invalid-value` at `/loop`. | Test (TC-1221) |
-| FR-450-AC-7 | Over `Bounce` and its `Up`/`Down` point lasso from FR-450-AC-6 with `loop_to` 0, a provider's `refuted` trace against `eventually [999999, 1000000] holds(h.x = 2)` needs at least 500,000 `ClaimSegment`s to evaluate the finite interval because the lasso repeats every 2 seconds and replay reaches the 1,000,000-second upper bound; with `work_units` 100,000, the meter cannot cover all required segment charges and exhausts deterministically before deciding the formula, so replay returns `HybridReplayRefusal::ResourceExhausted{counter: WorkUnits}` and settles `incomplete`, `LimitReached{limit: work_units, value: 100000, setting: accounting.work_units}`, with no verdict or `counterexamples` entry. | Test (TC-1221) |
-| FR-450-AC-8 | In a `Bounce` variant whose `Up` transition guard is `descending(x) and x = 1`, define the nonrecursive pure Boolean wrapper `descending(s: Rational[0, 20000]): Boolean pure { descend(20000) }` and the recursive pure Boolean function `descend(n: Int[0, 20000]): Boolean pure decreases(n) { if n = 0 then true else descend(n - 1) }`. S3 admits the guard call to `descending` because its argument and parameter are rational, while the `Int` recursion stays in the wrapper body outside the hybrid-term call boundary; FSpec FR-146 admits `n` as an integer measure. Static replay evaluates 20,000 recursive edges, making 20,001 recursive `descend` calls plus the one `descending` wrapper call, on an explicit stack; with `work_units` 100, the meter exhausts while evaluating the guard and replay returns `HybridReplayRefusal::ResourceExhausted{counter: WorkUnits}`, settling `incomplete`, `LimitReached{limit: work_units, value: 100, setting: accounting.work_units}`, with no verdict or counterexample; with `work_units` `u64::MAX`, it returns `Consistent` without stack overflow. | Test (TC-1221) |
+| FR-450-AC-7 | Over `Bounce` and its `Up`/`Down` point lasso from FR-450-AC-6 with `loop_to` 0, a provider's `refuted` trace against `eventually [999999, 1000000] holds(h.x = 2)` needs at least 500,000 `ClaimSegment`s to evaluate the finite interval because the lasso repeats every 2 seconds and replay reaches the 1,000,000-second upper bound; with `search` 100,000, caller bounds do not permit all required segment steps and exhausts deterministically before deciding the formula, so replay returns `HybridReplayRefusal::Stopped { stop: StopRecord }` and settles `incomplete`, `StopRecord{setting: search, bound: 100000, needed: 100000 + 1}`, with no verdict or `counterexamples` entry. | Test (TC-1221) |
+| FR-450-AC-8 | In a `Bounce` variant whose `Up` transition guard is `descending(x) and x = 1`, define the nonrecursive pure Boolean wrapper `descending(s: Rational[0, 20000]): Boolean pure { descend(20000) }` and the recursive pure Boolean function `descend(n: Int[0, 20000]): Boolean pure decreases(n) { if n = 0 then true else descend(n - 1) }`. S3 admits the guard call to `descending` because its argument and parameter are rational, while the `Int` recursion stays in the wrapper body outside the hybrid-term call boundary; FSpec FR-146 admits `n` as an integer measure. Static replay evaluates 20,000 recursive edges, making 20,001 recursive `descend` calls plus the one `descending` wrapper call, on an explicit stack; with `search` 100, a caller bound stops replay while evaluating the guard and replay returns `HybridReplayRefusal::Stopped { stop: StopRecord }`, settling `incomplete`, `StopRecord{setting: search, bound: 100, needed: 100 + 1}`, with no verdict or counterexample; with `search` `u64::MAX`, it returns `Consistent` without stack overflow. | Test (TC-1221) |
 | FR-450-AC-10 | Over FR-447's `Braking` without `t`, against `always [0, 10] holds(h.v > 5)`, the point trace from `(Moving, v = 20, a = 2, time 0)` with no jump and `end` `(time 8, v = 4, a = 2)` replays statically `Consistent` and exactly `Reproduced` with kind `Formula`, the bad prefix ending at `end`; with `end` `v = 5` it gives `NotReproduced` at `/end`; with `end` `v = 25` static replay gives `Inconsistent` at check `End`; a trace carrying `end` and `loop_to` 0 refuses `invalid_result`/`invalid-value` at `/end`. | Test (TC-1221) |
 | FR-450-AC-11 | Over FSpec FR-652-AC-3's `Grow`, whose flow `v' = 1 - 1 / (1 + v * v)` is not a polynomial flow so its point trace from `v = 1` gives `NotExact`, a provider's `refuted` entry carrying that trace with FR-652-AC-3's nine-step `validated-witness`, which FR-751 accepts, settles `refuted` with the trace as its `HybridCounterexample` of kind `Formula` and one `counterexamples` entry; the same entry with the witness cut after its step at `[28, 32]`, which FR-751 rejects `witness-violation`, settles `inconclusive`, `ReplayParity(DisagreementCause::HybridTrace(NotExact{counterexample}))` as FR-450-AC-9 states, with no `counterexamples` entry. | Test (TC-1221) |
 | FR-450-AC-12 | Over FR-750-AC-12's `Shuttle` and its point lasso `L` (`loop_to` 0, period 1), under `model-time`, exact replay never returns `NotExact` for these `on each` claims and decides: (a) `on each (q: Shuttle) when (q.v > 0) { capture v0: Rational[0, 1; 1, 2] = q.v + 1/2; eventually [0, 1] holds(h.v + 1/2 >= v0) }`, whose capture value `τ + 1/2` is outside its type's value range `[0, 1]` exactly for the activation instants in `(1/2, 1)` of each period and is `1`, in range, at `τ = 1/2`, an open set with no earliest instant, returns `Reproduced` with kind `UndefinedEvaluation`, cause `outside-capture-range`, `where.position` 0 and `where.time` the point interval `[1/2, 1/2]`, the infimum; a provider `refuted` entry of that kind with `where.time` `[1/2, 1/2]` settles `refuted`, and one with `where.time` `[3/4, 3/4]`, which does not hold the reproduced instant, gives `NotReproduced` at check 5; (b) `on each (q: Shuttle) when (q.v > 0) { historically holds(h.v > 0) }` reproduces with kind `Formula`, because `historically` reads from position 0, where `v = 0`, so every obligation is false, while `on each (q: Shuttle) when (q.v > 0) { once holds(h.v = 0) }`, true at every activation for the same reason, gives `NotReproduced` at check 5; (c) `on each (q: Shuttle) when (q.v > 0 and q.v <= 1/2) { not once holds(h.v > 3/4) }`, true at every activation instant of the first period (its history up to `τ <= 1/2` never exceeds `1/2`) and false at every activation instant of the second and later periods (their history holds the first period's `v` in `(3/4, 1)`), reproduces with kind `Formula`: its past reach is one period, so replay decides the first two periods, and a replay that decided only the first period would return `NotReproduced`; (d) over the model `hybrid Phase using p { initial { mode Warm when { x = 0 and w = 1 }; } mode Warm invariant { x >= 0 and x <= 1 } flow { x' = 1; w' = 0; } transition to Cold when { x = 1 } reset { x = 0 and w = 0 }; mode Cold invariant { x >= 0 and x <= 1 } flow { x' = 1; w' = 0; } transition to Cold when { x = 1 } reset { x = 0 and w = 0 }; }` and its point lasso from `(Warm, x = 0, w = 1)` at time 0 by transition 0 (`before` `(time 1, x = 1, w = 1)`) to `(Cold, x = 0, w = 0)` at time 1 and by `Cold`'s transition (`before` `(time 2, x = 1, w = 0)`) to `(Cold, x = 0, w = 0)` at time 2 with `loop_to` 1 (prefix `[0, 1)` on which `w = 1`, period `P = 1` on which `w = 0`), the claim `on each (q: Phase) { once [0, 1] once [0, 1] holds(h.w = 1) }` has past reach `R = 2`: its obligations hold at every activation instant at most 3 and fail at every activation instant after 3, replay decides the prefix and three periods, and the provider `refuted` trace reproduces with kind `Formula` and settles `refuted`; a replay that decided only the prefix and two periods would return `NotReproduced`. | Test (TC-1221) |
-| FR-450-AC-13 | Over FSpec FR-652-AC-3's `Grow` and its point trace from `v = 1`: a provider's `refuted` entry of kind `Formula` carrying the nine-step witness settles `refuted` with one `counterexamples` entry and replay settlement `reproduced-with-validated-witness`, reached through `HybridVerdict::Refuted` and not only through `solver-inconclusive`; the same entry claiming kind `UndefinedEvaluation` settles `inconclusive`, `ReplayParity(HybridTrace(NotExact{counterexample}))`, with no `counterexamples` entry; the same `Formula` entry under a `work_units` bound that lets static and exact replay finish but stops the witness check settles `incomplete`, `LimitReached{work_units, value, accounting.work_units}`, with `certificate-rejected{work-limit}` recorded and no counterexample. Over FSpec FR-193-AC-17's `Braking` point trace, which exact replay reproduces, a provider's `refuted` entry carrying a structurally valid witness that FR-751 would reject settles `refuted` by exact replay, its witness recorded unchecked. | Test (TC-1221) |
+| FR-450-AC-13 | Over FSpec FR-652-AC-3's `Grow` and its point trace from `v = 1`: a provider's `refuted` entry of kind `Formula` carrying the nine-step witness settles `refuted` with one `counterexamples` entry and replay settlement `reproduced-with-validated-witness`, reached through `HybridVerdict::Refuted` and not only through `solver-inconclusive`; the same entry claiming kind `UndefinedEvaluation` settles `inconclusive`, `ReplayParity(HybridTrace(NotExact{counterexample}))`, with no `counterexamples` entry; the same `Formula` entry under a `search` bound that lets static and exact replay finish but stops the witness check settles `incomplete`, `StopRecord{setting: search, bound, needed}`, with `certificate-rejected{limit}` recorded and no counterexample. Over FSpec FR-193-AC-17's `Braking` point trace, which exact replay reproduces, a provider's `refuted` entry carrying a structurally valid witness that FR-751 would reject settles `refuted` by exact replay, its witness recorded unchecked. | Test (TC-1221) |
 | FR-450-AC-14 | For the `Coupled` source and point lasso `L` below, `Run::Gone` is enabled exactly for local dwell instants `[0, 1/sqrt(2)]`. `Weak` replays `Reproduced` with kind `Formula`; `Strong` replays `NotReproduced` at check `Claim`. Neither returns `NotExact`. | Test |
 | FR-450-AC-15 | Change only AC-14's `Run::Gone` guard to `2 * v * v = 1`. With target invariant `v * w <= 1/2`, its enabled set is the single algebraic instant `1/sqrt(2)` each period, so `Strong` gives `NotReproduced` at check `Claim`. Changing the target comparison to `v * w < 1/2` makes the enabled set empty, so `Strong` gives `Reproduced` with kind `Formula`. Neither returns `NotExact`; a point-only enabled set is not discarded and a strict comparison does not include its boundary. | Test |
 | FR-450-AC-16 | Extend AC-14's model by variable `z`, initially 0, with rate 0 in both modes and `z = 0` added to `Run`'s invariant; add `z >= v` to `Run::Gone`'s reset and replace `Gone`'s invariant by `v * w * z <= 1/2`. Extend each point of `L` with `z = 0`. The three free post-jump variables have a joint solution exactly for local instants `[0, cubert(1/2)]`; `Weak` gives `Reproduced` with kind `Formula`, and `Strong` gives `NotReproduced` at check `Claim`, never `NotExact`. | Test |
 | FR-450-AC-17 | Replace only AC-14's `Run::Gone` reset by `v >= 1 and v < 0 and w >= 0`. No post-jump state satisfies the reset at any instant. The enabled set is empty; both `Weak` and `Strong` replay `Reproduced` with kind `Formula`, never `NotExact`, rather than treating the contradictory bounds as independent witnesses. | Test |
 | FR-450-AC-18 | For AC-14's reset and lasso, the target invariant `(if v * w <= 1/2 then true else false)` has the same enabled set and both replay outcomes as AC-14. Each target invariant `v * w != 1/2`, `v * w < 1/2 or v * w > 1/2`, and `v * w / (1 + w * w) > 1` is feasible at every local instant, so both fairness claims give `NotReproduced` at check `Claim`. The denominator `1 + w * w` is strictly positive over the reals. None of these admitted Boolean, conditional, disequality or rational expressions returns `NotExact`. | Test |
 | FR-450-AC-19 | Replace only AC-14's `Weak` body with `always holds(1 / (h.v - h.w) > 0)`. On `L` its divisor is 0 at local time 0 and positive afterward. Exact replay returns `Reproduced` with kind `UndefinedEvaluation`, cause `division-by-zero`, `where.position` 0, `where.time` the point interval `[0, 0]`, and the division's source locus, never kind `Formula` or `NotExact`. From `solver-inconclusive`, or a provider's `refuted` entry claiming that same undefined kind, position, time, locus and cause, settlement is `refuted` with cause `UndefinedEvaluation{where, cause}` and one matching counterexample, never a decided formula verdict or an unsatisfiable-reset result. | Test |
-| FR-450-AC-20 | Run AC-14's exact replay of `Weak` twice with fresh meters and a bound sufficient to complete; the result and consumed work `W > 0` are equal. A fresh bound `W` completes with that result; a fresh bound `W - 1` returns `HybridReplayRefusal::ResourceExhausted { counter: WorkUnits }`, never a replay verdict or `NotExact`. Settlement from either a provider's `refuted` entry or `solver-inconclusive` is `incomplete`, `Incomplete(LimitReached{limit: work_units, value: W - 1, setting: accounting.work_units})`, with no verdict or counterexample. A denied projection or elimination charge is propagated by that same path before the step executes. | Test |
+| FR-450-AC-20 | Run AC-14's exact replay of `Weak` twice with the same caller bounds; the semantic result is identical. A sufficient search bound completes; a lower bound that stops a projection or elimination returns the common stop record, never a replay verdict or `NotExact`. Settlement from either a provider's `refuted` entry or `solver-inconclusive` is `incomplete` with that stop record and no verdict or counterexample. The stopped operation is not performed. | Test |
 | FR-450-AC-21 | `HybridTrace::from_wire(wire, model)` and `HybridCounterexample::from_wire(wire, model)` read back what `to_wire(model)` writes over the same checked model, for a `formula` counterexample and a trace carrying `delta`, `loop`, `end` and a jump `before`: the result equals the written value. Each one-member mutation of the wire (a member removed, an unknown member added, a member of the wrong JSON kind, a non-canonical or unreduced `Rational`, an unknown mode or variable name, a negative `delta`, a `loop` past the last state) is refused at that member's RFC 6901 pointer, relative to the trace for `HybridTrace::from_wire` and prefixed `/trace` for the counterexample; a counterexample `kind` of `undefined-evaluation` is refused at `/kind` by `from_wire`. `HybridCounterexample::from_wire_with(wire, model, Some(UndefinedPackage { graph, claim, wire }))` reads that kind as well: it resolves `where.locus` and `cause` against the checked package, reads back to the counterexample `to_wire` wrote, and refuses a missing, mistyped or unresolvable `where.position`, `where.time` (also when `lower` exceeds `upper`), `where.locus` or `cause` at that member's pointer, rooted at `/kind`. The FR-269 hybrid trace cause codec and the provider answer reader (FR-750-AC-9, AC-14) read through this one decoder, and the cause codec refuses a member written twice on the counterexample wire, at any depth. | Test |
 
 ### FR-450-AC-14
@@ -470,7 +456,7 @@ recurring in every period, including an isolated algebraic point.
   (`reproduced-with-evaluated-witness` and `replay-parity`).
 - FSpec FR-146 (recursive function measures).
 - ADR-026 HY-2; ADR-013 O-16.
-- FR-255 (accounting limits and the `accounting.work_units` setting).
+- FR-277 (caller search bounds and the common stop record).
 - [FR-447](FR-447-check-a-hybrid-declaration-and-lower-it-to-a-hybrid-provider-request.md)
   (the checked hybrid model and claim),
   [FR-250](FR-250-map-a-hybrid-solver-result-to-a-verdict.md) (the verdict

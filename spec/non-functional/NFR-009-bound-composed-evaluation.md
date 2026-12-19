@@ -1,6 +1,6 @@
 ---
 id: NFR-009
-title: "Bound composed state evaluation work and retained values"
+title: "Bound composed state evaluation values and retained storage"
 type: NFR
 quality_attribute: performance_efficiency
 relationships:
@@ -8,52 +8,49 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-047, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/FR-049, type: constrains }
 ---
-# NFR-009: Bound checked-term evaluation work and retained values
+# NFR-009: Bound checked-term evaluation values and retained storage
 
 ## Statement
 
-If the next charged checked-term evaluation operation exceeds its selected
-caller ceiling, then the owning evaluator SHALL stop before performing or
-retaining that operation and SHALL return its typed incomplete/resource-limit
-outcome without a completed partial value.
+Checked-term evaluation SHALL apply finite caller-supplied value and storage
+limits and obey the live-frame limit. If an operation would exceed one of these
+bounds, the owning evaluator SHALL stop before performing or retaining that
+operation and return a typed stop naming the setting, bound and required amount.
+Deadline and cancellation causes remain separately typed. No incomplete value
+is returned as a completed result.
 
 ## Scope
 
-One checked-term call, family evaluation or protocol-slot operation, using the
-caller-owned `filament.value.accounting/v1` meter. The ten `ScalarLimits` counters,
-setting names and defaults are the single table in FR-255 and FSpec FR-323;
-this requirement adds no second counter set or alternate accounting identity.
-Each applicable counter is inclusive, independently caller-settable above or
-below its default, and has no ceiling (ADR-030 D-1). A protocol operation that
-evaluates several slots shares its meter as FR-390 specifies; a new evaluation
-retry uses a fresh meter. Exhaustion exposes no completed or partially
-materialized value. Checked packages and immutable environments are reusable.
+One checked-term call, family evaluation or protocol-slot operation under the
+caller-supplied finite limits. Each value and storage bound is owned by the
+component that limits or retains it. A protocol operation that evaluates
+several slots shares the caller's execution context as FR-390 specifies; a
+retry applies its supplied context anew. A stopped evaluation exposes no
+completed or partially materialized value. Checked packages and immutable
+environments are reusable.
 
 Input document reading and model normalization are separate admission stages:
 FR-106 owns snapshot/invocation byte, object and value limits, and FR-056 owns
-model normalization limits. Their counters are not evaluation meter counters.
-This NFR does not preserve the retired `filament.state.evaluation-work/1`
-accounting identity or its `StateView` input-validation charges.
+model normalization limits. Their stage-local counts remain separate from
+checked-term evaluation limits.
 
 ## Measurement and Evaluation
 
 | Metric | Target | Threshold | Method |
 | --- | --- | --- | --- |
-| Checked-value arithmetic and normalization | Applicable `ScalarLimits` fields | FR-255 accounting table | negative-abuse-testing |
-| Checked-term execution, sequence occurrences and graph work | `work_units`, `value_occurrences` and other applicable `ScalarLimits` fields | FR-255 accounting table | negative-abuse-testing |
-| Materialized result | `result_units` and other applicable `ScalarLimits` fields | FR-255 accounting table | negative-abuse-testing |
-| Source/model/observation intake | Stage-specific limits owned by FR-056 and FR-106; not meter dimensions | FR-056 / FR-106 | negative-abuse-testing |
+| Individual checked value | Owning value-size limit | The value's setting, bound and needed amount | boundary tests |
+| Retained evaluation data | Owner-specific byte limits | The storage owner's setting, bound and needed amount | reservation and release tests |
+| Active evaluator frames | `evaluation.live_occurrences` | Frame count and configured bound | recursive boundary tests |
+| Source/model/observation intake | Stage-specific limits owned by FR-056 and FR-106 | Stage refusal or stop record | negative-abuse-testing |
 
 ## Counter definitions
 
-The caller's meter and FR-255/FR-323 counter definitions govern all checked-term
-charges. FR-046 owns predicate and ordered-query operation order; FR-047 owns
-finite graph traversal and identity; FR-107 owns state-clause evaluation; and
-FR-390 owns protocol-slot evaluation and shared-meter ordering. Each owner
-defines its charge point and typed result. A charge is checked before the
-operation it governs, zero is an effective limit, and a denied charge does not
-perform that operation. This requirement does not restate those operation
-tables or introduce a separate input-validation counter.
+FR-046 owns predicate and ordered-query semantics; FR-047 owns finite graph
+traversal and identity; FR-107 owns state-clause evaluation; FR-390 owns
+protocol-slot evaluation and shared-context ordering. Each owner preserves its
+semantic order and names the applicable value or storage bound. A bound is
+checked before the operation that would exceed it; a denied reservation leaves
+the retained value unchanged.
 
 Nesting depth is not itself a limit (ADR-030 D-1). The checked-term, family and
 graph implementations use explicit heap stacks where their owning requirements
@@ -62,27 +59,25 @@ specify deep-input behavior; TC-137 and TC-131 exercise the deep cases on a
 
 ## Verification
 
-Rust public-API tests invoke checked-term, family and protocol-slot entry points
-and independently count representative inputs for each applicable
-`ScalarLimits` counter. They run zero/no-work, exact, one-short and above-default
-requests while holding other dimensions sufficient. Tests cover ordered
-sequences, nested predicate calls, checked-value comparisons, materialized
-results and cyclic/diamond graphs. Mutation controls remove individual charge
-sites and require the exact-boundary case to fail. A sufficient retry after
-exhaustion returns the same value with a fresh meter and unchanged inputs.
+Tests invoke checked-term, family and protocol-slot entry points with limits at,
+below and above their bounds while holding unrelated limits sufficient. Tests
+cover ordered sequences, nested predicate calls, checked-value comparisons,
+materialized results and cyclic/diamond graphs. Storage-owner tests verify
+reservation, release and unchanged state after denial. A retry with sufficient
+limits returns the same value without changing checked inputs.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| NFR-009-AC-1 | Every applicable `filament.value.accounting/v1` counter is one of FR-255's ten accounting rows, uses that row's units/default/setting name, and can be lowered or raised independently; zero remains effective and a value above the default is used as given. The retired `filament.state.evaluation-work/1` identity is not exposed by checked-term evaluation. | Test (TC-137, TC-1073) |
-| NFR-009-AC-2 | For each applicable charged dimension, the independently counted exact case completes and the one-short case stops before the denied operation, retaining successful usage only and no completed partial value. | Test (TC-137, TC-131, TC-1073) |
-| NFR-009-AC-3 | A counter overflow (a charge that would carry a consumed counter past `u64::MAX`) and a charge denied for a reason other than a configured limit (the stand-in for an allocator refusal) reached by a checked-term call each return the meter's incomplete record naming the affected counter and charge point, with no completed value and no wrapped or saturated count; no caller classifies either from diagnostic text. | Test (TC-137) |
-| NFR-009-AC-4 | Re-evaluation starts with a fresh meter, leaves the checked package and immutable environment unchanged, and returns the same result and usage when inputs and effective limits are equal; sequential protocol slots share one meter as FR-390 requires. | Test (TC-137, TC-1073, TC-142) |
+| NFR-009-AC-1 | Each checked-value and storage owner applies its configured finite limit independently; a request at the bound is admitted, a request that needs more is stopped, and values above prior defaults are used as supplied. | Test (TC-137, TC-1073) |
+| NFR-009-AC-2 | For each value, storage or live-frame bound, the exact-fit case completes and the over-bound case stops before mutation or frame push, naming the setting, bound and needed amount. No partial value is reported as complete. | Test (TC-137, TC-131, TC-1073) |
+| NFR-009-AC-3 | A needed amount that cannot be represented and a physical allocation failure remain distinct from a configured-limit stop; all return typed outcomes with no completed value and no wrapped or saturated count. | Test (TC-137) |
+| NFR-009-AC-4 | Re-evaluation leaves the checked package and immutable environment unchanged and returns the same semantic result for equal inputs and effective limits. Sequential protocol slots share the caller's execution context as FR-390 requires. | Test (TC-137, TC-1073, TC-142) |
 
 ## Dependencies
 
 - [FR-049](../functional/FR-049-admit-composed-evaluation-inputs.md) owns the typed input and report boundary.
 - [FR-046](../functional/FR-046-execute-predicates-and-ordered-queries.md) owns predicate/query operator order.
-- [FR-047](../functional/FR-047-evaluate-finite-object-reference-graphs.md) owns graph identity, Boolean meaning and its shared-meter charge points.
-- [FR-255](../functional/FR-255-name-the-setting-that-raises-a-reached-limit.md) owns the single public setting table and the ten accounting settings. FR-056/FR-106 own pre-evaluation intake limits. Their identities and counters are not reused or silently reinterpreted.
+- [FR-047](../functional/FR-047-evaluate-finite-object-reference-graphs.md) owns graph identity and Boolean meaning.
+- [FR-255](../functional/FR-255-name-the-setting-that-raises-a-reached-limit.md) owns public value/storage setting names. FR-056/FR-106 own pre-evaluation intake limits and their stage-local counts.

@@ -118,13 +118,15 @@ redefine the selected profile's complete admitted forms.
 | Graphs and runtime requirements | Admit only the selected graph interface and exact object/reference/universe and eligible edge shape. Retain required finite population, target closure/completeness, context, operation/frame, observation, membership and capture contracts with owning declaration/source region, kind, type/authority, anchor and scope. Reference cycles are not predicate recursion. No ambient lookup, UUID cast or fabricated relationship supplies missing authority. Current, pre/post and activation roles with equal local names remain distinct. |
 | Proof correspondence | Reuse `DeclarationEnvironment::check_expression` and existing native proof abstractions only where they preserve exact native types, guards, source and selected execution point. Every discharged goal retains its actual upstream result and native correspondence. A proof for another source, lexical owner, observation or declaration cannot discharge this one. Unsupported representations and incomplete correspondence stay explicit; no synthetic semantic owner, reparsed source or successful type check supplies proof. |
 
-## Work accounting
+## Bounds
 
-Checking work is bounded by the caller-configured limits of the spine check, each used as given with no ceiling and each named by its raising setting under [FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md). The bounded work is the formal-correspondence bytes, the visited declarations and native value/control occurrences, type and dependency work, proof and guard work, and retained output.
-
-If the next charge exceeds an effective limit or overflows its counter, then the compiler SHALL stop unfinished checking work with typed resource exhaustion retaining the dimension, limit, prior usage and source-owned next operation. Zero permits no charged work in its dimension. An exhausted stage cannot expose unfinished values as checked or erase a known refusal. A retry starts fresh counters and preserves prior inputs and results.
-
-The dedicated composed checking-accounting contract, its charge table and its per-report published capacities are historical and retired with FR-040-AC-9.
+The active spine checker SHALL use its owner-specific finite value, storage and
+discrete search bounds, with the setting and typed common stop required by
+FR-255. A stop leaves unfinished values unchecked and cannot erase a known
+refusal. Retained output reserves measured bytes before retention and releases
+them when dropped. The dedicated composed checking-accounting contract, its
+charge table and per-report capacities are historical and retired with
+FR-040-AC-9.
 
 **QSL-499 disposition:** the composed type-admission and proof-discharge stages (`checking::composed`) are deleted under ADR-011, ADR-033 and FR-499; value typing and guarded definedness are owned by the spine checker. The retired criteria below are retained as migration history and are not active acceptance obligations. Their behavior is owned as follows: profile permissions by FR-110 and FR-508 (AC-2); nominal types, literals and operators by FR-104 (AC-1); ordered queries and sum-prefix proofs by FR-046-AC-4 and AC-5 (AC-5); unproved-range and unproved-nonzero definedness by FR-104 and rational bounds by FR-505 (AC-4, in part); guards, presence and pre/post reads in state clauses by FR-104-AC-4 and AC-7 (AC-6); declaration-owned requirement records by FR-104-AC-5 (AC-7); every limit and its raising setting by FR-255 (AC-9). Historical checker, profile and package fixtures (AC-10) retire with the deleted lane. FR-040-AC-3, AC-4 (the rational sum-domain transfer and unsupported-prerequisite parts, which have no other owner), AC-8 (formal-correspondence-gated IR discharge) and AC-11 stay active.
 

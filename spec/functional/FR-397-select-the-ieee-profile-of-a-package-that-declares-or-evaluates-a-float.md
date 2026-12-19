@@ -150,18 +150,11 @@ into a float. A float model member of a selected domain package (a field, an ope
     comparison, whatever number of parts of the composition read it, and SHALL
     share its value among `N(a)`, `N(b)`, `totalOrder` and `numericEqual`: the
     four reads of `a` and of `b` in `a < b` are one evaluation each, never four.
-    The charge of the comparison is the operands' own spend, once, plus at most
-    one `compare_ieee` charge (FSpec FR-148, its operand and result charge
-    points) for the `totalOrder` part, charged only when the composition reaches
-    that part. The `numericEqual` parts of the composition, `N(a)`, `N(b)` and
-    `numericEqual(a, b)`, take their decision from the owned `compare_ieee`
-    run on an unlimited scratch meter over the evaluated operand bits; the
-    evaluator SHALL NOT charge the evaluation meter anything for them. A standalone ("Ordering parts" below) `filament.op.ieee.numeric_equal`,
-    `filament.op.ieee.total_order` or `filament.op.ieee.bit_identical` node (`a = b`,
-    the `numeric_equal` node under the `not` of `a != b`, and the
-    `numericEqual` calls outside an ordering composition ("Ordering
-    parts"), and the `totalOrder` and `bitIdentical` calls) charges one
-    `compare_ieee`, as the Meter bullet below states.
+    The evaluator SHALL compute each operand once and share its value among
+    `N(a)`, `N(b)`, `totalOrder` and `numericEqual`. Each comparison part
+    applies its specified IEEE relation to those values. A standalone
+    `numeric_equal`, `total_order` or `bit_identical` node applies that
+    relation to its two operands.
   - **Operand binders.** The checker SHALL bind each operand of an ordering
     composition that is not a local read or a literal by a `let` around the
     composition, the left source operand's `let` outermost, and SHALL give
@@ -172,8 +165,8 @@ into a float. A float model member of a selected domain package (a field, an ope
     and package routes (FR-931 "Binders"), its parameter node id depends on
     its level and type and not on how many slots the checker had used before,
     and no author binder can take its name.
-  - **Ordering parts.** Whether a `numeric_equal` node charges SHALL be
-    decided from the shape of the expression it is evaluated in, the same way
+  - **Ordering parts.** Whether a `numeric_equal` node is part of an ordering
+    composition SHALL be decided from the expression shape, the same way
     on the source route and on the package route; neither the checked graph
     nor the package carries a marker for it. An *ordering composition* is a
     `filament.op.boolean.and` node whose two operands are, in order,
@@ -183,22 +176,17 @@ into a float. A float model member of a selected domain package (a field, an ope
     one local (a parameter, an `#ieee_operand` binder or any other binder) or
     one literal value, and likewise every `y`. The three `numeric_equal`
     nodes reached from an ordering composition along those operand edges are
-    its *ordering parts*: they take their decision as "Evaluate once" states,
-    charge the evaluation meter nothing, and are not retained as authored
+    its *ordering parts*: they implement the corresponding IEEE relations
+    over the shared operand values and are not retained as authored
     comparisons (FR-265). A `numeric_equal` node reached in any other way is
-    standalone and charges one `compare_ieee`, also where the package holds
-    one node for it and for an ordering part, because the rule reads the
-    position a node is evaluated in, not the node. The rule reads only node
-    kinds, operator identities and operand reads, which the package records
-    (FSpec FR-322), so the package route charges exactly what the source
-    route charges for the package and the source it was compiled from
+    standalone. The rule reads only node kinds, operator identities and
+    operand reads, which the package records (FSpec FR-322), so both routes
+    preserve the same comparison semantics for the same checked expression
     (FR-940). An author's composition written in the same shape, such as
     `numericEqual(p, p) and numericEqual(q, q) and (totalOrder(p, q) and
-    not numericEqual(p, q))`, is the computation `p < q` lowers to and is
-    charged as `p < q` is on both routes. The package carries no marker because
-    it would make two packages of the same nodes and the same meaning differ
-    in FSpec FR-322 identity only to differ in charge, and a package written
-    by another producer could set it on any `numeric_equal` node.
+    not numericEqual(p, q))`, is the computation `p < q` lowers to and has
+    the same result on both routes. The package carries no marker because the
+    checked expression shape determines the operator semantics.
   - `=` and `!=` also apply to an option, record, tuple, union or collection
     whose type reaches a float at any depth (FSpec FR-149 "IEEE relations").
     They lower to `filament.op.structural.eq` and `.ne` (FR-093), whose leaves
@@ -282,7 +270,7 @@ into a float. A float model member of a selected domain package (a field, an ope
     type and build no node: the rounding mode is part of the type (FSpec
     FR-148), the width is unchanged, and every value of the width is
     representable, so the value is the operand's bits exactly. The conversion
-    rounds nothing, sets no flag, charges nothing and is admitted under every
+    rounds nothing, sets no flag and is admitted under every
     target mode including strict `exact`; a zero, an infinity and a NaN keep
     their bits, and a signaling NaN stays signaling. Operators applied to the
     result use the target's mode. (Lead default, not an owner answer; Peter may
@@ -298,52 +286,16 @@ into a float. A float model member of a selected domain package (a field, an ope
   FSpec FR-148's: a NaN or infinity is `Undefined`, and a value outside the
   named domain is `refused { code: ieee_rational_out_of_domain }`.
   - The checker SHALL refuse a `convert` of a float to `Decimal[..]`,
-    `Integer` or `Int[..]` as `ill_typed`/`type-mismatch` with no charge
+    `Integer` or `Int[..]` as `ill_typed`/`type-mismatch` before evaluation
     (FSpec FR-148 defines no such conversion); an IEEE value reaches exact
     arithmetic only as `Rational[..]`.
-- **Meter.** The evaluator SHALL evaluate each IEEE node through the
-  owned value core's (`filament_exact`) operation for the FSpec FR-148
-  operation it denotes, with the call's meter, and keeps no FSL copy of an IEEE operation or
-  of its charge schedule: `+`, `-`, `*`, `/`, `sqrt` and `fma` through the IEEE
-  arithmetic (`evaluate_ieee`); `to_float32` and `to_float64` through the width
-  conversion (`convert_ieee_width`); `from_exact` through the exact-to-IEEE
-  conversion (`exact_to_ieee`); `to_rational` through the IEEE-to-exact
-  conversion (`ieee_to_exact`); `negate` through the core's IEEE negation; and a
-  standalone `numeric_equal`, `total_order` or `bit_identical` node through
-  `compare_ieee`. The node's charges are FSpec FR-148's: the `ieee.operands`,
-  `ieee.exact-intermediate`, `ieee.round` and `ieee.result-retain` points of
-  `filament.value.accounting/v1`, at the sizes FR-148 states, in its order, and no
-  other charge. The one stated exception is an ordering composition (`<`,
-  `<=`, `>`, `>=`) under "Evaluate once" (FR-397-AC-26): its `numericEqual`
-  parts `N(a)`, `N(b)` and `numericEqual(a, b)` take their decision from the
-  owned `compare_ieee` run on an unlimited scratch meter over the evaluated
-  operand bits and charge the evaluation meter nothing, and the composition charges at
-  most one `compare_ieee`, for its `totalOrder` part. FSpec FR-148 states that
-  a comparison operator's charges are those of the operations composed, so
-  this is an FSL lead default (FR-397-OQ-1).
-  - The evaluator SHALL charge a width conversion, an exact-to-IEEE conversion
-    and an IEEE-to-exact conversion as FSpec FR-148 and its TC-193 rows F24,
-    F25, F27, F28 and F31 state: an exact-to-IEEE operand sized by its retained
-    coefficient and scale, a NaN width conversion refused for an
-    unrepresentable payload after `ieee.operands` and before
-    `ieee.result-retain` with no flags, and an `ieee_rational_out_of_domain`
-    refusal after `ieee.exact-intermediate` and before `ieee.result-retain`.
-  - The evaluator SHALL charge a negation exactly `ieee.operands` (the width as
-    `integer_bits`, one value occurrence, one work unit) and then
-    `ieee.result-retain` (one work unit, one result unit), under every
-    rounding mode (FSpec FR-148 "Negation", TC-193 F32 and F33).
-  - The evaluator SHALL charge a standalone `numeric_equal` node exactly
-    `ieee.operands` (the width as `integer_bits`, two value occurrences, one
-    work unit) and then `ieee.result-retain` (one work unit, one result unit),
-    as `compare_ieee` does, with no `ieee.exact-intermediate` or `ieee.round`
-    charge, whether or not an operand is a NaN (FSpec TC-193 F17). The
-    numericEqual parts of an ordering composition stay uncharged ("Evaluate
-    once").
-  - A denied charge SHALL end the node in `incomplete` with that charge's
-    `limit_kind`, `limit`, `consumed`, `next_charge` and `charge_point`, and
-    with no bits, no flags, no Boolean and no rational. A conversion that
-    builds no node (an operand already of the target type, or a same-width
-    mode change) charges nothing.
+- **Evaluation bounds.** The evaluator SHALL use `filament_exact` for each
+  IEEE arithmetic, conversion, negation and comparison operation. Each
+  operation preserves its specified value, flags, undefinedness and refusal.
+  Configured value and storage bounds are enforced at the owning operation;
+  a reached bound returns the typed stop record with its setting, bound,
+  needed amount and expression location, without a partial value. A conversion
+  that builds no node leaves the operand's bits and flags unchanged.
 - **Strict admission.** The V2 reader (`filament.checked-package/v2`) SHALL admit the
   package emitted for a unit whose float forms are any of those above.
 - **Clauses.** A state clause may hold the float forms above. Its
@@ -380,21 +332,20 @@ into a float. A float model member of a selected domain package (a field, an ope
 | FR-397-AC-21 | `function neg using v(a: Float64[nearest-even]): Float64[nearest-even] pure { -a }` lowers to one `filament.op.ieee.float64.negate` node with the law `ieee_profile`, no mode and the node `Float64[nearest-even]` as its type; the same over `Float32[toward-zero]` gives `filament.op.ieee.float32.negate`. `-float64(bits: 0x3ff0000000000000)` over a `Float64[nearest-even]` result is `0xbff0000000000000` with the constructor typed `Float64[nearest-even]`; `-float64(bits: 0x0000000000000000)` is `0x8000000000000000`, `-float64(bits: 0x8000000000000000)` is `0x0000000000000000`, `-float64(bits: 0x7ff0000000000001)` is `0xfff0000000000001` with no flag, `-float64(bits: 0xfff8000000000005)` is `0x7ff8000000000005` and `-float32(bits: 0x7f800000)` is `0xff800000`; the same under `Float64[exact]` gives the same bits and no refusal, and `-(-float64(bits: 0x7ff0000000000001))` is `0x7ff0000000000001`. `-a` where a `Float64[toward-zero]` is expected over a `Float64[nearest-even]` parameter refuses `ill_typed`/`type-mismatch`. A state clause holding `-float64(bits: 0x7ff8000000000000) != -float64(bits: 0x7ff8000000000000)` evaluates to `Completed(true)`. | Test (TC-1091) |
 | FR-397-AC-22 | Over `record R { x: Float64[nearest-even]; y: Integer }`, `Option<Float64[nearest-even]>`, `union U { V(Float64[nearest-even]), N }`, `Sequence<Float64[nearest-even]>[0, 2]` and a tuple `(Float32[exact], Integer)`, `=` lowers to one `filament.op.structural.eq` node and `!=` to `filament.op.structural.ne`, each with leaves `operand:0` listing the float leaf with the law `ieee_profile` and mode `null` at the path FSpec FR-322 gives (`["field:x"]`, `["inner"]`, `["member:V", "position:0"]`, `["inner"]` and `["position:0"]`). With `p0` `0x0000000000000000`, `n0` `0x8000000000000000`, `one` `0x3ff0000000000000`, `qnan` `0x7ff8000000000000` and `qnan2` `0x7ff8000000000001`: `R { x: p0, y: 1 } = R { x: n0, y: 1 }` is true, `R { x: qnan, y: 1 } = R { x: qnan, y: 1 }` is false and its `!=` is true, `R { x: p0, y: 1 } = R { x: p0, y: 2 }` is false, `U::V(p0) = U::V(n0)` is true, `U::V(p0) = U::N` is false, the present `qnan` against itself is false, `sequence[p0, one] = sequence[n0, one]` is true, `sequence[qnan] = sequence[qnan]` is false, and the tuple of `Float32` `0x80000000` and `1` equals the tuple of `Float32` `0x00000000` and `1`. A record holding a float and a text field lists both leaves in field order. | Test (TC-1091) |
 | FR-397-AC-23 | Over `Set<Float64[nearest-even]>[0, 2]` parameters, `=` lowers to one `filament.op.structural.eq` node and `!=` to `filament.op.structural.ne`, each with leaves `operand:0` listing the float leaf at the path `["inner"]` with the law `ieee_profile` and mode `null`. Set members match by bit identity and leaves compare by `numericEqual`: with `p0`, `n0`, `qnan` and `qnan2` of FR-397-AC-22, `set[qnan] = set[qnan]` is true, `set[p0] = set[n0]` is false and its `!=` is true, `set[p0, n0] = set[n0, p0]` is true, and `set[qnan] = set[qnan2]` is false; over `Bag<Float64[nearest-even]>[0, 2]`, `bag[qnan] = bag[qnan]` is true and `bag[p0] = bag[n0]` is false; `sequence[qnan] = sequence[qnan]` over `Sequence<Float64[nearest-even]>[0, 2]` stays false. | Test (TC-1091) |
-| FR-397-AC-24 | Source forms (intrinsic names unqualified after `filament::value::ieee::` as in FR-397-AC-7) for the FSpec TC-193 rows that need the callable relations, the fused multiply-add and the ordering operators (QSL-1388; the callable surface is intended-present, not admission-only). With `HEADER` as in FR-397-AC-1 and `p0` `float32(bits: 0x00000000)`, `n0` `0x80000000`: F01 `p0 = n0` is `true`, `filament::value::ieee::bitIdentical(n0, p0)` is `false`, `totalOrder(n0, p0)` is `true` and `totalOrder(p0, n0)` is `false`. F02 over `0x7fc00001` and `0x7fc00002`: `a = a` is `false`, `bitIdentical(a, a)` is `true`, `totalOrder(a, b)` is `true` and `totalOrder(b, a)` is `false`. F02b: `totalOrder(0xffc00002, 0xffc00001)` and `totalOrder(0x7f800001, 0x7fc00001)` are `true`, each with the operands exchanged `false`. F04b over `Float32[nearest-even]` results: `float32(bits: 0x7fc00012) + float32(bits: 0xff800021)` and `fma(float32(bits: 0x3f800000), float32(bits: 0x7fc00012), float32(bits: 0xff800021))` each evaluate to `0x7fc00012` with the `invalid` flag. F05 over `0xff800000`, `0xff7fffff`, `0x7f7fffff` and `0x7f800000`: each ascending pair (`0xff800000` to `0xff7fffff`, `0xff7fffff` to `0x7f7fffff`, `0x7f7fffff` to `0x7f800000`) satisfies `<`, `<=` and `totalOrder` and fails `numericEqual`, the exchanged pair fails `<` and `<=`, `bitIdentical(0x7f800000, 0x7f800000)` is `true` and `bitIdentical(0x7f800000, 0xff800000)` is `false`. F11 `fma(float32(bits: 0x3f800001), float32(bits: 0x3f7ffffe), float32(bits: 0xbf800000))` over a `Float32[nearest-even]` result is `0xa8800000`, while the separately rounded `a * b + c` is `0x00000000`. F20: `numericEqual`, `totalOrder` and `bitIdentical` over a `Float32` and a `Float64`, `a + b` over the same pair, `a + i` over a `Float32[nearest-even]` and an `Int[0, 10]` parameter, and `convert<Decimal[0, 10; 0, 0; nearest-even]>(a)` and `convert<Int[0, 1]>(a)` over a `Float32[nearest-even]` parameter each refuse `ill_typed`/`type-mismatch` at check, so no charge is made. F34 is FR-397-AC-13 at both widths. | Test (TC-1091) |
+| FR-397-AC-24 | Source forms for the FSpec TC-193 rows that need callable relations, fused multiply-add and ordering operators (QSL-1388). The specified signed-zero, NaN, infinity, width-conversion and type-refusal cases produce the listed bits, flags, Booleans and refusals at both widths. | Test (TC-1091) |
 | FR-397-AC-25 | In a unit whose only parameters are `i: Int[0, 10]` and `a: Boolean` (no float form), `filament::value::ieee::sqrt(i)`, `sqrt(i, i)` and `numericEqual(i)` each refuse `invalid_package` with the cause `IeeeProfileNotAdmitted` at the call, and not `ill_typed`/`type-mismatch`; adding one parameter `f: Float64[nearest-even]` to the unit makes `sqrt(i)` and `sqrt(i, i)` refuse `ill_typed`/`type-mismatch` as FR-397-AC-16 states; `sqrt()` refuses `invalid_syntax`/`unexpected-token` at `)` in both units. | Test (TC-1091) |
-| FR-397-AC-26 | Over `p: Float64[nearest-even]` and `q: Float64[nearest-even]`, let `spend(e)` be the meter spend of evaluating the body `e` alone. For each of `sqrt(p) < sqrt(q)`, `sqrt(p) <= sqrt(q)`, `sqrt(p) > sqrt(q)` and `sqrt(p) >= sqrt(q)` and its parameter counterpart (`p < q`, `p <= q`, `p > q`, `p >= q`), `spend(sqrt(p) < sqrt(q)) = spend(p < q) + (spend(sqrt(p)) - spend(p)) + (spend(sqrt(q)) - spend(q))` exactly, so each operand is evaluated once and adds its own extra spend once; under a work limit equal to `spend(sqrt(p) < sqrt(q))` each completes with the FR-397-AC-13 Boolean and one unit below it each is `incomplete`; an evaluator that evaluates an operand more than once adds that extra spend more than once and fails the equality or the limit. With an operand that is a NaN each body gives false, evaluates each operand once and charges `compare_ieee` at most once; no `numericEqual` part of an ordering adds a charge. | Test (TC-1091) |
-| FR-397-AC-27 | Conversion and negation rows (QSL-1655; FSpec TC-193 F24, F25, F27, F28, F31, F32 and F33; FSpec FR-148-AC-9, AC-11 and AC-13). Write `I(i,o,w,r)` as TC-193 does. Each vector of these rows, written as its FR-397 source form (a width conversion as `convert<Float32[m]>(x)` or `convert<Float64[m]>(x)` over a bit constructor, an exact-to-IEEE conversion as `convert<Float32[m]>(e)` over the row's `Rational[..]` or `Decimal[..]` value, an IEEE-to-exact conversion as `convert<Rational[lo, hi; dmin, dmax]>(x)` with the row's target, a negation as `-x`) and evaluated with the row's limit tuple as the meter's remaining budget at that node, gives exactly the row's bits and flags, rational, `Undefined`, refusal or `incomplete` record (`limit_kind`, `limit`, `consumed`, `next_charge`, `charge_point`), and the node's entries in the meter's charge log are the row's charge points in the row's order. In particular: `convert<Float64[nearest-even]>(float32(bits: 0x3f800000))` is `0x3ff0000000000000` with no flags under `I(64,1,4,1)` and `incomplete { limit_kind: integer_bits, limit: 32, consumed: 32, next_charge: 64, charge_point: ieee.exact-intermediate }` under `I(32,1,4,1)` (F24); `convert<Float32[nearest-even]>(float64(bits: 0x7ff8000000400000))` is `refused { code: ieee_nan_payload_not_representable, cause: payload-exceeds-target }` with no flags after `ieee.operands` under `I(64,1,1,0)`, and the signaling `0x7ff0000000400000` gives the same refusal with no `invalid` flag (F25); the `Decimal[0, 100; 0, 2; exact]` value `decimal(100, 2)` converted to `Float32[nearest-even]` is `0x3f800000` under `I(32,1,4,1)` and `incomplete { limit_kind: integer_bits, limit: 6, consumed: 0, next_charge: 7, charge_point: ieee.operands }` under `I(6,1,4,1)` (F28); `convert<Float32[exact]>(float64(bits: 0x3fb999999999999a))` is `refused { code: ieee_not_exact, cause: rounding-required }` with the would-be `{inexact}` after `ieee.round` under `I(64,1,3,1)` and `incomplete { limit_kind: work_units, limit: 2, consumed: 2, next_charge: 1, charge_point: ieee.round }` under `I(64,1,2,1)` (F31); `-x` of each F32 pattern under `nearest-even`, `toward-zero` and `exact` gives the F32 bits with no flag and `-(-x)` the original bits (F32); and `-float32(bits: 0x3f800000)` charges exactly `ieee.operands` then `ieee.result-retain`, is `incomplete { limit_kind: work_units, limit: 1, consumed: 1, next_charge: 1, charge_point: ieee.result-retain }` with `work_units: 1`, and is incomplete at `ieee.operands` with no bits with `value_occurrences: 0` (F33). | Test (TC-1091) |
-| FR-397-AC-28 | IEEE numeric equality charges as `compare_ieee` (QSL-1654; FSpec TC-193 F17, FR-148-AC-7). With `qn` = `float32(bits: 0x7fc00001)` and `one` = `float32(bits: 0x3f800000)`, each of `qn = one`, `filament::value::ieee::numericEqual(qn, one)` and the `numeric_equal` node under `qn != one`, evaluated with `ScalarLimitsV1 { integer_bits: 32, decimal_digits: 0, scale_expansion: 0, text_input_bytes: 0, text_scalars: 0, normalized_scalars: 0, unit_edges: 0, value_occurrences: 2, work_units: 2, result_units: 1 }` as the meter's remaining budget at the node, gives `false` (`true` for `!=`; the `not` of `!=` charges one `boolean.result-retain` after the node, so that budget needs room for it and the whole log of `qn != one` is `ieee.operands`, `ieee.result-retain`, `boolean.result-retain`), and the node's entries in the meter's charge log are exactly `ieee.operands` (32 `integer_bits`, two value occurrences, one work unit) then `ieee.result-retain` (one work unit, one result unit), equal to the log of `filament_exact::compare_ieee` over the same operands; the same holds over `one = one`. With `work_units: 1` the node is `incomplete { limit_kind: work_units, limit: 1, consumed: 1, next_charge: 1, charge_point: ieee.result-retain }` with no Boolean, and with `value_occurrences: 0` it is incomplete at `ieee.operands` with no Boolean. The same over `Float64` constants charges 64 `integer_bits`. An ordering `qn < one` still charges no `numericEqual` part (FR-397-AC-26). | Test (TC-1091) |
+| FR-397-AC-26 | Over `p` and `q` of type `Float64[nearest-even]`, each ordering body `p < q`, `p <= q`, `p > q`, `p >= q`, `sqrt(p) < sqrt(q)`, `sqrt(p) <= sqrt(q)`, `sqrt(p) > sqrt(q)` and `sqrt(p) >= sqrt(q)` computes each operand once and returns the specified IEEE Boolean for ordinary values and NaN operands. The same results hold for the corresponding compositions over parameter and literal operands. | Test (TC-1091) |
+| FR-397-AC-27 | Conversion and negation vectors from FSpec TC-193 F24, F25, F27, F28, F31, F32 and F33 preserve their specified bits, flags, exact rational values, undefined outcomes and typed refusals. When a configured value or storage bound is reached, evaluation returns the named bound stop with its needed amount and expression location, and no partial value. | Test (TC-1091) |
+| FR-397-AC-28 | IEEE numeric equality follows IEEE `numericEqual` semantics for `qn = float32(bits: 0x7fc00001)` and `one = float32(bits: 0x3f800000)`: `qn = one` and `numericEqual(qn, one)` are false, `qn != one` is true, and `one = one` is true. The same holds at Float64 width. If a configured value or storage bound stops an operation, both routes return the same named value/search-limit outcome where parity is required; an ordering composition computes each operand once as FR-397-AC-26 requires. | Test (TC-1091) |
 | FR-397-AC-29 | In `function lt using v(p: Float64[nearest-even], q: Float64[nearest-even]): Boolean pure { -p < -q }` the comparison lowers to two `let`s around the composition, the outer binding `-p` at level 2 and the inner binding `-q` at level 3, each binder a `value`/`parameter` node named `#ieee_operand`; with the body `-p < q` it lowers to one such `let` at level 2, and with `p < q` to none; the checked package of each holds no parameter node whose name begins with `ieee_operand`. | Test (TC-3039) |
-| FR-397-AC-30 | Over `p: Float64[nearest-even]` and `q: Float64[nearest-even]`, each of the bodies `p < q`, `p <= q`, `p > q`, `p >= q`, `-p < -q` and `sqrt(p) <= sqrt(q)` is evaluated on the source route and, from the written bytes of the same unit's compiled package, on the package route (FR-940), with the same remaining budget and inputs, once with `p` and `q` ordinary (`1.0` and `2.0`) and once with `p` the quiet NaN `float64(bits: 0x7ff8000000000001)`. On both routes each body gives the same outcome and the meter's charge logs are equal entry for entry. A package-route evaluator that charges an ordering part one `compare_ieee` adds an entry the source route lacks and fails the equality. | Test (TC-3077) |
-| FR-397-AC-31 | Over `p`, `q` and `r`, each `Float64[nearest-even]`, at the ordinary inputs `1.0`, `2.0` and `3.0` (no NaN, so no part short-circuits), the hand-written body `numericEqual(p, p) and numericEqual(q, q) and (totalOrder(p, q) and not numericEqual(p, q))` charges exactly the log of `p < q` on both routes; the near-miss bodies `numericEqual(p, p) and numericEqual(q, q) and (totalOrder(p, q) and not numericEqual(q, p))` and `numericEqual(p, p) and numericEqual(r, r) and (totalOrder(p, q) and not numericEqual(p, q))` are not ordering compositions and charge one `compare_ieee` for each `numeric_equal` node they reach, on both routes alike; and `p < q and numericEqual(p, p)` charges `p < q`'s log plus exactly one `compare_ieee` for the standalone `numericEqual(p, p)`, on both routes, although the package may hold one node for it and for `p < q`'s part `N(p)`. | Test (TC-3077) |
+| FR-397-AC-30 | The source and package routes return equal completed results for the bodies `p < q`, `p <= q`, `p > q`, `p >= q`, `-p < -q` and `sqrt(p) <= sqrt(q)` with ordinary values (`1.0`, `2.0`) and a quiet NaN operand. | Test (TC-3077) |
+| FR-397-AC-31 | The source and package routes return equal completed Boolean results for the hand-written ordering composition equivalent to `p < q`, for near-miss compositions, and for `p < q and numericEqual(p, p)`. The ordering shape is recognized from checked expression structure; an authored standalone comparison keeps its own semantics. | Test (TC-3077) |
 | FR-397-AC-32 | A unit with no float form and only integer parameters and arithmetic emits no IEEE profile selection and no semantic operation node with the `ieee_profile` law; the package still compiles and emits successfully. | Test (TC-1091) |
 
 ## Rulings
 
 | Question | Ruling | Reason | Reopen when |
 | --- | --- | --- | --- |
-| FR-397-OQ-1, charges of an ordering composition | Lead default (2026-11-04, not an owner answer; Peter may veto): an ordering comparison evaluates each operand once, takes the decision of its `numericEqual` parts from the owned `compare_ieee` on an unlimited scratch meter, charging the evaluation meter nothing for them, and charges at most one `compare_ieee` for its `totalOrder` part ("Evaluate once", FR-397-AC-26). Every other IEEE node charges through `filament_exact` as the Meter bullet states. | The scratch-meter parts read bits already evaluated and retained, so charging three further `compare_ieee` reads would bill the same operands again; FR-397-AC-26 fixes the spend that follows. FSpec FR-148 says only that a comparison operator's charges are the charges of the operations composed, and states no rule for a shared operand. | FSpec FR-148 rules on the charges of a composed comparison; FSL then charges each composed part as that ruling states and amends FR-397-AC-26. |
 
 ## Dependencies
 

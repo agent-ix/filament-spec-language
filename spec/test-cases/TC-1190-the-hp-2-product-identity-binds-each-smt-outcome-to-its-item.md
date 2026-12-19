@@ -38,16 +38,18 @@ Scope: FR-315-AC-12 to FR-315-AC-14, FR-315-AC-49, FR-315-AC-51, FR-315-AC-52, F
    subject.
 2. Repeat step 1's base query at instance `w`; for the clause with
    `fair { weak V::Vault::step }` on `a`; for a subject that differs only in
-   a proof bound; and with a meter of a different budget. Compare each
+   a proof bound; and with different value/search limits, deadlines and
+   cancellation controls. Compare each
    identity and script with step 1's.
 3. Call `HyperProductIdentity::of` and `encode_hyper_query` for
    `NonInterference` with an empty `instance`; with the key `x` over the
    universe `{v}`; for `SavesPower` with its `N` subject over another
    checked package; for the HP-3 clause of FR-315-AC-10; and for
    FR-176-AC-3's liveness clause with an empty `instance`. Call
-   `HyperProductIdentity::of` for `NonInterference` with a `match` conjunct
-   whose evaluation exhausts the request's `meter`, and read the meter's
-   consumed counters. Call both for `NonInterference` as S3 checked it,
+   `HyperProductIdentity::of` for `NonInterference` with a match conjunct
+   whose evaluation would reach its value/search bound, and verify identity
+   construction does not evaluate it or change execution controls. Call both
+   for `NonInterference` as S3 checked it,
    before any package assembled it; for `NonInterference` over a subject
    whose `snapshots` provision lacks an initial state's document; and,
    inside `fsl-replay`'s tests, for the clause altered after S3 so that its
@@ -98,14 +100,14 @@ Tag the tests `#[trace("TC-1190", "FR-315-AC-n")]`,
 - Step 2: instance `w` differs only in `instance()`; the fair clause gives
   byte-equal scripts and an identity that differs in `clause()` and in the
   checked package of `subjects()`, not in `instance()`; the proof-bound
-  subject differs only in `subjects()`; the other meter budget gives an
-  equal identity.
+  subject differs only in `subjects()`; execution controls give equal
+  identities.
 - Step 3: from both calls, with no identity and no script:
   `instance-binding` at the parameter for the empty instance and for `x`;
   `subject-binding` at alias `N`; `hyper-form`; `instance-binding`, not `hyper-body`, for the liveness
-  clause; `product-identity` at the clause for the unassembled clause,
-  with the meter's counters at zero. The `match`-conjunct request returns
-  its identity with every consumed counter at zero. The non-admitting
+  clause; `product-identity` at the clause for the unassembled clause.
+  The `match`-conjunct request returns its identity without evaluating the
+  conjunct or changing execution controls. The non-admitting
   subject gets its identity from `of` and `subject-binding` at alias `V` from
   `encode_hyper_query`; the altered clause gets the same `Fault` from both.
 - Step 4: the crate compiles; all three compile-fail cases fail to compile.

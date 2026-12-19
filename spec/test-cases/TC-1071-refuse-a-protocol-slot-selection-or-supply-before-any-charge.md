@@ -1,18 +1,18 @@
 ---
 id: TC-1071
-title: "Refuse a protocol slot selection or supply before any charge"
+title: "Refuse invalid protocol slot selections and supplies"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-390
     type: verifies
 ---
-# TC-1071: Refuse a protocol slot selection or supply before any charge
+# TC-1071: Refuse invalid protocol slot selections and supplies
 
 ## Description
 
 Verify that S6a refuses a slot that names no expression, a supply that is not
 exactly the slot's sources, and a value that does not fit its binder, each with
-one record and with nothing charged. Scope: FR-390-AC-3 to FR-390-AC-6 and FR-390-AC-68. Rows
+one typed record before evaluation. Scope: FR-390-AC-3 to FR-390-AC-6 and FR-390-AC-68. Rows
 23–25 additionally exercise reference admission after emission and strict
 contract-reader read-back; they do not evaluate the original in-process
 `CheckedPackage`.
@@ -27,10 +27,10 @@ base call for selection and supply rows 1–16 is TC-1070 row 8: slot
 `Refund.retry.relation` with `earlier = Attempt(tally 0)`,
 `later = Attempt(tally 1)`, `target = 5`, `activated = false`. Each refusal row
 changes that call as stated and asserts the refusal's code, cause and locus,
-that the evaluator returned no `Evaluation`, and that every meter counter is
-unchanged. Rows 17–21 instead exercise `Refunds.captures[0]` with the stated
-reference value and observation. Row 22 reruns the unchanged retry base call
-after the refusal cases to prove the same meter remains usable.
+that the evaluator returned no `Evaluation`. Rows 17–21 instead exercise
+`Refunds.captures[0]` with the stated reference value and observation. Row 22
+reruns the unchanged retry base call after the refusal cases to prove the
+selection and supply checks do not alter later call semantics.
 
 Reader-backed rows 23–25 are independent end-to-end calls. Emit fixture E as
 checked-package-v2, strictly admit the emitted package through the contract
@@ -65,11 +65,11 @@ against the reader-backed call, not against the original in-process package.
 | 19 | the slot `Refunds.captures[0]` with `view = n5` and no observation | `Incomplete`: `unavailable_observation`/`missing-required-artifact`, naming `view` |
 | 20 | the slot `Refunds.captures[0]` with the observation marking `nodes` incomplete | `Incomplete`: `incomplete_population`/`incomplete-scope`, naming `nodes` |
 | 21 | the slot `Refunds.captures[0]` with an observation that is a snapshot of another model | FR-106's `invalid_model_binding`/`wrong-model-selection` |
-| 22 | the unchanged base call after rows 1 to 21 on the same meter | evaluates: true, and the meter holds only this call's charges |
+| 22 | the unchanged base call after rows 1 to 21 | evaluates: true |
 | 23 | Emit fixture E as checked-package-v2, strictly read it, admit its observation for selected model `M`, then evaluate `Refunds.captures[0]` from the reader's retained package/view with `view = n5`; the root reference path `[]` names `M::nodes` | `Evaluated` value 5. The call uses the reader-backed view and the same admitted observation; it does not fall back to fixture E's in-process `CheckedPackage`. |
-| 24 | From the same reader-backed setup, supply `view = ghost`, a reference in `M::Node`'s universe, with root path `[]` naming `M::nodes`; `nodes` is complete and does not contain `ghost` | `Refused`, `dangling_reference`/`absent-target-in-complete-population`, at binder `view`; the record identifies `ghost` and `M::nodes`; no `Evaluation` is returned and all meter counters stay unchanged. |
-| 25 | From the same reader-backed setup, supply `view` as a `Node` reference whose universe belongs to a separately admitted foreign model | `Refused`, `foreign_reference`/`foreign-universe`, at binder `view`; the record fields are exactly `required = lowercase-hex(M::Node universe identity)` and `supplied = lowercase-hex(the supplied foreign Node universe identity)`, preserving the cause's actual required/supplied values in that order (FR-390 check 5; FR-100-AC-16); no `Evaluation` is returned and all meter counters stay unchanged. |
-| 26 | From the checked-handoff package of recipe **R**, select `Full`'s `recovery.predicate`; then the same predicate with its `sum` bound by a `let`, and with two nested `count`/`sum` queries, with `forall`, `exists`, `filter`, `map` and an unread binder, and with a genuine `Shape::Circle(sum(...))` case whose `Circle(r)` arm returns `r` and whose `Empty` arm returns `targetFull`; supply the three sources, then add a key for the introduced binder; a unit whose query binder is named `targetFull`, as the source is | strict reader admission succeeds, the sources are `target`, `activated`, `recovered` in each form and never the introduced binder; the case predicate's source list, Boolean outcomes and ordered charges agree on both routes; the extra key refuses `invalid_runtime_input`/`unknown-member` with a zero meter; the checker refuses the shadowing unit as `AmbiguousName` |
+| 24 | From the same reader-backed setup, supply `view = ghost`, a reference in `M::Node`'s universe, with root path `[]` naming `M::nodes`; `nodes` is complete and does not contain `ghost` | `Refused`, `dangling_reference`/`absent-target-in-complete-population`, at binder `view`; the record identifies `ghost` and `M::nodes`; no `Evaluation` is returned. |
+| 25 | From the same reader-backed setup, supply `view` as a `Node` reference whose universe belongs to a separately admitted foreign model | `Refused`, `foreign_reference`/`foreign-universe`, at binder `view`; the record fields are exactly `required = lowercase-hex(M::Node universe identity)` and `supplied = lowercase-hex(the supplied foreign Node universe identity)`, preserving the cause's actual required/supplied values in that order (FR-390 check 5; FR-100-AC-16); no `Evaluation` is returned. |
+| 26 | From the checked-handoff package of recipe **R**, select `Full`'s `recovery.predicate`; then the same predicate with its `sum` bound by a `let`, and with two nested `count`/`sum` queries, with `forall`, `exists`, `filter`, `map` and an unread binder, and with a genuine `Shape::Circle(sum(...))` case whose `Circle(r)` arm returns `r` and whose `Empty` arm returns `targetFull`; supply the three sources, then add a key for the introduced binder; a unit whose query binder is named `targetFull`, as the source is | strict reader admission succeeds, the sources are `target`, `activated`, `recovered` in each form and never the introduced binder; the case predicate's source list, Boolean outcomes and Boolean outcomes agree on both routes; the extra key refuses `invalid_runtime_input`/`unknown-member` without an evaluation; the checker refuses the shadowing unit as `AmbiguousName` |
 
 ## Expected Results
 
@@ -78,7 +78,7 @@ index or binder the row changes. A supply is exactly the slot's sources:
 duplicates, then keys the expression does not read (the forward binder at a
 retry, another template's binder), then missing sources, in that order and in
 ascending level. A value is checked against its binder's type, and a reference
-against the observation. No refusal charges the meter, so the call that follows
+against the observation. A refusal produces no partial evaluation, so the call that follows
 evaluates with the full budget. In rows 23–25, emission and strict reading
 must succeed before the supplied-reference cases begin. The evaluated call
 uses the trusted reader's retained package/view, and the observation is FR-106
@@ -89,4 +89,4 @@ required and supplied universe identities, represented as lowercase
 hexadecimal strings, in the correspondingly named record fields (FR-100-AC-16;
 FR-106's admitted record is retained by FR-390). The positive case proves a
 valid reader-backed reference still evaluates; the two negative cases assert
-the exact refusal catalog code, cause, binder locus and zero-charge boundary.
+the exact refusal catalog code, cause, binder locus and no-partial-result behavior.

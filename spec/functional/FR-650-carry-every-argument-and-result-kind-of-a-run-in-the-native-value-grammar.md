@@ -109,14 +109,14 @@ refusal or incomplete category. A Population argument retains its native
 form; its returned members use the canonical set and reference forms.
 
 Canonical reference argument conversion and execution SHALL borrow the same
-supplied-value run, retaining its counters, original argument index and
-preorder position. Reference catalog work and result-reference encoding SHALL
-charge `work_units` on the normalization owner that admitted the actual
-declaration, at `reference.catalog` or `reference.result`. Snapshot admission
+supplied-value run, retaining its bounds, original argument index and
+preorder position. Reference catalog construction and result-reference
+encoding SHALL be bounded by the normalization owner's storage and discrete
+visit limits at `reference.catalog` or `reference.result`. Snapshot admission
 SHALL retain each model's original owner; selecting a declaration SHALL NOT
-substitute the first model's owner or create a fresh allowance. A denied
-charge SHALL preserve its typed normalization refusal and charge point.
-With no snapshot, canonical output SHALL NOT spend model-normalization work
+substitute the first model's owner or create a fresh allowance. A stop SHALL
+preserve its typed cause and needed amount without reporting a kernel charge
+point. With no snapshot, canonical output SHALL NOT spend model-normalization visits
 or construct a reference catalog; its borrowed writer retains physical
 allocation admission.
 
@@ -487,10 +487,10 @@ function id_opt using v(a: Option<Int[0, 9]>): Option<Int[0, 9]> pure { a }
 | FR-650-AC-15 | Over the healthy current snapshot, `sameIdentity` called with `a` a canonical reference whose `universe` is replaced by `{"package":"other/package","path":["ConfigVersion"],"ordinal":0}` refuses `foreign_reference`/`foreign-universe` at stage `call`, exit 20, message `reference conversion IncompatibleUniverse at /universe`, with `details` exactly `{"path":"/universe"}` and no result document. An FR-651 `items` request whose `call` selection of `sameIdentity` names the healthy current snapshot's observation key as `snapshot`, with `a` and `b` both canonical references to `child`, completes `{"kind":"completed","value":{"type":"boolean","value":true}}` in that item's `result.outcome`, exit 0. | Test |
 | FR-650-AC-18 | Through the public run command, canonical Integer, Boolean, Text, Sequence and Set arguments complete with canonical values; a 23-digit integer remains exact, `4/6` completes as `2/3`, an empty sequence and one at its maximum retain order, and a set supplied as 3 then 1 completes as 1 then 3. A call with no arguments also writes its result canonically. | Test |
 | FR-650-AC-19 | The public run command refuses an untagged integer, a bare integer, a tagged integer with noncanonical decimal spelling, an unknown member, and an out-of-domain integer, each with exit 20. Request and dependent-byte exhaustion remain incomplete with no completed value. | Test |
-| FR-650-AC-20 | Genuine canonical argument membership and execution each fit a supplied admission-work limit independently, but their combined work on the same supplied run exceeds it and returns the typed supplied-value limit refusal. Reference codec conversion retains its separately cumulative conversion-work counter on that same run. | Test |
-| FR-650-AC-21 | A genuine checked-call reference catalog exhausts its original normalization owner's remaining work allowance and returns `NormalizationIncomplete` at `reference.catalog`, retaining the configured limit, prior consumption and denied charge. | Test |
+| FR-650-AC-20 | Genuine canonical argument membership and execution each fit the supplied-value input bounds independently; a value exceeding a size bound returns the typed limit refusal with setting, bound and needed size. Reference conversion uses its separately bounded conversion input. | Test |
+| FR-650-AC-21 | A genuine checked-call reference catalog that exceeds its normalization owner's storage or discrete-visit bound returns a stop at `reference.catalog`, retaining setting, bound and needed count or bytes. | Test |
 | FR-650-AC-22 | A checked-package call over a genuine admitted snapshot accepts a canonical reference and returns that same canonical reference; feeding the result into another package call completes unchanged after the original program file is removed. The catalog and writer use the same snapshot admission's retained normalization owners. | Test |
-| FR-650-AC-23 | A call with no models and no snapshot completes with its canonical value when `model.work_units` is zero; canonical output does not introduce model work into that value-only call. | Test |
+| FR-650-AC-23 | A call with no models and no snapshot completes with its canonical value when no model-normalization owner exists; canonical output does not introduce model-normalization work into that value-only call. | Test |
 | FR-650-AC-24 | A function parameter typed by a model record value type whose field is typed by an alias of `ix://filament/unit/ms` under `max` `3`: an argument holding `3 ms` there completes, and one holding `4 ms` refuses at stage `call` with `invalid_runtime_input`/`invalid-value` and `details` `{"position": 0, "path": "/record/fields/d", "constraint": C, "keyword": "max", "bound": "3"}`, `C` the constraint's identity. | Test (TC-1702) |
 | FR-650-AC-25 | FR-650-AC-24's function run through the command with canonical arguments, over the source and from the compiled package's handoff directory: `3 ms` completes and `4 ms` refuses with `details.path` `/fields/0/value`. A canonical set element, map value, tuple component or variant component beyond the bound refuses at its position in the canonical value the caller wrote. | Test (TC-1702) |
 

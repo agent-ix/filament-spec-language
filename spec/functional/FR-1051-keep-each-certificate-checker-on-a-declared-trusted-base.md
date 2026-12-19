@@ -133,7 +133,7 @@ without claiming a certificate route:
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay` | One original request for refinement and assumption evidence. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay` | The same safety boundary with assumption evidence. |
 | `fsl_replay_settle::settle::zone_check::settle_zone_check` | Concrete scope metadata, original timed selection and independent replay. |
-| `fsl_replay_settle::model_check::task_settle::settle_task_counterexample` | Original checked task request DATA, one independent replay under the caller's meter, identity and cancellation, and private terminal issuance with original-owner context retention. |
+| `fsl_replay_settle::model_check::task_settle::settle_task_counterexample` | Original checked task request DATA, one independent replay under the caller-owned finite value, storage and discrete search bounds, identity, cancellation and finite deadline, and private terminal issuance with original-owner context retention. |
 | `fsl_replay_settle::settle::plugin::plugin_counterexample_record` | Original admitted replay job DATA, one existing independent replay under its caller resources and private plugin terminal issuance; supplied replay observations do not cross this entry. |
 | `fsl_replay_settle::settle::zone_check::settle_timed_refinement` | Concrete scope metadata and one native refinement request. |
 | `fsl_replay_settle::model_check::step_safety::settle_step_records` | Initial evidence bound to the original SMT Base query. |
@@ -548,16 +548,17 @@ These exact operations evaluate checked inputs or carry their typed
 outcomes. They do not read producer search state or process-global state:
 
 - `fsl_eval::automaton::policy::StepPolicy::new` — compiles a policy from the checked temporal clause supplied by the checker.
-- `fsl_eval::automaton::policy::StepPolicy::compare_states` — compares the checker-supplied policy states under the supplied evaluation meter.
-- `fsl_eval::automaton::policy::StepPolicy::copy_states` — copies supplied policy monitor states under the supplied evaluation meter for the producer/search-side checked plan reader.
+- `fsl_eval::automaton::policy::StepPolicy::compare_states` — compares the checker-supplied policy states under caller-owned finite value and storage bounds and the cancellation handle; a reached bound returns its typed common stop.
+- `fsl_eval::automaton::policy::StepPolicy::copy_states` — copies supplied policy monitor states for the producer/search-side checked plan reader under its owner storage bound and the caller's finite deadline/cancellation; a denied reservation preserves its typed stop.
 - `fsl_eval::semantic_incomplete::snapshot` — reads only the catalog code and occurrence index from its passed incomplete-cause value, copies the catalog strings, and retains that same cause as the source; it reads no producer cache, search state or global state.
 - `fsl_eval::value::collections::ValueCollectionHalt::from` — converts a passed evaluator stop into a typed collection halt.
-- `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value and charges the supplied meter for its value occurrences.
-- `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and supplied meter, returning the existing typed collection outcome.
-- `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under the supplied meter; it creates a fresh evaluator over checked package data and reads no producer search state or global state.
+- `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value under the owner's finite storage bound and caller-owned value-size bounds; a denied reservation returns the common typed stop.
+- `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and caller-owned value bounds, returning the existing typed collection outcome or common stop.
+- `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under caller-owned value/storage bounds and the finite deadline/cancellation handle; it creates a fresh evaluator over checked package data, reads no producer search state or global state and preserves common typed stops.
 
-The invoking reader's own copies, storage and scalar operations use its
-original ledger. A refused charge retains the original denial.
+The invoking reader reserves copies against its owner storage bound, applies
+the caller's value bounds and polls its finite deadline/cancellation handle.
+A denied allocation or value operation preserves its original typed stop.
 
 - `fsl_eval::automaton::policy_native::append_policy_stamp` — appends the caller's original timestamp under its storage allowance.
 - `fsl_eval::automaton::policy_native::append_policy_state` — appends the supplied state under the original storage allowance.
@@ -833,7 +834,7 @@ these selections again in its actual subject.
   between a typed value and its canonical bytes; C-2 a builder that
   assembles a document from members its caller already computed; C-3 an
   accessor that returns a member, or a reference to one, without computing
-  it; C-4 a constructor of limits, meters or refusal codes. A function that
+  it; C-4 a constructor of limits or refusal codes. A function that
   derives a member value is in no codec class. A codec function may be
   named by both checker code and producer code: the one-type rule keeps it
   shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
@@ -860,11 +861,11 @@ these selections again in its actual subject.
   A checker of a reset policy SHALL independently admit its Reset/Identity
   action form and retain the decoded native action; this codec grants no
   `Schedule::of`, general action parser or source-key derivation permission.
-  The budgeted reader borrows the caller's original identity policy,
-  reservation/work admission and cancellation handle; it creates no meter,
-  policy default or ledger. Its listing supplies no caller-funding or
-  first-denial qualification. This classification does not qualify physical allocation or change the
-  enclosing operation's byte bounds, original accounting or cancellation.
+  The bounded reader borrows the caller's original identity policy, byte
+  reservation and cancellation handle; it creates no policy default or
+  additional caller resource allowance. Its listing supplies no caller-funding or first-denial
+  qualification. This classification does not qualify physical allocation or
+  change the enclosing operation's byte bounds or cancellation.
 - A check entry is a public function of checker code that returns a
   checker's verdict on a certificate, witness or counterexample, and SHALL
   belong to at least one route.

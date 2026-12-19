@@ -39,13 +39,13 @@ as FR-1010 and FR-1021 state.
   refuse as FSpec FR-823 "Selection" states at `/request/synthesis/declaration`.
 - With a value synthesis selected, FSL SHALL refuse `initial`, `policy` and
   `dwell_grid` `unknown-member` at their `/request/synthesis` pointers, read
-  `limits` as the closed `{max_candidates, max_work}` object of the
-  `synthesis.*` settings, and read `accounting` and `deadline_ms` as FR-1010
-  reads them.
+  `limits` as the closed `{max_candidates}` object of the `synthesis.*`
+  settings, and read the finite deadline and cancellation as FR-1010 reads
+  them.
 - The synthesizer SHALL read the declaration only from the selected node
-  (FR-1036), charge one `synthesis.max_candidates` unit per enumerated value
-  and one `synthesis.max_work` unit per block or objective evaluation, and
-  write `candidate` and `objective.value` in FSpec FR-181's typed value form.
+  (FR-1036), count each enumerated value once against
+  `synthesis.max_candidates`, and write `candidate` and `objective.value` in
+  FSpec FR-181's typed value form. Expression evaluation has no separate limit.
 
 ## Acceptance Criteria
 

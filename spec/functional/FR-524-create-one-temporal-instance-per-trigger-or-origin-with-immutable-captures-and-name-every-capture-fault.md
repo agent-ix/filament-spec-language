@@ -128,15 +128,18 @@ An `Activation`: a `disposition`, the `instances` and the updated `ledger`.
   is `Unavailable` (FR-516).
 - A contradiction refusal: `invalid_runtime_input`/`invalid-value` carrying
   `contradicted_identity` (the trigger or origin identity bytes). The evidence
-  call reports it as `Err(CallFailure::Admission)` with an empty charge log.
+  call reports it as `Err(CallFailure::Admission)` with no result or ledger
+  mutation.
 - A surplus-capture refusal: `invalid_runtime_input`/`invalid-value` carrying
   `surplus_capture_identity` (the delivery or origin identity bytes) and
   `surplus_capture_index` (the index of the first capture fact beyond the clause's
   declared captures). It is malformed
   input, not a fault of an activation, and the evidence call reports it as
-  `Err(CallFailure::Admission)` with an empty charge log.
-- A counter or meter stop while establishing instances is not an error and not a
-  fault: the evidence call reports it as an `Incomplete` result (FR-516, FR-523).
+  `Err(CallFailure::Admission)` with no result or ledger mutation.
+- When a caller-owned stage limit denies an instance-establishment step, the
+  evidence call reports an `Incomplete` result with the common `LimitReached`
+  diagnostic (FR-516, FR-523). This is neither an admission error nor an
+  activation fault.
 
 No output holds a truth value.
 
@@ -194,8 +197,8 @@ No output holds a truth value.
 - The evaluator SHALL refuse a delivery or an origin that carries more capture
   facts than the clause declares captures, with the surplus-capture refusal, and
   SHALL NOT ignore the surplus facts.
-- The evaluator SHALL examine the refusals of the whole call before it charges
-  anything: first the contradiction check over every delivery or origin in list
+- The evaluator SHALL examine the refusals of the whole call before it performs
+  stage work: first the contradiction check over every delivery or origin in list
   order, and only when none contradicts, the surplus-capture check over every
   delivery or origin in list order. A call that carries both refusals returns the
   contradiction refusal.
@@ -248,21 +251,20 @@ No output holds a truth value.
 - The evaluator SHALL NOT narrow the evaluated interval to the valuations that
   remain.
 
-### Charges
+### Discrete stage usage
 
-- The evaluator SHALL charge one `temporal.visit` (`evaluation_steps`) for each
-  delivery or origin it resolves.
-- The evaluator SHALL charge one `temporal.visit` for each capture it establishes.
-- The evaluator SHALL charge one `evicted` visit for each hit: each evicted record
-  it finds to match a capture or a valuation it consults. A consultation that finds
-  no matching record charges nothing, and a fault or stop at the first hit ends the
-  consultation, so an instance or an evaluation charges at most one.
-- The evaluator SHALL charge one `instances` unit for each instance it creates in
-  the call and one `captures` unit for each capture it retains (FR-523). An
-  instance that the ledger already retains, a delivery with a false guard and an
-  instance whose activation faulted are not created in the call and charge no
-  `instances` unit, although the call's `instances` output lists the retained and
-  the faulted ones.
+- Caller-owned stage limits govern `evaluation_steps`, `instances`, `captures`
+  and `visited` through FR-523. Their usage records the specified delivery/origin
+  resolutions, capture establishments and evicted-record consultations. These
+  are discrete stage counts, not an aggregate cross-call scalar.
+- A new instance contributes one to `instances`; each retained capture
+  contributes one to `captures`. A ledger-retained instance, a false-guard
+  delivery and a faulted instance do not contribute to `instances`, although the
+  call's `instances` output can list retained and faulted instances.
+- Each matching evicted record actually examined contributes one visit as
+  defined by FR-523. A no-match lookup contributes none. Limits are checked
+  before the denied operation; a stop reports `Incomplete` with `LimitReached`
+  and performs no denied operation.
 
 ### Dispositions of a scope with no instance
 
@@ -291,7 +293,7 @@ No output holds a truth value.
 | FR-524-AC-3 | A second delivery of `t1` under another receipt with an equal payload creates no second instance and adds its receipt after the first in `t1`'s provenance. | Test (TC-1319) |
 | FR-524-AC-4 | The capture environment of `t1` is byte-equal before and after the AC-3 delivery. | Test (TC-1319) |
 | FR-524-AC-5 | Two deliveries of `t1` with different payloads, passed to `activate`, return the contradiction refusal with `contradicted_identity` `t1`, and the retained environment is unchanged. | Test (TC-1319) |
-| FR-524-AC-6 | Through `evaluate_temporal_evidence`, a request whose `deliveries` hold `t1` twice with different payloads returns `Err(CallFailure::Admission)` with an empty charge log. | Test (TC-1319) |
+| FR-524-AC-6 | Through `evaluate_temporal_evidence`, a request whose `deliveries` hold `t1` twice with different payloads returns `Err(CallFailure::Admission)` and no result or ledger mutation. | Test (TC-1319) |
 | FR-524-AC-7 | Two deliveries equal in timestamp, receipt, payload and captures and different in one identity byte create two instances. | Test (TC-1319) |
 | FR-524-AC-8 | Over a clause `on origin`, two admitted origins `o1` and `o2` create two instances that do not alias, and re-evaluating `o1` does not split it. | Test (TC-1319) |
 | FR-524-AC-9 | Two origins `o1` with different payloads return the contradiction refusal naming `o1`. | Test (TC-1319) |
@@ -311,17 +313,17 @@ No output holds a truth value.
 | FR-524-AC-23 | A capture initializer that reads a capture written after it is refused at S3 and no clause node is emitted; FR-337-AC-8 owns this refusal and its test. | Test (TC-1267) |
 | FR-524-AC-24 | An evicted required valuation returns `Incomplete` naming the evicted subject with no truth. | Test (TC-1319) |
 | FR-524-AC-25 | The same trace as AC-24 with the valuation present evaluates the whole interval. | Test (TC-1319) |
-| FR-524-AC-26 | A call with two deliveries and one capture each charges `evaluation_steps` 2 for the deliveries, 2 for the captures, `instances` 2 and `captures` 2 for the activation. | Test (TC-1319) |
+| FR-524-AC-26 | A call with two deliveries and one capture each reports stage usage `evaluation_steps` 2 for the deliveries, 2 for the captures, `instances` 2 and `captures` 2 for the activation. | Test (TC-1319) |
 | FR-524-AC-27 | A closed scope with admitted evidence and no instance-creating delivery reports `Inactive`, and an open scope reports `Unknown(open)`. | Test (TC-1319) |
 | FR-524-AC-28 | `Missing` trigger evidence reports `Unknown(missing)` and `Refused` evidence reports `Unknown(refused)`, whatever the closure. | Test (TC-1319) |
 | FR-524-AC-29 | A closed scope with an incomplete trigger record and no instance reports `Unknown(open)` with incomplete completeness. | Test (TC-1319) |
 | FR-524-AC-30 | No disposition of AC-27 to AC-29 carries a truth value or evaluates a position. | Test (TC-1319) |
 | FR-524-AC-31 | Through `evaluate_temporal_evidence` with no delivery, no origin and `trigger` `None`, the activation states of FR-516-AC-2 equal the dispositions of AC-27 and AC-28, and a faulted assessed instance reports `Unavailable`. | Test (TC-1319) |
 | FR-524-AC-32 | Over a clause `on origin` with one capture, an origin that supplies one `Value` capture creates one instance with that capture in its environment, an origin that supplies none reports an `ActivationFault` naming the capture with `Missing`, and an origin whose capture is `WrongType` reports `Refused`. | Test (TC-1319) |
-| FR-524-AC-33 | A delivery or an origin that supplies one capture fact more than the clause declares returns the surplus-capture refusal naming its identity and the index of the surplus fact, through `activate` and through `evaluate_temporal_evidence` as `Err(CallFailure::Admission)` with an empty charge log, and no instance of the call is created. | Test (TC-1319) |
+| FR-524-AC-33 | A delivery or an origin that supplies one capture fact more than the clause declares returns the surplus-capture refusal naming its identity and the index of the surplus fact, through `activate` and through `evaluate_temporal_evidence` as `Err(CallFailure::Admission)`, with no result or ledger mutation and no instance of the call created. | Test (TC-1319) |
 | FR-524-AC-34 | A call with a guard-`None` delivery `t1`, a guard-`Some(false)` delivery `t2` and a healthy delivery `t3` lists `t1` as `Unavailable` and `t3` as `Active` in `instances`, and does not list `t2`. | Test (TC-1319) |
-| FR-524-AC-35 | A call with a ledger holding `t1`, a redelivery of `t1`, one healthy new delivery `t2` and one faulted new delivery `t3` charges `instances` 1, lists three instances, and returns a ledger holding `t1`, `t2` and `t3`, with `t3` an `Unavailable` entry without a capture environment. | Test (TC-1319) |
-| FR-524-AC-36 | An instance whose first capture and second capture are both in `evicted` charges one `evicted` visit, and a retained-valuation lookup that matches one evicted record charges one `evicted` visit, and one that matches none charges none. | Test (TC-1319) |
+| FR-524-AC-35 | A call with a ledger holding `t1`, a redelivery of `t1`, one healthy new delivery `t2` and one faulted new delivery `t3` reports `instances` usage 1, lists three instances, and returns a ledger holding `t1`, `t2` and `t3`, with `t3` an `Unavailable` entry without a capture environment. | Test (TC-1319) |
+| FR-524-AC-36 | An instance whose first capture and second capture are both in `evicted` reports one `visited` unit for the matching evicted record; a retained-valuation lookup that matches one evicted record reports one, and one that matches none reports none. | Test (TC-1319) |
 | FR-524-AC-37 | A later call with the ledger of AC-35 that delivers `t3` again with an equal payload and complete captures adds the receipt, reports the retained fault, evaluates no initializer and keeps `t3` `Unavailable`; with a different payload it returns the contradiction refusal. | Test (TC-1319) |
 | FR-524-AC-38 | A call that carries a contradiction on `t1` and a surplus capture on `t2` returns the contradiction refusal naming `t1`; the same call without the contradiction returns the surplus-capture refusal with `surplus_capture_identity` `t2` and `surplus_capture_index` equal to the declared capture count. | Test (TC-1319) |
 | FR-524-AC-39 | An open scope with no instance returns `Unknown(open)` carrying `Failed` under `execution` `Failed` and `Completed` under `execution` `Completed`; `Unknown(missing)` and `Unknown(refused)` carry it likewise; `Inactive` carries neither, and the reported disposition kind is the same for both values. | Test (TC-1319) |

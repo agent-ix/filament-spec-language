@@ -31,10 +31,10 @@ trips. Scope: FR-750-AC-12, FR-750-AC-13 and FR-750-AC-14.
    eventually [0, *] holds(h.v > 1) }`, then with `fair Moving::Stopped;`,
    then with `fair Moving::Stopped;` and the `Moving -> Stopped` reset
    `v <= 1/2`. Run FR-450-AC-8's recursive-call guard
-   with an unexhausted meter as a provider `refuted` trace, as a
+   with sufficient value and storage limits as a provider `refuted` trace, as a
    `solver-inconclusive` trace and as a replay request.
-3. Run FR-450-AC-7's trace under a `work_units` bound of 10 through analyze
-   and through a replay request.
+3. Run FR-450-AC-7's trace with a finite value or storage limit below the
+   amount required by evaluation, through analyze and through a replay request.
 4. Read FR-750-AC-7's process `expression-form` entry through
    `read_entry(entry, counterexamples, graph, claim, wire)`, its `locus` the
    division's emitted node id; repeat with the division's checked-graph index
@@ -73,8 +73,9 @@ trips. Scope: FR-750-AC-12, FR-750-AC-13 and FR-750-AC-14.
   `ReplayParity(HybridTrace(NotExact{counterexample}))`, `SolverInconclusive`
   with `exact` `not-exact`, and a replay row `inconclusive` with the
   `not-exact` disagreement.
-- Step 3: `incomplete`, `LimitReached{work_units, 10, accounting.work_units}`;
-  the replay row `incomplete` with that limit.
+- Step 3: `incomplete`, with a typed value or storage stop naming its setting,
+  bound, needed amount and evaluation locus; the replay row is `incomplete`
+  with the same stop.
 - Step 4: `Unsupported` with `v`'s flow site in `Moving` and the division's
   `TermLocus`, decoded through the wire graph, never `NotRead`; then
   `invalid_result`/`invalid-value` at `/diagnostic/detail/locus` four times
