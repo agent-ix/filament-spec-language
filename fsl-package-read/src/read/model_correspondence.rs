@@ -5,7 +5,7 @@ use filament_contract_model::{
     CheckedModelCorrespondenceMember, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
     CheckedTerm, LiteralKind, ScalarTypeForm,
 };
-use filament_exact::{EffectiveId, OriginalDeclarationKey};
+use filament_exact::{Bounds, EffectiveId, OriginalDeclarationKey, Stop, StorageBudget};
 use fsl_semantics::model::key::{
     EffectiveDeclarationPreimage, Fact, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
@@ -19,7 +19,11 @@ use ix_trace_rs::implements;
 /// Only admitted model-correspondence nodes are considered.
 #[ix_trace_rs::string_edge]
 #[implements("FR-400-AC-14", "FSpec-FR-322-AC-553")]
-pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
+pub(super) fn read(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<EffectiveDeclarationPreimage>, Failure> {
     let mut rows = Vec::new();
     for node in package.graph().nodes() {
         if node.node_tag().as_ref() != CheckedNodeTag::Correspondence.as_wire()
@@ -33,7 +37,7 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
             members,
         } = node.resolved_body()
         else {
-            return Err(());
+            return Err(Failure::Malformed);
         };
         let literal_kinds = literal_types
             .iter()
@@ -47,6 +51,8 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
             members: members.as_slice(),
             literal_kinds: &literal_kinds,
             at: 0,
+            bounds,
+            storage,
         };
         let mut model_rows = Vec::new();
         for _ in 0..cursor.count_bounded()? {
@@ -55,41 +61,60 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
             model_rows.push(preimage);
         }
         if cursor.at != members.len() {
-            return Err(());
+            return Err(Failure::Malformed);
         }
-        let declarations = model_rows
-            .iter()
-            .cloned()
-            .map(|preimage| ViewEntry {
-                effective_id: preimage.identity(),
-                preimage,
+        let mut declarations = Vec::with_capacity(model_rows.len());
+        for preimage in &model_rows {
+            declarations.push(ViewEntry {
+                effective_id: preimage.identity(bounds, storage)?,
+                preimage: preimage.clone(),
                 visible: true,
-            })
-            .collect::<Vec<_>>();
+            });
+        }
         // Parent identities are meaningful only within the selected model
         // projection that emitted this node. Validate kind, owner and
         // original against that admitted selected-model declaration set.
         Links::new(&declarations).map_err(|_| ())?;
-        rows.extend(model_rows);
+        for preimage in model_rows {
+            rows.push((preimage.identity(bounds, storage)?, preimage));
+        }
     }
-    rows.sort_by_key(EffectiveDeclarationPreimage::identity);
-    if rows
-        .windows(2)
-        .any(|pair| pair[0].identity() == pair[1].identity())
-    {
-        return Err(());
+    rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+    if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(Failure::Malformed);
     }
-    Ok(rows)
+    Ok(rows.into_iter().map(|(_, preimage)| preimage).collect())
+}
+
+/// Why the correspondence rows were not read: a shape the grammar does not
+/// admit, or the caller's stop.
+pub(super) enum Failure {
+    Malformed,
+    Stopped(Stop),
+}
+
+impl From<()> for Failure {
+    fn from((): ()) -> Self {
+        Self::Malformed
+    }
+}
+
+impl From<Stop> for Failure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 struct Cursor<'a> {
     members: &'a [CheckedModelCorrespondenceMember],
     literal_kinds: &'a [LiteralKind],
     at: usize,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl Cursor<'_> {
-    fn next(&mut self) -> Result<(LiteralKind, &CheckedModelCorrespondenceMember), ()> {
+    fn next(&mut self) -> Result<(LiteralKind, &CheckedModelCorrespondenceMember), Failure> {
         let term = self.members.get(self.at).ok_or(())?;
         self.at += 1;
         let type_ref = usize::try_from(term.type_ref).map_err(|_| ())?;
@@ -97,18 +122,18 @@ impl Cursor<'_> {
         Ok((kind, term))
     }
 
-    fn text(&mut self) -> Result<String, ()> {
+    fn text(&mut self) -> Result<String, Failure> {
         let (kind, literal) = self.next()?;
         if kind != LiteralKind::Text {
-            return Err(());
+            return Err(Failure::Malformed);
         }
         literal.value.as_str().map(str::to_owned).ok_or(())
     }
 
-    fn integer(&mut self) -> Result<usize, ()> {
+    fn integer(&mut self) -> Result<usize, Failure> {
         let (kind, literal) = self.next()?;
         if kind != LiteralKind::Integer {
-            return Err(());
+            return Err(Failure::Malformed);
         }
         literal
             .value
@@ -119,33 +144,33 @@ impl Cursor<'_> {
             .map_err(|_| ())
     }
 
-    fn count(&mut self) -> Result<usize, ()> {
+    fn count(&mut self) -> Result<usize, Failure> {
         self.integer()
     }
 
-    fn count_bounded(&mut self) -> Result<usize, ()> {
+    fn count_bounded(&mut self) -> Result<usize, Failure> {
         let count = self.count()?;
         if count > self.members.len().saturating_sub(self.at) {
-            return Err(());
+            return Err(Failure::Malformed);
         }
         Ok(count)
     }
 
     #[ix_trace_rs::string_edge]
-    fn optional_effective_id(&mut self) -> Result<Option<EffectiveId>, ()> {
+    fn optional_effective_id(&mut self) -> Result<Option<EffectiveId>, Failure> {
         let marker = self.text()?;
         if marker == "none" {
             return Ok(None);
         }
         if marker != "some" {
-            return Err(());
+            return Err(Failure::Malformed);
         }
         let mut depth = 1usize;
         loop {
             match self.text()?.as_str() {
                 "some" => depth = depth.checked_add(1).ok_or(())?,
                 "none" => break,
-                _ => return Err(()),
+                _ => return Err(Failure::Malformed),
             }
         }
 
@@ -154,23 +179,29 @@ impl Cursor<'_> {
         let mut identity = None;
         for _ in 0..depth {
             let original = self.original_key()?;
-            identity = Some(EffectiveId::new(identity, original));
+            identity = Some(crate::exact::effective_id(
+                identity.as_ref(),
+                original,
+                self.bounds,
+                self.storage,
+            )?);
         }
         Ok(identity)
     }
 
-    fn original_key(&mut self) -> Result<OriginalDeclarationKey, ()> {
-        Ok(OriginalDeclarationKey::new(self.text()?, self.text()?))
+    fn original_key(&mut self) -> Result<OriginalDeclarationKey, Failure> {
+        let (package, node) = (self.text()?, self.text()?);
+        Ok(crate::exact::original_key(&package, &node, self.bounds, self.storage)?)
     }
 
-    fn declaration(&mut self) -> Result<filament_checked::key::DeclarationKey, ()> {
+    fn declaration(&mut self) -> Result<filament_checked::key::DeclarationKey, Failure> {
         Ok(filament_checked::key::DeclarationKey {
             package: self.text()?,
             node: self.text()?,
         })
     }
 
-    fn preimage(&mut self) -> Result<EffectiveDeclarationPreimage, ()> {
+    fn preimage(&mut self) -> Result<EffectiveDeclarationPreimage, Failure> {
         let owner_effective_type = self.optional_effective_id()?;
         let original = self.declaration()?;
         let fact_count = self.count_bounded()?;
@@ -186,14 +217,14 @@ impl Cursor<'_> {
     }
 
     #[ix_trace_rs::string_edge]
-    fn fact(&mut self) -> Result<Fact, ()> {
+    fn fact(&mut self) -> Result<Fact, Failure> {
         let ordinal = self.integer()?;
         let rule = match self.text()?.as_str() {
             RULE_QUALIFY_ID => RULE_QUALIFY,
             RULE_INHERIT_ID => RULE_INHERIT,
             RULE_SUBSET_ID => RULE_SUBSET,
             RULE_REDEFINE_ID => RULE_REDEFINE,
-            _ => return Err(()),
+            _ => return Err(Failure::Malformed),
         };
         let input_count = self.count_bounded()?;
         let mut inputs = Vec::with_capacity(input_count);
