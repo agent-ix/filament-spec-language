@@ -222,6 +222,39 @@ mod charged_build_tests {
         assert_eq!(built, 2);
         assert_eq!(budget.used(), 2);
     }
+
+    /// `precondition_cases` over a two-vector parameter domain under a bound
+    /// of one builds one vector and refuses the second before building it.
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn precondition_cases_refuse_the_vector_over_the_bound_unbuilt() {
+        use super::super::ModelSystem;
+        use super::VECTORS_BUILT;
+        use crate::simulation::expansion::ExpansionLimit;
+        use crate::simulation::model::contract::ContractClauseKind;
+        use crate::simulation::sampled::world::{gate, initial, World};
+
+        let world = World::new(&gate("true", "self.up = x", ""));
+        let system: ModelSystem<'_> = world.system_within(1);
+        let state = initial(&system);
+        let clause = system
+            .contract_clauses()
+            .into_iter()
+            .find(|clause| clause.kind == ContractClauseKind::Precondition)
+            .expect("the gate declares a precondition");
+
+        VECTORS_BUILT.with(|built| built.set(0));
+        let stopped = system.precondition_cases(&state, clause.identity);
+        assert_eq!(
+            stopped.err().map(|stop| stop.limit),
+            Some(Some(ExpansionLimit::MaxCandidates))
+        );
+        assert_eq!(
+            VECTORS_BUILT.with(std::cell::Cell::get),
+            1,
+            "the second vector is refused before it is built"
+        );
+    }
 }
 
 /// The complete constant set proved by an operation's checked `ensures`,
@@ -550,12 +583,20 @@ fn charged_build<T>(
     build()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many argument vectors [`arguments_of`] has built on this thread.
+    static VECTORS_BUILT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// The argument vector `digits` selects from `domains`, by parameter name.
 fn arguments_of(
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
 ) -> Result<Vec<(String, Value)>, ExpansionStop> {
+    #[cfg(test)]
+    VECTORS_BUILT.with(|built| built.set(built.get() + 1));
     application
         .declaration
         .parameters()
@@ -1244,15 +1285,8 @@ pub(super) fn precondition_cases(
     let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
-        let args = arguments_of(application, &domains, &digits)?;
-        cases.push(precondition_case(
-            walk,
-            row,
-            application,
-            clause,
-            args,
-            budget,
-        )?);
+        let args = charged_build(budget, || arguments_of(application, &domains, &digits))?;
+        cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
 }
@@ -1276,27 +1310,19 @@ pub(super) fn precondition_case_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(Vec::new());
     };
-    Ok(vec![precondition_case(
-        walk,
-        row,
-        application,
-        clause,
-        args,
-        budget,
-    )?])
+    budget.charge()?;
+    Ok(vec![precondition_case(walk, row, application, clause, args)?])
 }
 
 /// The precondition `clause` of `application` at `row` and the argument
-/// vector `args`, counted against `budget`.
+/// vector `args`, which the caller has already counted.
 fn precondition_case(
     walk: &Walk<'_, '_>,
     row: &Row,
     application: &Application,
     clause: &ClauseInfo,
     args: Vec<(String, Value)>,
-    budget: &mut CandidateCount,
 ) -> Result<PreconditionCase, ExpansionStop> {
-    budget.charge()?;
     let transition = transition_of(row, application, &args, walk.system.typing())?;
     let verdict = conjunction(walk, &[clause], |info| {
         Ok(pre_observations(walk, info, row, &args))
