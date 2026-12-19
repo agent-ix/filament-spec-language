@@ -19,7 +19,9 @@ use filament_checked::model::operation::OperationKey;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, Identifier, NodeKey, SemanticStop, Stop, StorageBudget, ValueType,
+};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, PropertyForm,
@@ -38,6 +40,7 @@ use super::abstraction::{
     name_parts, AbstractionKey, AbstractionNodeRefusal, CheckedAbstractionRelation, CheckedBinding,
     RustPath,
 };
+use super::exact_ops::Exact;
 use super::lowering::SemanticNode;
 use super::node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
@@ -351,8 +354,9 @@ pub struct GuaranteeClause {
     pub subject: NodeKey,
     /// Every operation of the model subject, by operation name.
     pub operations: Vec<SubjectOperation>,
-    /// `P`'s checked formula.
-    pub formula: CheckedFormula,
+    /// The first operator of `P`'s checked formula outside FSpec FR-380's
+    /// stuttering-invariant fragment, spelled ([`fragment_operator`]).
+    pub fragment_operator: Option<String>,
 }
 
 impl GuaranteeClause {
@@ -624,67 +628,9 @@ impl CheckedImplementationGuarantee {
     }
 
     /// The first operator, in clause order, outside FSpec FR-380's
-    /// stuttering-invariant fragment: an interval operator nested under an
-    /// unbounded one, spelled `operator[lower,upper]`. The checked formula
-    /// has no previous operator, so none is named.
+    /// stuttering-invariant fragment ([`fragment_operator`]).
     pub fn fragment_operator(&self) -> Option<String> {
-        use filament_checked::model::temporal::BinaryTemporal;
-        use filament_checked::model::temporal::CheckedInterval;
-        use filament_checked::model::temporal::UnaryTemporal;
-        use filament_semantic_value::bound::TemporalUpper;
-        let nodes = self.clause.formula.nodes();
-        let mut under = vec![false; nodes.len()];
-        for (index, node) in nodes.iter().enumerate() {
-            let here = under.get(index).copied().unwrap_or(false);
-            let (name, interval) = match node {
-                FormulaNode::Unary {
-                    operator, interval, ..
-                } => (
-                    match operator {
-                        UnaryTemporal::Eventually => "eventually",
-                        UnaryTemporal::Always => "always",
-                        UnaryTemporal::Once => "once",
-                        UnaryTemporal::Historically => "historically",
-                    },
-                    interval,
-                ),
-                FormulaNode::Binary {
-                    operator, interval, ..
-                } => (
-                    match operator {
-                        BinaryTemporal::Until => "until",
-                        BinaryTemporal::Release => "release",
-                        BinaryTemporal::Since => "since",
-                        BinaryTemporal::Triggered => "triggered",
-                    },
-                    interval,
-                ),
-                _ => ("", &None),
-            };
-            let temporal = !name.is_empty();
-            let open = match interval {
-                None => true,
-                Some(CheckedInterval::Steps(steps)) => steps.upper() == TemporalUpper::Open,
-                Some(CheckedInterval::Timed(_)) => false,
-            };
-            let unbounded = temporal && open;
-            if here && temporal && !open {
-                let spelled = match interval {
-                    Some(CheckedInterval::Steps(steps)) => match steps.upper() {
-                        TemporalUpper::Finite(upper) => format!("[{},{}]", steps.lower(), upper),
-                        TemporalUpper::Open => format!("[{},*]", steps.lower()),
-                    },
-                    Some(CheckedInterval::Timed(_)) | None => String::new(),
-                };
-                return Some(format!("{name}{spelled}"));
-            }
-            for operand in node.operands() {
-                if let Some(slot) = under.get_mut(operand.index()) {
-                    *slot = here || unbounded;
-                }
-            }
-        }
-        None
+        self.clause.fragment_operator.clone()
     }
 
     /// The premise slots FSpec FR-490 "Derived items" derives, in its order:
@@ -692,8 +638,20 @@ impl CheckedImplementationGuarantee {
     /// frames, the environment slots (the listed members, then for a
     /// liveness `P` one unfilled slot per `F_P` constraint no scheduling
     /// member names), for a liveness `P` the no-divergence slots, then the
-    /// fairness correspondences.
-    pub fn slots(&self, package: &str) -> Vec<GuaranteeSlot> {
+    /// fairness correspondences. Node spellings are formed under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when a node spelling exceeds a limit, storage
+    /// cannot be reserved or the work is cancelled.
+    pub fn slots(
+        &self,
+        package: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<GuaranteeSlot>, Stop> {
+        let exact = Exact::new(bounds, storage);
         let liveness = self.clause.is_liveness();
         let mut fairness: Vec<FairnessConstraint> = self
             .clause
@@ -702,12 +660,13 @@ impl CheckedImplementationGuarantee {
             .map(|entry| entry.constraint.clone())
             .collect();
         fairness.sort();
-        let subject = self.clause.subject.to_string();
+        let subject = exact.key_text(&self.clause.subject)?;
+        let relation = exact.key_text(&self.relation)?;
         let contract = |correspondence: Correspondence| SlotKey {
             node: self.key.clone(),
             package: package.to_owned(),
             ordinal: 0,
-            subject: format!("implementation of {}", self.relation),
+            subject: format!("implementation of {relation}"),
             claim: self.key.clone(),
             family: DeclarationFamily::RelationClaim,
             kind: Capability::OperationContract,
@@ -859,7 +818,7 @@ impl CheckedImplementationGuarantee {
                 );
             }
         }
-        slots
+        Ok(slots)
     }
 
     /// The checked-graph node `G` is emitted as (FSpec FR-490), and the
@@ -1025,6 +984,50 @@ pub(crate) fn declaration_origin(name: &str) -> String {
     format!("guarantee {name}")
 }
 
+/// Why one guarantee check ended: its refusal, or the kernel stop that ends
+/// every remaining check.
+enum Failure {
+    Refused(GuaranteeRefusal),
+    Stopped(Stop),
+}
+
+impl From<GuaranteeRefusal> for Failure {
+    fn from(refusal: GuaranteeRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<Stop> for Failure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl Failure {
+    /// The refusal as the inner result, the stop as the outer error.
+    fn split<T>(checked: Result<T, Self>) -> Result<Result<T, GuaranteeRefusal>, Stop> {
+        match checked {
+            Ok(value) => Ok(Ok(value)),
+            Err(Self::Refused(refusal)) => Ok(Err(refusal)),
+            Err(Self::Stopped(stop)) => Err(stop),
+        }
+    }
+}
+
+/// `refusal` as the failure of a guarantee check.
+fn refused<T>(refusal: GuaranteeRefusal) -> Result<T, Failure> {
+    Err(Failure::Refused(refusal))
+}
+
+/// `text` as an identifier, or `None` when it is not one.
+fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
+    if !filament_exact::is_identifier(text, bounds, storage)? {
+        return Ok(None);
+    }
+    Identifier::construct(text.to_owned(), bounds, storage).map(Some)
+}
+
 impl SourceCheckedGraph {
     /// FSpec FR-490: the unit's checked `guarantee` declarations, in
     /// declaration order.
@@ -1049,29 +1052,37 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// Each declaration's first refusal, in declaration order.
+    /// Each declaration's first refusal, in declaration order. The outer
+    /// error is the kernel [`Stop`] that ended the checks, with the index of
+    /// the declaration it stopped.
     pub(super) fn check_declared_guarantees(
         &self,
-    ) -> Result<Vec<CheckedImplementationGuarantee>, Vec<(usize, GuaranteeRefusal)>> {
+        exact: Exact<'_>,
+    ) -> Result<
+        Result<Vec<CheckedImplementationGuarantee>, Vec<(usize, GuaranteeRefusal)>>,
+        (usize, Stop),
+    > {
         let mut checked = Vec::new();
         let mut refusals = Vec::new();
         for (index, form) in self.guarantee_forms.iter().enumerate() {
-            match self.check_guarantee(form) {
+            match self.check_guarantee(form, exact) {
                 Ok(guarantee) => checked.push(guarantee),
-                Err(refusal) => refusals.push((index, refusal)),
+                Err(Failure::Refused(refusal)) => refusals.push((index, refusal)),
+                Err(Failure::Stopped(stop)) => return Err((index, stop)),
             }
         }
-        if refusals.is_empty() {
+        Ok(if refusals.is_empty() {
             Ok(checked)
         } else {
             Err(refusals)
-        }
+        })
     }
 
     fn check_guarantee(
         &self,
         form: &GuaranteeDeclarationForm,
-    ) -> Result<CheckedImplementationGuarantee, GuaranteeRefusal> {
+        exact: Exact<'_>,
+    ) -> Result<CheckedImplementationGuarantee, Failure> {
         let internal = |invariant| {
             GuaranteeRefusal::Internal(InternalFault::new("check.guarantee", invariant))
         };
@@ -1098,7 +1109,7 @@ impl SourceCheckedGraph {
         // Check 3.
         let clause = &form.clause;
         if clause_node.clause().profile() != TemporalProfile::InfiniteTrace {
-            return Err(GuaranteeRefusal::ClauseNotInfiniteTrace {
+            return refused(GuaranteeRefusal::ClauseNotInfiniteTrace {
                 clause: clause.name.clone(),
                 span: clause.span,
             });
@@ -1125,19 +1136,19 @@ impl SourceCheckedGraph {
             })
             .collect();
         if !relation_aliases.contains(&alias) {
-            return Err(GuaranteeRefusal::ModelAliasMismatch {
+            return refused(GuaranteeRefusal::ModelAliasMismatch {
                 clause: clause.name.clone(),
                 clause_alias: alias,
                 relation_aliases: relation_aliases.into_iter().collect(),
                 span: clause.span,
             });
         }
-        let facts = self.guarantee_clause(clause_node, alias).ok_or_else(|| {
-            GuaranteeRefusal::ClauseNotModelSubject {
+        let facts = self
+            .guarantee_clause(clause_node, alias, exact.bounds(), exact.storage())?
+            .ok_or_else(|| GuaranteeRefusal::ClauseNotModelSubject {
                 clause: clause.name.clone(),
                 span: clause.span,
-            }
-        })?;
+            })?;
         // Check 4.
         let mut progress = Vec::new();
         let mut environment = Vec::new();
@@ -1147,12 +1158,12 @@ impl SourceCheckedGraph {
             match member {
                 GuaranteeMemberForm::Progress(member) => {
                     let (context, operation) =
-                        self.resolve_subject_operation(&member.operation, &facts)?;
+                        self.resolve_subject_operation(&member.operation, &facts, exact)?;
                     written_progress.push((&member.operation.name, &member.measure, member.span));
                     progress.push((context, operation, member));
                 }
                 GuaranteeMemberForm::Environment(member) => {
-                    let name = Identifier::new(&member.name.name).map_err(|_| {
+                    let name = identifier(&member.name.name, exact)?.ok_or_else(|| {
                         GuaranteeRefusal::MissingName {
                             what: GuaranteeName::Operation,
                             name: member.name.name.clone(),
@@ -1161,8 +1172,11 @@ impl SourceCheckedGraph {
                     })?;
                     let supplies = match &member.supplies {
                         GuaranteeSuppliesForm::Fairness(constraint) => {
-                            let (context, operation) =
-                                self.resolve_subject_operation(&constraint.operation, &facts)?;
+                            let (context, operation) = self.resolve_subject_operation(
+                                &constraint.operation,
+                                &facts,
+                                exact,
+                            )?;
                             Supplies::Fairness {
                                 kind: super::temporal_clause::checked_kind(constraint),
                                 granularity: super::temporal_clause::checked_granularity(
@@ -1230,7 +1244,7 @@ impl SourceCheckedGraph {
             .as_ref()
             .ok_or_else(|| internal("guarantee-relation-is-checked"))?;
         let relation_node = self
-            .abstraction_nodes(relation)
+            .abstraction_nodes(relation, exact)?
             .map_err(
                 |reason| match super::abstraction::classify_node_refusal(reason) {
                     Err(fault) => GuaranteeRefusal::Internal(fault),
@@ -1243,7 +1257,7 @@ impl SourceCheckedGraph {
             .relation()
             .key();
         let key = self
-            .guarantee_node_key(&form.name.name)
+            .guarantee_node_key(&form.name.name, exact)?
             .ok_or_else(|| internal("guarantee-node-is-keyed"))?;
         let refusal = self.unbound_elements(clause_node, &facts, relation);
         Ok(CheckedImplementationGuarantee {
@@ -1265,53 +1279,86 @@ impl SourceCheckedGraph {
         })
     }
 
-    /// The structural key of the node of the guarantee named `name`.
-    pub(super) fn guarantee_node_key(&self, name: &str) -> Option<NodeKey> {
-        super::derived_node_key(
+    /// The structural key of the node of the guarantee named `name`: `None`
+    /// when the name forms no node key.
+    pub(super) fn guarantee_node_key(
+        &self,
+        name: &str,
+        exact: Exact<'_>,
+    ) -> Result<Option<NodeKey>, Stop> {
+        let formed = super::derived_node_key(
             self.checked().package_name(),
             super::node_key::NodeTag::Correspondence,
             "implementation_guarantee",
             vec![filament_exact::PathSegment::Text(name.to_owned())],
             0,
-        )
-        .ok()
+            exact.bounds(),
+            exact.storage(),
+        );
+        match formed {
+            Ok(key) => Ok(Some(key)),
+            Err(Stop::Semantic(SemanticStop::NodeKey(_))) => Ok(None),
+            Err(stop) => Err(stop),
+        }
     }
 
     /// The checked facts of the clause `node`, whose subject is in model
     /// alias `alias`: `None` for a clause that is not over a model subject.
+    /// Names and operation lookups are formed under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when a lookup exceeds a limit, storage cannot be
+    /// reserved or the work is cancelled.
     pub fn guarantee_clause(
         &self,
         node: &TemporalClauseNode,
         alias: String,
-    ) -> Option<GuaranteeClause> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<GuaranteeClause>, Stop> {
+        let exact = Exact::new(bounds, storage);
         let checked = node.clause();
-        let form = checked.property_form()?;
-        let ValueType::Reference(subject) = &checked.over().1 else {
-            return None;
+        let Some(form) = checked.property_form() else {
+            return Ok(None);
         };
-        let subject_node = self.object_node_of(subject)?;
+        let ValueType::Reference(subject) = &checked.over().1 else {
+            return Ok(None);
+        };
+        let Some(subject_node) = self.object_node_of(subject) else {
+            return Ok(None);
+        };
         let mut fairness = Vec::new();
         for constraint in checked.fairness() {
-            let (_, context) = self.context_of(&constraint.operation().declaring_type())?;
+            let Some((_, context)) = self.context_of(&constraint.operation().declaring_type())
+            else {
+                return Ok(None);
+            };
+            let Some(operation) = identifier(constraint.operation().name(), exact)? else {
+                return Ok(None);
+            };
             fairness.push(ClauseConstraint {
                 constraint: constraint.clone(),
                 context,
-                operation: Identifier::new(constraint.operation().name()).ok()?,
+                operation,
             });
         }
         let mut operations = Vec::new();
-        for (declaring, operation) in self
-            .scope
-            .operations()
-            .effective(self.scope.types(), subject.clone())
-        {
-            let (_, context) = self.context_of(&declaring)?;
-            operations.push(SubjectOperation {
-                context,
-                operation: Identifier::new(operation.name()).ok()?,
-            });
+        for (declaring, operation) in self.scope.operations().effective(
+            self.scope.types(),
+            subject.clone(),
+            bounds,
+            storage,
+        )? {
+            let Some((_, context)) = self.context_of(&declaring) else {
+                return Ok(None);
+            };
+            let Some(operation) = identifier(operation.name(), exact)? else {
+                return Ok(None);
+            };
+            operations.push(SubjectOperation { context, operation });
         }
-        Some(GuaranteeClause {
+        Ok(Some(GuaranteeClause {
             node: node.identity().clone(),
             name: checked.name().to_owned(),
             form,
@@ -1319,8 +1366,8 @@ impl SourceCheckedGraph {
             alias,
             subject: subject_node,
             operations,
-            formula: checked.formula().clone(),
-        })
+            fragment_operator: fragment_operator(checked.formula()),
+        }))
     }
 
     /// The declaration key and `model`/`object_type` node of the object type
@@ -1344,7 +1391,8 @@ impl SourceCheckedGraph {
         &self,
         name: &NameForm,
         facts: &GuaranteeClause,
-    ) -> Result<(NodeKey, Identifier), GuaranteeRefusal> {
+        exact: Exact<'_>,
+    ) -> Result<(NodeKey, Identifier), Failure> {
         let missing = || GuaranteeRefusal::MissingName {
             what: GuaranteeName::Operation,
             name: name.name.clone(),
@@ -1364,15 +1412,18 @@ impl SourceCheckedGraph {
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
-        } = self
-            .scope
-            .operations()
-            .resolve(self.scope.types(), owner.clone(), parts[2].as_str())
+        } = self.scope.operations().resolve(
+            self.scope.types(),
+            owner.clone(),
+            parts[2].as_str(),
+            exact.bounds(),
+            exact.storage(),
+        )?
         else {
-            return Err(missing());
+            return Err(missing().into());
         };
         let (_, context) = self.context_of(&resolved).ok_or_else(missing)?;
-        let operation = Identifier::new(operation.name()).map_err(|_| missing())?;
+        let operation = identifier(operation.name(), exact)?.ok_or_else(missing)?;
         let wanted = SubjectOperation {
             context: context.clone(),
             operation: operation.clone(),
@@ -1380,7 +1431,7 @@ impl SourceCheckedGraph {
         if facts.operations.contains(&wanted) {
             Ok((context, operation))
         } else {
-            Err(missing())
+            Err(missing().into())
         }
     }
 
@@ -1531,13 +1582,25 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// The first defect, in the reader's order.
+    /// The first defect, in the reader's order, as the inner error. The
+    /// outer error is the kernel [`Stop`] under `bounds` and `storage`.
     #[ix_trace_rs::string_edge]
     pub fn read_implementation_guarantee(
         &self,
         relation: Option<&CheckedAbstractionRelation>,
         read: &ReadGuarantee,
-    ) -> Result<CheckedImplementationGuarantee, GuaranteeRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<CheckedImplementationGuarantee, GuaranteeRefusal>, Stop> {
+        Failure::split(self.read_guarantee(relation, read, Exact::new(bounds, storage)))
+    }
+
+    fn read_guarantee(
+        &self,
+        relation: Option<&CheckedAbstractionRelation>,
+        read: &ReadGuarantee,
+        exact: Exact<'_>,
+    ) -> Result<CheckedImplementationGuarantee, Failure> {
         let internal = |invariant| {
             GuaranteeRefusal::Internal(InternalFault::new("check.guarantee-read", invariant))
         };
@@ -1547,7 +1610,7 @@ impl SourceCheckedGraph {
             span,
         };
         let key = self
-            .guarantee_node_key(&read.name)
+            .guarantee_node_key(&read.name, exact)?
             .ok_or_else(|| internal("guarantee-node-is-keyed"))?;
         // The targets exist, and are of the kind their member needs.
         let clause_name = |node: &TemporalClauseNode| node.clause().name().to_owned();
@@ -1557,40 +1620,34 @@ impl SourceCheckedGraph {
             .iter()
             .find(|node| *node.identity() == read.clause)
         else {
+            let clause = exact.key_text(&read.clause)?;
             return Err(
                 if self.semantic_graph().node(read.clause.clone()).is_some() {
                     GuaranteeRefusal::ClauseNotInfiniteTrace {
-                        clause: read.clause.to_string(),
+                        clause,
                         span: read.spans.clause,
                     }
                 } else {
-                    missing(
-                        GuaranteeName::Clause,
-                        &read.clause.to_string(),
-                        read.spans.clause,
-                    )
-                },
+                    missing(GuaranteeName::Clause, &clause, read.spans.clause)
+                }
+                .into(),
             );
         };
         let name = clause_name(clause_node);
-        let relation = relation.ok_or_else(|| {
-            missing(
+        let missing_relation = || -> Result<GuaranteeRefusal, Stop> {
+            Ok(missing(
                 GuaranteeName::Relation,
-                &read.relation.to_string(),
+                &exact.key_text(&read.relation)?,
                 read.spans.relation,
-            )
-        })?;
-        let relation_key = self
-            .abstraction_nodes(relation)
-            .map_err(|_| {
-                missing(
-                    GuaranteeName::Relation,
-                    &read.relation.to_string(),
-                    read.spans.relation,
-                )
-            })?
-            .relation()
-            .key();
+            ))
+        };
+        let Some(relation) = relation else {
+            return Err(missing_relation()?.into());
+        };
+        let Ok(relation_nodes) = self.abstraction_nodes(relation, exact)? else {
+            return Err(missing_relation()?.into());
+        };
+        let relation_key = relation_nodes.relation().key();
         if relation_key != read.relation {
             return Err(
                 if self.semantic_graph().node(read.relation.clone()).is_some() {
@@ -1598,19 +1655,17 @@ impl SourceCheckedGraph {
                         span: read.spans.relation,
                     }
                 } else {
-                    missing(
-                        GuaranteeName::Relation,
-                        &read.relation.to_string(),
-                        read.spans.relation,
-                    )
-                },
+                    missing_relation()?
+                }
+                .into(),
             );
         }
         if clause_node.clause().profile() != TemporalProfile::InfiniteTrace {
             return Err(GuaranteeRefusal::ClauseNotInfiniteTrace {
                 clause: name,
                 span: read.spans.clause,
-            });
+            }
+            .into());
         }
         let alias = self
             .temporal_subject_aliases
@@ -1620,12 +1675,12 @@ impl SourceCheckedGraph {
                 clause: name.clone(),
                 span: read.spans.clause,
             })?;
-        let facts = self.guarantee_clause(clause_node, alias).ok_or_else(|| {
-            GuaranteeRefusal::ClauseNotModelSubject {
+        let facts = self
+            .guarantee_clause(clause_node, alias, exact.bounds(), exact.storage())?
+            .ok_or_else(|| GuaranteeRefusal::ClauseNotModelSubject {
                 clause: name.clone(),
                 span: read.spans.clause,
-            }
-        })?;
+            })?;
         let in_package = |node: &NodeKey| {
             self.checked
                 .object_nodes()
@@ -1635,7 +1690,7 @@ impl SourceCheckedGraph {
         let mut progress = Vec::new();
         for entry in &read.progress {
             if !in_package(&entry.context) {
-                return Err(missing(
+                return refused(missing(
                     GuaranteeName::Operation,
                     &entry.operation,
                     entry.span,
@@ -1643,8 +1698,9 @@ impl SourceCheckedGraph {
             }
             progress.push(ProgressMember {
                 context: entry.context.clone(),
-                operation: Identifier::new(&entry.operation)
-                    .map_err(|_| missing(GuaranteeName::Operation, &entry.operation, entry.span))?,
+                operation: identifier(&entry.operation, exact)?.ok_or_else(|| {
+                    missing(GuaranteeName::Operation, &entry.operation, entry.span)
+                })?,
                 measure: match &entry.measure {
                     MeasureEntry::Decreases(segments) => {
                         ProgressMeasure::Decreases(RustPath::new(segments.join("::")))
@@ -1668,21 +1724,21 @@ impl SourceCheckedGraph {
                         .cloned()
                         .ok_or_else(|| internal("environment-context-is-admitted"))?;
                     if !in_package(&context) {
-                        return Err(missing(GuaranteeName::Operation, operation, entry.span));
+                        return refused(missing(GuaranteeName::Operation, operation, entry.span));
                     }
                     Supplies::Fairness {
                         kind: match kind.as_str() {
                             "weak" => FairnessKind::Weak,
                             "strong" => FairnessKind::Strong,
-                            _ => return Err(internal("fairness-kind-is-spelled")),
+                            _ => return refused(internal("fairness-kind-is-spelled")),
                         },
                         granularity: match granularity.as_str() {
                             "whole" => FairnessGranularity::Whole,
                             "each" => FairnessGranularity::Each,
-                            _ => return Err(internal("fairness-granularity-is-spelled")),
+                            _ => return refused(internal("fairness-granularity-is-spelled")),
                         },
                         context,
-                        operation: Identifier::new(operation).map_err(|_| {
+                        operation: identifier(operation, exact)?.ok_or_else(|| {
                             missing(GuaranteeName::Operation, operation, entry.span)
                         })?,
                     }
@@ -1695,22 +1751,22 @@ impl SourceCheckedGraph {
                     if self.is_predicate_node(&node) {
                         Supplies::Assumption(node)
                     } else if self.semantic_graph().node(node.clone()).is_some() {
-                        return Err(GuaranteeRefusal::AssumptionNotPredicate {
-                            name: node.to_string(),
+                        return refused(GuaranteeRefusal::AssumptionNotPredicate {
+                            name: exact.key_text(&node)?,
                             span: entry.span,
                         });
                     } else {
-                        return Err(missing(
+                        return refused(missing(
                             GuaranteeName::Assumption,
-                            &node.to_string(),
+                            &exact.key_text(&node)?,
                             entry.span,
                         ));
                     }
                 }
             };
             environment.push(EnvironmentMember {
-                name: Identifier::new(&entry.name)
-                    .map_err(|_| internal("environment-name-is-an-identifier"))?,
+                name: identifier(&entry.name, exact)?
+                    .ok_or_else(|| internal("environment-name-is-an-identifier"))?,
                 supplier: entry.supplier.clone(),
                 supplies,
                 source: entry.span,
@@ -1723,7 +1779,7 @@ impl SourceCheckedGraph {
         };
         for member in &progress {
             if !subject_operation(&member.context, &member.operation) {
-                return Err(missing(
+                return refused(missing(
                     GuaranteeName::Operation,
                     member.operation.as_str(),
                     member.source,
@@ -1736,7 +1792,7 @@ impl SourceCheckedGraph {
             } = &member.supplies
             {
                 if !subject_operation(context, operation) {
-                    return Err(missing(
+                    return refused(missing(
                         GuaranteeName::Operation,
                         operation.as_str(),
                         member.source,
@@ -1814,4 +1870,68 @@ impl SourceCheckedGraph {
             refusal,
         })
     }
+}
+
+/// The first operator, in clause order, of `formula` outside FSpec FR-380's
+/// stuttering-invariant fragment: an interval operator nested under an
+/// unbounded one, spelled `operator[lower,upper]`. The checked formula has no
+/// previous operator, so none is named.
+pub(crate) fn fragment_operator(formula: &CheckedFormula) -> Option<String> {
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use filament_checked::model::temporal::UnaryTemporal;
+    use filament_semantic_value::bound::TemporalUpper;
+    let nodes = formula.nodes();
+    let mut under = vec![false; nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        let here = under.get(index).copied().unwrap_or(false);
+        let (name, interval) = match node {
+            FormulaNode::Unary {
+                operator, interval, ..
+            } => (
+                match operator {
+                    UnaryTemporal::Eventually => "eventually",
+                    UnaryTemporal::Always => "always",
+                    UnaryTemporal::Once => "once",
+                    UnaryTemporal::Historically => "historically",
+                },
+                interval,
+            ),
+            FormulaNode::Binary {
+                operator, interval, ..
+            } => (
+                match operator {
+                    BinaryTemporal::Until => "until",
+                    BinaryTemporal::Release => "release",
+                    BinaryTemporal::Since => "since",
+                    BinaryTemporal::Triggered => "triggered",
+                },
+                interval,
+            ),
+            _ => ("", &None),
+        };
+        let temporal = !name.is_empty();
+        let open = match interval {
+            None => true,
+            Some(CheckedInterval::Steps(steps)) => steps.upper() == TemporalUpper::Open,
+            Some(CheckedInterval::Timed(_)) => false,
+        };
+        let unbounded = temporal && open;
+        if here && temporal && !open {
+            let spelled = match interval {
+                Some(CheckedInterval::Steps(steps)) => match steps.upper() {
+                    TemporalUpper::Finite(upper) => format!("[{},{}]", steps.lower(), upper),
+                    TemporalUpper::Open => format!("[{},*]", steps.lower()),
+                },
+                Some(CheckedInterval::Timed(_)) | None => String::new(),
+            };
+            return Some(format!("{name}{spelled}"));
+        }
+        for operand in node.operands() {
+            if let Some(slot) = under.get_mut(operand.index()) {
+                *slot = here || unbounded;
+            }
+        }
+    }
+    None
 }

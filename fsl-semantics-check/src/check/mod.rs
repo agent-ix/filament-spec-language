@@ -1284,8 +1284,7 @@ pub struct SourceCheckedGraph {
     time_sources: Vec<ModelTimeSource>,
     /// Final declared timed-root keys, in time-source order. A missing checked
     /// model owner leaves the key absent.
-    time_source_root_keys:
-        Vec<Option<Result<filament_exact::NodeKey, filament_exact::Stop>>>,
+    time_source_root_keys: Vec<Option<Result<filament_exact::NodeKey, filament_exact::Stop>>>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
@@ -2684,10 +2683,20 @@ impl SourceCheckedGraph {
         })
     }
     /// Derive each `guarantee` declaration's facts against the relation the
-    /// graph holds.
-    fn derive_guarantees(&mut self) -> Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>> {
-        self.guarantees = self.check_declared_guarantees()?;
-        Ok(())
+    /// graph holds, under `exact`. The outer error is the kernel stop that
+    /// ended the derivation, with the index of the declaration it stopped.
+    fn derive_guarantees(
+        &mut self,
+        exact: exact_ops::Exact<'_>,
+    ) -> Result<Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>>, (usize, filament_exact::Stop)>
+    {
+        match self.check_declared_guarantees(exact)? {
+            Ok(guarantees) => {
+                self.guarantees = guarantees;
+                Ok(Ok(()))
+            }
+            Err(refusals) => Ok(Err(refusals)),
+        }
     }
 
     /// Check `bindings` against `shared` ([`Self::check_abstraction`]) and
@@ -2719,15 +2728,18 @@ impl SourceCheckedGraph {
             .checked_copy(bounds, storage)
             .map_err(|stop| vec![AbstractionRefusal::Stopped(stop)])?;
         graph.abstraction = Some(relation);
-        graph.derive_guarantees().map_err(|found| {
-            found
-                .into_iter()
-                .map(|(_, refusal)| AbstractionRefusal::Guarantee(Box::new(refusal)))
-                .collect::<Vec<_>>()
-        })?;
+        let exact = exact_ops::Exact::new(bounds, storage);
+        graph
+            .derive_guarantees(exact)
+            .map_err(|(_, stop)| vec![AbstractionRefusal::Stopped(stop)])?
+            .map_err(|found| {
+                found
+                    .into_iter()
+                    .map(|(_, refusal)| AbstractionRefusal::Guarantee(Box::new(refusal)))
+                    .collect::<Vec<_>>()
+            })?;
         let relations = graph.retract_step_relations();
         let lowered_relations = graph.step_relation_lowerings.clone();
-        let exact = exact_ops::Exact::new(bounds, storage);
         finish_step_relations(&mut graph, relations, lowered_relations, None, exact).map_err(|found| {
             found
                 .into_iter()
@@ -3371,9 +3383,17 @@ impl SourceCheckedGraph {
     }
 
     /// FR-251: the exact scale of a checked time unit to seconds, or the
-    /// checked reason the name is not a linear time unit.
-    pub fn time_unit_scale(&self, unit: &str) -> Result<&filament_exact::Rational, TimeUnitCause> {
-        self.time_units.scale(unit)
+    /// checked reason the name is not a linear time unit. The lookup runs
+    /// under `bounds` and `storage`; their stop is
+    /// [`TimeUnitCause::Stopped`].
+    pub fn time_unit_scale(
+        &self,
+        unit: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<&filament_exact::Rational, TimeUnitCause> {
+        self.time_units
+            .scale(unit, exact_ops::Exact::new(bounds, storage))
     }
 
     /// The synthetic packages of the unit's own `object` declarations

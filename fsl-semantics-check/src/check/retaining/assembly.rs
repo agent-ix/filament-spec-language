@@ -223,7 +223,8 @@ pub(in crate::check) fn assemble(
             .map_err(|stop| {
                 vec![super::super::stage_exec::stop_refusal(
                     &Location::root(Origin::Expression),
-                    &stop)]
+                    &stop,
+                )]
             })?
             .into_iter()
             .collect(),
@@ -302,7 +303,10 @@ pub(in crate::check) fn assemble(
             &stop,
         )]
     };
-    let (bounds, storage) = (budget.contract_exec.bounds(), budget.contract_exec.storage());
+    let (bounds, storage) = (
+        budget.contract_exec.bounds(),
+        budget.contract_exec.storage(),
+    );
     let evaluation_units =
         filament_exact::StorageBox::admitted(lowered.evaluation_units, bounds, storage)
             .map_err(retained)?;
@@ -499,7 +503,10 @@ fn timed_root_key(
             let authority = fsl_foundation::identifier_mangling::try_module_name(authority)
                 .map_err(|refused| Stop::Semantic(SemanticStop::NodeKey(refused)))?;
             let [identity, timed] = timed_root_name(identity, bounds)?;
-            declared_path([authority.as_str(), identity.as_str(), timed.as_str()], bounds)
+            declared_path(
+                [authority.as_str(), identity.as_str(), timed.as_str()],
+                bounds,
+            )
         })(),
         Owner::ModelRoot(_) => return None,
     };
@@ -874,7 +881,18 @@ fn finish(
     }
     // FSpec FR-490: the unit's `guarantee` declarations check against the
     // relation and the temporal clauses.
-    match graph.derive_guarantees() {
+    let derived = graph
+        .derive_guarantees(super::super::exact_ops::Exact::new(
+            exec.bounds(),
+            exec.storage(),
+        ))
+        .map_err(|(index, stop)| {
+            vec![super::super::stage_exec::stop_refusal(
+                &graph.guarantee_location(index),
+                &stop,
+            )]
+        })?;
+    match derived {
         Ok(()) => {}
         Err(found) => {
             return Err(found
