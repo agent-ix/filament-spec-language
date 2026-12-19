@@ -567,13 +567,6 @@ enum NodeIdentity {
 }
 
 impl NodeIdentity {
-    fn resident_len(&self) -> usize {
-        match self {
-            Self::Memory(bytes) => bytes.len(),
-            Self::Spilled { .. } => 0,
-        }
-    }
-
     fn memory(&self) -> Option<&[u8]> {
         match self {
             Self::Memory(bytes) => Some(bytes),
@@ -5992,6 +5985,20 @@ where
                 }
             }
         }
+        // Charge the logical entry before any spill record is written: the
+        // identity's width and the parent evidence do not change when their
+        // physical copies become a file range or a reconstruction path, so
+        // the retained-bytes limit is the same with spill on and off.
+        let state_identity_len = self
+            .fingerprint
+            .map_or(key.len(), |options| options.bits.byte_len());
+        self.retain(
+            widen(state_identity_len),
+            self.product_identity.len(),
+            &node,
+            &canonical,
+            transition_bytes,
+        )?;
         if spill_exact_key {
             let scratch = match &mut self.scratch {
                 Some(scratch) => scratch,
@@ -6039,12 +6046,6 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
-        self.retain(
-            self.product_identity.len(),
-            &node,
-            &canonical,
-            transition_bytes,
-        )?;
         #[cfg(feature = "test-support")]
         if let Some(observe) = DISCOVERY.with(std::cell::Cell::get) {
             observe(
@@ -6096,27 +6097,28 @@ where
     #[implements("FR-259-AC-7")]
     fn retain(
         &self,
+        state_identity_len: u64,
         product_identity_len: u64,
         node: &Node<S::State, S::TransitionId>,
         canonical: &[BoundedState],
         transition_bytes: usize,
     ) -> Step<()> {
         let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
-        // A race retains its original access evidence independently of the
-        // spill index. Charge the already encoded transition as the payload
-        // proxy, with its fixed layout, only on actual retention.
-        let race_evidence = if self.spill_memory_ceiling_bytes.is_some()
-            && matches!(self.item, Item::Race)
-            && matches!(node.parent, Some((_, ParentStep::Stored(_))))
-        {
+        // Count the logical discovery edge even when the physical node
+        // reconstructs it. The encoded transition supplies the payload
+        // length; a root or terminal stutter has no such edge.
+        let parent_evidence = if matches!(
+            node.parent,
+            Some((_, ParentStep::Stored(_) | ParentStep::Reconstruct { .. }))
+        ) {
             widen(transition_bytes).saturating_add(widen(size_of::<S::TransitionId>()))
         } else {
             0
         };
         let bytes = [
-            race_evidence,
+            parent_evidence,
             // The node's state identity and its composite coalescing key.
-            sequence(node.identity.resident_len(), 1),
+            state_identity_len,
             product_identity_len,
             // The resident node and the equivalent product retain the same
             // monitor and bounded-state widths, even when one is on disk.
@@ -6128,9 +6130,7 @@ where
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.stored_state_bytes(bytes);
-            probe.stored_identity_bytes(
-                sequence(node.identity.resident_len(), 1).saturating_add(product_identity_len),
-            );
+            probe.stored_identity_bytes(state_identity_len.saturating_add(product_identity_len));
         }
         self.charge_retained(bytes)
     }

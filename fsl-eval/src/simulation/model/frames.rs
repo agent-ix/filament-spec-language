@@ -78,15 +78,22 @@ enum OrderedResults {
 
 #[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
 fn order_result_candidates(
-    candidates: Vec<Value>,
+    candidates: impl IntoIterator<Item = Value>,
     typing: Typing<'_>,
 ) -> Result<Vec<Value>, ExpansionStop> {
-    let mut keyed = Vec::with_capacity(candidates.len());
+    // Coalesce equal results as they are keyed, and stop as soon as the
+    // distinct results outnumber the limit: the limit is on distinct results,
+    // so duplicates never count, and no key past it is encoded or retained.
+    let mut distinct = std::collections::BTreeMap::new();
     for value in candidates {
         let bytes = filament_canonical::to_vec(&value_enc(&value, typing), text_limits())
             .map_err(|_| stop(BROKEN))?;
-        keyed.push((bytes, value));
+        distinct.entry(bytes).or_insert(value);
+        if distinct.len() as u128 > RESULT_ORDER_LIMIT {
+            return Err(stop(EXHAUSTED));
+        }
     }
+    let mut keyed: Vec<(Vec<u8>, Value)> = distinct.into_iter().collect();
     let mut incomparable = false;
     keyed.sort_by(|(left_bytes, left), (right_bytes, right)| {
         let value_order = match (left, right) {
@@ -102,10 +109,6 @@ fn order_result_candidates(
     });
     if incomparable {
         return Err(stop(BROKEN));
-    }
-    keyed.dedup_by(|left, right| left.0 == right.0);
-    if keyed.len() as u128 > RESULT_ORDER_LIMIT {
-        return Err(stop(EXHAUSTED));
     }
     Ok(keyed.into_iter().map(|(_, value)| value).collect())
 }
@@ -156,6 +159,68 @@ mod result_order_tests {
                 .collect();
             assert_eq!(bits, expected);
         }
+    }
+
+    /// Distinct results past the limit stop the ordering as soon as the
+    /// limit is crossed: the source is not read to its end, so no later key
+    /// is encoded or retained.
+    #[trace("FSpec-FR-804-AC-9")]
+    #[test]
+    fn ordering_stops_at_the_distinct_result_limit_without_draining_the_source() {
+        let mut pulled = 0_u64;
+        let source = (0_u64..).map(|n| {
+            pulled += 1;
+            Value::Integer(filament_exact::Integer::from(n))
+        });
+        let stopped = order_result_candidates(
+            source.take(10 * super::RESULT_ORDER_LIMIT as usize),
+            Typing::none(),
+        );
+        assert!(stopped.is_err());
+        assert_eq!(pulled, super::RESULT_ORDER_LIMIT as u64 + 1);
+    }
+
+    /// The limit is on distinct results: duplicates beyond it still order.
+    #[trace("FSpec-FR-804-AC-9")]
+    #[test]
+    fn duplicates_do_not_count_toward_the_distinct_result_limit() {
+        let copies = 3 * super::RESULT_ORDER_LIMIT as usize;
+        let source = (0..copies).map(|n| Value::Boolean(n % 2 == 0));
+        let ordered = order_result_candidates(source, Typing::none())
+            .expect("two distinct results fit however often they repeat");
+        assert!(
+            matches!(ordered.as_slice(), [Value::Boolean(false), Value::Boolean(true)]),
+            "{ordered:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod charged_build_tests {
+    use super::super::walk::CandidateCount;
+    use super::charged_build;
+    use ix_trace_rs::trace;
+
+    /// An argument vector over the `max_candidates` bound is never built.
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn a_vector_over_the_candidate_bound_is_not_built() {
+        let mut budget = CandidateCount::new(2);
+        let mut built = 0_u32;
+        for _ in 0..2 {
+            charged_build(&mut budget, || {
+                built += 1;
+                Ok(())
+            })
+            .expect("within the bound");
+        }
+        let refused = charged_build(&mut budget, || {
+            built += 1;
+            Ok(())
+        });
+        assert!(refused.is_err());
+        assert_eq!(built, 2);
+        assert_eq!(budget.used(), 2);
     }
 }
 
@@ -468,6 +533,23 @@ fn argument_domains(
         .ok_or_else(|| stop(BROKEN))
 }
 
+/// Count one argument vector against `budget`, then build it. Every argument
+/// vector counts, enabled or not: a false or undecided precondition would
+/// otherwise let one expansion run unbounded. The count comes first, so a
+/// vector over the `max_candidates` bound is never built, funded or allocated.
+///
+/// # Errors
+///
+/// The candidate-bound stop of [`CandidateCount::charge`], or what `build`
+/// returns.
+fn charged_build<T>(
+    budget: &mut CandidateCount,
+    build: impl FnOnce() -> Result<T, ExpansionStop>,
+) -> Result<T, ExpansionStop> {
+    budget.charge()?;
+    build()
+}
+
 /// The argument vector `digits` selects from `domains`, by parameter name.
 fn arguments_of(
     application: &Application,
@@ -599,12 +681,15 @@ pub(super) fn apply(
         let Some(digits) = digits else {
             break;
         };
-        let (args, argument_origins) = if walk.diagnostic_origin_constructor.is_some() {
-            let (args, origins) = diagnostic_arguments_of(walk, application, &domains, &digits)?;
-            (args, Some(origins))
-        } else {
-            (arguments_of(application, &domains, &digits)?, None)
-        };
+        let (args, argument_origins) = charged_build(budget, || {
+            if walk.diagnostic_origin_constructor.is_some() {
+                let (args, origins) =
+                    diagnostic_arguments_of(walk, application, &domains, &digits)?;
+                Ok((args, Some(origins)))
+            } else {
+                Ok((arguments_of(application, &domains, &digits)?, None))
+            }
+        })?;
         apply_argument(
             walk,
             ApplicationContext {
@@ -670,9 +755,6 @@ fn apply_argument(
     let system = walk.system;
     let preconditions = &clauses.preconditions;
     let postconditions = &clauses.postconditions;
-    // Every argument vector counts, enabled or not: a false or undecided
-    // precondition would otherwise let one expansion run unbounded.
-    budget.charge()?;
     // Accepted diagnostic recommendations consume no transition identity.
     // A genuinely undecided precondition still constructs its original key
     // below, because the returned native finding requires that identity.
@@ -947,15 +1029,12 @@ pub(super) fn visit_operation(
         let domains = argument_domains(walk, application)?;
         let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
         while let Some(digits) = arguments.next_digits() {
-            let args = arguments_of(application, &domains, &digits)?;
+            // Replay selection still accounts for walking the finite
+            // invocation identities that precede its selected one.
+            let args = charged_build(budget, || arguments_of(application, &domains, &digits))?;
             let transition = plan_transition(walk.system, application, &row.reference, &args)?;
             match walk.visit(super::NativeCandidateEvent::Begin(&transition))? {
-                super::NativeCandidateControl::Skip => {
-                    // Replay selection still accounts for walking the finite
-                    // invocation identities that precede its selected one.
-                    budget.charge()?;
-                    continue;
-                }
+                super::NativeCandidateControl::Skip => continue,
                 super::NativeCandidateControl::Continue => {}
                 super::NativeCandidateControl::Stop => return Err(stop(BROKEN).into()),
             }
@@ -1293,6 +1372,8 @@ pub(super) fn apply_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(());
     };
+    // The recorded vector is already in hand; it counts like any other.
+    budget.charge()?;
     apply_argument(
         walk,
         ApplicationContext {

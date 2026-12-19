@@ -47,6 +47,108 @@ mod worker_determinism_tests {
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
     }
 
+    struct RetainedLimit(u64);
+
+    impl fsl_foundation::SettingLimits for RetainedLimit {
+        fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
+            vec![(fsl_foundation::Setting::AnalysisRetainedBytes, self.0)]
+        }
+
+        fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
+            let retained = setting == fsl_foundation::Setting::AnalysisRetainedBytes;
+            if retained {
+                self.0 = bound;
+            }
+            retained
+        }
+    }
+
+    /// Run the counter deadlock check under `allowance` retained bytes and
+    /// return its outcome with the bytes the run paid.
+    fn retained_counter(
+        spill_memory_ceiling_bytes: Option<u64>,
+        fingerprint: Option<FingerprintOptions>,
+        allowance: u64,
+    ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, u64) {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let cancel = Cancel::new();
+        let retained = fsl_foundation::budget::Budget::from_settings(
+            &RetainedLimit(allowance),
+            subject.simulation.limits.meter,
+            &cancel,
+        );
+        let result = check_model_with_probe(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &cancel,
+            false,
+            &retained,
+            #[cfg(feature = "engine-probe")]
+            None,
+            None,
+        )
+        .map(|run| run.outcome);
+        let paid = retained
+            .consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
+            .expect("the retained setting is metered");
+        (result, paid)
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34", "FR-255-AC-40", "TC-3245")]
+    fn retained_bytes_are_charged_the_same_with_spill_on_and_off() {
+        let fingerprint = FingerprintOptions {
+            bits: super::super::FingerprintBits::Bits64,
+            seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32)).expect("fixed seed"),
+        };
+        for fingerprint in [None, Some(fingerprint)] {
+            let (reference, paid) = retained_counter(None, fingerprint, 1_000_000);
+            assert!(matches!(
+                reference.expect("the counter check settles"),
+                ModelCheckOutcome::Violated { .. }
+            ));
+            assert!(paid > 0);
+            for ceiling in [None, Some(1024)] {
+                let (exact, exact_paid) = retained_counter(ceiling, fingerprint, paid);
+                assert!(
+                    matches!(exact, Ok(ModelCheckOutcome::Violated { .. })),
+                    "the exact logical allowance suffices with ceiling {ceiling:?}"
+                );
+                assert_eq!(exact_paid, paid, "ceiling {ceiling:?} pays the same bytes");
+
+                let (short, _) = retained_counter(ceiling, fingerprint, paid - 1);
+                assert!(
+                    matches!(
+                        short,
+                        Ok(ModelCheckOutcome::Stopped {
+                            limit: Some(ReachedLimit {
+                                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                                ..
+                            }),
+                            ..
+                        })
+                    ),
+                    "one byte short stops on the retained limit with ceiling {ceiling:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]
     fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
