@@ -7310,6 +7310,7 @@ impl PackageDeclarations {
         stage_4: AssemblyStage4,
     ) -> Result<Self, AssemblyRefusal> {
         let AssemblyStage0 {
+            bounds,
             execution_points,
             limits,
             model_meter,
@@ -7322,6 +7323,7 @@ impl PackageDeclarations {
             source_object_identity_fields,
             source_owners,
             sources,
+            storage,
             unit,
             ..
         } = stage_0;
@@ -7388,7 +7390,12 @@ impl PackageDeclarations {
         // compound units formed by aliases. Other types contribute only
         // units absent from that authoritative table.
         let mut type_units = names.unit_table.into_inner();
-        type_units.append(types.units().clone());
+        type_units.append(
+            types
+                .units()
+                .checked_copy(bounds, storage)
+                .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?,
+        );
         package.types = types.with_units(type_units);
         package.operations = operations;
         package.operation_clauses = operation_clauses;
