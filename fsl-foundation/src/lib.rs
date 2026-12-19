@@ -28,6 +28,7 @@ pub const APPLICATION_NAME: &str = "filament-spec-language";
 pub mod backend;
 pub mod bound;
 pub mod budget;
+pub mod cache;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
