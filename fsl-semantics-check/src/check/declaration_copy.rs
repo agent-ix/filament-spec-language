@@ -178,3 +178,16 @@ pub(crate) fn operation(
         declaration.clock_result(),
     ))
 }
+
+/// A bounded copy of the clause operation `operation`: its declaring type
+/// kept and its declaration copied as [`operation`] copies it.
+pub(crate) fn clause_operation(
+    operation: &filament_checked::model::operation::ClauseOperation,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<filament_checked::model::operation::ClauseOperation, Stop> {
+    Ok(filament_checked::construct::clause_operation(
+        operation.declaring().clone(),
+        self::operation(operation.declaration(), bounds, storage)?,
+    ))
+}

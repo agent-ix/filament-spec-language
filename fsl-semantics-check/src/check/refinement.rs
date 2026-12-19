@@ -538,22 +538,25 @@ impl RefinementDraft {
     ///
     /// # Errors
     ///
-    /// The reason the refinement has no V2 node.
+    /// The kernel [`Stop`] of minting the id under `exact`; inside it, the
+    /// reason the refinement has no V2 node.
     #[implements("FSpec-FR-322-AC-200")]
-    pub(crate) fn v2_identity(&self) -> Result<NodeKey, RefinementEmissionFailure> {
+    pub(crate) fn v2_identity(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<Result<NodeKey, RefinementEmissionFailure>, Stop> {
         let (Some(_), Some(concrete_subject)) =
             (&self.abstract_subject_node, &self.concrete_subject_node)
         else {
-            return Err(RefinementEmissionFailure::MissingSubject);
+            return Ok(Err(RefinementEmissionFailure::MissingSubject));
         };
-        let rows = self
-            .row_keys
-            .as_ref()
-            .ok_or(RefinementEmissionFailure::MissingRows)?;
+        let Some(rows) = self.row_keys.as_ref() else {
+            return Ok(Err(RefinementEmissionFailure::MissingRows));
+        };
         if !rows.leaves().all(has_v2_spelling) {
-            return Err(RefinementEmissionFailure::Encoding);
+            return Ok(Err(RefinementEmissionFailure::Encoding));
         }
-        crate::check::derived_node_key(
+        match crate::check::derived_node_key(
             self.package_name
                 .as_deref()
                 .unwrap_or_else(|| concrete_subject.package()),
@@ -561,8 +564,14 @@ impl RefinementDraft {
             "refinement",
             vec![filament_exact::PathSegment::Text(self.name.clone())],
             0,
-        )
-        .map_err(|_| RefinementEmissionFailure::Encoding)
+            exact.bounds(),
+            exact.storage(),
+        ) {
+            Ok(key) => Ok(Ok(key)),
+            // A name the path cannot carry has no V2 spelling.
+            Err(Stop::Semantic(_)) => Ok(Err(RefinementEmissionFailure::Encoding)),
+            Err(stop) => Err(stop),
+        }
     }
 
     /// Whether this declaration is in the current V2 emission slice: its

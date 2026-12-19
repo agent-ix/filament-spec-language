@@ -481,7 +481,16 @@ pub(in crate::check) fn build(
         .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
         .map(|function| function.name.clone())
         .collect();
-    let model_tables = model_tables(&models);
+    let model_tables = model_tables(
+        &models,
+        super::super::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+    )
+    .map_err(|stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let model_roots = model_roots(&models)?;
     if let Some((&index, _)) = declarations
         .model_clauses
@@ -1187,13 +1196,16 @@ fn extensions(
 }
 
 /// The tables read out of `models`.
-fn model_tables(models: &[AdmittedModel]) -> ModelTables {
-    let (model_objects, object_types) = model_object_tables(models);
-    let (model_owners, owner_types) = model_owner_tables(models);
-    let model_non_owners = model_non_owner_tables(models);
+fn model_tables(
+    models: &[AdmittedModel],
+    exact: super::super::exact_ops::Exact<'_>,
+) -> Result<ModelTables, filament_exact::Stop> {
+    let (model_objects, object_types) = model_object_tables(models, exact)?;
+    let (model_owners, owner_types) = model_owner_tables(models, exact)?;
+    let model_non_owners = model_non_owner_tables(models, exact)?;
     let model_names = abstraction::model_names(models);
-    let model_populations = model_population_tables(models);
-    let population_bounds = checked_population_bounds(models);
+    let model_populations = model_population_tables(models, exact)?;
+    let population_bounds = checked_population_bounds(models, exact)?;
     let population_keys = population_key_table(models);
     let protocol_population_types = models
         .iter()
@@ -1218,7 +1230,7 @@ fn model_tables(models: &[AdmittedModel]) -> ModelTables {
                 .map(|node| (declaration.clone(), node))
         })
         .collect();
-    ModelTables {
+    Ok(ModelTables {
         model_objects,
         object_types,
         model_owners,
@@ -1231,7 +1243,7 @@ fn model_tables(models: &[AdmittedModel]) -> ModelTables {
         protocol_population_types,
         declaration_keys,
         object_nodes,
-    }
+    })
 }
 
 /// One selection and root per model identity; refuses two different packages

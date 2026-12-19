@@ -97,7 +97,7 @@ fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<Seman
             continue;
         };
         if let Some(component) =
-            synthesis::first_unbounded_component(&declarations.types, &domain_type)
+            synthesis::first_unbounded_component(&declarations.types, domain_type.value_type())
         {
             return Err(vec![SemanticCheckRefusal {
                 location: lowering::synthesis_location(index, &synthesis.name.name),
