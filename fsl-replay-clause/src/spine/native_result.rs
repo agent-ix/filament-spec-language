@@ -509,7 +509,7 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::metered(&incomplete.record));
+                    result.outcome = Some(Outcome::stopped(&incomplete.record));
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
                     let fields = cause

@@ -1695,7 +1695,6 @@ fn run_compiling(
                         clock_rows: emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
                     valuation,
                     tape: None,
                 },
@@ -1727,7 +1726,6 @@ fn run_compiling(
                         clock_rows: emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
                     valuation,
                     tape: None,
                 },
@@ -2255,6 +2253,30 @@ pub(crate) fn interruption_refusal(
         )
 }
 
+/// An `expression` occurrence origin at `ordinal`, built under the context's
+/// limits.
+pub(crate) fn expression_origin(
+    exec: &Exec<'_>,
+    ordinal: u64,
+) -> Result<filament_exact::Origin, filament_exact::Stop> {
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let role = filament_exact::Role::construct("expression".to_owned(), bounds, storage)?;
+    filament_exact::Origin::construct(role, ordinal, bounds, storage)
+}
+
+/// The disposition of a kernel stop met outside an evaluation: a bound,
+/// deadline, cancel or storage stop is the run's `Incomplete` verdict-free
+/// result carrying the context's record; any other kernel stop is a fault.
+pub(crate) fn stop_disposition(exec: &Exec<'_>, stop: filament_exact::Stop) -> ClauseDisposition {
+    match exec.stop_record(stop) {
+        Ok(record) => ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record)),
+        Err(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
+            "temporal",
+            "kernel-construction-stops-at-a-bound",
+        )),
+    }
+}
+
 /// The work count the output owner of a value-invariant item admits: output
 /// preparation counts its own projected nodes and bytes per request (R4), not
 /// kernel charges.
@@ -2652,7 +2674,6 @@ fn evaluate_compiled_selection(
                         clock_rows: compiled.emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
                     valuation: false,
                     tape: None,
                 },
@@ -2684,7 +2705,6 @@ fn evaluate_compiled_selection(
                         clock_rows: compiled.emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: None,
                     valuation: false,
                     tape: None,
                 },
