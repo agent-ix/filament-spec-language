@@ -182,7 +182,7 @@ pub const MEMBERS: [&str; 14] = [
     "obligation_identity",
     "backend",
     "state_environment",
-    "accounting_limits",
+    "value_limits",
     "stage_limits",
     "supplied_limits",
     "object_environment",
@@ -539,20 +539,21 @@ fn decode<E: From<RequestDefect>>(
             .map_err(|error| RequestDefect::new(&pointer, error.to_string()))?;
         stage_limits.insert(setting.clone(), bound);
     }
-    let mut accounting = fsl_replay::AccountingLimits::default();
-    for (counter, bound) in object(&value["accounting_limits"], "/accounting_limits")? {
-        let Some(SettingName::Accounting(setting)) =
-            SettingName::from_name(&format!("accounting.{counter}"))
+    let mut value_limits = fsl_replay::default_value_limits();
+    for (counter, bound) in object(&value["value_limits"], "/value_limits")? {
+        let Some(SettingName::Value(setting)) =
+            SettingName::from_name(&format!("value.{counter}"))
         else {
             return Err(RequestDefect::new(
-                format!("/accounting_limits/{counter}"),
+                format!("/value_limits/{counter}"),
                 "unknown counter",
             )
             .into());
         };
-        accounting.set_bound(
+        fsl_replay::ValueLimitsExt::set_bound(
+            &mut value_limits,
             setting,
-            unsigned(bound, &format!("/accounting_limits/{counter}"))?,
+            unsigned(bound, &format!("/value_limits/{counter}"))?,
         );
     }
     let supplied_limits = optional(&value["supplied_limits"], |value| {
@@ -692,7 +693,7 @@ fn decode<E: From<RequestDefect>>(
         ),
         backend: text(&value["backend"], "/backend")?.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(state_environment),
-        accounting_limits: accounting.0,
+        value_limits,
         stage_limits,
         supplied_limits,
         object_environment: optional(&value["object_environment"], |value| {

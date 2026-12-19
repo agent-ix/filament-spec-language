@@ -166,8 +166,8 @@ pub struct MonitorRecord {
 }
 
 /// FR-643 "Usage": the work a stepping session charged one clause, each
-/// member one FR-109 `ClauseRunUsage` (admission work and evaluation meter
-/// charges).
+/// member one FR-109 `ClauseRunUsage` (admission work and discrete visit
+/// counts).
 #[derive(Clone, Debug, Default)]
 pub struct MonitorUsage {
     /// The work the session charged the clause since it opened: the sum of
@@ -182,7 +182,7 @@ impl MonitorUsage {
     /// The usage after a counted call that charged `step`.
     pub(crate) fn charged(&self, step: fsl_replay::spine::ClauseRunUsage) -> Self {
         let total = &self.cumulative;
-        let mut cumulative = fsl_replay::spine::ClauseRunUsage {
+        let cumulative = fsl_replay::spine::ClauseRunUsage {
             admission_consumed: fsl_semantics::model::observation::AdmissionUsage {
                 document_bytes: total
                     .admission_consumed
@@ -197,24 +197,10 @@ impl MonitorUsage {
                     .values
                     .saturating_add(step.admission_consumed.values),
             },
-            evaluation_admissions: total
-                .evaluation_admissions
-                .saturating_add(step.evaluation_admissions),
             temporal_visits: total.temporal_visits.saturating_add(step.temporal_visits),
             trace_positions: total.trace_positions.saturating_add(step.trace_positions),
             ledger_positions: total.ledger_positions.saturating_add(step.ledger_positions),
-            evaluation_consumed: total.evaluation_consumed.clone(),
         };
-        for (kind, consumed) in &step.evaluation_consumed {
-            match cumulative
-                .evaluation_consumed
-                .iter_mut()
-                .find(|(held, _)| held == kind)
-            {
-                Some((_, sum)) => *sum = sum.saturating_add(*consumed),
-                None => cumulative.evaluation_consumed.push((*kind, *consumed)),
-            }
-        }
         Self { cumulative, step }
     }
 

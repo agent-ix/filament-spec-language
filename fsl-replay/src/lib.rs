@@ -1156,7 +1156,8 @@ pub use identity::PackageId;
 pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
 pub use limits::spine_limits::LimitAboveReader;
 pub use limits::{
-    AccountingLimits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
+    default_value_limits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, ValueLimitsExt,
+    WorkerCounts,
 };
 pub use model_check::counterexample::{
     undefined_finding, ClaimPredicate, ClauseRunCounterexample, ClosureStutter, CounterexampleKind,
@@ -1231,7 +1232,7 @@ pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckInstanceContext, ModelCheckItem, OwnedCheckItem, Translation,
 };
-pub use model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
+pub use model_check::limits::DEFAULT_WITNESS_SEED;
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
