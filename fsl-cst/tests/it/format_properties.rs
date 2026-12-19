@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fsl_cst::cst::{CstElement, CstNode, LosslessCst, TokenClass};
 use fsl_cst::grammar::generate::{covering_derivations, Derivation};
-use fsl_cst::{SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::source::SourceIdentity;
 use fsl_proptest_policy as prop;
 use ix_trace_rs::trace;

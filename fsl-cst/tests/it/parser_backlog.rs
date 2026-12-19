@@ -3,7 +3,7 @@
 //! QSL-2681, QSL-2684, QSL-2685, QSL-2687, QSL-2688) whose owning vectors do
 //! not already pin the behavior exactly.
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteCode, ParsedSource, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

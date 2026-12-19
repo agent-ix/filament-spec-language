@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Model source syntax prerequisites for FR-300/301.
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production, TokenKind};
+use fsl_cst::{CompleteCause, CompleteCode, ParsedSource, Production, SyntaxLimits, TokenKind};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

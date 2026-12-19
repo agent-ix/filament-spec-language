@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-501 and FR-502: the forms on which the standard grammar and the
 //! parser disagreed, each recognized as the standard now states it.
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
