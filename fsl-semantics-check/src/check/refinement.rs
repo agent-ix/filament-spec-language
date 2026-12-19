@@ -3176,6 +3176,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 self.clock_reading,
                 self.declarations.scope,
                 object,
+                Exact::new(cx.exec.bounds(), cx.exec.storage()),
             ) {
                 self.findings.refuse(span, RefinementCause::ClockRead);
                 return None;

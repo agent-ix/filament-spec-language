@@ -534,8 +534,14 @@ impl Lowering<'_> {
                         location,
                     )?
                 };
-                let mut constraints = left.constraints.clone();
-                constraints.extend(right.constraints.iter().cloned());
+                let exact = self.exact();
+                let constraints = left
+                    .constraints
+                    .iter()
+                    .chain(&right.constraints)
+                    .map(|constraint| constraint.copy(exact))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(super::stopped(location))?;
                 let mut binders = left.binders.clone();
                 for binder in &right.binders {
                     if !binders.contains(binder) {
