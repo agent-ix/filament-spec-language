@@ -344,7 +344,6 @@ mod tests {
     use super::*;
     use crate::stop_record::{StopCause, StopNeeded, StopUnit};
 
-    use alloc::vec;
     use filament_exact::{Cancel, CollectionKind, Integer, ValueLimits, ValueType};
     use ix_trace_rs::trace;
 
@@ -362,6 +361,12 @@ mod tests {
             },
             Cancel::new(),
         )
+    }
+
+    /// A leaf built outside the builder owner, as an admitted input is.
+    fn leaf(bytes: &[u8]) -> Value {
+        let input = StorageBudget::new(StorageClass::Retained, u64::MAX);
+        Value::bytes(bytes, &bounds(), &input).expect("an admitted leaf")
     }
 
     fn storage_record(storage: &EvalStorage, bounds: &Bounds, stop: Stop) -> Box<StopRecord> {
@@ -505,7 +510,7 @@ mod tests {
         const LEAF: usize = 1 << 16;
         let occurrences = || {
             (0..16_u8)
-                .map(|byte| Value::Bytes(vec![byte; LEAF]))
+                .map(|byte| leaf(&[byte; LEAF]))
                 .collect()
         };
         let run = |bound| {
@@ -549,11 +554,11 @@ mod tests {
         let bounds = bounds();
         let storage = EvalStorage::new(0, 1 << 12);
         let mut builder = CollectionBuilder::new(storage.builder()).unwrap();
-        builder.push(Value::Bytes(vec![1; 64]), &bounds).unwrap();
+        builder.push(leaf(&[1; 64]), &bounds).unwrap();
         let held = builder.reserved_bytes();
         assert_eq!(storage.builder().budget().live(), held);
         let stop = builder
-            .push(Value::Bytes(vec![2; 1 << 13]), &bounds)
+            .push(leaf(&[2; 1 << 13]), &bounds)
             .expect_err("larger than the bound");
         assert!(matches!(
             stop,

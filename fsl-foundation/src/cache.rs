@@ -3,10 +3,11 @@
 //!
 //! Every entry holds a [`StorageLease`] on the route's cache owner
 //! (`storage.cache_bytes`), reserved before the entry is inserted and
-//! released when it is evicted, replaced or dropped. An entry that does not
-//! fit evicts the oldest entries of this cache, first in first out; when the
-//! cache is empty and the entry still does not fit (other caches share the
-//! owner, or the entry alone exceeds the bound), the entry is skipped. An
+//! released when it is evicted, replaced or dropped. An entry larger than the
+//! owner's free room plus this cache's own bytes (other caches share the
+//! owner, or the entry alone exceeds the bound) is skipped without evicting
+//! anything; any other entry that does not fit evicts the oldest entries of
+//! this cache, first in first out, until it fits. An
 //! optional cache never stops its caller: a skipped entry is recomputed on the
 //! next read, so the answer is the one the caller returns with the cache off,
 //! and a bound of 0 is the cache off. Every hit polls cancellation first (R7,
@@ -50,7 +51,7 @@ pub enum Admission {
 struct Entry<V> {
     value: V,
     sequence: u64,
-    _lease: StorageLease,
+    lease: StorageLease,
 }
 
 /// A first-in-first-out cache whose entries each hold a lease on the route's
@@ -59,6 +60,7 @@ pub struct BoundedCache<K, V> {
     entries: BTreeMap<K, Entry<V>>,
     order: BTreeMap<u64, K>,
     next_sequence: u64,
+    held: u64,
     owner: StorageBudget,
 }
 
@@ -80,6 +82,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
             entries: BTreeMap::new(),
             order: BTreeMap::new(),
             next_sequence: 0,
+            held: 0,
             owner,
         }
     }
@@ -141,13 +144,18 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
     /// `payload` before insertion. `payload` is the entry's heap bytes: the
     /// key's twice, since the lookup and order maps each hold a copy, and the
     /// value's. An entry already under `key` is replaced
-    /// and its bytes released first. Older entries are evicted, oldest first,
-    /// until the reservation fits; an entry that does not fit in an empty
-    /// cache is skipped and dropped.
+    /// and its bytes released first. An entry larger than the owner's free
+    /// room plus this cache's own bytes can never fit and is skipped before
+    /// anything is evicted; otherwise older entries are evicted, oldest
+    /// first, until the reservation fits.
     #[implements("FR-255-AC-75")]
     pub fn insert(&mut self, key: K, value: V, payload: u64) -> Admission {
         self.remove(&key);
         let bytes = Self::entry_bytes(payload);
+        let free = self.owner.bound().saturating_sub(self.owner.live());
+        if bytes > free.saturating_add(self.held) {
+            return Admission::Skipped;
+        }
         let mut evicted = 0;
         let lease = loop {
             if let Ok(lease) = self.owner.reserve(bytes) {
@@ -158,6 +166,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
             }
             evicted += 1;
         };
+        self.held = self.held.saturating_add(bytes);
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1);
         self.order.insert(sequence, key.clone());
@@ -166,7 +175,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
             Entry {
                 value,
                 sequence,
-                _lease: lease,
+                lease,
             },
         );
         Admission::Cached { evicted }
@@ -180,6 +189,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
     {
         let entry = self.entries.remove(key)?;
         self.order.remove(&entry.sequence);
+        self.held = self.held.saturating_sub(entry.lease.bytes());
         Some(entry.value)
     }
 
@@ -187,6 +197,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+        self.held = 0;
     }
 
     /// The cached values, by key. Never polls: for inspection, not reuse.
@@ -210,7 +221,9 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
         let Some((_, key)) = self.order.pop_first() else {
             return false;
         };
-        self.entries.remove(&key);
+        if let Some(entry) = self.entries.remove(&key) {
+            self.held = self.held.saturating_sub(entry.lease.bytes());
+        }
         true
     }
 }
@@ -266,22 +279,32 @@ mod tests {
         assert_eq!(cache.get(&2, Some(&cancel)), Ok(Some(&20)));
         assert_eq!(cache.get(&3, Some(&cancel)), Ok(Some(&30)));
         assert_eq!(cache.insert(4, 40, entry() * 2), Admission::Skipped);
-        assert!(
-            cache.is_empty(),
-            "an oversized entry evicts everything, then skips"
+        assert_eq!(
+            cache.len(),
+            2,
+            "an entry that can never fit is skipped before anything is evicted"
         );
-        assert_eq!(owner.live(), 0);
+        assert_eq!(cache.get(&2, Some(&cancel)), Ok(Some(&20)));
+        assert_eq!(cache.get(&3, Some(&cancel)), Ok(Some(&30)));
+        assert_eq!(owner.live(), entry() * 2);
     }
 
     #[test]
     #[trace("TC-3312", "FR-255-AC-75")]
     fn caches_sharing_one_owner_skip_when_only_the_other_holds_bytes() {
-        let owner = cache_owner(entry());
+        let owner = cache_owner(entry() * 2);
         let mut first = BoundedCache::<u32, u32>::new(owner.clone());
         let mut second = BoundedCache::<u32, u32>::new(owner.clone());
         assert_eq!(first.insert(1, 10, 0), Admission::Cached { evicted: 0 });
-        assert_eq!(second.insert(1, 10, 0), Admission::Skipped);
+        assert_eq!(second.insert(1, 10, 0), Admission::Cached { evicted: 0 });
+        assert_eq!(
+            second.insert(2, 20, entry()),
+            Admission::Skipped,
+            "the room plus this cache's own bytes is too small, so its entry survives"
+        );
+        assert_eq!(second.len(), 1);
         drop(first);
+        second.clear();
         assert_eq!(second.insert(1, 10, 0), Admission::Cached { evicted: 0 });
     }
 
