@@ -645,6 +645,8 @@ mod tests {
             fsl_foundation::Span { start: 0, end: 1 },
             package,
             ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("admitted model");
         let declarations = PackageDeclarations::assemble(
@@ -653,6 +655,8 @@ mod tests {
             unit,
             selected,
             Vec::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("assemble the record's clock-bearing source member");
         let source_model = declarations

@@ -341,6 +341,8 @@ mod tests {
             fsl_foundation::Span { start: 0, end: 1 },
             package(),
             limits,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("the real structural producer admits both member pairs");
         let SelectedModelsParts {
@@ -366,7 +368,7 @@ mod tests {
         let (selected, mut meter, models) = admitted(ModelNormalizationLimits::UNLIMITED);
         let before = meter.consumed(NormalizationLimitKind::WorkUnits);
         let Err(StageDenial::Refused(failures)) =
-            check(&selected, &mut meter, &models, &[], &[], None)
+            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
         else {
             panic!("both actual fields fail both static axes");
         };
@@ -417,7 +419,7 @@ mod tests {
             ..ModelNormalizationLimits::UNLIMITED
         });
         let Err(StageDenial::Incomplete(incomplete)) =
-            check(&selected, &mut meter, &models, &[], &[], None)
+            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
         else {
             panic!("the second pair's owning type charge is unavailable");
         };

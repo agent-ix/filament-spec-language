@@ -38,6 +38,8 @@ mod tests {
             forms,
             SelectedModels::fixture_entries(Vec::new()),
             Vec::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("source clock declarations");
         let exec = crate::check::stage_exec::StageExec::roomy();
@@ -134,25 +136,31 @@ mod tests {
             .into_iter()
             .map(|authority| SourceDeclarationFact {
                 owner: SourceOwner::new(authority, "shared-identity").expect("source owner"),
-                node: NodeKey::new(
+                node: crate::check::test_exact::node_key_of(
                     "checked",
                     vec![filament_exact::PathSegment::Text(authority.to_owned())],
                     0,
                 )
                 .expect("transient typed join key"),
-                name: vec![Identifier::new("W").expect("qualified declaration")],
+                name: vec![crate::check::test_exact::identifier("W")],
                 original: None,
             })
             .collect();
-        let declarations = SourceDeclarations::from_facts(facts).expect("two authenticated units");
+        let declarations = SourceDeclarations::from_facts(facts, crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+            .expect("within the fixture limits")
+            .expect("two authenticated units");
         assert_eq!(
             declarations
-                .row_scope("W")
+                .row_scope("W", crate::check::test_exact::bounds(), crate::check::test_exact::storage())
                 .expect("no global short-name lookup"),
             None
         );
         let error = declarations
-            .row_scope("ix://shared-identity/W")
+            .row_scope(
+                "ix://shared-identity/W",
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
             .expect_err("one full rendering cannot select either authenticated source unit");
         let ClockDeclarationResolutionError::Ambiguous(ambiguity) = error else {
             panic!("ownership ambiguity must retain its typed refusal");
