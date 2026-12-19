@@ -1029,6 +1029,8 @@ mod tests {
             unit,
             vec![m_actor_model()],
             Vec::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
         (text, assembled)
@@ -1266,7 +1268,10 @@ mod tests {
         let [base, delivery, tail, new] = recorded(&graph) else {
             panic!("four channels: {:?}", recorded(&graph));
         };
-        assert_eq!(base.ordering(), &super::CheckedOrdering::Unordered);
+        assert!(matches!(
+            base.ordering(),
+            super::CheckedOrdering::Unordered
+        ));
         assert_eq!(base.delivery(), ChannelDelivery::ExactlyOncePremise);
         assert_eq!(
             base.capacity(),
@@ -1288,18 +1293,28 @@ mod tests {
                 base.name().to_owned(),
                 other.from().to_owned(),
                 other.to().to_owned(),
-                other.carries().clone(),
+                crate::check::test_exact::copied(other.carries()),
                 other.connection().cloned(),
-                other.ordering().clone(),
+                match other.ordering() {
+                    super::CheckedOrdering::Unordered => super::CheckedOrdering::Unordered,
+                    super::CheckedOrdering::Fifo(_) => {
+                        panic!("the fixture channels are unordered")
+                    }
+                },
                 other.delivery(),
                 other.capacity().clone(),
                 other.overflow(),
             )
         };
-        assert_ne!(*base, same_but_place(delivery));
-        assert_ne!(*base, same_but_place(tail));
-        assert_ne!(*base, same_but_place(new));
-        assert_ne!(same_but_place(tail), same_but_place(new));
+        // A checked channel compares by its derived `Debug` form: every field.
+        let text = |channel: &CheckedChannel| format!("{channel:?}");
+        assert_ne!(text(base), text(&same_but_place(delivery)));
+        assert_ne!(text(base), text(&same_but_place(tail)));
+        assert_ne!(text(base), text(&same_but_place(new)));
+        assert_ne!(
+            text(&same_but_place(tail)),
+            text(&same_but_place(new))
+        );
     }
 
     /// FR-509-AC-2/AC-3 (TC-1304): valid u64 intervals are retained as
