@@ -1721,12 +1721,6 @@ impl State {
         cancelled || self.limit.is_some()
     }
 
-    pub(crate) fn remaining_work(&self) -> u64 {
-        self.budget
-            .work_limit()
-            .saturating_sub(self.budget.work_units())
-    }
-
     pub(crate) fn observe_native<T>(&mut self, run: impl FnOnce(&Cancel) -> T) -> T {
         let before = self.cancel.charges();
         let result = run(&self.cancel);

@@ -40,9 +40,7 @@ use super::checked_dispatch::{
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
-use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationLimitKind, NormalizationMeter,
-};
+use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
@@ -328,15 +326,12 @@ impl PackageDeclarations {
         {
             return false;
         }
-        let remaining = state.remaining_work();
         let root = DispatchRoot {
             key: key.clone(),
             closure: GeneralizationClosure::Closed,
         };
-        let (linked, model_work) = state.observe_native(|cancel| {
-            let mut meter =
-                NormalizationMeter::new(limits.with_work_units(remaining.min(limits.work_units)))
-                    .with_cancel(cancel.clone());
+        let (linked, cancelled) = state.observe_native(|cancel| {
+            let mut meter = NormalizationMeter::new(limits).with_cancel(cancel.clone());
             let linked = checked_dispatch_core(
                 view,
                 &root,
@@ -346,20 +341,16 @@ impl PackageDeclarations {
                 &mut meter,
                 self.identity,
             );
-            (linked, meter.consumed(NormalizationLimitKind::WorkUnits))
+            (linked, meter.cancelled())
         });
-        if !state.charge(model_work, 0) {
-            return false;
-        }
         let linked = match linked {
             Ok(linked) => linked,
             Err(DispatchBridgeRefusal::Unlinked(outcome)) => {
-                if let LinkCheckOutcome::Incomplete(limit) = *outcome {
-                    if remaining <= limits.work_units
-                        && limit.limit_kind == NormalizationLimitKind::WorkUnits
-                    {
-                        state.charge(limit.next_charge, 0);
-                    } else {
+                if let LinkCheckOutcome::Incomplete(_) = *outcome {
+                    // A cancelled run stops on the observed cause, which the
+                    // authoring state reports at its next poll; only a reached
+                    // model bound is an incomplete dispatch.
+                    if cancelled.is_none() {
                         state.incomplete_dispatch = true;
                     }
                     return false;

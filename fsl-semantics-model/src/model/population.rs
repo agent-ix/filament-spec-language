@@ -1180,14 +1180,20 @@ pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
             let subsetting_values = values(member, edge.subsetting);
             let subsetted_values = values(member, edge.subsetted);
             for value in subsetting_values {
-                let n = length_amount(subsetted_values.len());
-                if let Err(incomplete) = meter.charge(
-                    AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(n.max(1)),
-                ) {
+                // One visit for the value and one for each value it is compared
+                // with: a hit stops the scan, so the count is the visits made.
+                if let Err(incomplete) = meter
+                    .charge(AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(1))
+                {
                     return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
                 }
                 let mut present = false;
                 for other in subsetted_values {
+                    if let Err(incomplete) = meter.charge(
+                        AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(1),
+                    ) {
+                        return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                    }
                     if same(value, other)? {
                         present = true;
                         break;

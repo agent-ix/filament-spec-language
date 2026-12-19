@@ -8,7 +8,7 @@
 //! and is not reused here, per `value-accounting.md`: "These counters are
 //! independent of `ScalarLimitsV1`."
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 
 /// `ModelNormalizationLimitsV1`. Every member is required; zero is a real
 /// limit and never means unlimited.
@@ -511,7 +511,8 @@ impl NormalizationMeter {
     }
 
     /// This meter, polling `cancel` at every charge (FR-276): a cancelled
-    /// handle denies the charge as an exhausted work budget does.
+    /// handle denies the charge, and the denial is no limit: the caller reads
+    /// the observed cause from [`Self::cancelled`] and reports it as the stop.
     #[must_use]
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.cancel = Some(cancel);
@@ -521,6 +522,14 @@ impl NormalizationMeter {
     /// The configured limits.
     pub fn limits(&self) -> &ModelNormalizationLimits {
         &self.counters.limits
+    }
+
+    /// The cause the polled handle was cancelled with, when it was. A charge
+    /// denied while this is `Some` was denied by the cancellation, not by a
+    /// bound.
+    #[must_use]
+    pub fn cancelled(&self) -> Option<CancelCause> {
+        self.cancel.as_ref().and_then(Cancel::cause)
     }
 
     /// Consumed value of one retained counter. `AncestorSteps` belongs to
