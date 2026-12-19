@@ -852,11 +852,16 @@ fn quantity_bound(
             span: bound.unit.span,
         }
     })?;
-    let magnitude =
-        super::probabilistic::exact_value(&bound.magnitude, 65_536).map_err(|_| TypeFormError {
-            fault: TypeFormFault::Malformed,
+    let magnitude = super::probabilistic::exact_value(&bound.magnitude, 65_536, exact).map_err(
+        |fault| TypeFormError {
+            fault: match fault {
+                super::probabilistic::ExactFault::Stopped(stop) => TypeFormFault::Stopped(stop),
+                super::probabilistic::ExactFault::ZeroDenominator
+                | super::probabilistic::ExactFault::AboveCeiling { .. } => TypeFormFault::Malformed,
+            },
             span: bound.magnitude.span,
-        })?;
+        },
+    )?;
     let source_quantity = Quantity::new(magnitude, source_id);
     let error = |fault| TypeFormError {
         fault,

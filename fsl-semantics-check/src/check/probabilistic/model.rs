@@ -15,6 +15,8 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::internal::semantic_stage;
 use crate::check::source_facts::ProbabilisticModelFacts;
+use crate::check::exact_ops::Exact;
+use crate::check::stage_exec::{stop_refusal, StageExec};
 use crate::check::Edge;
 use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
@@ -26,7 +28,7 @@ use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};
+use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Stop, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -972,6 +974,7 @@ pub(crate) fn check(
         delays: Vec::new(),
         formed_units: UnitTable::default(),
         refusals: Vec::new(),
+        exec: StageExec::checking(&input.limits, input.cancel.clone()),
     };
     for (index, declaration) in declarations.iter().enumerate() {
         match declaration {
@@ -1014,11 +1017,24 @@ pub(super) struct Pass<'i, 'a> {
     /// Compound units formed by reward typing, retained until lowering.
     formed_units: UnitTable,
     pub(super) refusals: Vec<SemanticCheckRefusal>,
+    /// The bounds and storage this pass's exact values are built under.
+    exec: StageExec,
 }
 
 impl Pass<'_, '_> {
     fn refuse(&mut self, cause: ProbabilisticCause) {
         self.refusals.push(refusal(cause));
+    }
+
+    /// This pass's exact arithmetic.
+    pub(super) fn exact(&self) -> Exact<'_> {
+        Exact::new(self.exec.bounds(), self.exec.storage())
+    }
+
+    /// Records the kernel's `stop` at `location`: the stop of this pass's
+    /// check, never a probabilistic finding.
+    pub(super) fn stopped(&mut self, location: &Location, stop: &Stop) {
+        self.refusals.push(stop_refusal(location, stop));
     }
 
     #[implements("FR-480-AC-20")]

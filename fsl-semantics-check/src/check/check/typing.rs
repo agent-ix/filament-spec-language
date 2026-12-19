@@ -22,7 +22,6 @@ use filament_checked::node::{
     RecordSlot, Visit,
 };
 use filament_exact::StorageBox;
-use std::sync::Arc;
 
 use super::native_literal::NativeConstructor;
 use super::{
@@ -2372,6 +2371,7 @@ impl<'a> Typer<'a> {
                     &quantity.magnitude,
                     self.limits.rational_bits(),
                     &location,
+                    crate::check::exact_ops::Exact::new(self.bounds(), self.storage()),
                 )?;
                 let names = self.source_scope();
                 let Some(unit) = names.unit_named(&quantity.unit.name) else {
