@@ -1218,6 +1218,7 @@ fn record_refinements(
             types: scope.types(),
             position_limit: node_limit,
             location: &location,
+            exact,
         };
         let written = step_simulation::simulation_records(checked, state_clauses, &inputs)
             .map_err(|refusal| vec![refusal])?;

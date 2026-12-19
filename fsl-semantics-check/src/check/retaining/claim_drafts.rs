@@ -539,12 +539,29 @@ fn check_declared(
     // against the task sets and the operations of the admitted models.
     if admitted {
         let mut causes =
-            task_set::check_releases(&unit.task_set_forms, &probabilistic_input, &mut task_sets);
-        causes.extend(task_set::check_mode_switches(
+            task_set::check_releases(
             &unit.task_set_forms,
             &probabilistic_input,
             &mut task_sets,
-        ));
+            crate::check::exact_ops::Exact::new(
+                budget.contract_exec.bounds(),
+                budget.contract_exec.storage(),
+            ),
+        );
+        if !causes
+            .iter()
+            .any(|(_, cause)| matches!(cause, crate::check::TemporalCause::Stopped(_)))
+        {
+            causes.extend(task_set::check_mode_switches(
+                &unit.task_set_forms,
+                &probabilistic_input,
+                &mut task_sets,
+                crate::check::exact_ops::Exact::new(
+                    budget.contract_exec.bounds(),
+                    budget.contract_exec.storage(),
+                ),
+            ));
+        }
         // Each located in the unit that declares it (QSL-4663).
         refusals.extend(
             causes

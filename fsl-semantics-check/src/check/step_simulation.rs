@@ -36,7 +36,7 @@
 use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
+use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -61,12 +61,17 @@ pub struct StepSimulationEntry {
 }
 
 impl StepSimulationEntry {
-    fn new(refinement: NodeKey, ordinal: u64, record: StepSimulationRecord) -> Self {
-        let origin = Origin::new(OccurrenceRole::Generated.kernel_role(), ordinal);
-        Self {
+    fn new(
+        refinement: NodeKey,
+        ordinal: u64,
+        record: StepSimulationRecord,
+        exact: crate::check::exact_ops::Exact<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let origin = OccurrenceRole::Generated.origin(ordinal, exact)?;
+        Ok(Self {
             occurrence: OccurrenceKey::new(wire(refinement), origin),
             record,
-        }
+        })
     }
 
     /// The occurrence key: the refinement node, role `generated`, and
@@ -98,6 +103,8 @@ pub(crate) struct ExtentInputs<'a> {
     pub(crate) position_limit: u64,
     /// The refinement declaration's location, where a fault is reported.
     pub(crate) location: &'a Location,
+    /// The arithmetic and bounds each record's keys are built under.
+    pub(crate) exact: crate::check::exact_ops::Exact<'a>,
 }
 
 /// The per-step simulation records of `refinement`, each with its
@@ -159,7 +166,9 @@ pub(crate) fn simulation_records(
                 StepObligation::Initial,
                 hypotheses.clone(),
             ),
-        ),
+            inputs.exact,
+        )
+        .map_err(|stop| crate::check::stage_exec::stop_refusal(location, &stop))?,
         initial,
     ));
     for (position, row) in refinement.steps().iter().enumerate() {
@@ -206,7 +215,9 @@ pub(crate) fn simulation_records(
                     },
                     hypotheses.clone(),
                 ),
-            ),
+                inputs.exact,
+            )
+            .map_err(|stop| crate::check::stage_exec::stop_refusal(location, &stop))?,
             record,
         ));
     }

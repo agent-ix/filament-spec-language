@@ -1907,7 +1907,7 @@ impl OccurrenceRole {
     /// The role a kernel role carries, or `None` for a spelling FSL never
     /// records. The one place a kernel role's spelling is read.
     #[ix_trace_rs::string_edge]
-    fn of(role: &Role) -> Option<Self> {
+    pub(crate) fn of(role: &Role) -> Option<Self> {
         match role.as_str() {
             "anchor" => Some(Self::Anchor),
             "claim" => Some(Self::Claim),
