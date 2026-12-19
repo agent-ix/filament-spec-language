@@ -2,10 +2,10 @@
 //! Classify retained input owners without reducing their typed failures.
 
 use super::*;
-use ix_trace_rs::implements;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_foundation::Code;
 use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, BareUseProjectionRefusal};
+use ix_trace_rs::implements;
 
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<CatalogCode> {
