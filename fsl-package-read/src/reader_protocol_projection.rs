@@ -681,7 +681,9 @@ impl ReaderProtocolProjection {
         &mut self,
         source_map: &[filament_contract_model::CheckedSourceMapEntry],
         declaration: &filament_contract_model::CheckedSourceRegion,
-    ) {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), filament_exact::Stop> {
         let mut inside: BTreeMap<
             &CheckedNodeId,
             Vec<&filament_contract_model::CheckedSourceMapEntry>,
@@ -705,15 +707,15 @@ impl ReaderProtocolProjection {
                 continue;
             };
             if let Some([only]) = inside.get(application).map(Vec::as_slice) {
+                let origin =
+                    crate::exact::origin(only.role.as_wire(), only.ordinal, bounds, storage)?;
                 node.occurrence = Some(filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new(only.role.as_wire()),
-                        only.ordinal,
-                    ),
+                    origin,
                 ));
             }
         }
+        Ok(())
     }
 
     /// Locate each term of every function body from the admitted
@@ -1488,6 +1490,7 @@ impl From<TypeError> for BuildError {
             // LookupPreparation side slot consumed by the paid entry.
             TypeError::Preparation => Self::Preparation,
             TypeError::Fault(original) => Self::Fault(original),
+            TypeError::Stopped(stop) => Self::Stopped(stop),
             // A native charge/lookup cannot classify a semantic type as
             // unsupported. That is a broken native-provider invariant.
             TypeError::Unsupported => Self::Fault(fault("native-preparation-unwind-is-owned")),
@@ -1922,7 +1925,7 @@ impl<'wire> WireIndex<'wire> {
     /// selected: the record, tuple or union declaration its own type node is,
     /// or the model object type it references, each named by the structural
     /// key of that declaration node alone.
-    fn declared_type(&self, id: &CheckedNodeId) -> Option<ValueType> {
+    fn declared_type(&self, id: &CheckedNodeId) -> Option<Result<ValueType, filament_exact::Stop>> {
         let node = self.node(id)?;
         let declaration = if self.is_declared_type(node) {
             node
@@ -1936,7 +1939,7 @@ impl<'wire> WireIndex<'wire> {
                 CompositeTypeForm::Record | CompositeTypeForm::Union | CompositeTypeForm::Tuple
             ))
         ) {
-            return Some(ValueType::Composite(key));
+            return Some(Ok(ValueType::Composite(key)));
         }
         let object = if has_kind(
             self.admitted,
@@ -1955,7 +1958,9 @@ impl<'wire> WireIndex<'wire> {
         self.admitted
             .model_object_fields(object_node)
             .ok()
-            .map(|_| ValueType::Reference(print_effective_id(&object)))
+            .map(|_| {
+                print_effective_id(&object, self.bounds, self.storage).map(ValueType::Reference)
+            })
     }
 
     /// Whether `node` is itself a type declaration node.
@@ -2225,6 +2230,8 @@ pub(crate) enum WalkFailure {
     Equality(EqualityWitnessRefusal),
     /// The admitted package broke a projection invariant.
     Fault(InternalFault),
+    /// The caller's bounds, cancellation or storage owner stopped the walk.
+    Stopped(filament_exact::Stop),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2579,6 +2586,7 @@ impl<'wire> BareWalker<'wire> {
             let error = match original {
                 TypeError::Preparation => BuildError::Preparation,
                 TypeError::Fault(original) => BuildError::Fault(original),
+                TypeError::Stopped(stop) => BuildError::Stopped(stop),
                 TypeError::Unsupported => BuildError::Fault(fault("checked-plan-population-bound-is-shaped")),
             };
             self.preparation_failure(error, caller)
@@ -2826,6 +2834,7 @@ impl<'wire> BareWalker<'wire> {
                     }),
                 },
                 TypeError::Fault(fault) => WalkFailure::Fault(fault),
+                TypeError::Stopped(stop) => WalkFailure::Stopped(stop),
                 TypeError::Preparation => {
                     unreachable!("the ordinary type reader has no diagnostic caller")
                 }
@@ -2844,38 +2853,48 @@ impl<'wire> BareWalker<'wire> {
     pub(crate) fn function_body(
         &self,
         function: FunctionSelector<'_>,
-    ) -> Result<Option<ReaderFunctionBody>, InternalFault> {
+    ) -> Result<Option<ReaderFunctionBody>, WalkFailure> {
         let Some(selected) = self.selected_function(function) else {
             return Ok(None);
         };
         let (_, body) = function_parts(&selected.body)
-            .ok_or_else(|| fault("reader-pure-function-has-checked-body"))?;
+            .ok_or_else(|| WalkFailure::Fault(fault("reader-pure-function-has-checked-body")))?;
         let CheckedTerm::Reference { target } = body else {
-            return Err(fault("reader-function-body-has-checked-identity"));
+            return Err(WalkFailure::Fault(fault(
+                "reader-function-body-has-checked-identity",
+            )));
         };
-        let node = self.index.key(target)?;
+        let node = self.index.key(target).map_err(WalkFailure::Fault)?;
         let body_node = self
             .index
             .node(target)
-            .ok_or_else(|| fault("reader-function-body-is-admitted"))?;
+            .ok_or_else(|| WalkFailure::Fault(fault("reader-function-body-is-admitted")))?;
         let semantic_type = if body_node.semantic_type == body_node.node_id {
             None
         } else {
-            Some(self.index.key(&body_node.semantic_type)?)
+            Some(
+                self.index
+                    .key(&body_node.semantic_type)
+                    .map_err(WalkFailure::Fault)?,
+            )
         };
         let occurrences = body_node
             .occurrences
             .iter()
             .map(|occurrence| {
-                filament_semantic_value::provenance::OccurrenceKey::new(
+                let origin = crate::exact::origin(
+                    occurrence.role.as_wire(),
+                    occurrence.ordinal,
+                    self.index.bounds,
+                    self.index.storage,
+                )?;
+                Ok(filament_semantic_value::provenance::OccurrenceKey::new(
                     node.clone(),
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new(occurrence.role.as_wire()),
-                        occurrence.ordinal,
-                    ),
-                )
+                    origin,
+                ))
             })
-            .collect();
+            .collect::<Result<_, filament_exact::Stop>>()
+            .map_err(WalkFailure::Stopped)?;
         Ok(Some(ReaderFunctionBody {
             node,
             semantic_type,
@@ -5866,8 +5885,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .flatten()
                 .ok_or_else(|| {
                     self.unsupported_reason(id, UnsupportedReason::MissingTypeRepresentation)
-                }),
+                })?
+                .map_err(BuildError::Stopped),
             Err(TypeError::Fault(fault)) => Err(BuildError::Fault(fault)),
+            Err(TypeError::Stopped(stop)) => Err(BuildError::Stopped(stop)),
             Err(TypeError::Preparation) => Err(BuildError::Preparation),
         }
     }
@@ -7912,7 +7933,15 @@ fn literal_value_using(
             else {
                 return None;
             };
-            filament_exact::OptionValue::none(types.copy_type(payload).ok()?)
+            match filament_exact::OptionValue::construct(
+                types.copy_type(payload).ok()?,
+                None,
+                bounds,
+                storage,
+            ) {
+                filament_exact::Outcome::Completed(value) => value,
+                filament_exact::Outcome::Stopped(stop) => return Some(Err(stop)),
+            }
         }
         Literal::Boolean(value) => Value::Boolean(value),
         Literal::Integer(value) => Value::Integer(value),
@@ -7944,7 +7973,11 @@ fn literal_value_using(
         }
         Literal::Decimal { coefficient, scale } => {
             let scale = u32::try_from(scale).ok()?;
-            let decimal = filament_exact::Decimal::new(coefficient, scale);
+            let decimal =
+                match filament_exact::Decimal::from_coefficient(coefficient, scale, bounds, storage) {
+                    Ok(decimal) => decimal,
+                    Err(stop) => return Some(Err(stop)),
+                };
             let ValueType::Decimal(ref domain) =
                 crate::source_read::decimal_range_type_with_native(
                     index.admitted,
@@ -7958,8 +7991,10 @@ fn literal_value_using(
             else {
                 return None;
             };
-            if !domain.contains(&decimal) {
-                return None;
+            match domain.try_contains(&decimal, bounds, storage) {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(stop) => return Some(Err(stop)),
             }
             Value::Decimal(decimal)
         }
@@ -8100,7 +8135,10 @@ fn literal_value_using(
             }
             // Keep the original native copy and its allocator contract. The
             // caller admitted its actual case bytes and outgoing node handle.
-            Value::Enum(filament_exact::EnumMember::new(variant.clone(), rank))
+            match filament_exact::EnumMember::construct(variant.clone(), rank, bounds, storage) {
+                Ok(member) => Value::Enum(member),
+                Err(stop) => return Some(Err(stop)),
+            }
         }
         _ => return None,
     }))
@@ -8352,7 +8390,11 @@ impl UnsupportedView {
 
 /// The effective identity a print walk gives the model object type whose
 /// declaration node is `key`: the original declaration key alone.
-fn print_effective_id(key: &NodeKey) -> filament_exact::EffectiveId {
+fn print_effective_id(
+    key: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::EffectiveId, filament_exact::Stop> {
     let node = key
         .view()
         .path()
@@ -8362,10 +8404,8 @@ fn print_effective_id(key: &NodeKey) -> filament_exact::EffectiveId {
         })
         .last()
         .unwrap_or_default();
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new(key.package(), node),
-    )
+    let original = crate::exact::original_key(key.package(), node, bounds, storage)?;
+    crate::exact::effective_id(None, original, bounds, storage)
 }
 
 /// Whether a function-body walk follows a reference to an admitted node of

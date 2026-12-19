@@ -1758,7 +1758,7 @@ impl<'p> BarePackage<'p> {
         .map_err(SlotSelectionFailure::Fault)?;
         walker
             .function_body(function)
-            .map_err(|failure| SlotSelectionFailure::Fault(failure).into())
+            .map_err(crate::bare_term::walk_failure)
     }
 
     /// The projection of the clause function at `node`, such as the function a

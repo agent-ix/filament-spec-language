@@ -185,6 +185,7 @@ impl BareWalker<'_> {
 fn read_type_error(error: TypeError, caller: &dyn ReaderProvision) -> RefinementRowRefusal {
     match error {
         TypeError::Preparation => caller.stopped().into(),
+        TypeError::Stopped(stop) => stopped(stop, caller),
         TypeError::Fault(fault) => {
             BareProtocolPreparationError::from(crate::SlotSelectionFailure::Fault(fault)).into()
         }
