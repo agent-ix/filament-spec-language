@@ -66,7 +66,7 @@ use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, HorizonFault, IntervalReading,
 };
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
-use super::model::{identifier, literal, site_location, Pass, Site};
+use super::model::{literal, site_location, Pass, Site};
 use super::{
     exact, exact_refusal, refusal, ExactFault, ProbabilisticCause, TimeTypeMismatchReason,
 };
@@ -2691,8 +2691,10 @@ impl Pass<'_, '_> {
             })
             .into());
         }
-        let identifier =
-            identifier(name, self.exact())?.ok_or_else(|| broken("reward-name-is-identifier"))?;
+        let identifier = self
+            .exact()
+            .identifier(name)?
+            .ok_or_else(|| broken("reward-name-is-identifier"))?;
         Ok((identifier, value))
     }
 

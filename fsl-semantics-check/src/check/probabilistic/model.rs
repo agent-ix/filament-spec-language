@@ -687,7 +687,7 @@ impl<'a> ProbabilisticInput<'a> {
             [object, operation] => (None, object, operation),
             _ => return Ok(Err(Unresolved::Missing)),
         };
-        let Some(object) = identifier(object, exact)? else {
+        let Some(object) = exact.identifier(object)? else {
             return Ok(Err(Unresolved::Missing));
         };
         let candidates: Vec<(&String, &DeclarationKey)> = self
@@ -771,7 +771,7 @@ impl<'a> ProbabilisticInput<'a> {
         if self.model_objects.contains_alias(written) {
             return Ok(Some((written.to_owned(), None)));
         }
-        let Some(object) = identifier(written, exact)? else {
+        let Some(object) = exact.identifier(written)? else {
             return Ok(None);
         };
         let Some(key) = self
@@ -945,15 +945,6 @@ impl<'a> Seen<'a> {
     pub(crate) fn source(self) -> Option<&'a fsl_foundation::source::provenance::RawSourceRef> {
         self.0
     }
-}
-
-/// `text` as an identifier, `None` when it is not one.
-pub(super) fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
-    let (bounds, storage) = (exact.bounds(), exact.storage());
-    if !filament_exact::is_identifier(text, bounds, storage)? {
-        return Ok(None);
-    }
-    Identifier::construct(text.to_owned(), bounds, storage).map(Some)
 }
 
 /// The refusal of an operation name that resolves to no single operation.

@@ -1019,15 +1019,6 @@ fn refused<T>(refusal: GuaranteeRefusal) -> Result<T, Failure> {
     Err(Failure::Refused(refusal))
 }
 
-/// `text` as an identifier, or `None` when it is not one.
-fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
-    let (bounds, storage) = (exact.bounds(), exact.storage());
-    if !filament_exact::is_identifier(text, bounds, storage)? {
-        return Ok(None);
-    }
-    Identifier::construct(text.to_owned(), bounds, storage).map(Some)
-}
-
 impl SourceCheckedGraph {
     /// FSpec FR-490: the unit's checked `guarantee` declarations, in
     /// declaration order.
@@ -1163,7 +1154,7 @@ impl SourceCheckedGraph {
                     progress.push((context, operation, member));
                 }
                 GuaranteeMemberForm::Environment(member) => {
-                    let name = identifier(&member.name.name, exact)?.ok_or_else(|| {
+                    let name = exact.identifier(&member.name.name)?.ok_or_else(|| {
                         GuaranteeRefusal::MissingName {
                             what: GuaranteeName::Operation,
                             name: member.name.name.clone(),
@@ -1334,7 +1325,7 @@ impl SourceCheckedGraph {
             else {
                 return Ok(None);
             };
-            let Some(operation) = identifier(constraint.operation().name(), exact)? else {
+            let Some(operation) = exact.identifier(constraint.operation().name())? else {
                 return Ok(None);
             };
             fairness.push(ClauseConstraint {
@@ -1353,7 +1344,7 @@ impl SourceCheckedGraph {
             let Some((_, context)) = self.context_of(&declaring) else {
                 return Ok(None);
             };
-            let Some(operation) = identifier(operation.name(), exact)? else {
+            let Some(operation) = exact.identifier(operation.name())? else {
                 return Ok(None);
             };
             operations.push(SubjectOperation { context, operation });
@@ -1423,7 +1414,7 @@ impl SourceCheckedGraph {
             return Err(missing().into());
         };
         let (_, context) = self.context_of(&resolved).ok_or_else(missing)?;
-        let operation = identifier(operation.name(), exact)?.ok_or_else(missing)?;
+        let operation = exact.identifier(operation.name())?.ok_or_else(missing)?;
         let wanted = SubjectOperation {
             context: context.clone(),
             operation: operation.clone(),
@@ -1698,7 +1689,7 @@ impl SourceCheckedGraph {
             }
             progress.push(ProgressMember {
                 context: entry.context.clone(),
-                operation: identifier(&entry.operation, exact)?.ok_or_else(|| {
+                operation: exact.identifier(&entry.operation)?.ok_or_else(|| {
                     missing(GuaranteeName::Operation, &entry.operation, entry.span)
                 })?,
                 measure: match &entry.measure {
@@ -1738,7 +1729,7 @@ impl SourceCheckedGraph {
                             _ => return refused(internal("fairness-granularity-is-spelled")),
                         },
                         context,
-                        operation: identifier(operation, exact)?.ok_or_else(|| {
+                        operation: exact.identifier(operation)?.ok_or_else(|| {
                             missing(GuaranteeName::Operation, operation, entry.span)
                         })?,
                     }
@@ -1765,7 +1756,8 @@ impl SourceCheckedGraph {
                 }
             };
             environment.push(EnvironmentMember {
-                name: identifier(&entry.name, exact)?
+                name: exact
+                    .identifier(&entry.name)?
                     .ok_or_else(|| internal("environment-name-is-an-identifier"))?,
                 supplier: entry.supplier.clone(),
                 supplies,

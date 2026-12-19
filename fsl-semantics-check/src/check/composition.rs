@@ -972,7 +972,7 @@ fn component_facts(
             let Some((_, context)) = graph.context_of(&declaring) else {
                 return Ok(None);
             };
-            let Some(operation) = identifier(operation.name(), exact)? else {
+            let Some(operation) = exact.identifier(operation.name())? else {
                 return Ok(None);
             };
             operations.insert(SubjectOperation { context, operation });
@@ -989,15 +989,6 @@ fn component_facts(
         subject_node,
         operations,
     }))
-}
-
-/// `name` as an identifier built under `exact`; `None` when it is not one.
-fn identifier(name: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
-    match Identifier::construct(name.to_owned(), exact.bounds(), exact.storage()) {
-        Ok(identifier) => Ok(Some(identifier)),
-        Err(Stop::Semantic(SemanticStop::InvalidIdentifier)) => Ok(None),
-        Err(stop) => Err(stop),
-    }
 }
 
 /// Why a composition check produced no composition: the declaration's
@@ -1810,7 +1801,7 @@ impl SourceCheckedGraph {
                     });
                 }
                 CompositionMemberForm::Environment(member) => {
-                    let name = identifier(&member.name.name, exact)?.ok_or_else(|| {
+                    let name = exact.identifier(&member.name.name)?.ok_or_else(|| {
                         missing(
                             CompositionName::Operation,
                             &member.name.name,
@@ -1994,7 +1985,7 @@ fn resolve_operation(
         let Some((_, context)) = graph.context_of(&resolved) else {
             continue;
         };
-        let Some(operation) = identifier(operation.name(), exact)? else {
+        let Some(operation) = exact.identifier(operation.name())? else {
             continue;
         };
         let wanted = SubjectOperation {
@@ -2277,7 +2268,8 @@ impl SourceCheckedGraph {
         };
         let mut supplies = Vec::new();
         for entry in &read.supplies {
-            let operation = identifier(&entry.operation, exact)?
+            let operation = exact
+                .identifier(&entry.operation)?
                 .ok_or_else(|| missing(CompositionName::Operation, &entry.operation, entry.span))?;
             if !is_operation(&entry.context, &operation) {
                 return Err(
@@ -2306,7 +2298,7 @@ impl SourceCheckedGraph {
                         .admitted()
                         .cloned()
                         .ok_or_else(|| internal("environment-context-is-admitted"))?;
-                    let identifier = identifier(operation, exact)?.ok_or_else(|| {
+                    let identifier = exact.identifier(operation)?.ok_or_else(|| {
                         missing(CompositionName::Operation, operation, entry.span)
                     })?;
                     if !is_operation(&context, &identifier) {
@@ -2351,7 +2343,8 @@ impl SourceCheckedGraph {
                 }
             };
             environment.push(EnvironmentMember {
-                name: identifier(&entry.name, exact)?
+                name: exact
+                    .identifier(&entry.name)?
                     .ok_or_else(|| internal("environment-name-is-an-identifier"))?,
                 supplier: entry.supplier.clone(),
                 supplies,

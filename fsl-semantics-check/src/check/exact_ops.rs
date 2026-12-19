@@ -7,10 +7,11 @@
 //! operands under the bounds and picks one, computing nothing new.
 
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
-    DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, IntegerInterval,
-    LimitKind, Needed, NodeKey, NumericMembershipFailure, OrderedOperands, OrderingOperator, Outcome,
-    Rational, RationalArithmetic, RationalDomain, Stop, StorageBox, StorageBudget,
+    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, is_identifier,
+    order_numbers, Bounds, DivisionMember, DivisionProfile, Identifier, Integer, IntegerArithmetic,
+    IntegerDomain, IntegerInterval, LimitKind, Needed, NodeKey, NumericMembershipFailure,
+    OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, RationalDomain, Stop,
+    StorageBox, StorageBudget,
 };
 
 /// The value an outcome completed with, or the stop it stopped with.
@@ -184,6 +185,14 @@ impl<'a> Exact<'a> {
     /// `value` retained under a storage lease, shared by its clones.
     pub(crate) fn retain<T>(&self, value: T) -> Result<StorageBox<T>, Stop> {
         StorageBox::admitted(value, self.bounds, self.storage)
+    }
+
+    /// `text` as an identifier, or `None` when it is not one.
+    pub(crate) fn identifier(&self, text: &str) -> Result<Option<Identifier>, Stop> {
+        if !is_identifier(text, self.bounds, self.storage)? {
+            return Ok(None);
+        }
+        Identifier::construct(text.to_owned(), self.bounds, self.storage).map(Some)
     }
 }
 

@@ -2301,22 +2301,13 @@ fn operation_key(
     else {
         return Ok(None);
     };
-    let Some(operation) = identifier(operation.name(), exact)? else {
+    let Some(operation) = exact.identifier(operation.name())? else {
         return Ok(None);
     };
     Ok(Some(OperationKey {
         declaring: declaring.clone(),
         operation,
     }))
-}
-
-/// `text` admitted as an identifier under `exact`; `None` when it is not
-/// identifier-shaped.
-fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
-    if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())? {
-        return Ok(None);
-    }
-    Identifier::construct(text.to_owned(), exact.bounds(), exact.storage()).map(Some)
 }
 
 /// Each object parameter of a bound alias, with every population that

@@ -2503,7 +2503,7 @@ fn model_object_types(
                     Err(Unmapped::Stopped(stop)) => return Err(stopped(stop)),
                 }
             }
-            match identifier(&case.case, exact).map_err(stopped)? {
+            match exact.identifier(&case.case).map_err(stopped)? {
                 Some(identifier) => {
                     members.push(UnionMemberDeclaration::resolved(identifier, payload))
                 }
@@ -4308,14 +4308,6 @@ fn admit_enum(
         bounds,
         storage,
     )?)
-}
-
-/// `text` as an identifier, or `None` when it is not one.
-fn identifier(text: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
-    if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())? {
-        return Ok(None);
-    }
-    Identifier::construct(text.to_owned(), exact.bounds(), exact.storage()).map(Some)
 }
 
 fn nominal_key_refusal(refusal: InvalidNodeKey) -> NominalRefusal {
@@ -7091,7 +7083,8 @@ impl PackageDeclarations {
                                 }
                             }
                         }
-                        match identifier(&form.name.name, exact)
+                        match exact
+                            .identifier(&form.name.name)
                             .map_err(|stop| stopped(form.name.span, stop))?
                         {
                             Some(identifier) => {
