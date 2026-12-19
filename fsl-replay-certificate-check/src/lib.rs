@@ -59,7 +59,8 @@ pub mod request;
 pub mod settlement_diagnostics;
 /// Test-only counters for owner-retained bytes during one checker call.
 #[cfg(feature = "test-support")]
-pub mod test_support;
+#[path = "test_support.rs"]
+pub mod measurement_support;
 mod task_candidates;
 /// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {

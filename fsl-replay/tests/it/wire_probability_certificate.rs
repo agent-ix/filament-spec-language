@@ -392,7 +392,6 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
             .expect("the certificate document is well formed");
 
     let packages = package_input([MODEL]).expect("the model package admits");
-    let _ = fsl_replay_certificate_check::test_support::take_retained_bytes_measurement();
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -401,13 +400,10 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
         limits(),
         &cancel,
     );
-    let retained = fsl_replay_certificate_check::test_support::take_retained_bytes_measurement();
     eprintln!(
-        "QSL4938 checker-measure route=wire-probability-certificate outcome=no-initial-state package_input_bytes={} decoded_document_bytes={} checker_retained_bytes={} checker_retained_peak_bytes={} location=fsl-replay/tests/it/wire_probability_certificate.rs::wire_facade_returns_no_initial_state_for_a_well_formed_claim_document",
+        "QSL4938 decoded-input-measure route=wire-probability-certificate outcome=no-initial-state package_input_bytes={} decoded_document_bytes={} location=fsl-replay/tests/it/wire_probability_certificate.rs::wire_facade_returns_no_initial_state_for_a_well_formed_claim_document",
         package_bytes,
         document_bytes,
-        retained.total,
-        retained.peak,
     );
     assert_eq!(
         result.expect("the wire request checks"),

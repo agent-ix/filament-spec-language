@@ -93,7 +93,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         let bytes = u64::try_from(bytes).map_err(|_| CheckerResourceRefusal::SizeOverflow)?;
         self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))?;
         #[cfg(feature = "test-support")]
-        crate::test_support::record_retained_bytes(bytes);
+        crate::measurement_support::record_retained_bytes(bytes);
         Ok(())
     }
 
@@ -467,7 +467,7 @@ mod tests {
     #[cfg(feature = "test-support")]
     #[test]
     fn retained_measurement_tracks_only_successful_owner_charges() {
-        let _ = crate::test_support::take_retained_bytes_measurement();
+        let _ = crate::measurement_support::take_retained_bytes_measurement();
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
         let mut resources = CheckerResources {
@@ -475,11 +475,13 @@ mod tests {
             identity: IdentityLimits::default(),
             cancel: &cancel,
         };
-        assert_eq!(resources.retain(37), Ok(()));
-        assert_eq!(resources.retain(19), Ok(()));
+        let scope = Scope::borrow(&mut resources).expect("checker resource scope");
+        assert_eq!(scope.retain(37), Ok(()));
+        assert_eq!(scope.retain(19), Ok(()));
+        drop(scope);
         assert_eq!(
-            crate::test_support::take_retained_bytes_measurement(),
-            crate::test_support::RetainedBytesMeasurement {
+            crate::measurement_support::take_retained_bytes_measurement(),
+            crate::measurement_support::RetainedBytesMeasurement {
                 total: 56,
                 peak: 56,
             }
