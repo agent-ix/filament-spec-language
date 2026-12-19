@@ -50,22 +50,19 @@ pub(crate) fn evaluate_prepared_package_join_with_points_diagnostic(
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &super::super::diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &super::super::diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
     let (world, declarations) = prepared;
-    points.0.clear_invocation();
-    if !points.0.authenticates_package(world) {
+    points.clear_invocation();
+    if !points.authenticates_package(world) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
             "diagnostic-points",
             "join-points-belong-to-the-original-entry-world",
         )));
     }
-    points.0.covers_package(projection, owner)?;
-    points.0.before_invocation(owner)?;
+    points.covers_package(projection, owner)?;
+    points.before_invocation(owner)?;
     let slots = projection
         .selected_function()
         .ok_or_else(|| {

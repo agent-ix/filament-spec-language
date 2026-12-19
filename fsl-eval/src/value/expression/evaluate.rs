@@ -1720,9 +1720,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let work = self
             .diagnostic_work
             .ok_or_else(|| invariant("a-paid-read-comparison-has-its-original-work-owner"))?;
-        let units =
-            super::diagnostic::location_comparison_work(left, right).map_err(Halt::Diagnostic)?;
-        work(units).map_err(Halt::Diagnostic)?;
+        work(1).map_err(Halt::Diagnostic)?;
         Ok(left == right)
     }
 

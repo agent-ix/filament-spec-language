@@ -1158,21 +1158,11 @@ fn run_prepared_package_protocol_frame(
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
-        Option<(
-            &super::diagnostic::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )>,
+        Option<&super::diagnostic::PreparedDiagnosticPoints<'_>>,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
     let (ctx, session, identity) = invocation;
     let (owner, points) = admission;
-    let (points, copies) = match points {
-        Some((points, budget)) => (
-            Some(points),
-            Some(super::diagnostic::CopyAdmission::new(budget)),
-        ),
-        None => (None, None),
-    };
 
     let work = |units| super::diagnostic::work(owner, units);
     let storage = |bytes| super::diagnostic::storage(owner, bytes);
@@ -1199,10 +1189,6 @@ fn run_prepared_package_protocol_frame(
         Some(points) => machine.with_diagnostic_points(points),
         None => machine,
     };
-    let machine = match copies.as_ref() {
-        Some(copies) => machine.with_diagnostic_copies(copies),
-        None => machine,
-    };
     machine.run_protocol_frame_diagnostic(ReaderNode::root(projection), frame, unavailable)
 }
 /// Same original state clause with mandatory prepared native points.
@@ -1223,11 +1209,10 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
         &super::diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
-    let (owner, points, copy_budget) = admission;
+    let (owner, points) = admission;
     points.clear_invocation();
     if !points.authenticates_package(world) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
@@ -1244,7 +1229,7 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
         observations,
         frame,
         invocation,
-        (owner, Some((points, copy_budget))),
+        (owner, Some(points)),
     )
     .map_err(DiagnosticFrameError::Fault);
     if matches!(
@@ -1272,20 +1257,10 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
-        Option<(
-            &super::diagnostic::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )>,
+        Option<&super::diagnostic::PreparedDiagnosticPoints<'_>>,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
     let (owner, points) = admission;
-    let (points, copies) = match points {
-        Some((points, budget)) => (
-            Some(points),
-            Some(super::diagnostic::CopyAdmission::new(budget)),
-        ),
-        None => (None, None),
-    };
 
     use filament_checked::model::observation::Observation;
     let (ctx, session, identity) = invocation;
@@ -1353,10 +1328,6 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
                 .with_diagnostic_accounting(&work, &storage, identity);
             let machine = match points {
                 Some(points) => machine.with_diagnostic_points(points),
-                None => machine,
-            };
-            let machine = match copies.as_ref() {
-                Some(copies) => machine.with_diagnostic_copies(copies),
                 None => machine,
             };
             machine.run_protocol_frame_diagnostic(
@@ -1473,13 +1444,9 @@ pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &super::diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &super::diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
-    let (points, copy_budget) = points;
     points.clear_invocation();
     if !points.authenticates_package(prepared.0) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
@@ -1495,7 +1462,7 @@ pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
         frame,
         environment,
         invocation,
-        (owner, Some((points, copy_budget))),
+        (owner, Some(points)),
     );
     if matches!(
         &result,
@@ -1524,10 +1491,7 @@ fn evaluate_owned_package_protocol_frame_diagnostic_using(
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
-        Option<(
-            &super::diagnostic::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )>,
+        Option<&super::diagnostic::PreparedDiagnosticPoints<'_>>,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
