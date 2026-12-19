@@ -304,6 +304,7 @@ pub(super) fn check(
     // 1: box-shape
     let mut typed = Vec::with_capacity(steps.len());
     for (k, step) in steps.iter().enumerate() {
+        machine.visit_box().at(&step_pointer(k))?;
         let Some(bx) = shaped(&step.bx, &variable_names) else {
             return reject(Rule::BoxShape, format!("{}/box", step_pointer(k)));
         };

@@ -15,7 +15,7 @@ use super::super::eval::{Constant, Env};
 use super::super::expand::Exp;
 use super::super::poly::Poly;
 use super::super::real::ExactReal;
-use super::super::{ExactGap, HybridReplayMeter, HybridReplayRefusal};
+use super::super::{ExactGap, HybridCheck, HybridReplayRefusal};
 use super::cad::{self, Kernel, Polynomial};
 
 type Result<T> = std::result::Result<T, HybridReplayRefusal>;
@@ -44,7 +44,7 @@ impl Fraction {
         &self,
         op: ArithmeticOp,
         b: &Self,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Self> {
         let (numerator, denominator) = match op {
             ArithmeticOp::Add | ArithmeticOp::Sub => {
@@ -129,7 +129,7 @@ impl Decision {
         condition: &Node,
         yes: &Node,
         no: &Node,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Node> {
         enum Task<'n> {
             Enter(&'n Node),
@@ -140,7 +140,7 @@ impl Decision {
         while let Some(task) = work.pop() {
             match task {
                 Task::Enter(node) => {
-                    meter.charge()?;
+                    meter.visit()?;
                     match node.as_ref() {
                         Self::Boolean(true) => done.push(yes.clone()),
                         Self::Boolean(false) => done.push(no.clone()),
@@ -176,7 +176,7 @@ impl Decision {
     }
 
     #[implements("FR-356-AC-5")]
-    fn binary(a: &Node, b: &Node, op: Operation, meter: &mut HybridReplayMeter) -> Result<Node> {
+    fn binary(a: &Node, b: &Node, op: Operation, meter: &HybridCheck<'_>) -> Result<Node> {
         enum Task<'n> {
             Enter(&'n Node, &'n Node),
             Leave(&'n Polynomial),
@@ -186,7 +186,7 @@ impl Decision {
         while let Some(task) = work.pop() {
             match task {
                 Task::Enter(a, b) => {
-                    meter.charge()?;
+                    meter.visit()?;
                     // Split over the left operand's branches first, then the
                     // right's, each against the other held fixed.
                     let split = match (a.as_ref(), b.as_ref()) {
@@ -252,7 +252,7 @@ impl Decision {
         a: &Node,
         b: &Node,
         op: Operation,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Node> {
         let (Self::Number(a), Self::Number(b)) = (a.as_ref(), b.as_ref()) else {
             return Err(ExactGap::IllKindedTerm.into());
@@ -313,11 +313,11 @@ impl Decision {
         node: &Node,
         set: &mut Vec<Polynomial>,
         visited: &mut std::collections::BTreeSet<usize>,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<()> {
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
-            meter.charge()?;
+            meter.visit()?;
             // Rc identity avoids traversing shared continuations repeatedly.
             if !visited.insert(Rc::as_ptr(node) as usize) {
                 continue;
@@ -344,7 +344,7 @@ impl Decision {
     fn holds(node: &Node, kernel: &mut Kernel<'_>) -> Result<bool> {
         let mut node = node;
         loop {
-            kernel.meter.charge()?;
+            kernel.meter.visit()?;
             match node.as_ref() {
                 Self::Boolean(value) => return Ok(*value),
                 Self::Undefined => return Ok(false),
@@ -374,7 +374,7 @@ enum Operation {
 
 impl Joint {
     #[implements("FR-356-AC-5")]
-    fn lower(&self, exp: &Exp, env: &Env<'_>, meter: &mut HybridReplayMeter) -> Result<Node> {
+    fn lower(&self, exp: &Exp, env: &Env<'_>, meter: &HybridCheck<'_>) -> Result<Node> {
         enum Task<'e> {
             Enter(&'e Exp),
             Leave(&'e Exp),
@@ -385,7 +385,7 @@ impl Joint {
         while let Some(task) = work.pop() {
             match task {
                 Task::Enter(exp) => {
-                    meter.charge()?;
+                    meter.visit()?;
                     match exp {
                         Exp::Number(q) => done.push(number(Polynomial::constant(q.clone()))),
                         Exp::Boolean(b) => done.push(Decision::boolean(*b)),
@@ -522,7 +522,7 @@ impl Joint {
         env: &Env<'_>,
         at: &ExactReal,
         decisions: &mut Vec<Poly>,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<bool> {
         let mut body = Decision::boolean(true);
         for conjunct in &self.conjuncts {
@@ -598,7 +598,8 @@ mod tests {
             conjuncts,
         };
         let mut decisions = Vec::new();
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let found = joint
             .has_witness(&env, at, &mut decisions, &mut meter)
             .expect("an unmetered linear elimination");
@@ -717,7 +718,7 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
         dimensions: usize,
         at: &ExactReal,
         bound: u64,
-    ) -> (Result<bool>, Vec<Poly>, u64) {
+    ) -> (Result<bool>, Vec<Poly>) {
         let mut variables = vec![Poly::zero(); dimensions];
         variables.push(Poly::new(vec![n(0), n(1)]));
         let env = Env {
@@ -730,9 +731,10 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
             conjuncts: parts,
         };
         let mut decisions = Vec::new();
-        let mut meter = HybridReplayMeter::new(bound);
-        let result = joint.has_witness(&env, at, &mut decisions, &mut meter);
-        (result, decisions, meter.consumed)
+        let bounds = crate::hybrid_replay::HybridReplayBounds::new(bound, filament_exact::Cancel::new());
+        let meter = HybridCheck::replay(&bounds);
+        let result = joint.has_witness(&env, at, &mut decisions, &meter);
+        (result, decisions)
     }
 
     fn product_parts(dimensions: usize, comparison: CompareOp) -> Vec<Exp> {
@@ -851,21 +853,18 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
     /// Trace: FR-450
     #[ix_trace_rs::trace("FR-450")]
     #[test]
-    fn cad_meter_repeats_and_denies_the_last_actual_charge() {
+    fn cad_step_bound_repeats_and_stops_one_visit_short() {
         let parts = product_parts(2, CompareOp::Le);
         let at = ExactReal::Rational(n(0));
         let first = run(parts.clone(), 2, &at, u64::MAX);
-        let repeated = run(parts.clone(), 2, &at, u64::MAX);
-        assert_eq!(first, repeated);
+        assert_eq!(first, run(parts.clone(), 2, &at, u64::MAX));
         assert_eq!(first.0, Ok(true));
-        let work = first.2;
-        assert!(work > 0);
-        let exact = run(parts.clone(), 2, &at, work);
-        assert_eq!(exact.0, Ok(true));
-        assert_eq!(exact.2, work);
+        let fit = (1..)
+            .find(|&steps| run(parts.clone(), 2, &at, steps).0.is_ok())
+            .expect("some bound fits");
         assert!(matches!(
-            run(parts, 2, &at, work - 1).0,
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
+            run(parts, 2, &at, fit - 1).0,
+            Err(HybridReplayRefusal::Stopped { .. })
         ));
     }
 
@@ -1009,7 +1008,8 @@ mod deep_tests {
     #[test]
     fn deep_terms_and_decision_trees_finish_on_a_small_stack() {
         on_small_stack(|| {
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let joint = Joint {
                 variables: vec![0],
                 conjuncts: Vec::new(),

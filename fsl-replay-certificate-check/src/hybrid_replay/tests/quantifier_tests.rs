@@ -17,7 +17,7 @@ use crate::hybrid_replay::expand::Exp;
 use crate::hybrid_replay::poly::Poly;
 use crate::hybrid_replay::poly2::{projection, Poly2};
 use crate::hybrid_replay::real::ExactReal;
-use crate::hybrid_replay::section::{Sample, Section};
+use crate::hybrid_replay::section::Section;
 
 fn num(value: i64) -> Exp {
     Exp::Number(n(value))
@@ -47,14 +47,13 @@ fn and(a: Exp, b: Exp) -> Exp {
     Exp::Logic(fsl_semantics::check::LogicOp::And, Box::new(a), Box::new(b))
 }
 
-/// The work units spent deciding whether some real `x` satisfies `body` at
-/// the instant `at` (`Variable(0)` is `x`, `Variable(1)` is `t`) under a
-/// meter of `bound` units, and the answer.
-fn exists_metered(
+/// Whether some real `x` satisfies `body` at the instant `at` (`Variable(0)` is
+/// `x`, `Variable(1)` is `t`) under a replay bound of `steps` visits.
+fn exists_within(
     body: &Exp,
     at: &ExactReal,
-    bound: u64,
-) -> (u64, Result<bool, HybridReplayRefusal>) {
+    steps: u64,
+) -> Result<bool, HybridReplayRefusal> {
     let variables = [
         Poly2::variable(),
         Poly2::constant(Poly::new(vec![n(0), n(1)])),
@@ -64,18 +63,16 @@ fn exists_metered(
         captures: &[],
         activation: &[],
     };
-    let mut meter = HybridReplayMeter::new(bound);
-    let answer = Section::new(at, &mut meter)
+    let bounds = limited(steps);
+    let meter = HybridCheck::replay(&bounds);
+    Section::new(at, &meter)
         .has_witness(body, &env)
-        .map(|(found, _)| found);
-    (meter.consumed(), answer)
+        .map(|(found, _)| found)
 }
 
 /// Whether some real `x` satisfies `body` at the instant `at`.
 fn exists_at(body: &Exp, at: &ExactReal) -> bool {
-    exists_metered(body, at, u64::MAX)
-        .1
-        .expect("the body evaluates")
+    exists_within(body, at, u64::MAX).expect("the body evaluates")
 }
 
 fn rational(value: Rational) -> ExactReal {
@@ -252,50 +249,25 @@ fn a_transition_enabled_at_one_irrational_instant_is_fair_weakly_not_strongly() 
     );
 }
 
-/// Every step of the elimination of `x * x = t` at `t = 4` is charged before
-/// it is taken: the run spends exactly `ELIMINATION_UNITS` (the samples of
-/// the line, each remainder step of the Sturm-Tarski sequences, each
-/// candidate and refinement in root isolation, each root comparison), the
-/// same bound suffices, one unit fewer is refused as `ResourceExhausted`, and
-/// a tiny meter is exhausted before the first answer.
+/// The elimination of `x * x = t` at `t = 4` counts every step before it is
+/// taken: the smallest bound that fits answers, one visit fewer stops with the
+/// common stop record, and a tiny bound stops before the first answer.
 #[trace("TC-3037", "FR-750-AC-12")]
 #[test]
-fn quantifier_elimination_charges_every_step_before_it_is_taken() {
-    const ELIMINATION_UNITS: u64 = 674;
+fn quantifier_elimination_stops_at_its_step_bound() {
     let body = compare(
         CompareOp::Eq,
         times(Exp::Variable(0), Exp::Variable(0)),
         Exp::Variable(1),
     );
     let at = rational(n(4));
-    let (spent, answer) = exists_metered(&body, &at, u64::MAX);
-    assert_eq!(answer, Ok(true));
-    assert_eq!(spent, ELIMINATION_UNITS);
-    assert_eq!(exists_metered(&body, &at, spent), (spent, Ok(true)));
-    let exhausted = Err(HybridReplayRefusal::ResourceExhausted {
-        counter: filament_exact::LimitKind::WorkUnits,
-    });
-    assert_eq!(exists_metered(&body, &at, spent - 1).1, exhausted);
-    assert_eq!(exists_metered(&body, &at, 1).1, exhausted);
-}
-
-/// The subresultant evaluation points of a projection are charged too.
-#[trace("TC-3037", "FR-750-AC-12")]
-#[test]
-fn a_tiny_meter_is_exhausted_inside_a_projection() {
-    let square = Poly2::new(vec![
-        Poly::new(vec![n(0), n(-1)]),
-        Poly::zero(),
-        Poly::constant(n(1)),
-    ]);
-    let mut meter = HybridReplayMeter::new(0);
-    let mut charge = |work| meter.charge_by(work);
-    assert_eq!(
-        projection(&[square], &mut charge),
-        Err(HybridReplayRefusal::ResourceExhausted {
-            counter: filament_exact::LimitKind::WorkUnits,
-        })
-    );
+    assert_eq!(exists_within(&body, &at, u64::MAX), Ok(true));
+    let fit = (1..)
+        .find(|&steps| exists_within(&body, &at, steps).is_ok())
+        .expect("some bound fits");
+    assert_eq!(exists_within(&body, &at, fit), Ok(true));
+    assert!(is_step_stop(&exists_within(&body, &at, fit - 1)));
+    assert!(is_step_stop(&exists_within(&body, &at, 0)));
 }
 
 /// A reset conjunct that reads a free variable's pre-jump value is decided:
@@ -552,78 +524,21 @@ fn shuttle_fairness_over_a_nondeterministic_reset_is_decided_exactly() {
     );
 }
 
-/// The units `work` spends on a section at `at`.
-fn spent_on<T>(at: &ExactReal, work: impl FnOnce(&Section<'_, '_>) -> T) -> (u64, T) {
-    let mut meter = HybridReplayMeter::new(u64::MAX);
-    let answer = work(&Section::new(at, &mut meter));
-    (meter.consumed(), answer)
-}
-
 /// `x^2 - 1`: roots at the first two radii tried, so the search for a
 /// root-free enclosing interval steps past them (`nonroot_from`) and the
 /// isolation splits the two roots (`nonroot_between`).
 #[trace("TC-3037", "FR-750-AC-12")]
 #[test]
-fn root_isolation_charges_each_search_step_before_it_is_taken() {
+fn root_isolation_steps_past_the_first_radii() {
     let square = Poly2::new(vec![
         Poly::constant(n(-1)),
         Poly::zero(),
         Poly::constant(n(1)),
     ]);
-    let (spent, roots) = spent_on(&rational(n(0)), |section| section.roots(&square));
-    assert_eq!(roots.expect("unmetered").len(), 2);
-    assert_eq!(spent, 229);
-}
-
-/// A sign at a rational sample is charged by the size of the polynomial:
-/// a polynomial of 20 coefficients of 16 words each costs 30 units.
-#[trace("TC-3037", "FR-750-AC-12")]
-#[test]
-fn a_sign_at_a_rational_sample_is_charged_by_the_polynomial_size() {
-    let huge = n(10)
-        .pow(&filament_exact::Integer::from(300_i64))
-        .expect("a power");
-    let big = Poly2::new(vec![
-        Poly::new(vec![huge.clone(); 5]),
-        Poly::new(vec![huge.clone(); 5]),
-        Poly::new(vec![huge.clone(); 5]),
-        Poly::new(vec![huge; 5]),
-    ]);
-    let (spent, sign) = spent_on(&rational(n(0)), |section| {
-        section.sign_of(&big, &Sample::Rational(n(2)))
-    });
-    assert_eq!(sign, Ordering::Greater);
-    assert_eq!(spent, 30);
-}
-
-/// The isolation of the roots an enablement reads over a dwell is charged to
-/// the meter before it is taken (FR-750-AC-12): a fairness claim spends a
-/// pinned number of units, and one fewer is exhausted.
-#[trace("TC-3037", "FR-750-AC-12")]
-#[test]
-fn the_cells_of_a_fairness_enablement_are_charged_to_the_meter() {
-    let lasso = shuttle_lasso();
-    let always = shuttle("v >= 0");
-    let never = shuttle("v <= 1/2");
-    for (graph, name, expected) in [(&always, "Named", 9052), (&never, "Named", 4623)] {
-        let mut meter = HybridReplayMeter::new(u64::MAX);
-        let found = super::super::exact_replay(graph, claim(graph, name), &lasso, &mut meter);
-        assert!(found.is_ok(), "{name}");
-        let spent = meter.consumed();
-        assert_eq!(spent, expected, "{name}");
-        assert_eq!(
-            super::super::exact_replay(
-                graph,
-                claim(graph, name),
-                &lasso,
-                &mut HybridReplayMeter::new(spent - 1)
-            ),
-            Err(HybridReplayRefusal::ResourceExhausted {
-                counter: filament_exact::LimitKind::WorkUnits
-            }),
-            "{name}"
-        );
-    }
+    let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+    let meter = HybridCheck::replay(&bounds);
+    let roots = Section::new(&rational(n(0)), &meter).roots(&square);
+    assert_eq!(roots.expect("unlimited").len(), 2);
 }
 
 fn nonlinear_coupled(target: &str, guard: &str, reset: &str, third: bool, body: &str) -> Unit {
@@ -847,11 +762,10 @@ fn coupled_solver_result(trace: &HybridTrace) -> crate::hybrid::SolverResult {
 
 #[trace("FR-450-AC-20")]
 #[test]
-fn cad_replay_work_boundary_is_deterministic_and_both_provider_paths_settle_incomplete() {
+fn cad_replay_step_bound_is_deterministic_and_both_provider_paths_settle_incomplete() {
     use crate::hybrid::HybridSettlement;
     use crate::proof_result::TerminalValue;
     use fsl_replay_base::result::terminal_data::IncompleteCause;
-    use crate::ModelCheckLimit;
     let unit = nonlinear_coupled(
         "v * w <= 1/2",
         "true",
@@ -861,63 +775,38 @@ fn cad_replay_work_boundary_is_deterministic_and_both_provider_paths_settle_inco
     );
     let lasso = nonlinear_lasso(false);
     let checked = claim(&unit, "Weak");
-    let replay = |bound| {
-        let mut meter = HybridReplayMeter::new(bound);
-        let found = super::super::exact_replay(&unit, checked, &lasso, &mut meter);
-        (found, meter.consumed())
-    };
-    let (found, work) = replay(u64::MAX);
+    let replay = |steps| super::super::exact_replay(&unit, checked, &lasso, &limited(steps));
+    let found = replay(u64::MAX);
     assert_eq!(found, Ok(reproduced_formula(&lasso)));
-    assert!(work > 0);
-    assert_eq!(replay(u64::MAX), (found.clone(), work));
-    assert_eq!(replay(work), (found, work));
-    assert_eq!(
-        replay(work - 1).0,
-        Err(HybridReplayRefusal::ResourceExhausted {
-            counter: filament_exact::LimitKind::WorkUnits
-        })
-    );
+    assert_eq!(replay(u64::MAX), found);
+    let fit = (1..)
+        .step_by(7)
+        .find(|&steps| replay(steps).is_ok())
+        .expect("some bound fits");
+    assert_eq!(replay(fit), found);
+    assert!(is_step_stop(&replay(0)));
+    let (replay_bounds, check_bounds) = super::super::check::test_bounds(0);
+    let bounds = crate::hybrid_replay::HybridBounds {
+        replay: &replay_bounds,
+        check: &check_bounds,
+    };
     let claimed = HybridCounterexample {
         kind: HybridCounterexampleKind::Formula,
         trace: lasso.clone(),
     };
-    let provider = HybridSettlement::from_provider_counterexample(
-        &unit,
-        checked,
-        claimed,
-        &mut HybridReplayMeter::new(work - 1),
-    )
-    .unwrap();
+    let provider =
+        HybridSettlement::from_provider_counterexample(&unit, checked, claimed, bounds).unwrap();
     let mut output_owner = output_owner();
     let solver = coupled_solver_result(&lasso)
-        .settle(
-            &unit,
-            checked,
-            &mut HybridReplayMeter::new(work - 1),
-            &mut output_owner,
-        )
+        .settle(&unit, checked, bounds, &mut output_owner)
         .unwrap();
     for settled in [provider, solver] {
         assert_eq!(settled.counterexample, None);
-        let TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required,
-        }) = settled.value
-        else {
+        let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = settled.value else {
             panic!("typed incomplete only");
         };
-        assert_eq!(
-            limit,
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            }
-        );
-        assert_eq!(limit.setting(), "accounting.work_units");
-        assert_eq!(value, work - 1);
-        assert!(required.is_none());
+        assert_eq!(stop.setting, Some(MAX_REPLAY_STEPS));
     }
-    eprintln!("nonlinear Weak exact work W={work}");
 }
 
 /// Both settlement paths preserve the exact reproduced undefined kind,
@@ -960,7 +849,7 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
         &unit,
         checked,
         (*found).clone(),
-        &mut HybridReplayMeter::new(u64::MAX),
+        super::super::check::OwnedBounds::unlimited().bounds(),
     )
     .unwrap();
     let mut output_owner = output_owner();
@@ -968,7 +857,7 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
         .settle(
             &unit,
             checked,
-            &mut HybridReplayMeter::new(u64::MAX),
+            super::super::check::OwnedBounds::unlimited().bounds(),
             &mut output_owner,
         )
         .unwrap();

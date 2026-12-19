@@ -87,6 +87,7 @@ pub(super) fn check(
     // 1: box-shape
     let mut enclosures: Vec<Bx> = Vec::with_capacity(boxes.len());
     for (mode, wire) in boxes.iter().enumerate() {
+        machine.visit_box().at(&box_pointer(model, mode))?;
         match shaped(wire, &variable_names) {
             Some(bx) => enclosures.push(bx),
             None => return reject(Rule::BoxShape, box_pointer(model, mode)),

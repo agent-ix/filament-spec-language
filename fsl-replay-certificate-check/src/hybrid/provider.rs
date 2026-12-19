@@ -166,6 +166,22 @@ impl HybridPlanAnswer {
     }
 }
 
+/// The fixed bounds of a plan certificate check, which has no caller limits:
+/// generous counts, the coefficient size of an exact rational plan and no
+/// cancellation handle of its own.
+fn plan_check_bounds() -> crate::hybrid_replay::HybridCheckBounds {
+    use crate::hybrid_replay::{HybridCheckBounds, HybridCheckLimits};
+    HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: 1_000_000,
+            max_constraints: 1_000_000,
+            max_witnesses: 1_000_000,
+            max_coefficient_bits: 1 << 20,
+        },
+        filament_exact::Cancel::new(),
+    )
+}
+
 /// Read a genuinely singleton initial hull independently of candidate sampling.
 /// Every coordinate must be finite and exact; the complete point must satisfy
 /// the initial entry and its invariant.
@@ -177,10 +193,11 @@ fn exact_hybrid_plan_initial_state(
     model: &CheckedHybridModel,
     entry: usize,
 ) -> Option<Vec<Rational>> {
-    use crate::hybrid_replay::{HybridReplayMeter, ModelReader as HybridModelReader};
+    use crate::hybrid_replay::{HybridCheck, ModelReader as HybridModelReader};
 
-    let mut meter = HybridReplayMeter::new(100_000);
-    let mut reader = HybridModelReader::new(graph, model, &mut meter).ok()?;
+    let bounds = plan_check_bounds();
+    let meter = HybridCheck::certificate(&bounds);
+    let mut reader = HybridModelReader::new(graph, model, &meter).ok()?;
     if entry >= reader.initial_entries() {
         return None;
     }
@@ -439,7 +456,7 @@ pub fn check_exact_hybrid_plan_certificate(
     certificate: &HybridPlanCertificate,
 ) -> Result<(), crate::HybridCertificateRefusal> {
     use crate::hybrid_replay::{
-        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, ReadStop, Tri,
+        box_advance, box_tube, HybridCheck, ModelReader as HybridModelReader, ReadStop, Tri,
     };
 
     if schedule.dwells.len() != schedule.target_modes.len()
@@ -451,8 +468,9 @@ pub fn check_exact_hybrid_plan_certificate(
     {
         return Err(certificate_refusal("/certificate/schedule"));
     }
-    let mut meter = HybridReplayMeter::new(1_000_000);
-    let mut reader = HybridModelReader::new(graph, model, &mut meter)
+    let bounds = plan_check_bounds();
+    let meter = HybridCheck::certificate(&bounds);
+    let mut reader = HybridModelReader::new(graph, model, &meter)
         .map_err(|_| certificate_refusal("/certificate/model"))?;
     if reader.initial_entries() != 1 {
         return Err(certificate_refusal("/certificate/initial_entry"));

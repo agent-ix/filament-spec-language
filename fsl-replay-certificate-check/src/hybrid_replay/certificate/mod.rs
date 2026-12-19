@@ -15,7 +15,7 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridClock, 
 use ix_trace_rs::implements;
 
 use super::{
-    ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
+    ExactInterval, HybridCheck, HybridCheckBounds, HybridCounterexampleKind, HybridReplayRefusal, HybridTrace,
 };
 use fsl_replay_base::proof_result::bound_dimension::BoundDimension;
 
@@ -170,12 +170,10 @@ pub(super) trait At<T> {
 }
 
 impl<T> At<T> for Result<T, Stop> {
-    fn at(self, pointer: &str) -> Result<T, Fail> {
-        self.map_err(|stop| match stop {
-            Stop::WorkLimit => Fail::Reject(Rule::WorkLimit, pointer.to_owned()),
-            Stop::Fault(fault) => Fail::Fault(fault),
-        })
+    fn at(self, _pointer: &str) -> Result<T, Fail> {
+        self.map_err(|Stop::Fault(fault)| Fail::Fault(fault))
     }
+}
 }
 
 /// The pointer of `/certificate/<kind>/<k>`.
@@ -187,8 +185,10 @@ pub(super) fn step_pointer(k: usize) -> String {
 ///
 /// `coverage` is the `bounded-solver` proof's `horizon`, `jumps` and
 /// `exhaustive` for a flowpipe; `trace` is the trace a witness accompanies.
-/// Each evaluation of one expression over one box is charged to `meter`; a
-/// check it stops is `Rejected { rule: work-limit }`.
+/// Boxes, constraints and witness evaluations are counted under the limits of
+/// `bounds`, and a coefficient over `hybrid.max_coefficient_bits` stops the
+/// check. A stop, a deadline or a cancellation is never `Accepted` and never a
+/// rejection.
 ///
 /// # Errors
 ///
@@ -200,14 +200,14 @@ pub fn check_certificate(
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridCheckBounds,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
     check_certificate_for(
         super::HybridInput::source(graph, claim)?,
         certificate,
         coverage,
         trace,
-        meter,
+        bounds,
     )
 }
 
@@ -222,27 +222,27 @@ pub enum ProbeOutcome {
 }
 
 /// Check a submitted certificate over the originally selected hybrid input.
-/// The check owns its expansion, evaluation, work meter and initial containment.
+/// The check owns its expansion, evaluation, counts and initial containment.
+/// Boxes, constraints and witness evaluations count under the limits of
+/// `bounds`, and a coefficient over `hybrid.max_coefficient_bits` stops the
+/// check. A stop, deadline or cancellation is never `Accepted` and never a
+/// rejection.
 #[implements("FR-751-AC-1", "FR-751-AC-8")]
 pub fn check_certificate_for(
     input: super::HybridInput<'_>,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    meter: &mut HybridReplayMeter,
+    bounds: &HybridCheckBounds,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
-    meter.check_cancel()?;
+    let meter = &HybridCheck::certificate(bounds);
+    meter.poll()?;
+    admit_coefficients(meter, &certificate.body)?;
     let model = input.model();
     let claim = input.claim();
     let mut machine = Machine::with_functions(input.functions(), meter);
     let mx = match machine.expand_model(model) {
         Ok(mx) => mx,
-        Err(Stop::WorkLimit) => {
-            return Ok(CertificateOutcome::Rejected(Rejection {
-                rule: Rule::WorkLimit,
-                at: "/certificate".to_owned(),
-            }))
-        }
         Err(Stop::Fault(fault)) => return Err(fault),
     };
     let result = match &certificate.body {
@@ -264,6 +264,46 @@ pub fn check_certificate_for(
         Err(Fail::Reject(rule, at)) => Ok(CertificateOutcome::Rejected(Rejection { rule, at })),
         Err(Fail::Fault(fault)) => Err(fault),
     }
+}
+
+/// Admit every exact rational the certificate states against
+/// `hybrid.max_coefficient_bits` before any rule reads it.
+fn admit_coefficients(
+    meter: &HybridCheck<'_>,
+    body: &wire::Body,
+) -> Result<(), HybridReplayRefusal> {
+    let steps: Vec<&wire::WireStep> = match body {
+        wire::Body::Inductive(boxes) => {
+            for bx in boxes {
+                admit_box(meter, bx)?;
+            }
+            return Ok(());
+        }
+        wire::Body::Flowpipe(steps) => steps.iter().collect(),
+        wire::Body::Witness(dwells) => dwells.iter().flatten().collect(),
+    };
+    for step in steps {
+        meter.admit_coefficient(&step.step)?;
+        admit_interval(meter, &step.time)?;
+        admit_box(meter, &step.bx)?;
+        admit_box(meter, &step.apriori)?;
+    }
+    Ok(())
+}
+
+fn admit_box(meter: &HybridCheck<'_>, bx: &wire::WireBox) -> Result<(), HybridReplayRefusal> {
+    for (_, interval) in &bx.0 {
+        admit_interval(meter, interval)?;
+    }
+    Ok(())
+}
+
+fn admit_interval(
+    meter: &HybridCheck<'_>,
+    interval: &ExactInterval,
+) -> Result<(), HybridReplayRefusal> {
+    meter.admit_coefficient(&interval.lower)?;
+    meter.admit_coefficient(&interval.upper)
 }
 
 /// The variable names of `model`, in declaration order.

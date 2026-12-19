@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use super::counterexample::TermLocus;
 use super::expand::{Exp, Expander};
 use super::UnsupportedConstruct;
-use super::{ExpressionSite, HybridReplayMeter, HybridReplayRefusal};
+use super::{ExpressionSite, HybridCheck, HybridReplayRefusal};
 
 /// Whether a term is read as a number or as a Boolean.
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ struct Gap {
 
 struct Walk<'a, 'g> {
     expander: &'a mut Expander<'g>,
-    meter: &'a mut HybridReplayMeter,
+    meter: &'a HybridCheck<'a>,
     #[cfg(test)]
     stats: WalkStats,
 }
@@ -105,7 +105,7 @@ enum TermStop {
 
 struct TermWalk<'a, 'g, 't, 's> {
     expander: &'a mut Expander<'g>,
-    meter: &'a mut HybridReplayMeter,
+    meter: &'a HybridCheck<'a>,
     path_prefix: Vec<usize>,
     paths: Vec<PathLink>,
     #[cfg(test)]
@@ -417,7 +417,7 @@ fn polynomial_gap_with_stats(
 pub fn polynomial_class_gap(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
-    meter: &mut HybridReplayMeter,
+    meter: &HybridCheck<'_>,
 ) -> Result<Option<UnsupportedConstruct>, HybridReplayRefusal> {
     let mut expander = Expander::new(graph);
     let mut walk = Walk {
@@ -533,7 +533,8 @@ mod tests {
     fn assert_linear_hybrid_walk(graph: &SourceCheckedGraph, depth: usize) {
         let term = deep_term(depth);
         let mut expander = Expander::new(graph);
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let mut walk = Walk {
             expander: &mut expander,
             meter: &mut meter,
@@ -638,7 +639,8 @@ mod tests {
         ];
         for (term, position, expected) in fixtures {
             let mut expander = Expander::new(&graph);
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let actual = Walk {
                 expander: &mut expander,
                 meter: &mut meter,
@@ -709,7 +711,8 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let mut expander = Expander::new(&graph);
-                let mut meter = HybridReplayMeter::new(u64::MAX);
+                let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+                let mut meter = HybridCheck::replay(&meter_bounds);
                 let mut walk = Walk {
                     expander: &mut expander,
                     meter: &mut meter,

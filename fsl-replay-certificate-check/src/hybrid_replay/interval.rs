@@ -19,7 +19,7 @@ use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
 use super::expand::{Exp, Expander, RecursiveCall, ResultKind, ValueRange};
 use super::poly::sign;
 use super::trace::zero;
-use super::{HybridReplayMeter, HybridReplayRefusal};
+use super::{HybridCheck, HybridReplayRefusal};
 
 /// A closed interval of the reals, either end absent when unbounded.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -381,7 +381,7 @@ fn whole_result(result: &ResultKind) -> IValue {
 /// The interval evaluator over one state's enclosure.
 pub(crate) struct IntervalEvaluator<'e, 'g, 'b> {
     expander: &'e mut Expander<'g>,
-    meter: &'b mut HybridReplayMeter,
+    meter: &'b HybridCheck<'b>,
     delta: Rational,
     bodies: BTreeMap<usize, Exp>,
 }
@@ -390,7 +390,7 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
     pub(crate) fn new(
         expander: &'e mut Expander<'g>,
         delta: Rational,
-        meter: &'b mut HybridReplayMeter,
+        meter: &'b HybridCheck<'b>,
     ) -> Self {
         Self {
             expander,
@@ -451,7 +451,7 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                     parameters,
                     in_recursive_body,
                 } => {
-                    self.meter.charge()?;
+                    self.meter.visit()?;
                     match &mut *exp {
                         Exp::Variable(i) => {
                             let interval = if in_recursive_body {
@@ -741,7 +741,7 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                         values.push(Ok(whole));
                         continue;
                     }
-                    self.meter.charge()?;
+                    self.meter.visit()?;
                     let function = call.function.get();
                     if !self.bodies.contains_key(&function) {
                         let parameters = (0..count).map(Exp::Parameter).collect();

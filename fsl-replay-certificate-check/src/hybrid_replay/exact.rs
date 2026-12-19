@@ -30,7 +30,7 @@ use super::signal::{Piece, Signal, Span, Timeline, Window};
 use super::trace::{before_pointer, jump_pointer, loop_pointer, state_pointer, zero};
 use super::{
     ExactCheck, ExactGap, ExactReplay, ExpressionLocus, ExpressionSite, HybridCounterexample,
-    HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace, JsonPointer,
+    HybridCounterexampleKind, HybridCheck, HybridReplayRefusal, HybridTrace, JsonPointer,
     UndefinedCause, UndefinedInstant,
 };
 
@@ -382,14 +382,14 @@ fn window(interval: Option<&HybridInterval>) -> Window {
 
 pub(super) struct Converter<'x, 'g> {
     expander: &'x mut Expander<'g>,
-    meter: &'x mut HybridReplayMeter,
+    meter: &'x HybridCheck<'x>,
     atoms: Vec<Exp>,
     period: Option<Period>,
 }
 
 impl<'x, 'g> Converter<'x, 'g> {
     /// A converter of a claim formula with no lasso.
-    pub(super) fn new(expander: &'x mut Expander<'g>, meter: &'x mut HybridReplayMeter) -> Self {
+    pub(super) fn new(expander: &'x mut Expander<'g>, meter: &'x HybridCheck<'x>) -> Self {
         Self {
             expander,
             meter,
@@ -630,7 +630,7 @@ fn rational_of(value: &RatFunc) -> Option<Rational> {
 struct Replay<'m, 'x, 'g> {
     model: &'m CheckedHybridModel,
     expander: &'x mut Expander<'g>,
-    meter: &'x mut HybridReplayMeter,
+    meter: &'x HybridCheck<'x>,
     points: PointTrace,
     flows: BTreeMap<usize, Flow>,
     invariants: BTreeMap<usize, Exp>,
@@ -921,7 +921,7 @@ impl Replay<'_, '_, '_> {
         let count = |k: usize| Rational::from_integer(k.into());
         let mut segments = Vec::new();
         for k in 0..n {
-            self.meter.charge()?;
+            self.meter.visit()?;
             segments.push(if steps {
                 self.step_segment(k, count(k))
             } else {
@@ -929,7 +929,7 @@ impl Replay<'_, '_, '_> {
             });
         }
         let Some(loop_to) = lasso else {
-            self.meter.charge()?;
+            self.meter.visit()?;
             if steps {
                 segments.push(self.step_segment(n, count(n)));
                 return Ok((segments, count(n + 1).into()));
@@ -968,7 +968,7 @@ impl Replay<'_, '_, '_> {
         loop {
             let shift = period.mul(&count(copy));
             for k in loop_to..n {
-                self.meter.charge()?;
+                self.meter.visit()?;
                 segments.push(if steps {
                     self.step_segment(k, count(k).add(&shift))
                 } else {
@@ -1033,7 +1033,7 @@ impl Claim<'_> {
         &self,
         segments: &[ClaimSegment],
         tail: ExactReal,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
         records: &mut Records,
     ) -> Result<Tri, HybridReplayRefusal> {
         if let Some(obligations) = &self.each {
@@ -1490,7 +1490,7 @@ impl Replay<'_, '_, '_> {
 struct Enabled<'a> {
     enablements: &'a [Enablement],
     solution: &'a [Poly],
-    meter: &'a mut HybridReplayMeter,
+    meter: &'a HybridCheck<'a>,
 }
 
 impl Enabled<'_> {
@@ -1538,7 +1538,7 @@ impl Enabled<'_> {
                 activation: &before,
             };
             let (satisfied, read) = section.has_witness(body, &env)?;
-            decisions.extend(projection(&read, &mut |work| section.charge_by(work))?);
+            decisions.extend(projection(&read, &mut |work| section.poll_work(work))?);
             if !satisfied {
                 return Ok(false);
             }
@@ -1554,7 +1554,7 @@ impl Enabled<'_> {
 
 impl Evaluate for Enabled<'_> {
     fn charge(&mut self, work: u64) -> Result<(), HybridReplayRefusal> {
-        self.meter.charge_by(work)
+        self.meter.poll_work(work)
     }
 
     fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal> {
@@ -1571,7 +1571,7 @@ impl Evaluate for Enabled<'_> {
                     Self::holds(exp, &env, at, &mut decisions)?
                 }
                 Enablement::Quantified(quantified) => {
-                    self.meter.charge()?;
+                    self.meter.visit()?;
                     self.quantified(quantified, at, &mut decisions)?
                 }
             };
@@ -1656,19 +1656,19 @@ pub(super) fn replay(
     claim: &CheckedHybridClaim,
     expander: &mut Expander<'_>,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    meter: &HybridCheck<'_>,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
     let Some(points) = PointTrace::of(trace) else {
         return Ok(ExactReplay::NotExact);
     };
-    meter.charge()?;
+    meter.visit()?;
     let n = points.befores.len();
     let lasso = trace.loop_to.and_then(|l| usize::try_from(l).ok());
     // Every mode the trace visits has a polynomial flow: the last state of a
     // trace without `end` is still dwelled in (FSpec FR-193 "Exact replay").
     let mut flows = BTreeMap::new();
     for (mode, _) in &points.states[..=n] {
-        meter.charge()?;
+        meter.visit()?;
         let mode = *mode;
         if flows.contains_key(&mode) {
             continue;
@@ -1700,7 +1700,7 @@ pub(super) fn replay(
         evaluated.push(expander.term(&initial.condition, meter)?);
     }
     for k in 0..n {
-        meter.charge()?;
+        meter.visit()?;
         let transition = &model.modes[points.states[k].0].transitions[points.transitions[k]];
         evaluated.push(expander.term(&transition.guard, meter)?);
         for reset in &transition.resets {
@@ -1794,7 +1794,7 @@ pub(super) fn replay(
         return not_reproduced(state_pointer(0), ExactCheck::Initial);
     }
     for k in 0..n {
-        replay.meter.charge()?;
+        replay.meter.visit()?;
         if !replay.dwell_holds(k)? {
             return not_reproduced(before_pointer(k), ExactCheck::Dwell);
         }
@@ -1803,7 +1803,7 @@ pub(super) fn replay(
         }
     }
     if replay.points.end.is_some() {
-        replay.meter.charge()?;
+        replay.meter.visit()?;
         if !replay.dwell_holds(n)? {
             return not_reproduced(JsonPointer::root().key("end"), ExactCheck::Loop);
         }
@@ -1913,7 +1913,8 @@ pub(super) mod probe {
         mode: usize,
         start: &[Rational],
     ) -> Option<Vec<Poly>> {
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let rates = model.modes[mode]
             .rates
             .iter()
@@ -1963,7 +1964,8 @@ mod deep_tests {
         on_small_stack(|| {
             let graph = super::super::tests::graph_for_class_walk();
             let mut expander = Expander::new(&graph);
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let mut formula = HybridFormula::Holds(fsl_semantics::check::HybridTerm::Boolean(true));
             for _ in 0..DEPTH {
                 formula = HybridFormula::Not(Box::new(formula));

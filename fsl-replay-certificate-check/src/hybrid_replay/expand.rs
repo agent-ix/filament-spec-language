@@ -23,7 +23,7 @@ use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTe
 use ix_trace_rs::implements;
 
 use super::counterexample::TermLocus;
-use super::{HybridReplayMeter, HybridReplayRefusal};
+use super::{HybridCheck, HybridReplayRefusal};
 
 fn child_locus(locus: &TermLocus, position: usize) -> TermLocus {
     let mut child = locus.clone();
@@ -826,14 +826,14 @@ impl<'g> Expander<'g> {
         }
     }
 
-    fn charge(meter: &mut HybridReplayMeter) -> Result<(), HybridReplayRefusal> {
-        meter.charge()
+    fn charge(meter: &HybridCheck<'_>) -> Result<(), HybridReplayRefusal> {
+        meter.visit()
     }
 
     fn expand<'t>(
         &mut self,
         initial: Task<'t, 'g>,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
         mut frames: Vec<Frame>,
     ) -> Result<Exp, HybridReplayRefusal> {
         let mut pending = vec![initial];
@@ -1273,7 +1273,7 @@ impl<'g> Expander<'g> {
     pub(crate) fn term(
         &mut self,
         term: &HybridTerm,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Exp, HybridReplayRefusal> {
         self.expand(
             Task::Term {
@@ -1291,7 +1291,7 @@ impl<'g> Expander<'g> {
         function: CheckedFunctionRef,
         arguments: Vec<Exp>,
         locus: &TermLocus,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Exp, HybridReplayRefusal> {
         let state = self
             .functions

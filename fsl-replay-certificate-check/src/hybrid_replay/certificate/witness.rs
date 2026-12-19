@@ -89,6 +89,7 @@ pub(super) fn check(
     for (d, steps) in dwells.iter().enumerate() {
         let mut list = Vec::with_capacity(steps.len());
         for (k, step) in steps.iter().enumerate() {
+            machine.visit_witness().at(&pointer(d, k))?;
             let Some(bx) = shaped(&step.bx, &variable_names) else {
                 return reject(Rule::BoxShape, format!("{}/box", pointer(d, k)));
             };
