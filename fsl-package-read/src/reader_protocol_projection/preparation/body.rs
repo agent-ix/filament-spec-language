@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};
 use super::caller::ReaderProvision;
 use super::map_funding::MapFunding;
-use super::LocationAdmission;
+use super::{LocationAdmission, LocationError};
 
 /// Lend the reader's bounds and storage owner to a checked-package traversal.
 /// A stop returns unchanged; the caller records it before unwinding.
@@ -92,10 +92,11 @@ impl Admission<'_> {
     #[implements("FR-752-AC-26")]
     fn with_location_admission<T>(
         &self,
-        visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, WireGraphPreparationError>,
+        visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, LocationError>,
     ) -> Result<T, BuildError> {
         let mut admission = LocationAdmission {
             caller: None,
+            held: None,
             provision: match self.caller {
                 Some(MapFunding::Diagnostic(caller)) => Some(caller),
                 _ => None,
@@ -109,7 +110,10 @@ impl Admission<'_> {
         let result = visit(&mut admission);
         match admission.failure.take() {
             Some(original) => Err(original),
-            None => result.map_err(|original| self.wire(original)),
+            None => result.map_err(|original| match original {
+                LocationError::Wire(original) => self.wire(original),
+                LocationError::Retained => BuildError::Preparation,
+            }),
         }
     }
     #[implements("FR-226-AC-13")]

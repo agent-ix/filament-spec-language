@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[doc(hidden)]
 pub mod preparation;
-pub use preparation::admit_exact_type_copy;
 pub(crate) use preparation::caller::{
     preparation_finish, AdmissionStopped, PreparationCaller, ReaderProvision,
 };
@@ -726,8 +725,10 @@ impl ReaderProtocolProjection {
     pub fn locate_function_bodies(
         &mut self,
         admitted: &CheckedPackageV2,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), InternalFault> {
-        match preparation::body::locate(self, admitted, None) {
+        match preparation::body::locate(self, admitted, bounds, storage, None) {
             Ok(()) => Ok(()),
             Err(BuildError::Fault(original)) => Err(original),
             Err(_) => unreachable!(
@@ -743,8 +744,10 @@ impl ReaderProtocolProjection {
         &mut self,
         admitted: &CheckedPackageV2,
         caller: Option<MapFunding<'_>>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), BuildError> {
-        preparation::body::locate(self, admitted, caller)
+        preparation::body::locate(self, admitted, bounds, storage, caller)
     }
 
     #[implements("FR-226-AC-13")]
@@ -760,7 +763,7 @@ impl ReaderProtocolProjection {
     pub fn locate_under_with(
         &mut self,
         owner: Origin,
-        caller: &mut dyn filament_exact::IntegerDecimalBudget,
+        caller: &dyn filament_contract_model::CheckedTraversalBudget<Error = filament_exact::Stop>,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         preparation::locate_with(self, self.root, owner, caller)
     }
