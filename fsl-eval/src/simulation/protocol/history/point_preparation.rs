@@ -97,7 +97,7 @@ fn add_recorded_source_points<'a>(
 
     let mut point_failure = None;
     let built = producers.construct_value(
-        &mut |_meter, _session, admission| {
+        &mut |_ctx, _session, admission| {
             graph
                 .try_for_each_diagnostic_point(
                     &mut fsl_semantics::model::footprint::GraphFootprint(admission),
@@ -112,7 +112,7 @@ fn add_recorded_source_points<'a>(
                         Ok::<(), ReservationDenied>(())
                     },
                 )
-                .map_err(|_| ModelKeyError::Denied)?;
+                .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
             Ok(None)
         },
         session,
@@ -146,10 +146,9 @@ pub(super) fn add_source_body_points<'a>(
         || !graph
             .authenticates_checked_body_with_work(body, &mut |units| {
                 owner
-                    .charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
-                            .work(filament_exact::Integer::from(units)),
-                    )
+                    .bounds()
+                    .poll()
+                    .map_err(fsl_foundation::budget::BudgetStop::from)
                     .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Budget)
             })
             .map_err(super::native::Stop::Frame)?
@@ -160,7 +159,7 @@ pub(super) fn add_source_body_points<'a>(
     }
     let mut point_failure = None;
     let built = producers.construct_value(
-        &mut |_meter, _session, admission| {
+        &mut |_ctx, _session, admission| {
             let admission = RefCell::new(admission);
             body.try_for_each_location_with_work(
                 &mut |units| admission.borrow_mut().work(units),
@@ -180,7 +179,7 @@ pub(super) fn add_source_body_points<'a>(
                     Ok(())
                 },
             )
-            .map_err(|_| ModelKeyError::Denied)?;
+            .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
             Ok(None)
         },
         session,

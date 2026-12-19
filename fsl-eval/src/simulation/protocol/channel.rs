@@ -15,6 +15,7 @@
 //! was appended, `rejected` or `lost` when it was not, and `displaced` the
 //! queued entry a `head` or `tail` selector removed for it.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::Value;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -120,6 +121,7 @@ fn resume_delivery_index(pending_next: u64, reserved_next: Option<u64>) -> u64 {
 fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyExpansionError {
     match failure {
         filament_eval::CallFailure::Cancelled(_) => crate::simulation::CANCELLED_STOP.into(),
+        filament_eval::CallFailure::Storage { stop, .. } => ExpansionStop::from_stop(stop).into(),
         filament_eval::CallFailure::Limit(limit) => ExpansionStop {
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 limit.code(),
@@ -131,10 +133,7 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
         .into(),
         failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
             ExpansionStop {
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
+                cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
             }
@@ -201,6 +200,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         observed: &ModelSimState,
         node: ProtocolNodeId,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<QueueKey, ModelFinding>, ModelKeyExpansionError> {
         let key = self
             .program
@@ -215,7 +215,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 fifo: None,
             }));
         };
-        let mut meter = self.model.fresh_meter();
         let outcome = match key {
             ChannelKey::Source(body) => {
                 let observation = self.model.observation_of(observed)?;
@@ -224,7 +223,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         body,
                         vec![Some(payload.clone())],
                         &observation.environment,
-                        &mut meter,
+                        &mut *ctx,
                     )
                     .map_err(|_| broken())?
             }
@@ -241,10 +240,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .map_err(|_| broken())?;
                 match self
                     .evaluator
-                    .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                    .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
                     .map_err(package_evaluation_failure)?
                 {
-                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation) => evaluation,
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
                         return Err(broken().into())
                     }
@@ -281,6 +280,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         after: Cursor,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
@@ -317,6 +317,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(&payload),
                 &state.model,
                 gathered,
+                ctx,
             )? {
                 return Ok(());
             }
@@ -331,6 +332,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &state.model,
                 node,
                 gathered.identity,
+                ctx,
             )? {
                 Ok(key) => key,
                 Err(finding) => {
@@ -354,6 +356,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     message: message_occurrence,
                     next_delivery,
                 },
+                ctx,
             )?;
             return Ok(());
         }
@@ -378,6 +381,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &payload,
                 &state.model,
                 &mut gathered.findings,
+                ctx,
             )? {
                 continue;
             }
@@ -389,6 +393,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(&payload),
                 &state.model,
                 gathered,
+                ctx,
             )? {
                 continue;
             }
@@ -398,6 +403,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &state.model,
                 node,
                 gathered.identity,
+                ctx,
             )? {
                 Ok(key) => key,
                 Err(finding) => {
@@ -424,6 +430,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             message: message_occurrence.clone(),
                             next_delivery: 0,
                         },
+                        ctx,
                     )?;
                     if count == upper {
                         break;
@@ -527,8 +534,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     removal: Removal::Lost,
                 });
             }
-            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
             {
                 self.normalize(&mut next, ordinal)?;
                 gathered.successors.push((transition, next));
@@ -547,6 +554,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         gathered: &mut Gathered<M>,
         send: IntervalSend<'_, '_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
         let IntervalSend {
             ordinal,
@@ -705,8 +713,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             });
         }
         if pending == 0 {
-            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
             {
                 self.normalize(&mut next, ordinal)?;
                 gathered.successors.push((transition, next));
@@ -733,6 +741,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         after: Cursor,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?.name.clone();
@@ -752,6 +761,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &entry.payload,
                 &state.model,
                 &mut gathered.findings,
+                ctx,
             )? {
                 continue;
             }
@@ -763,6 +773,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(&entry.payload),
                 &state.model,
                 gathered,
+                ctx,
             )? {
                 continue;
             }
@@ -810,8 +821,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 before,
                 displaced: None,
             });
-            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
             {
                 self.normalize(&mut next, ordinal)?;
                 gathered.successors.push((transition, next));
@@ -949,6 +960,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         instance: &Instance,
         path: &ThreadPath,
         node: ProtocolNodeId,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WaitCause, ExpansionStop> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
@@ -970,6 +982,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &payload,
                 &state.model,
                 &mut findings,
+                ctx,
             )? {
                 return Ok(WaitCause::FullQueue {
                     channel: channel.name.clone(),
@@ -1136,12 +1149,11 @@ mod delivery_index_tests {
     fn package_key_resource_failure_remains_an_incomplete_stop() {
         let failure = filament_eval::CallFailure::Storage {
             parameter: 0,
-            failure: filament_semantic_value::declaration::EnvironmentFailure::Allocation(
-                filament_semantic_value::declaration::StorageRequest::new(
-                    usize::MAX,
-                    filament_semantic_value::declaration::StorageUnit::Bytes,
-                ),
-            ),
+            stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Workspace,
+                bound: 1,
+                requested: filament_exact::Needed::Exact(2),
+            }),
         };
         let ModelKeyExpansionError::Expansion(ExpansionStop { cause, .. }) =
             package_evaluation_failure(failure)

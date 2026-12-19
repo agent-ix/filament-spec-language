@@ -3,7 +3,7 @@
 //! records from it (FR-101).
 
 use crate::simulation::key::StateKey;
-use filament_exact::{LimitKind, StorageClass};
+use filament_exact::{LimitKind, PhysicalStop, Stop, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
@@ -53,6 +53,37 @@ impl ExpansionStop {
             cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
             limit: None,
             allocation_requested: Some(requested),
+        }
+    }
+
+    /// The expansion stop a kernel stop ends an evaluation with. A
+    /// cancellation or deadline is the run's `cancelled` cause, never a
+    /// verdict; a value limit or live storage bound names what ran out; a
+    /// physical allocation failure keeps its measured size; a semantic stop
+    /// reaching an expansion is a broken established invariant.
+    #[must_use]
+    pub fn from_stop(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { .. } => super::explore::CANCELLED_STOP,
+            Stop::ValueLimit { limit, .. } => Self {
+                cause: super::model::EXHAUSTED,
+                limit: Some(ExpansionLimit::ValueLimit(limit)),
+                allocation_requested: None,
+            },
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => Self {
+                cause: super::model::EXHAUSTED,
+                limit: Some(ExpansionLimit::Storage(class)),
+                allocation_requested: None,
+            },
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+                Self::allocation(requested_bytes)
+            }
+            Stop::Physical(PhysicalStop::Capacity { .. }) => Self::allocation(usize::MAX),
+            Stop::Semantic(_) => Self {
+                cause: super::model::BROKEN,
+                limit: None,
+                allocation_requested: None,
+            },
         }
     }
 

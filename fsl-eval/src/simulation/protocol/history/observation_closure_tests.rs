@@ -229,7 +229,7 @@ fn native_closure_preserves_each_cancelled_prefix_and_original_physical_request(
                     for (reference, _) in &objects {
                         admission
                             .retain_node_input(reference.universe().root_type())
-                            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+                            .map_err(|_| crate::simulation::model::crate::simulation::protocol::history::admission::unwound())?;
                     }
                     native = Some(
                         filament_semantic_value::object_closure::ObjectClosure::new_with_funding(
@@ -357,7 +357,7 @@ fn native_initialization_translation_keeps_incremental_rounding_and_overflow() {
                         initialized_limbs32: 1,
                     },
                     admission,
-                    &mut || crate::simulation::model::ModelKeyError::Denied,
+                    &mut || crate::simulation::model::crate::simulation::protocol::history::admission::unwound(),
                     &mut || crate::simulation::model::ModelKeyError::SizeOverflow,
                 )?;
                 deltas[index] = owner.usage().retained_bytes - before;
@@ -377,7 +377,7 @@ fn native_initialization_translation_keeps_incremental_rounding_and_overflow() {
                     initialized_limbs32: 1,
                 },
                 admission,
-                &mut || crate::simulation::model::ModelKeyError::Denied,
+                &mut || crate::simulation::model::crate::simulation::protocol::history::admission::unwound(),
                 &mut || crate::simulation::model::ModelKeyError::SizeOverflow,
             )?;
             Ok(None)

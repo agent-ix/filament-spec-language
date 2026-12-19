@@ -26,12 +26,12 @@ fn original_shared_preflight_matches_native_effective_copy_work() {
                 // SAME logical before-copy hook, not a second native initializer.
                 admission
                     .retain_effective_input(input)
-                    .map_err(|_| ModelKeyError::Denied)?;
+                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 let before = owner.usage().work_units;
                 admit_effective_copy_work(
                     input,
                     admission,
-                    &mut || ModelKeyError::Denied,
+                    &mut || crate::simulation::protocol::history::admission::unwound(),
                     &mut || ModelKeyError::SizeOverflow,
                 )?;
                 planned_work = Some(owner.usage().work_units - before);
@@ -56,7 +56,7 @@ fn original_shared_preflight_matches_native_effective_copy_work() {
                     admit_value_funding_request(
                         request,
                         admission,
-                        &mut || ModelKeyError::Denied,
+                        &mut || crate::simulation::protocol::history::admission::unwound(),
                         &mut || ModelKeyError::SizeOverflow,
                     )
                 }));

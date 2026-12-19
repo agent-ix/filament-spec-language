@@ -21,6 +21,7 @@
 //! its instance finishes, or until a new registration of the same template
 //! and thread takes its ordinal.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::CheckedBody;
 use filament_eval::FamilyOutcome;
@@ -149,8 +150,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &Expression<'_>,
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decided, ExpansionStop> {
-        self.decide_expression(&template.name, body, frame, &next.model)
+        self.decide_expression(&template.name, body, frame, &next.model, ctx)
     }
 
     /// The value of `body` over `frame` at the model state `model`, or the
@@ -163,8 +165,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &CheckedBody,
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decided, ExpansionStop> {
-        self.decide_expression(owner, &Expression::Source(body), frame, model)
+        self.decide_expression(owner, &Expression::Source(body), frame, model, ctx)
     }
 
     #[implements("FR-1048-AC-3")]
@@ -174,8 +177,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &Expression<'_>,
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decided, ExpansionStop> {
-        let evaluation = self.evaluate_expression(body, frame, model)?;
+        let evaluation = self.evaluate_expression(body, frame, model, ctx)?;
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
             return Ok(Decided::Value(value.clone()));
         }
@@ -200,8 +204,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<bool>, ExpansionStop> {
-        match self.decide_template(template, body, frame, next)? {
+        match self.decide_template(template, body, frame, next, ctx)? {
             Decided::Value(Value::Boolean(value)) => Ok(Some(value)),
             Decided::Value(_) => Err(super::broken()),
             Decided::Undecided(finding) => {
@@ -228,6 +233,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         if self.program.templates.is_empty() {
             return Ok(true);
@@ -248,7 +254,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let record = record.as_ref().ok_or_else(|| {
                         ProtocolRefusal::fault("an-activation-step-binds-its-record")
                     })?;
-                    self.activate(next, ordinal, index, template, record, findings)
+                    self.activate(next, ordinal, index, template, record, findings, ctx)
                 }
                 RecordFold::Register(index, template) => {
                     if Self::closed(Self::instance(next, ordinal)?, template) {
@@ -257,7 +263,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let forward = record
                         .clone()
                         .ok_or_else(|| ProtocolRefusal::fault("an-effect-binds-its-record"))?;
-                    self.register(next, ordinal, path, index, forward, findings)
+                    self.register(next, ordinal, path, index, forward, findings, ctx)
                 }
             },
         )
@@ -274,6 +280,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         index: usize,
         forward: Value,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let template = self.program.template(index)?;
         // `[forward, over, activation binder, protocol captures, ...]`.
@@ -289,7 +296,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for (_, initializer) in &template.registration {
             let mut frame = leading.clone();
             frame.extend(captures.iter().map(|bound| bound.value.clone()));
-            match self.decide_template(template, initializer, frame, next)? {
+            match self.decide_template(template, initializer, frame, next, ctx)? {
                 Decided::Value(value) => captures.push(Bound {
                     enc: value_enc(&value, self.model.typing()),
                     value: Some(value),
@@ -336,6 +343,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         template: &Template<'_>,
         trigger: &Value,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let waiting: Vec<(Registered, Registration)> = Self::instance(next, ordinal)?
             .lifecycle
@@ -360,7 +368,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             frame.extend(protocol.iter().cloned());
             frame.extend(Self::captured(&registration, count));
             frame.push(Some(instance_over.clone()));
-            match self.holds(template, &template.guard, frame, next, findings)? {
+            match self.holds(template, &template.guard, frame, next, findings, ctx)? {
                 None => return Ok(false),
                 Some(false) => continue,
                 Some(true) => {}
@@ -371,7 +379,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let mut frame = vec![Some(trigger.clone()), Some(instance_over.clone())];
                 frame.extend(protocol.iter().cloned());
                 frame.extend(Self::captured(&registration, usize::MAX));
-                match self.decide_template(template, initializer, frame, next)? {
+                match self.decide_template(template, initializer, frame, next, ctx)? {
                     Decided::Value(value) => registration.captures.push(Bound {
                         enc: value_enc(&value, self.model.typing()),
                         value: Some(value),
@@ -453,6 +461,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         rest: Rest,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let (index, retry) = match rest {
             Rest::Compensate(index) => (index, false),
@@ -491,7 +500,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             expired,
         ));
         if retry {
-            self.cend(state, ordinal, path, template, registration, gathered)?;
+            self.cend(state, ordinal, path, template, registration, gathered, ctx)?;
         }
         if compensating.count >= template.attempts || Self::closed(instance, template) {
             return Ok(());
@@ -506,6 +515,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             template,
             retry,
             gathered,
+            ctx,
         )?;
         if !self.gate(state, path, GatedStep::Attempt) {
             return Ok(());
@@ -619,6 +629,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         template: &Template<'_>,
         retry: bool,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Bound>, ExpansionStop> {
         let AttemptOf {
             instance,
@@ -651,6 +662,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     frame,
                     state,
                     &mut gathered.findings,
+                    ctx,
                 )? != Some(true)
                 {
                     continue;
@@ -676,6 +688,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         template: &Template<'_>,
         registration: &Registration,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let records = if template.reads_recovery {
             self.model
@@ -699,6 +712,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame,
                 state,
                 &mut gathered.findings,
+                ctx,
             )?
             else {
                 continue;

@@ -5,6 +5,7 @@ use super::{
     default_expansion_stop, Cursor, Cut, ExpansionStop, Gathered, MemoryModel, ObservedIdentities,
     ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
 };
+use crate::context::EvalContext;
 use ix_trace_rs::implements;
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
@@ -24,7 +25,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         mut begin: impl FnMut() -> Result<(), E>,
         mut matches: impl FnMut(&ProtocolTransition, &ProtocolState<M>) -> Result<bool, E>,
         stopped: impl Fn(ExpansionStop, Option<filament_exact::CancelCause>) -> E,
-        denied: impl Fn(filament_exact::Incomplete) -> E,
+        denied: impl Fn(filament_exact::Stop) -> E,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(&str, &str)>, E> {
         for (ordinal, instance) in &state.instances {
             for (path, thread) in &instance.threads {
@@ -58,8 +60,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let mut budget = self.model.budget();
                 let identities = ObservedIdentities::new(&state.model);
                 let accesses = self
-                    .state_accesses_observing(state, &mut budget, &identities)
-                    .map_err(|stop| stopped(stop, budget.cancelled))?;
+                    .state_accesses_observing(state, &mut budget, &identities, ctx)
+                    .map_err(|stop| stopped(stop, ctx.bounds().cancel().cause()))?;
                 let mut gathered = Gathered {
                     rejected: Some(Vec::new()),
                     identity: super::super::identity_limits(),
@@ -85,11 +87,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             &accesses,
                             &identities,
                             gathered,
+                            ctx,
                         )
                     },
                 )
                 .map_err(default_expansion_stop)
-                .map_err(|stop| stopped(stop, gathered.budget.cancelled))?;
+                .map_err(|stop| stopped(stop, ctx.bounds().cancel().cause()))?;
                 if let Some(stop) =
                     crate::simulation::model::ModelSystem::finite_replay_denial(&gathered.findings)
                 {
