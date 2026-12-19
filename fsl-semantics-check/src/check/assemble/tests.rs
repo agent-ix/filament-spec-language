@@ -2695,7 +2695,9 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the package checks");
-    let node_of = |graph: &crate::check::SourceCheckedGraph| {
+    fn node_of(
+        graph: &crate::check::SourceCheckedGraph,
+    ) -> &crate::check::lowering::SemanticNode {
         let key = graph
             .function_identity("Positive")
             .expect("Positive is checked");
@@ -2703,8 +2705,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             .semantic_graph()
             .node(key)
             .expect("the node is lowered")
-            .clone()
-    };
+    }
     let (predicate, function) = (node_of(&predicate), node_of(&function));
     assert_eq!(predicate.node_tag(), NodeTag::Function);
     assert_eq!(predicate.semantic_form(), "predicate");

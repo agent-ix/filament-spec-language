@@ -2001,7 +2001,7 @@ mod stack_safe_tests {
     use ix_trace_rs::trace;
 
     fn key(index: usize) -> NodeKey {
-        NodeKey::new(
+        crate::check::test_exact::node_key_of(
             "fixture".to_owned(),
             vec![PathSegment::Text(format!("n{index}"))],
             0,

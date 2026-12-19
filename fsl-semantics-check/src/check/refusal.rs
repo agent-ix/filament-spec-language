@@ -4959,7 +4959,11 @@ mod tests {
         let actual = ValueType::Boolean;
         let cause = CheckCause::ReferenceLiteralTypeMismatch {
             name: name.clone(),
-            actual: Box::new(actual.clone()),
+            actual: Box::new(
+                actual
+                    .checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                    .expect("within the fixture limits"),
+            ),
         };
         let location = ExpressionLocation::at(Origin::Expression, &[2, 4]);
         let refusal = super::SemanticCheckRefusal {

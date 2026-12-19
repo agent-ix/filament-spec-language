@@ -28,9 +28,9 @@ fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let mut key =
-                NodeKey::new("retained", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+                crate::check::test_exact::node_key_of("retained", vec![PathSegment::Text("leaf".into())], 0).unwrap();
             for ordinal in 0..1_000 {
-                key = NodeKey::new(
+                key = crate::check::test_exact::node_key_of(
                     "retained",
                     vec![PathSegment::Text("operand".into()), PathSegment::Node(key)],
                     ordinal,
