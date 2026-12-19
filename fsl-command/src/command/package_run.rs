@@ -622,6 +622,7 @@ fn prepare_clause(
             },
             admitted,
             overrides,
+            cancel,
         );
     }
     // FR-106: the snapshot and invocation documents the selection names, as
@@ -2495,6 +2496,7 @@ fn prepare_claim(
     parts: ClaimParts,
     admitted: AdmittedCommandPackage,
     overrides: &super::RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     let ClaimParts {
         name,
@@ -2507,13 +2509,12 @@ fn prepare_claim(
     } = parts;
     let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
         .map_err(|error| invalid(&error.at, error.reason))?;
-    let cancel = filament_exact::Cancel::new();
     let selection = fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
         arguments: wire_arguments.clone(),
         snapshot: snapshot.clone(),
         supplied,
-        cancel,
+        cancel: cancel.clone(),
     };
     let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
     call.wire_arguments = wire_arguments;
