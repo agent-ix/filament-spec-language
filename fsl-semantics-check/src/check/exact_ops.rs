@@ -7,9 +7,10 @@
 //! operands under the bounds and picks one, computing nothing new.
 
 use filament_exact::{
-    evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds, Integer,
-    IntegerArithmetic, NodeKey, OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic,
-    Stop, StorageBox, StorageBudget,
+    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
+    DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, IntegerInterval,
+    LimitKind, Needed, NodeKey, NumericMembershipFailure, OrderedOperands, OrderingOperator, Outcome,
+    Rational, RationalArithmetic, RationalDomain, Stop, StorageBox, StorageBudget,
 };
 
 /// The value an outcome completed with, or the stop it stopped with.
@@ -183,5 +184,129 @@ impl<'a> Exact<'a> {
     /// `value` retained under a storage lease, shared by its clones.
     pub(crate) fn retain<T>(&self, value: T) -> Result<StorageBox<T>, Stop> {
         StorageBox::admitted(value, self.bounds, self.storage)
+    }
+}
+
+/// The checker's interval and division arithmetic: the range derivations of
+/// `mod`, `div` and `rem` and the literal membership tests.
+impl Exact<'_> {
+    /// `|value|`.
+    pub(crate) fn abs(self, value: &Integer) -> Result<Integer, Stop> {
+        if value.is_negative() {
+            self.neg(value)
+        } else {
+            self.copy(value)
+        }
+    }
+
+    /// Whether `left operator right` holds.
+    pub(crate) fn holds(
+        self,
+        left: &Integer,
+        operator: OrderingOperator,
+        right: &Integer,
+    ) -> Result<bool, Stop> {
+        completed(order_numbers(
+            operator,
+            OrderedOperands::Integers(left, right),
+            self.bounds,
+            self.storage,
+        ))
+    }
+
+    /// A copy of the smaller of `left` and `right`.
+    pub(crate) fn min_copy(self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+        if self.holds(left, OrderingOperator::LessOrEqual, right)? {
+            self.copy(left)
+        } else {
+            self.copy(right)
+        }
+    }
+
+    /// A copy of the larger of `left` and `right`.
+    pub(crate) fn max_copy(self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+        if self.holds(left, OrderingOperator::GreaterOrEqual, right)? {
+            self.copy(left)
+        } else {
+            self.copy(right)
+        }
+    }
+
+    /// The quotient of `dividend` by `divisor` under `law`; a zero divisor
+    /// is the kernel's undefined stop.
+    pub(crate) fn quotient(
+        self,
+        law: DivisionProfile,
+        dividend: &Integer,
+        divisor: &Integer,
+    ) -> Result<Integer, Stop> {
+        completed(divide(
+            law,
+            DivisionMember::Quotient,
+            dividend,
+            divisor,
+            &IntegerDomain::Mathematical,
+            self.bounds,
+            self.storage,
+        ))
+    }
+
+    /// The remainder of `dividend` by `divisor` under `law`.
+    pub(crate) fn remainder(
+        self,
+        law: DivisionProfile,
+        dividend: &Integer,
+        divisor: &Integer,
+    ) -> Result<Integer, Stop> {
+        completed(divide(
+            law,
+            DivisionMember::Remainder,
+            dividend,
+            divisor,
+            &IntegerDomain::Mathematical,
+            self.bounds,
+            self.storage,
+        ))
+    }
+
+    /// `[lower, upper]`; an empty interval is the kernel's semantic stop.
+    pub(crate) fn interval(self, lower: Integer, upper: Integer) -> Result<IntegerInterval, Stop> {
+        IntegerInterval::construct(lower, upper, self.bounds, self.storage)
+    }
+
+    /// Whether `interval` holds `value`, under the pass's integer-size limit.
+    pub(crate) fn contains(self, interval: &IntegerInterval, value: &Integer) -> Result<bool, Stop> {
+        let ceiling = self.bounds.limits().integer_bits;
+        interval
+            .try_contains_bounded(value, ceiling, self.bounds.cancel())
+            .map_err(membership_stop)
+    }
+
+    /// Whether `domain` holds `value`, under the pass's integer-size limit.
+    pub(crate) fn contains_rational(
+        self,
+        domain: &RationalDomain,
+        value: &Rational,
+    ) -> Result<bool, Stop> {
+        let ceiling = self.bounds.limits().integer_bits;
+        domain
+            .try_contains_bounded(value, ceiling, self.bounds.cancel())
+            .map_err(membership_stop)
+    }
+}
+
+/// The stop of a bounded membership test that did not complete.
+fn membership_stop(failure: NumericMembershipFailure) -> Stop {
+    match failure {
+        NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
     }
 }

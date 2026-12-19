@@ -1243,7 +1243,7 @@ impl Typer<'_> {
                 _ => return Ok(None),
             }
         };
-        let ops = super::exact_ops::ExactOps::new(self.bounds(), self.storage());
+        let ops = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
         let value = literal
             .to_integer(self.bounds(), self.storage())
             .and_then(|value| {
@@ -2307,15 +2307,15 @@ impl<'a> Typer<'a> {
                 &location,
             ),
             ExprNode::Integer(literal) => {
-                let value = literal
-                    .to_integer(self.bounds(), self.storage())
-                    .map_err(|stop| self.stopped(&location, &stop))?;
-                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, &value) {
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, literal) {
                     return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
                 }
+                let value = literal
+                    .to_integer(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&location, &stop))?;
                 node(
                     NodeKind::Literal(CheckedLiteral(Value::Integer(value))),
                     // Integer literals retain their unbounded Integer type.
@@ -2607,15 +2607,15 @@ impl<'a> Typer<'a> {
                 return Ok(Self::unary(Unary::Negate(hint), goal, location, frames));
             }
             ExprNode::Power { base, exponent } => {
-                let exponent = exponent
-                    .to_integer(self.bounds(), self.storage())
-                    .map_err(|stop| self.stopped(&location, &stop))?;
-                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, &exponent) {
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, exponent) {
                     return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
                 }
+                let exponent = exponent
+                    .to_integer(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&location, &stop))?;
                 let goal = Goal::Infer(expression.at(*base), None, location.child(0));
                 return Ok(Self::unary(
                     Unary::Power(exponent),
@@ -3874,7 +3874,7 @@ impl<'a> Typer<'a> {
             divisor,
             dividend_range,
             divisor_range,
-            super::exact_ops::ExactOps::new(self.exec.bounds(), self.exec.storage()),
+            crate::check::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage()),
             || {
                 super::poll_cancel(self.cancel, location)?;
                 if let Some(context) = self.context.as_mut() {
@@ -5191,7 +5191,7 @@ impl<'a> Typer<'a> {
                                     selection.profile(),
                                     dividend,
                                     divisor,
-                                    super::exact_ops::ExactOps::new(
+                                    crate::check::exact_ops::Exact::new(
                                         self.exec.bounds(),
                                         self.exec.storage(),
                                     ),
@@ -5473,7 +5473,7 @@ impl<'a> Typer<'a> {
                         ValueType::Int(interval),
                     ) = (&operand.kind, &**expected)
                     {
-                        let member = super::exact_ops::ExactOps::new(self.bounds(), self.storage())
+                        let member = crate::check::exact_ops::Exact::new(self.bounds(), self.storage())
                             .contains(interval, value)
                             .map_err(|stop| self.stopped(&location, &stop))?;
                         if !member {
@@ -6171,7 +6171,7 @@ impl<'a> Typer<'a> {
                     let value_type = if is_integer(&body.value_type) {
                         match (named, maximum, self.static_range(&body)) {
                             (true, Some(maximum), Some((low, high))) => {
-                                let ops = super::exact_ops::ExactOps::new(self.bounds(), self.storage());
+                                let ops = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
                                 let stopped = |stop| self.stopped(location, &stop);
                                 let count = Integer::from(maximum);
                                 let zero = Integer::zero();
@@ -6179,8 +6179,8 @@ impl<'a> Typer<'a> {
                                 let product_high = ops.mul(&count, &high).map_err(stopped)?;
                                 int_type(
                                     self,
-                                    ops.min(&product_low, &zero).map_err(stopped)?,
-                                    ops.max(&product_high, &zero).map_err(stopped)?,
+                                    ops.min_copy(&product_low, &zero).map_err(stopped)?,
+                                    ops.max_copy(&product_high, &zero).map_err(stopped)?,
                                     location,
                                 )?
                             }

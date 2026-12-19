@@ -59,7 +59,6 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 mod authoring;
-mod exact_ops;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
 mod identity_read;
@@ -1509,51 +1508,93 @@ impl Scope {
             .find(|operation| operation.name() == name)
     }
 
+    /// This scope's type environment with `composites` and `units` added,
+    /// copied under `bounds` and `storage`: `None` when the environment
+    /// refuses them beside its own (a duplicate key, or a different unit
+    /// under one id).
+    fn extended_types(
+        &self,
+        composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
+        units: filament_semantic_value::quantity::UnitTable,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<TypeEnvironment>, filament_exact::Stop> {
+        use filament_semantic_value::declaration::EnvironmentError;
+        match self.types.extended(
+            composites,
+            [],
+            units,
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        ) {
+            Ok(types) => Ok(Some(types)),
+            Err(EnvironmentError::Failure(_)) => Ok(None),
+            Err(EnvironmentError::Stopped(stop)) => Err(stop),
+        }
+    }
+
     /// This temporal scope with the canonical opaque identity declarations.
-    /// Their reserved types do not add authored name lookup entries.
+    /// Their reserved types do not add authored name lookup entries. `None`
+    /// when the declarations do not form or the environment refuses them.
+    ///
+    /// # Errors
+    /// The kernel stop of copying the environment under `bounds` and
+    /// `storage`.
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
-    pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
+    pub(crate) fn with_step_identity_types(
+        mut self,
+        package: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
         use filament_checked::node::StepIdentityField;
-        let declarations = [
+        let Some(declarations) = [
             StepIdentityField::Message,
             StepIdentityField::Delivery,
             StepIdentityField::Effect,
         ]
         .into_iter()
         .map(|kind| crate::check::step_read::identity_declaration(kind, package))
-        .collect::<Option<Vec<_>>>()?;
-        let mut scope = self.clone();
+        .collect::<Option<Vec<_>>>() else {
+            return Ok(None);
+        };
         // Reserved intrinsic types have no authored name lookup entries.
-        scope.types = TypeEnvironment::new(
-            self.types.composites().cloned().chain(declarations),
-            self.types.object_types().cloned(),
-        )
-        .ok()?
-        .with_units(self.types.units().clone());
-        Some(scope)
+        let units = filament_semantic_value::quantity::UnitTable::default();
+        let Some(types) = self.extended_types(declarations, units, bounds, storage)? else {
+            return Ok(None);
+        };
+        self.types = types;
+        Ok(Some(self))
     }
 
     /// This scope with a plan synthesis's plan value declared (FSpec
     /// FR-800): its `composites` and the `operations` enum, whose cases a
     /// qualified name `Alias::Op::case` reads. `None` when the type
     /// environment does not admit the composites beside its own.
+    ///
+    /// # Errors
+    /// The kernel stop of copying the environment or indexing the enum
+    /// under `bounds` and `storage`.
     pub(crate) fn with_plan_types(
-        &self,
+        mut self,
         composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
         operations: EnumBinding,
-    ) -> Option<Self> {
-        let mut scope = self.clone();
-        scope.types = TypeEnvironment::new(
-            self.types.composites().cloned().chain(composites),
-            self.types.object_types().cloned(),
-        )
-        .ok()?
-        .with_units(self.types.units().clone());
-        let position = scope.enums.len();
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
+        let units = filament_semantic_value::quantity::UnitTable::default();
+        let Some(types) = self.extended_types(composites, units, bounds, storage)? else {
+            return Ok(None);
+        };
+        self.types = types;
+        let position = self.enums.len();
         for member in &operations.members {
-            scope.index.enum_member_index.record(member.clone());
+            self.index
+                .enum_member_index
+                .record(member.clone(), bounds, storage)?;
         }
-        let cases = scope
+        let cases = self
             .index
             .enum_members
             .entry(operations.name.clone())
@@ -1565,15 +1606,16 @@ impl Scope {
                 .push((position, member));
         }
         let shape = operations.shape();
-        if !scope.index.enum_shapes.contains_key(&shape) {
-            let members = scope
-                .index
-                .enum_member_index
-                .filtered(shape.variants().cloned());
-            scope.index.enum_shapes.insert(shape, (position, members));
+        if !self.index.enum_shapes.contains_key(&shape) {
+            let members = self.index.enum_member_index.filtered(
+                shape.variants().cloned(),
+                bounds,
+                storage,
+            )?;
+            self.index.enum_shapes.insert(shape, (position, members));
         }
-        scope.enums.push(operations);
-        Some(scope)
+        self.enums.push(operations);
+        Ok(Some(self))
     }
 
     /// Seal one generated plan union with the actual lowered declaration id
@@ -2045,22 +2087,35 @@ impl Scope {
     /// table, so a quantity of it types and lowers (FR-094), and is named by
     /// its declared name for a quantity literal (FR-185). An empty graph
     /// leaves the scope unchanged.
+    ///
+    /// # Errors
+    /// The environment's refusal of a declared unit that differs from the
+    /// one its table holds under the same id, or the kernel stop of copying
+    /// the environment under `bounds` and `storage`.
     pub(crate) fn with_declared_units(
         mut self,
         graph: &filament_semantic_value::unit::UnitGraph,
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> filament_semantic_value::declaration::Admission<Self> {
         if graph.units().next().is_none() {
-            return self;
+            return Ok(self);
         }
-        let declared = filament_semantic_value::quantity::UnitTable::declared(graph);
+        let declared =
+            filament_semantic_value::quantity::UnitTable::declared(graph, bounds, storage)?;
         let packages = self.model_spellings.package_unit_ids();
         self.index
             .units
             .extend(unit_ids_by_name(graph, &declared, &packages));
-        let mut units = self.types.units().clone();
-        units.append(declared);
-        self.types = std::mem::take(&mut self.types).with_units(units);
-        self
+        self.types = self.types.extended(
+            [],
+            [],
+            declared,
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        )?;
+        Ok(self)
     }
 
     /// The unit `name`, written in the source unit `source`, names as a
@@ -4601,7 +4656,7 @@ impl<'a> Typer<'a> {
         let denominator = denominator.to_integer(bounds, storage).map_err(stopped)?;
         let value =
             Rational::from_parts(&numerator, &denominator, bounds, storage).map_err(stopped)?;
-        let ops = exact_ops::ExactOps::new(bounds, storage);
+        let ops = super::exact_ops::Exact::new(bounds, storage);
         if !ops.contains_rational(domain, &value).map_err(stopped)? {
             return Err(refuse(
                 location,

@@ -104,16 +104,16 @@ impl Typer<'_> {
                 };
                 // A count outside `i128` is refused as the positive literal
                 // the argument writes, as FR-091's integer section states.
-                let (bounds, storage) = (self.bounds(), self.storage());
-                let written = magnitude
-                    .to_integer(bounds, storage)
-                    .map_err(|stop| self.stopped(&magnitude_location, &stop))?;
-                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, &written) {
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, magnitude) {
                     return Err(SemanticCheckRefusal {
                         location: magnitude_location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
                 }
+                let (bounds, storage) = (self.bounds(), self.storage());
+                let written = magnitude
+                    .to_integer(bounds, storage)
+                    .map_err(|stop| self.stopped(&magnitude_location, &stop))?;
                 let count = if negated && !written.is_zero() {
                     format!("-{}", magnitude.as_str())
                 } else {

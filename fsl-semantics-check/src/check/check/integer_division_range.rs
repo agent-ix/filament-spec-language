@@ -5,7 +5,7 @@ use filament_checked::node::IntegerDivisionOperator;
 use filament_exact::{DivisionProfile, Integer, OrderingOperator, Stop};
 use filament_semantic_value::location::ExpressionLocation;
 
-use super::exact_ops::ExactOps;
+use crate::check::exact_ops::Exact;
 use super::{refuse, CheckCause, SemanticCheckRefusal};
 use crate::check::ir::IntegerRange;
 
@@ -15,7 +15,7 @@ type Charge<'a> = &'a mut dyn FnMut() -> Result<(), SemanticCheckRefusal>;
 /// a stop of one is refused at.
 #[derive(Clone, Copy)]
 struct Derivation<'a> {
-    ops: ExactOps<'a>,
+    ops: Exact<'a>,
     at: &'a ExpressionLocation,
 }
 
@@ -44,8 +44,8 @@ impl Derivation<'_> {
         right: IntegerRange,
     ) -> Result<IntegerRange, SemanticCheckRefusal> {
         Ok((
-            self.ops.min(&left.0, &right.0).map_err(|stop| self.stopped(stop))?,
-            self.ops.max(&left.1, &right.1).map_err(|stop| self.stopped(stop))?,
+            self.ops.min_copy(&left.0, &right.0).map_err(|stop| self.stopped(stop))?,
+            self.ops.max_copy(&left.1, &right.1).map_err(|stop| self.stopped(stop))?,
         ))
     }
 
@@ -88,7 +88,7 @@ pub(super) fn infer(
     law: DivisionProfile,
     dividend: Option<IntegerRange>,
     divisor: Option<IntegerRange>,
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     charge: Charge<'_>,
     at: &ExpressionLocation,
 ) -> Result<Option<IntegerRange>, SemanticCheckRefusal> {
@@ -109,7 +109,7 @@ pub(super) fn infer(
         if operator == IntegerDivisionOperator::Div {
             if let Some((a, b)) = &dividend {
                 let magnitude = ops
-                    .max(&ops.abs(a).map_err(stopped)?, &ops.abs(b).map_err(stopped)?)
+                    .max_copy(&ops.abs(a).map_err(stopped)?, &ops.abs(b).map_err(stopped)?)
                     .map_err(stopped)?;
                 let cutoff = ops.add(&magnitude, &one).map_err(stopped)?;
                 let negative = ops.neg(&cutoff).map_err(stopped)?;
@@ -126,8 +126,8 @@ pub(super) fn infer(
         }
         return Ok(match (operator, law, dividend) {
             (IntegerDivisionOperator::Rem, DivisionProfile::Truncating, Some((a, b))) => Some((
-                ops.min(&a, &zero).map_err(stopped)?,
-                ops.max(&b, &zero).map_err(stopped)?,
+                ops.min_copy(&a, &zero).map_err(stopped)?,
+                ops.max_copy(&b, &zero).map_err(stopped)?,
             )),
             (IntegerDivisionOperator::Rem, DivisionProfile::Euclidean, Some((a, b)))
                 if !a.is_negative() =>
@@ -142,7 +142,7 @@ pub(super) fn infer(
     if lo.is_negative() {
         signs.push((
             ops.copy(&lo).map_err(stopped)?,
-            ops.min(&hi, &minus_one).map_err(stopped)?,
+            ops.min_copy(&hi, &minus_one).map_err(stopped)?,
         ));
     }
     if ops
@@ -150,7 +150,7 @@ pub(super) fn infer(
         .map_err(stopped)?
     {
         signs.push((
-            ops.max(&lo, &one).map_err(stopped)?,
+            ops.max_copy(&lo, &one).map_err(stopped)?,
             ops.copy(&hi).map_err(stopped)?,
         ));
     }
@@ -165,7 +165,7 @@ pub(super) fn infer(
         let lo_abs = ops.abs(&lo).map_err(stopped)?;
         let hi_abs = ops.abs(&hi).map_err(stopped)?;
         let magnitude = ops
-            .sub(&ops.max(&lo_abs, &hi_abs).map_err(stopped)?, &one)
+            .sub(&ops.max_copy(&lo_abs, &hi_abs).map_err(stopped)?, &one)
             .map_err(stopped)?;
         return Ok(Some(match law {
             DivisionProfile::Euclidean => (zero, magnitude),
@@ -199,11 +199,11 @@ pub(super) fn infer(
                     for b in [&lo, &hi] {
                         let value = derivation.quotient(a, b, law)?;
                         minimum = Some(match minimum {
-                            Some(current) => ops.min(&current, &value).map_err(stopped)?,
+                            Some(current) => ops.min_copy(&current, &value).map_err(stopped)?,
                             None => ops.copy(&value).map_err(stopped)?,
                         });
                         maximum = Some(match maximum {
-                            Some(current) => ops.max(&current, &value).map_err(stopped)?,
+                            Some(current) => ops.max_copy(&current, &value).map_err(stopped)?,
                             None => value,
                         });
                     }
@@ -217,8 +217,8 @@ pub(super) fn infer(
                 let lo_abs = ops.abs(&lo).map_err(stopped)?;
                 let hi_abs = ops.abs(&hi).map_err(stopped)?;
                 let magnitudes = (
-                    ops.min(&lo_abs, &hi_abs).map_err(stopped)?,
-                    ops.max(&lo_abs, &hi_abs).map_err(stopped)?,
+                    ops.min_copy(&lo_abs, &hi_abs).map_err(stopped)?,
+                    ops.max_copy(&lo_abs, &hi_abs).map_err(stopped)?,
                 );
                 match law {
                     DivisionProfile::Euclidean => {
@@ -313,7 +313,7 @@ mod tests {
                                     law,
                                     Some((Integer::from(a), Integer::from(b))),
                                     Some((Integer::from(l), Integer::from(u))),
-                                    ExactOps::new(exec.bounds(), exec.storage()),
+                                    Exact::new(exec.bounds(), exec.storage()),
                                     &mut || Ok(()),
                                     &at,
                                 )
