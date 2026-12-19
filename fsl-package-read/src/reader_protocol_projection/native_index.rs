@@ -204,12 +204,10 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
     fn bounds(&self) -> &Bounds {
-        let preparation = self.preparation.borrow();
-        preparation.bounds()
+        InputPreparation::bounds(&self.preparation.borrow())
     }
     fn storage_budget(&self) -> &StorageBudget {
-        let preparation = self.preparation.borrow();
-        preparation.storage_owner()
+        InputPreparation::storage_owner(&self.preparation.borrow())
     }
     #[implements("FR-752-AC-26")]
     fn text(&self, value: &str) -> Result<String, TypeError> {

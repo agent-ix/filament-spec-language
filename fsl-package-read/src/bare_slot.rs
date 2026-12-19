@@ -958,6 +958,8 @@ impl<'p> BarePackage<'p> {
             None,
             None,
             None,
+            bounds,
+            storage,
         );
         // A carrier's exact projection can be unavailable while its admitted
         // type declaration has a native reader (for example Text bounds or
@@ -1289,6 +1291,8 @@ impl<'p> BarePackage<'p> {
             None,
             admission.0,
             None,
+            bounds,
+            storage,
         )
         .with_projection_rows(walker.index.projection_rows());
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
@@ -1524,6 +1528,9 @@ impl<'p> BarePackage<'p> {
                 }
                 Err(TypeError::Fault(original)) => {
                     return Err(SlotSelectionFailure::Fault(original).into());
+                }
+                Err(TypeError::Stopped(stop)) => {
+                    return Err(BareSelectionFailure::stopped("bare-binder-type")(stop).into());
                 }
                 Err(TypeError::Preparation) => {
                     return Err(preparation::SlotFailure::Admission(

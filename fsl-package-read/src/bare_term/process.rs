@@ -87,6 +87,8 @@ impl BarePackage<'_> {
             Some((prepared.model, prepared.native)),
             None,
             Some(prepared.native),
+            prepared.native.bounds(),
+            prepared.native.storage_budget(),
         )
     }
 
@@ -136,6 +138,7 @@ impl BarePackage<'_> {
     ) -> BareSelectionFailure {
         match error {
             TypeError::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+            TypeError::Stopped(stop) => BareSelectionFailure::stopped("prepared-state-clause")(stop),
             TypeError::Unsupported => {
                 let Some(native) = types.native_preparation else {
                     return fault("prepared-state-clause-retains-the-native-owner");

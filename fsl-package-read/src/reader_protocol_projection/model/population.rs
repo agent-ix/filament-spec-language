@@ -62,6 +62,7 @@ impl ReaderBuilder<'_, '_> {
             population_descriptor(&self.types(), domain).map_err(|error| match error {
                 TypeError::Preparation => BuildError::Preparation,
                 TypeError::Fault(original) => BuildError::Fault(original),
+                TypeError::Stopped(stop) => BuildError::Stopped(stop),
                 TypeError::Unsupported => unavailable(),
             })?;
         let (ValueType::Reference(object), Some(maximum)) = (&reference, maximum) else {

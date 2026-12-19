@@ -66,6 +66,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         self.check()?;
         result.map_err(|failure| match failure {
             TypeError::Preparation => AdmissionStopped,
+            TypeError::Stopped(stop) => self.stop(stop),
             TypeError::Fault(original) => {
                 self.fail(crate::SlotSelectionFailure::Fault(original).into())
             }

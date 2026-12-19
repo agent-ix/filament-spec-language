@@ -1990,6 +1990,8 @@ impl<'wire> WireIndex<'wire> {
             self.process_model.zip(native),
             None,
             native,
+            self.bounds,
+            self.storage,
         )
         .with_native_lookup(self.native)
         .with_projection_rows(self.projection_rows.as_deref())
@@ -2605,6 +2607,7 @@ impl<'wire> BareWalker<'wire> {
             let error = match original {
                 TypeError::Preparation => BuildError::Preparation,
                 TypeError::Fault(original) => BuildError::Fault(original),
+                TypeError::Stopped(stop) => BuildError::Stopped(stop),
                 TypeError::Unsupported => {
                     BuildError::Fault(fault("checked-plan-population-bound-is-shaped"))
                 }
@@ -2858,6 +2861,7 @@ impl<'wire> BareWalker<'wire> {
                     }),
                 },
                 TypeError::Fault(fault) => WalkFailure::Fault(fault),
+                TypeError::Stopped(stop) => WalkFailure::Stopped(stop),
                 TypeError::Preparation => {
                     unreachable!("the ordinary type reader has no diagnostic caller")
                 }
@@ -3733,6 +3737,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             self.index
                 .native
                 .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
+            self.index.bounds,
+            self.index.storage,
         )
         .with_native_lookup(self.index.native)
         .with_projection_rows(self.index.projection_rows.as_deref())
@@ -5914,6 +5920,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 }),
             Err(TypeError::Fault(fault)) => Err(BuildError::Fault(fault)),
             Err(TypeError::Preparation) => Err(BuildError::Preparation),
+            Err(TypeError::Stopped(stop)) => Err(BuildError::Stopped(stop)),
         }
     }
 

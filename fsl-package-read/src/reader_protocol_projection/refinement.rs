@@ -189,6 +189,9 @@ fn read_type_error(error: TypeError, caller: &dyn ReaderProvision) -> Refinement
             BareProtocolPreparationError::from(crate::SlotSelectionFailure::Fault(fault)).into()
         }
         TypeError::Unsupported => unsupported("history value type"),
+        TypeError::Stopped(stop) => {
+            RefinementRowRefusal::Preparation(Box::new(crate::input_preparation::InputPreparationFailure::Stop(stop)))
+        }
     }
 }
 

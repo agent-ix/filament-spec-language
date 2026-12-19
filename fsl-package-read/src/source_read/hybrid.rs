@@ -120,6 +120,8 @@ pub enum HybridReadError {
     },
     /// The selected model's exact construct has the wrong count of rows for a term.
     OccurrenceCount(Box<HybridOccurrenceCount>),
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    Stopped(filament_exact::Stop),
 }
 
 /// A malformed checked package's hybrid expression occurrence count.
@@ -170,6 +172,7 @@ fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridRe
         }
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
+        crate::reader_protocol_projection::TypeError::Stopped(stop) => HybridReadError::Stopped(stop),
     }
 }
 
