@@ -154,18 +154,18 @@ pub trait AnalysisView: sealed::Sealed {
         )
     }
 
-    /// Validate a complete captured function-body visit with the bounded
-    /// lending cursor, returning its attribution and cumulative cursor work.
+    /// Validate a complete captured function-body visit with the lending
+    /// cursor under the caller's bounds and storage, returning its attribution.
     fn body_source(
         &self,
         coordinate: crate::occurrence_source::BodySourceCoordinate<'_>,
         selected: Option<&fsl_foundation::source::provenance::SourceRegion>,
-        work_limit: u64,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
-        (crate::occurrence_source::OccurrenceSource, u64),
-        crate::occurrence_source::OccurrenceSourceRefusal,
+        crate::occurrence_source::OccurrenceSource,
+        crate::occurrence_source::UseSourceRefusal,
     > {
-        crate::occurrence_source::body_source(self.package(), coordinate, selected, work_limit)
+        crate::occurrence_source::body_source(self.package(), coordinate, selected, budget)
     }
 
     /// Bounded independent path reconstruction is unavailable in the nominated

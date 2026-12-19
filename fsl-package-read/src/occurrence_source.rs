@@ -597,18 +597,31 @@ pub(crate) fn occurrence_key(
 }
 
 /// Validate a complete body visit through the existing lending cursor before
-/// resolving its occurrence. Returns cumulative cursor work so callers can
-/// debit their shared allowance without resetting it between selections.
+/// resolving its occurrence. The cursor observes the caller's cancellation and
+/// reserves its working storage from the caller's live owner.
 #[doc(hidden)]
 pub fn body_source(
     package: &CheckedPackageV2,
     coordinate: BodySourceCoordinate<'_>,
     selected: Option<&SourceRegion>,
-    work_limit: u64,
-) -> Result<(OccurrenceSource, u64), OccurrenceSourceRefusal> {
-    let mut cursor = package.body_locations(coordinate.function, work_limit)?;
+    owner: &mut NativeJoinBudget,
+) -> Result<OccurrenceSource, UseSourceRefusal> {
+    use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
+    let mut ledger =
+        NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("body_source"))?;
+    let refused = |error: CursorError<filament_exact::Stop>| match error {
+        CursorError::Read(error) => UseSourceRefusal::from(OccurrenceSourceRefusal::from(error)),
+        CursorError::Budget(stop) => crate::row_ledger::stopped("body_source")(stop).into(),
+        CursorError::Allocation { requested, source } => UseSourceRefusal::Allocation {
+            additional: requested as u128,
+            source,
+        },
+    };
+    let mut cursor = package
+        .body_locations_with_budget(coordinate.function, &mut ledger)
+        .map_err(refused)?;
     let mut found = false;
-    while let Some(view) = cursor.next_location()? {
+    while let Some(view) = cursor.next_location().map_err(refused)? {
         let row = view.row;
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &row.location.origin;
         if function == coordinate.function
@@ -621,13 +634,12 @@ pub fn body_source(
         }
     }
     if !found {
-        return Err(CheckedBodyLocationReadError::MissingRow.into());
+        return Err(OccurrenceSourceRefusal::from(CheckedBodyLocationReadError::MissingRow).into());
     }
-    let source = occurrence_source(
+    Ok(occurrence_source(
         package,
         coordinate.application,
         coordinate.occurrence,
         selected,
-    )?;
-    Ok((source, cursor.work_consumed()))
+    )?)
 }
