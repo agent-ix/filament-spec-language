@@ -13,11 +13,11 @@ use filament_checked::model::plan::{CheckedPlan, PlanOperation, PlanPopulation};
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_exact::{
-    compare_bytes_with_funding, CollectionKind, EffectiveId, EnumShape, IdentityCopyError, Integer,
-    NodeKey, Presence, ValueFundingError, ValueFundingRequest, ValueType,
+    Bounds, CollectionKind, EffectiveId, EnumShape, Integer, Needed, NodeKey, PhysicalStop,
+    Presence, Stop, StorageBudget, StorageLease, ValueType,
 };
 use filament_semantic_value::declaration::{
-    AdmissionWorkError, CompositeShape, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
+    CompositeShape, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::implements;
@@ -50,167 +50,166 @@ impl PackagePlanAdmissionFailure {
     }
 }
 
-enum Stop<E> {
-    Funding(ValueFundingError<E>),
+/// Why one admission step did not complete: the kernel stopped it, or the
+/// plan metadata refused.
+enum Refused {
+    Stopped(Stop),
     Admission(PackagePlanAdmissionFailure),
 }
 
-impl<E> From<ValueFundingError<E>> for Stop<E> {
-    fn from(original: ValueFundingError<E>) -> Self {
-        Self::Funding(original)
+impl From<Stop> for Refused {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
-impl<E> From<AdmissionWorkError<E>> for Stop<E> {
-    fn from(original: AdmissionWorkError<E>) -> Self {
-        match original {
-            AdmissionWorkError::Caller(original) => IdentityCopyError::Policy(original).into(),
-            AdmissionWorkError::Environment(original) => {
-                Self::Admission(PackagePlanAdmissionFailure::Environment(original))
-            }
-        }
-    }
+fn malformed(fact: &'static str) -> Refused {
+    Refused::Admission(PackagePlanAdmissionFailure::Malformed(fact))
 }
 
-fn malformed<E>(fact: &'static str) -> Stop<E> {
-    Stop::Admission(PackagePlanAdmissionFailure::Malformed(fact))
+fn capacity() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
 }
 
-struct Admission<'a, E> {
-    fund: &'a mut dyn FnMut(ValueFundingRequest) -> Result<(), E>,
+fn allocation(requested_bytes: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation { requested_bytes })
 }
 
-impl<E> Admission<'_, E> {
-    fn charge(&mut self, event: ValueFundingRequest) -> Result<(), ValueFundingError<E>> {
-        (self.fund)(event).map_err(IdentityCopyError::Policy)
+/// The admission's bounded work: the cancellation handle is polled before
+/// each unit of work, and every owned copy the admission builds is reserved
+/// from the caller's storage owner before it is allocated. The reservation
+/// is held until the admission ends.
+struct Admission<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    lease: StorageLease,
+}
+
+impl<'a> Admission<'a> {
+    fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            bounds,
+            storage,
+            lease: storage.reserve(0)?,
+        })
     }
 
-    fn work(&mut self, units: usize) -> Result<(), ValueFundingError<E>> {
-        let units = u64::try_from(units).map_err(|_| IdentityCopyError::Capacity {
-            requested: usize::MAX,
-        })?;
-        self.charge(ValueFundingRequest::Work { units })
+    fn poll(&self) -> Result<(), Stop> {
+        self.bounds.poll()
     }
 
-    fn order(&mut self, left: &str, right: &str) -> Result<Ordering, ValueFundingError<E>> {
-        compare_bytes_with_funding(left.as_bytes(), right.as_bytes(), &mut self.fund)
+    fn reserve(&mut self, bytes: usize) -> Result<(), Stop> {
+        let bytes = u64::try_from(bytes).map_err(|_| capacity())?;
+        let live = self.lease.bytes().checked_add(bytes).ok_or_else(capacity)?;
+        self.lease.resize(live)
     }
 
-    fn text(&mut self, source: &str) -> Result<String, ValueFundingError<E>> {
+    fn order(&self, left: &str, right: &str) -> Result<Ordering, Stop> {
+        self.poll()?;
+        Ok(left.cmp(right))
+    }
+
+    fn text(&mut self, source: &str) -> Result<String, Stop> {
+        self.poll()?;
         let bytes = source.len();
-        self.work(bytes)?;
-        self.charge(ValueFundingRequest::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: bytes,
-        })?;
         let mut result = String::new();
         if bytes != 0 {
-            self.charge(ValueFundingRequest::Reserve { bytes })?;
+            self.reserve(bytes)?;
             result
                 .try_reserve_exact(bytes)
-                .map_err(|_| IdentityCopyError::Allocation { requested: bytes })?;
+                .map_err(|_| allocation(bytes))?;
             result.push_str(source);
         }
         Ok(result)
     }
 
-    fn key(&mut self, source: &DeclarationKey) -> Result<DeclarationKey, ValueFundingError<E>> {
+    fn key(&mut self, source: &DeclarationKey) -> Result<DeclarationKey, Stop> {
         Ok(DeclarationKey {
             package: self.text(&source.package)?,
             node: self.text(&source.node)?,
         })
     }
 
-    fn key_order(
-        &mut self,
-        left: &DeclarationKey,
-        right: &DeclarationKey,
-    ) -> Result<Ordering, ValueFundingError<E>> {
-        let package = self.order(&left.package, &right.package)?;
-        if package.is_eq() {
-            self.order(&left.node, &right.node)
-        } else {
-            Ok(package)
-        }
+    fn key_order(&self, left: &DeclarationKey, right: &DeclarationKey) -> Result<Ordering, Stop> {
+        self.poll()?;
+        Ok(left.cmp(right))
     }
 
-    fn node(&mut self, source: &NodeKey) -> Result<NodeKey, ValueFundingError<E>> {
-        self.work(1)?;
+    fn node(&self, source: &NodeKey) -> Result<NodeKey, Stop> {
+        self.poll()?;
         Ok(source.clone())
     }
 
-    fn push<T>(&mut self, items: &mut Vec<T>, item: T) -> Result<(), ValueFundingError<E>> {
-        self.charge(ValueFundingRequest::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: size_of::<T>(),
-        })?;
+    fn same_node(&self, left: &NodeKey, right: &NodeKey) -> Result<bool, Stop> {
+        self.poll()?;
+        Ok(left == right)
+    }
+
+    fn identity(&self, source: &EffectiveId) -> Result<EffectiveId, Stop> {
+        self.poll()?;
+        Ok(source.clone())
+    }
+
+    fn same_identity(&self, left: &EffectiveId, right: &EffectiveId) -> Result<bool, Stop> {
+        self.poll()?;
+        Ok(left == right)
+    }
+
+    fn value_type(&self, source: &ValueType) -> Result<ValueType, Stop> {
+        source.checked_copy(self.bounds, self.storage)
+    }
+
+    fn push<T>(&mut self, items: &mut Vec<T>, item: T) -> Result<(), Stop> {
+        self.poll()?;
         if items.len() == items.capacity() {
-            let next = items
-                .len()
-                .checked_add(1)
-                .ok_or(IdentityCopyError::Capacity {
-                    requested: usize::MAX,
-                })?;
-            let requested = Layout::array::<T>(next)
-                .map_err(|_| IdentityCopyError::Capacity {
-                    requested: usize::MAX,
-                })?
-                .size();
-            self.charge(ValueFundingRequest::Reserve { bytes: requested })?;
+            let next = items.len().checked_add(1).ok_or_else(capacity)?;
+            let requested = Layout::array::<T>(next).map_err(|_| capacity())?.size();
+            self.reserve(size_of::<T>())?;
             items
                 .try_reserve_exact(1)
-                .map_err(|_| IdentityCopyError::Allocation { requested })?;
+                .map_err(|_| allocation(requested))?;
         }
         items.push(item);
         Ok(())
     }
 
     fn original_fields(
-        &mut self,
+        &self,
         model: &crate::model::state::StateModel,
         key: &DeclarationKey,
-    ) -> Result<std::sync::Arc<Vec<StateField>>, Stop<E>> {
-        model.prepared_fields_with_funding(key, &mut self.fund)
-            .map_err(IdentityCopyError::Policy)?
-            .map_err(|original| Stop::Admission(PackagePlanAdmissionFailure::FieldProduct(original)))?
+    ) -> Result<std::sync::Arc<Vec<StateField>>, Refused> {
+        model
+            .prepared_fields(key, self.bounds)?
+            .map_err(|original| {
+                Refused::Admission(PackagePlanAdmissionFailure::FieldProduct(original))
+            })?
             .ok_or_else(|| malformed("original-plan-field-product"))
     }
 
     fn snapshot_bindings(
         &mut self,
         original: Vec<(EffectiveId, NodeKey)>,
-    ) -> Result<BTreeMap<EffectiveId, NodeKey>, ValueFundingError<E>> {
-        // Include the entry and tree overhead on the same storage owner used
-        // for the other source and package maps. This payment is not an
-        // allocation receipt. An allocator failure inside std BTreeMap aborts.
+    ) -> Result<BTreeMap<EffectiveId, NodeKey>, Stop> {
+        // The entry and its share of the tree's nodes are reserved before
+        // each insertion. An allocator failure inside std BTreeMap aborts.
         let bytes_per_entry = size_of::<(EffectiveId, NodeKey)>().max(256);
-        original.len().checked_mul(bytes_per_entry).ok_or(IdentityCopyError::Capacity {
-            requested: usize::MAX,
-        })?;
         let mut bindings = BTreeMap::new();
         for (identity, record) in original {
-            self.work(1)?;
-            for existing in bindings.keys() {
-                identity.compare_with_funding(existing, &mut self.fund)?;
-            }
-            self.charge(ValueFundingRequest::InitializePayload {
-                retention: filament_exact::ValueRetention::Kept,
-                initialized_bytes: bytes_per_entry,
-            })?;
-            // The original key and value were fallibly retained by state().
-            self.work(0)?;
+            self.poll()?;
+            self.reserve(bytes_per_entry)?;
             bindings.insert(identity, record);
         }
         Ok(bindings)
     }
 
     fn declaration<'m>(
-        &mut self,
+        &self,
         view: &'m EffectiveView,
         key: &DeclarationKey,
-    ) -> Result<&'m EffectiveId, Stop<E>> {
+    ) -> Result<&'m EffectiveId, Refused> {
         for (declared, identity) in view.type_identities() {
-            self.work(1)?;
             if self.key_order(declared, key)?.is_eq() {
                 return Ok(identity);
             }
@@ -219,13 +218,12 @@ impl<E> Admission<'_, E> {
     }
 
     fn field<'m>(
-        &mut self,
+        &self,
         fields: &'m [FieldDeclaration],
         name: &'static str,
         presence: Presence,
-    ) -> Result<&'m ValueType, Stop<E>> {
+    ) -> Result<&'m ValueType, Refused> {
         for field in fields {
-            self.work(1)?;
             if self.order(field.name(), name)?.is_eq() {
                 if field.presence() == presence {
                     return Ok(field.value_type());
@@ -237,15 +235,15 @@ impl<E> Admission<'_, E> {
     }
 
     fn record<'m>(
-        &mut self,
+        &self,
         types: &'m TypeEnvironment,
         ty: &'m ValueType,
-    ) -> Result<(&'m NodeKey, &'m [FieldDeclaration]), Stop<E>> {
+    ) -> Result<(&'m NodeKey, &'m [FieldDeclaration]), Refused> {
         let ValueType::Composite(key) = ty else {
             return Err(malformed("record-type"));
         };
         let declaration = types
-            .composite_with_funding(key, &mut self.fund)?
+            .composite(key, self.bounds, self.storage)?
             .ok_or_else(|| malformed("record-declaration"))?;
         let CompositeShape::Record(fields) = declaration.shape() else {
             return Err(malformed("record-shape"));
@@ -254,12 +252,11 @@ impl<E> Admission<'_, E> {
     }
 
     fn layout(
-        &mut self,
+        &self,
         fields: &[FieldDeclaration],
         mut expected: impl Iterator<Item = &'static str>,
-    ) -> Result<(), Stop<E>> {
+    ) -> Result<(), Refused> {
         for field in fields {
-            self.work(1)?;
             let name = expected
                 .next()
                 .ok_or_else(|| malformed("plan-field-cardinality"))?;
@@ -273,13 +270,16 @@ impl<E> Admission<'_, E> {
         Ok(())
     }
 
+    /// Exact declared-type identity: the kernel's structural `ValueType`
+    /// equality, after a poll.
     fn same_type(
-        &mut self,
+        &self,
         left: &ValueType,
         right: &ValueType,
         fact: &'static str,
-    ) -> Result<(), Stop<E>> {
-        if left.same_with_funding(right, &mut self.fund)? {
+    ) -> Result<(), Refused> {
+        self.poll()?;
+        if left == right {
             Ok(())
         } else {
             Err(malformed(fact))
@@ -287,7 +287,7 @@ impl<E> Admission<'_, E> {
     }
 }
 
-fn sequence<E>(ty: &ValueType) -> Result<&ValueType, Stop<E>> {
+fn sequence(ty: &ValueType) -> Result<&ValueType, Refused> {
     match ty {
         ValueType::Collection(collection)
             if collection.kind() == CollectionKind::Sequence && collection.bound().is_none() =>
@@ -304,15 +304,15 @@ type Operation<'a> = (
     &'a OperationDeclaration,
 );
 
-impl<E> Admission<'_, E> {
+impl Admission<'_> {
     fn operations<'m>(
         &mut self,
         view: &'m EffectiveView,
         table: &'m OperationTable,
-    ) -> Result<Vec<Operation<'m>>, Stop<E>> {
+    ) -> Result<Vec<Operation<'m>>, Refused> {
         let mut operations: Vec<Operation<'m>> = Vec::new();
         for record in &view.domain_package().records {
-            self.work(1)?;
+            self.poll()?;
             let DomainPackageRecord::OperationMember(record) = record else {
                 continue;
             };
@@ -322,10 +322,10 @@ impl<E> Admission<'_, E> {
             let owner = self.declaration(view, &record.owner)?;
             let name = member_identity_name(&record.owner.node, &record.key.node)
                 .ok_or_else(|| malformed("operation-identity"))?;
-            let owner_key = owner.try_clone_with_funding(&mut self.fund)?;
+            let owner_key = self.identity(owner)?;
             let mut found = None;
             for declaration in table.declared_by(owner_key) {
-                self.work(1)?;
+                self.poll()?;
                 if self.order(name, declaration.name())?.is_eq()
                     && found.replace(declaration).is_some()
                 {
@@ -348,7 +348,7 @@ impl<E> Admission<'_, E> {
         &mut self,
         original: &OperationMemberRecord,
         declaration: &OperationDeclaration,
-    ) -> Result<(), Stop<E>> {
+    ) -> Result<(), Refused> {
         if !declaration.effect().creates.is_empty()
             || original.result.is_some()
                 != (declaration.result().is_some() || declaration.clock_result())
@@ -358,7 +358,7 @@ impl<E> Admission<'_, E> {
         let mut data = declaration.parameters().iter().enumerate();
         let mut clocks = declaration.clock_parameters().iter().peekable();
         for (position, parameter) in original.parameters.iter().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             let original_name = member_identity_name(&original.key.node, &parameter.key.node)
                 .ok_or_else(|| malformed("parameter-identity"))?;
             if clocks.peek().is_some_and(|clock| clock.0 == position) {
@@ -390,7 +390,7 @@ impl<E> Admission<'_, E> {
         shape: &EnumShape,
         members: &EnumMemberIndex,
         operations: &[Operation<'_>],
-    ) -> Result<(), Stop<E>> {
+    ) -> Result<(), Refused> {
         if shape.is_ordered() {
             return Err(malformed("operation-enum-order"));
         }
@@ -399,9 +399,9 @@ impl<E> Admission<'_, E> {
         let mut count = 0;
         let mut total = 0;
         for (rank, variant) in shape.variants().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             let member = members
-                .resolve_with_funding(variant, &mut self.fund)?
+                .resolve(variant, self.bounds, self.storage)?
                 .ok_or_else(|| malformed("operation-enum-member"))?;
             if member.is_ordered()
                 || member.position() != rank
@@ -411,10 +411,7 @@ impl<E> Admission<'_, E> {
                 return Err(malformed("operation-enum-member"));
             }
             if let Some(key) = declaration {
-                if !key
-                    .compare_with_funding(member.declaration_ref(), &mut self.fund)?
-                    .is_eq()
-                {
+                if !self.same_node(key, member.declaration_ref())? {
                     return Err(malformed("operation-enum-declaration"));
                 }
             } else {
@@ -470,7 +467,7 @@ impl<E> Admission<'_, E> {
         types: &TypeEnvironment,
         step: &[FieldDeclaration],
         operations: &[Operation<'_>],
-    ) -> Result<ReceiverShape, Stop<E>> {
+    ) -> Result<ReceiverShape, Refused> {
         if operations.is_empty() {
             return Ok((None, None, Vec::new()));
         }
@@ -479,22 +476,20 @@ impl<E> Admission<'_, E> {
             return Err(malformed("receiver-union"));
         };
         let declaration = types
-            .composite_with_funding(key, &mut self.fund)?
+            .composite(key, self.bounds, self.storage)?
             .ok_or_else(|| malformed("receiver-union"))?;
         let CompositeShape::Union(members) = declaration.shape() else {
             return Err(malformed("receiver-union"));
         };
-        let settled = types.union_key(self.node(key)?)
+        let settled = types
+            .union_key(self.node(key)?)
             .ok_or_else(|| malformed("receiver-case-identity"))?;
         let mut cases: Vec<(EffectiveId, String)> = Vec::new();
         for (_, owner, _) in operations {
-            self.work(1)?;
+            self.poll()?;
             let mut seen = false;
             for (previous, _) in &cases {
-                if previous
-                    .compare_with_funding(owner, &mut self.fund)?
-                    .is_eq()
-                {
+                if self.same_identity(previous, owner)? {
                     seen = true;
                     break;
                 }
@@ -511,25 +506,19 @@ impl<E> Admission<'_, E> {
             let verified = member
                 .member()
                 .ok_or_else(|| malformed("receiver-case-identity"))?;
-            if !payload.compare_with_funding(owner, &mut self.fund)?.is_eq()
-                || !verified
-                    .declaration()
-                    .compare_with_funding(&settled, &mut self.fund)?
-                    .is_eq()
+            if !self.same_identity(payload, owner)?
+                || !self.same_node(verified.declaration(), &settled)?
             {
                 return Err(malformed("receiver-payload"));
             }
-            let case = (
-                owner.try_clone_with_funding(&mut self.fund)?,
-                self.text(member.identifier())?,
-            );
+            let case = (self.identity(owner)?, self.text(member.identifier())?);
             self.push(&mut cases, case)?;
         }
         if cases.len() != members.len() {
             return Err(malformed("receiver-union-cardinality"));
         }
         Ok((
-            Some(receiver.try_clone_with_funding(&mut self.fund)?),
+            Some(self.value_type(receiver)?),
             Some(self.node(key)?),
             cases,
         ))
@@ -542,10 +531,10 @@ impl<E> Admission<'_, E> {
         position: usize,
         name: &str,
         ty: &ValueType,
-    ) -> Result<bool, Stop<E>> {
+    ) -> Result<bool, Refused> {
         let mut found = false;
         for random in model.random_parameters() {
-            self.work(1)?;
+            self.poll()?;
             if self
                 .key_order(random.operation().key(), &operation.key)?
                 .is_eq()
@@ -566,13 +555,13 @@ impl<E> Admission<'_, E> {
         arguments: &[FieldDeclaration],
         model: &CheckedProbabilisticModel,
         operations: &[Operation<'_>],
-    ) -> Result<(ArgumentFields, bool), Stop<E>> {
+    ) -> Result<(ArgumentFields, bool), Refused> {
         let mut fields: ArgumentFields = Vec::new();
         let mut probabilistic = false;
         for (_, _, operation) in operations {
-            self.work(1)?;
+            self.poll()?;
             for (name, ty) in operation.parameters() {
-                self.work(1)?;
+                self.poll()?;
                 let mut seen = false;
                 for (previous, first) in &fields {
                     if self.order(previous, name)?.is_eq() {
@@ -586,7 +575,7 @@ impl<E> Admission<'_, E> {
                 }
                 let mut required = true;
                 for (original, _, candidate) in operations {
-                    self.work(1)?;
+                    self.poll()?;
                     let mut here = false;
                     for (index, (parameter, declared)) in candidate.parameters().iter().enumerate()
                     {
@@ -612,7 +601,7 @@ impl<E> Admission<'_, E> {
                     return Err(malformed("argument-order-or-presence"));
                 }
                 self.same_type(field.value_type(), ty, "argument-type")?;
-                let field = (self.text(name)?, ty.try_clone_with_funding(&mut self.fund)?);
+                let field = (self.text(name)?, self.value_type(ty)?);
                 self.push(&mut fields, field)?;
             }
         }
@@ -625,10 +614,10 @@ impl<E> Admission<'_, E> {
     fn populations<'m>(
         &mut self,
         view: &'m EffectiveView,
-    ) -> Result<Vec<&'m PopulationRecord>, Stop<E>> {
+    ) -> Result<Vec<&'m PopulationRecord>, Refused> {
         let mut populations: Vec<&PopulationRecord> = Vec::new();
         for record in &view.domain_package().records {
-            self.work(1)?;
+            self.poll()?;
             let DomainPackageRecord::Population(population) = record else {
                 continue;
             };
@@ -644,7 +633,7 @@ impl<E> Admission<'_, E> {
                 }
             }
             self.push(&mut populations, population)?;
-            self.work(populations.len() - position)?;
+            self.poll()?;
             populations[position..].rotate_right(1);
         }
         Ok(populations)
@@ -654,7 +643,7 @@ impl<E> Admission<'_, E> {
         &mut self,
         projected: &FieldDeclaration,
         original: &StateField,
-    ) -> Result<(), Stop<E>> {
+    ) -> Result<(), Refused> {
         if !self.order(projected.name(), &original.name)?.is_eq()
             || (projected.presence() == Presence::Optional) != original.optional
         {
@@ -674,11 +663,11 @@ impl<E> Admission<'_, E> {
         grammar: &DeclarationKey,
         fields: &[FieldDeclaration],
         field_model: &crate::model::state::StateModel,
-    ) -> Result<StateShape, Stop<E>> {
+    ) -> Result<StateShape, Refused> {
         let mut populations = Vec::new();
         let mut objects: Vec<(EffectiveId, NodeKey)> = Vec::new();
         for population in self.populations(view)? {
-            self.work(1)?;
+            self.poll()?;
             let name = type_identity_segment(&population.key.package, &population.key.node)
                 .ok_or_else(|| malformed("population-name"))?;
             let mut member: Option<&DeclarationKey> = None;
@@ -700,8 +689,7 @@ impl<E> Admission<'_, E> {
                 return Err(malformed("state-population"));
             }
             let (record, record_fields) = self.record(types, sequence(field.value_type())?)?;
-            let native_fields =
-                self.original_fields(field_model, member)?;
+            let native_fields = self.original_fields(field_model, member)?;
             if record_fields.len() != native_fields.len() {
                 return Err(malformed("snapshot-field-cardinality"));
             }
@@ -710,36 +698,30 @@ impl<E> Admission<'_, E> {
             }
             let mut seen = false;
             for (previous, key) in &objects {
-                if previous
-                    .compare_with_funding(object, &mut self.fund)?
-                    .is_eq()
-                {
-                    if !key.compare_with_funding(record, &mut self.fund)?.is_eq() {
+                if self.same_identity(previous, object)? {
+                    if !self.same_node(key, record)? {
                         return Err(malformed("ambiguous-snapshot-record"));
                     }
                     seen = true;
-                } else if key.compare_with_funding(record, &mut self.fund)?.is_eq() {
+                } else if self.same_node(key, record)? {
                     return Err(malformed("snapshot-record-for-two-object-types"));
                 }
             }
             if !seen {
-                let binding = (
-                    object.try_clone_with_funding(&mut self.fund)?,
-                    self.node(record)?,
-                );
+                let binding = (self.identity(object)?, self.node(record)?);
                 self.push(&mut objects, binding)?;
             }
             let population = construct::plan_population(
                 self.text(name)?,
                 self.key(&population.key)?,
-                object.try_clone_with_funding(&mut self.fund)?,
+                self.identity(object)?,
             );
             self.push(&mut populations, population)?;
         }
         let mut inline = Vec::new();
         let grammar_fields = self.original_fields(field_model, grammar)?;
         for native in grammar_fields.iter() {
-            self.work(1)?;
+            self.poll()?;
             let mut shadowed = false;
             for population in &populations {
                 if self.order(population.field(), &native.name)?.is_eq() {
@@ -788,12 +770,16 @@ fn valid_probability(ty: &ValueType) -> bool {
 
 /// Admit existing source-free CheckedPlan metadata over one actual native model.
 /// The original operation and field loans must belong to the selected world.
+/// Every comparison polls `bounds`, and every owned copy is reserved from
+/// `storage` for the duration of the admission.
+///
+/// The inner error is a shape, world or field-product refusal.
 ///
 /// # Errors
-/// An original funding stop is the outer error. Shape, world and field-product
-/// refusals remain in the inner error.
+///
+/// The kernel stop of a cancellation, a value limit or a storage refusal.
 #[allow(clippy::too_many_arguments)]
-pub fn admit_package_plan<E>(
+pub fn admit_package_plan(
     types: &TypeEnvironment,
     enum_members: &EnumMemberIndex,
     view: &EffectiveView,
@@ -803,28 +789,22 @@ pub fn admit_package_plan<E>(
     candidate: &ValueType,
     time: Option<&CheckedTimeSourceRef>,
     field_model: &crate::model::state::StateModel,
-    fund: &mut dyn FnMut(ValueFundingRequest) -> Result<(), E>,
-) -> Result<Result<CheckedPlan, PackagePlanAdmissionFailure>, ValueFundingError<E>> {
-    let mut admission = Admission { fund };
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<CheckedPlan, PackagePlanAdmissionFailure>, Stop> {
+    let mut admission = Admission::new(bounds, storage)?;
     let admitted = (|| {
         let mut grammar_key = None;
         for (key, identity) in view.type_identities() {
-            admission.work(1)?;
-            if grammar
-                .compare_with_funding(identity, &mut admission.fund)?
-                .is_eq()
-                && grammar_key.replace(key).is_some()
-            {
+            if admission.same_identity(grammar, identity)? && grammar_key.replace(key).is_some() {
                 return Err(malformed("ambiguous-model-grammar"));
             }
         }
         let grammar_key = grammar_key
             .filter(|key| view.model_index().is_object_type(key))
             .ok_or_else(|| malformed("model-grammar"))?;
-        if types
-            .object_type_with_funding(grammar, &mut admission.fund)?
-            .is_none()
-        {
+        admission.poll()?;
+        if types.object_type_ref(grammar).is_none() {
             return Err(malformed("grammar-world"));
         }
         let (plan, plan_fields) = admission.record(types, candidate)?;
@@ -867,17 +847,14 @@ pub fn admit_package_plan<E>(
                 let unit = unit
                     .declared_key()
                     .ok_or_else(|| malformed("time-source-unit"))?;
-                if !unit
-                    .compare_with_funding(time.unit_node(), &mut admission.fund)?
-                    .is_eq()
-                {
+                if !admission.same_node(unit, time.unit_node())? {
                     return Err(malformed("time-source-unit"));
                 }
             }
         }
         if probabilistic {
             let probability = admission.field(plan_fields, "probability", Presence::Required)?;
-            admission.work(1)?;
+            admission.poll()?;
             if !valid_probability(probability) {
                 return Err(malformed("probability-type"));
             }
@@ -901,17 +878,14 @@ pub fn admit_package_plan<E>(
             admission.state(types, view, grammar_key, state_fields, field_model)?;
         let mut plan_operations: Vec<PlanOperation> = Vec::new();
         for (_, owner, declaration) in operations {
-            admission.work(1)?;
+            admission.poll()?;
             let mut parameters = Vec::new();
             for (name, ty) in declaration.parameters() {
-                let parameter = (
-                    admission.text(name)?,
-                    ty.try_clone_with_funding(&mut admission.fund)?,
-                );
+                let parameter = (admission.text(name)?, admission.value_type(ty)?);
                 admission.push(&mut parameters, parameter)?;
             }
             let operation = construct::plan_operation(
-                owner.try_clone_with_funding(&mut admission.fund)?,
+                admission.identity(owner)?,
                 admission.text(declaration.name())?,
                 parameters,
             );
@@ -921,7 +895,7 @@ pub fn admit_package_plan<E>(
         let state = admission.node(state)?;
         let step = admission.node(step)?;
         let arguments = admission.node(arguments)?;
-        let grammar = grammar.try_clone_with_funding(&mut admission.fund)?;
+        let grammar = admission.identity(grammar)?;
 
         let objects = admission.snapshot_bindings(object_bindings)?;
         Ok(construct::checked_plan(construct::plan_shape(
@@ -942,97 +916,96 @@ pub fn admit_package_plan<E>(
     })();
     match admitted {
         Ok(plan) => Ok(Ok(plan)),
-        Err(Stop::Admission(original)) => Ok(Err(original)),
-        Err(Stop::Funding(original)) => Err(original),
+        Err(Refused::Admission(original)) => Ok(Err(original)),
+        Err(Refused::Stopped(stop)) => Err(stop),
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Cancel, CancelCause, OriginalDeclarationKey, PathSegment};
+    use filament_exact::{Cancel, CancelCause, OriginalDeclarationKey, PathSegment, StorageClass};
     use ix_trace_rs::trace;
 
-    fn bindings() -> Vec<(EffectiveId, NodeKey)> {
+    use crate::check::stage_exec::StageExec;
+
+    fn bindings(exec: &StageExec) -> Vec<(EffectiveId, NodeKey)> {
         ["First", "Second"]
             .into_iter()
             .map(|name| {
+                let original = OriginalDeclarationKey::construct(
+                    "fixture/plan".to_owned(),
+                    name.to_owned(),
+                    exec.bounds(),
+                    exec.storage(),
+                )
+                .unwrap();
                 (
-                    EffectiveId::new(None, OriginalDeclarationKey::new("fixture/plan", name)),
-                    NodeKey::new("fixture/plan", vec![PathSegment::Text(name.to_owned())], 0)
-                        .unwrap(),
+                    EffectiveId::construct(None, original, exec.bounds(), exec.storage()).unwrap(),
+                    NodeKey::construct(
+                        "fixture/plan".to_owned(),
+                        vec![PathSegment::Text(name.to_owned())],
+                        0,
+                        exec.bounds(),
+                        exec.storage(),
+                    )
+                    .unwrap(),
                 )
             })
             .collect()
     }
 
-    /// The admitted entry charge precedes transfer into the original shape map.
+    /// Each entry of the original shape map is reserved before it is
+    /// inserted, so a storage owner one byte short of both entries refuses.
     #[trace("FR-1012-AC-18", "FR-940-AC-67")]
     #[test]
     fn package_plan_snapshot_map_keeps_the_exact_original_storage_boundary() {
-        let expected = bindings();
-        let needed = expected.len() * size_of::<(EffectiveId, NodeKey)>().max(256);
-        for allowance in [needed - 1, needed] {
-            let mut remaining = allowance;
-            let mut copied = Admission {
-                fund: &mut |event| {
-                    if let ValueFundingRequest::InitializePayload {
-                        retention: filament_exact::ValueRetention::Kept,
-                        initialized_bytes,
-                    } = event
-                    {
-                        remaining = remaining
-                            .checked_sub(initialized_bytes)
-                            .ok_or((allowance, initialized_bytes))?;
-                    }
-                    Ok(())
-                },
-            };
-            let result = copied.snapshot_bindings(bindings());
-            if allowance == needed {
+        let exec = StageExec::roomy();
+        let expected = bindings(&exec);
+        let entry = size_of::<(EffectiveId, NodeKey)>().max(256);
+        let needed = u64::try_from(expected.len() * entry).unwrap();
+        for bound in [needed - 1, needed] {
+            let storage = StorageBudget::new(StorageClass::Builder, bound);
+            let result = Admission::new(exec.bounds(), &storage)
+                .unwrap()
+                .snapshot_bindings(bindings(&exec));
+            if bound == needed {
                 assert_eq!(
                     result.unwrap(),
                     expected.iter().cloned().collect::<BTreeMap<_, _>>()
                 );
-                assert_eq!(remaining, 0);
             } else {
-                assert_eq!(remaining, allowance - needed / 2);
-                assert!(matches!(
+                assert_eq!(
                     result,
-                    Err(ValueFundingError::Policy((bound, requested))) if bound == allowance && requested == needed / 2
-                ));
+                    Err(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                        class: StorageClass::Builder,
+                        bound,
+                        requested: Needed::Exact(needed),
+                    }))
+                );
             }
+            assert_eq!(storage.live(), 0, "the admission's reservation is released");
         }
     }
 
-    /// The original cancellation after the first prepaid insertion refuses a full shape.
+    /// A requested cancellation stops the shape map with the kernel's own
+    /// cancellation stop, never a partial map.
     #[trace("FR-1012-AC-18", "FR-940-AC-67")]
     #[test]
     fn package_plan_snapshot_map_polls_between_original_insertions() {
+        let roomy = StageExec::roomy();
         let cancel = Cancel::new();
-        let mut charges = 0;
-        let mut polls = 0;
-        let result = Admission {
-            fund: &mut |event| {
-                if matches!(event, ValueFundingRequest::Work { units: 1 }) && polls == 1 {
-                    cancel.cancel(CancelCause::Requested);
-                }
-                if let Some(original) = cancel.cause() {
-                    return Err(original);
-                }
-                match event {
-                    ValueFundingRequest::InitializePayload { .. } => charges += 1,
-                    ValueFundingRequest::Work { units: 0 } => polls += 1,
-                    _ => {}
-                }
-                Ok(())
-            },
-        }
-        .snapshot_bindings(bindings());
-        assert!(matches!(
+        let exec = StageExec::observing(cancel.clone());
+        let original = bindings(&roomy);
+        cancel.cancel(CancelCause::Requested);
+        let result = Admission::new(exec.bounds(), exec.storage())
+            .unwrap()
+            .snapshot_bindings(original);
+        assert_eq!(
             result,
-            Err(ValueFundingError::Policy(CancelCause::Requested))
-        ));
-        assert_eq!(charges, 1);
-        assert_eq!(polls, 1);
+            Err(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        );
     }
 }

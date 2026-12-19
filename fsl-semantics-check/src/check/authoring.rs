@@ -195,6 +195,7 @@ pub(crate) struct State {
     cancel: Cancel,
     counted_polls: u64,
     budget: OutputAdmission,
+    values: super::stage_exec::StageExec,
     limit: Option<OutputAdmissionFailure>,
     pub(crate) uses: Vec<(Span, Target)>,
     pub(crate) definitions: BTreeMap<Target, Span>,
@@ -307,6 +308,7 @@ impl AuthoringObservation {
             position,
             kind,
             state: Mutex::new(State {
+                values: super::stage_exec::StageExec::observing(cancel.clone()),
                 cancel,
                 counted_polls: 0,
                 budget: OutputAdmission::new(limits),
@@ -639,7 +641,10 @@ impl AuthoringObservation {
                 .get(body)
                 .is_none_or(|bindings| !bindings.contains_key(&namespace));
             if new_namespace
-                && !state.charge(0, size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>())
+                && !state.charge(
+                    0,
+                    size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>(),
+                )
             {
                 return;
             }
@@ -1737,24 +1742,19 @@ impl State {
     }
 
     pub(crate) fn copy_type(&mut self, value_type: &ValueType) -> Option<ValueType> {
+        if self.stopped() {
+            return None;
+        }
         value_type
-            .try_clone_with_funding(&mut |request| self.fund_value(request))
+            .checked_copy(self.values.bounds(), self.values.storage())
             .ok()
     }
 
     pub(crate) fn copy_object(&mut self, object: &EffectiveId) -> Option<EffectiveId> {
-        object
-            .try_clone_with_funding(&mut |request| self.fund_value(request))
-            .ok()
-    }
-
-    fn fund_value(&mut self, request: filament_exact::ValueFundingRequest) -> Result<(), ()> {
         if self.stopped() {
-            return Err(());
+            return None;
         }
-        self.budget.admit_value_funding(request).map_err(|limit| {
-            self.limit = Some(limit);
-        })
+        Some(object.clone())
     }
 
     pub(crate) fn charge(&mut self, work: u64, storage: usize) -> bool {

@@ -7,18 +7,19 @@
 
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use std::num::NonZeroU32;
-use std::num::NonZeroU64;
 
 use filament_exact::{
-    modulo, ChargePoint, DivisionMember, DivisionProfile, Incomplete, InjectedDenial, Integer,
-    IntegerDomain, IntegerInterval, LimitKind, Meter, Outcome, Refusal, ScalarLimits, Undefined,
+    modulo, Bounds, Cancel, CancelCause, DivisionMember, DivisionProfile, Integer, IntegerDomain,
+    IntegerInterval, LimitKind, Needed, Outcome, Refusal, SemanticStop, Stop, StorageBudget,
+    StorageClass, Undefined, ValueLimits,
 };
 use filament_semantic_value::definition::{PackageCause, PackageRefusal, PackageRefusalCode};
 use fsl_semantics::check::admit_integer_division;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::value::{divide, DefinitionReference, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -27,12 +28,65 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
-use crate::admitted_charge_points as admitted_points;
+/// Bounds and storage for operations under a named value limit.
+struct Limited {
+    bounds: Bounds,
+    storage: StorageBudget,
+}
+
+impl Limited {
+    fn new(limits: ValueLimits) -> Self {
+        Self::with_cancel(limits, Cancel::new())
+    }
+
+    /// Unlimited values under a handle already set to `Requested`.
+    fn cancelled() -> Self {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        Self::with_cancel(UNLIMITED, cancel)
+    }
+
+    fn with_cancel(limits: ValueLimits, cancel: Cancel) -> Self {
+        Self {
+            bounds: Bounds::new(limits, cancel),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 30),
+        }
+    }
+}
+
+fn division_by_zero<T>() -> Outcome<T> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+        Undefined::DivisionByZero,
+    )))
+}
+
+fn refused<T>(refusal: Refusal) -> Outcome<T> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal)))
+}
+
+/// Whether `outcome` stopped on the integer-bits limit `bound`, needing at
+/// least `needed_bits`.
+fn stopped_on_bits<T>(outcome: &Outcome<T>, bound: u64, needed_bits: u64) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: max,
+            needed: Needed::Exact(n) | Needed::AtLeast(n),
+        }) if *max == bound && *n >= needed_bits
+    )
+}
+
+fn stopped_cancelled<T>(outcome: &Outcome<T>) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    )
+}
 
 fn role(profile: DivisionProfile) -> DefinitionRole {
     match profile {
@@ -72,13 +126,15 @@ fn run(
     b: i128,
     domain: &IntegerDomain,
 ) -> Outcome<Integer> {
+    let exec = TestExec::roomy();
     divide(
         &admitted(profile),
         member,
         &big(a),
         &big(b),
         domain,
-        &mut Meter::new(UNLIMITED),
+        exec.bounds(),
+        exec.storage(),
     )
 }
 
@@ -139,7 +195,7 @@ fn signed_table_distinguishes_the_three_laws() {
 fn div_01_zero_divisors_are_undefined_for_every_law_and_mod() {
     for profile in DivisionProfile::ALL {
         for a in [-7, 0, 7] {
-            let mut meter = Meter::new(UNLIMITED);
+            let exec = TestExec::roomy();
             assert_eq!(
                 divide(
                     &admitted(profile),
@@ -147,19 +203,20 @@ fn div_01_zero_divisors_are_undefined_for_every_law_and_mod() {
                     &big(a),
                     &big(0),
                     &IntegerDomain::Mathematical,
-                    &mut meter
+                    exec.bounds(),
+                    exec.storage()
                 ),
-                Outcome::Undefined(Undefined::DivisionByZero)
+                division_by_zero()
             );
-            assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
             assert_eq!(
                 modulo(
                     &big(a),
                     &big(0),
                     &IntegerDomain::Mathematical,
-                    &mut Meter::new(UNLIMITED)
+                    exec.bounds(),
+                    exec.storage()
                 ),
-                Outcome::Undefined(Undefined::DivisionByZero)
+                division_by_zero()
             );
         }
     }
@@ -172,11 +229,13 @@ fn div_02_div_03_mod_is_euclidean_and_non_euclidean_claims_refuse() {
         // Selecting any div/rem law leaves mod unchanged.
         let _selected = admitted(profile);
         for ((a, b), expected) in [((-7, 3), 2), ((7, -3), 1), ((-7, -3), 2), ((7, 3), 1)] {
+            let exec = TestExec::roomy();
             let outcome = modulo(
                 &big(a),
                 &big(b),
                 &IntegerDomain::Mathematical,
-                &mut Meter::new(UNLIMITED),
+                exec.bounds(),
+                exec.storage(),
             );
             assert_eq!(outcome.completed().map(|r| int(&r)), Some(expected));
         }
@@ -228,7 +287,7 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
         assert_eq!(pair(profile, min, -1), (9_223_372_036_854_775_808, 0));
         // Only the exposed member must be in the domain: `min div -1` is
         // outside signed 64, `min rem -1` is 0 and inside.
-        let mut meter = Meter::new(UNLIMITED);
+        let exec = TestExec::roomy();
         assert_eq!(
             divide(
                 &admitted(profile),
@@ -236,14 +295,14 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
                 &big(min),
                 &big(-1),
                 &signed_64(),
-                &mut meter
+                exec.bounds(),
+                exec.storage()
             ),
-            Outcome::Refused(Refusal::DivisionOutOfDomain {
+            refused(Refusal::DivisionOutOfDomain {
                 domain: Box::new(signed_64_interval()),
                 member: DivisionMember::Quotient,
             })
         );
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
         assert_eq!(
             completed(run(
                 profile,
@@ -271,7 +330,7 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
         for outside in [min - 1, max + 1] {
             assert_eq!(
                 run(profile, DivisionMember::Quotient, outside, 1, &signed_64()),
-                Outcome::Refused(Refusal::DivisionOutOfDomain {
+                refused(Refusal::DivisionOutOfDomain {
                     domain: Box::new(signed_64_interval()),
                     member: DivisionMember::Quotient,
                 })
@@ -290,155 +349,57 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
     }
 }
 
-const DIV_08: ScalarLimits = ScalarLimits {
+/// `integer_bits` 3 holds the operands `7` and `3`.
+const DIV_08: ValueLimits = ValueLimits {
     integer_bits: 3,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 2,
-    work_units: 4,
-    result_units: 1,
-    projection_bytes: 1,
+    ..UNLIMITED
 };
 
-fn div_08(member: DivisionMember, meter: &mut Meter) -> Outcome<Integer> {
+fn div_08(member: DivisionMember, env: &Limited) -> Outcome<Integer> {
     divide(
         &admitted(DivisionProfile::Truncating),
         member,
         &big(7),
         &big(3),
         &IntegerDomain::Mathematical,
-        meter,
+        &env.bounds,
+        &env.storage,
     )
 }
 
 #[trace("FSpec-TC-192", "FSpec-FR-147-AC-6")]
 #[test]
-fn div_08_exact_bound_succeeds_and_each_named_denial_is_atomic() {
+fn div_08_exact_bound_succeeds_and_cancellation_stops_before_a_value() {
     for (member, expected) in [
         (DivisionMember::Quotient, 2),
         (DivisionMember::Remainder, 1),
     ] {
-        let mut meter = Meter::new(DIV_08);
-        assert_eq!(completed(div_08(member, &mut meter)), expected);
-        assert_eq!(
-            admitted_points(&meter).as_slice(),
-            [
-                ChargePoint::IntegerDivisionOperands,
-                ChargePoint::IntegerDivisionArithmetic,
-                ChargePoint::IntegerDivisionDomain,
-                ChargePoint::IntegerDivisionResultRetain,
-            ]
-        );
-        let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-        assert_eq!(consumed, [3, 0, 0, 0, 0, 0, 0, 2, 4, 1, 0]);
-
-        assert_eq!(
-            div_08(
-                member,
-                &mut Meter::new(ScalarLimits {
-                    work_units: 3,
-                    ..DIV_08
-                })
-            ),
-            Outcome::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 3,
-                consumed: 3,
-                next_charge: big(1),
-                charge_point: ChargePoint::IntegerDivisionResultRetain,
-            })
-        );
-        assert_eq!(
-            div_08(
-                member,
-                &mut Meter::new(ScalarLimits {
-                    result_units: 0,
-                    projection_bytes: 0,
-                    ..DIV_08
-                })
-            ),
-            Outcome::Incomplete(Incomplete {
-                limit_kind: LimitKind::ResultUnits,
-                limit: 0,
-                consumed: 0,
-                next_charge: big(1),
-                charge_point: ChargePoint::IntegerDivisionResultRetain,
-            })
-        );
-        for (work, point) in
-            (0_u64..).zip(meter.admitted_charges().iter().map(|charge| &charge.point))
-        {
-            let mut denied = Meter::new(DIV_08).with_injected_denial(InjectedDenial {
-                point: *point,
-                occurrence: NonZeroU64::MIN,
-            });
-            assert_eq!(div_08(member, &mut denied), work_denied(work, *point));
-            assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-        }
+        assert_eq!(completed(div_08(member, &Limited::new(DIV_08))), expected);
+        assert!(stopped_cancelled(&div_08(member, &Limited::cancelled())));
     }
 }
 
-/// The injected-denial record after `work` admitted work units.
-fn work_denied<T>(work: u64, point: ChargePoint) -> Outcome<T> {
-    Outcome::Incomplete(Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: work,
-        consumed: work,
-        next_charge: big(1),
-        charge_point: point,
-    })
-}
-
-const DIV_10: ScalarLimits = ScalarLimits {
-    result_units: 1,
-    projection_bytes: 1,
-    ..DIV_08
-};
-
-fn mod_10(domain: &IntegerDomain, meter: &mut Meter) -> Outcome<Integer> {
-    modulo(&big(-7), &big(3), domain, meter)
+fn mod_10(domain: &IntegerDomain, env: &Limited) -> Outcome<Integer> {
+    modulo(&big(-7), &big(3), domain, &env.bounds, &env.storage)
 }
 
 #[trace("FSpec-TC-192", "FSpec-FR-147-AC-5", "FSpec-FR-147-AC-6")]
 #[test]
-fn div_10_mod_charges_only_the_integer_modulus_points() {
-    let mut meter = Meter::new(DIV_10);
+fn div_10_mod_completes_and_stops_on_cancellation() {
     assert_eq!(
-        mod_10(&IntegerDomain::Mathematical, &mut meter).completed(),
+        mod_10(&IntegerDomain::Mathematical, &Limited::new(DIV_08)).completed(),
         Some(big(2))
     );
-    let points = [
-        ChargePoint::IntegerModulusOperands,
-        ChargePoint::IntegerModulusArithmetic,
-        ChargePoint::IntegerModulusDomain,
-        ChargePoint::IntegerModulusResultRetain,
-    ];
-    assert_eq!(admitted_points(&meter).as_slice(), points);
-    for (work, point) in (0_u64..).zip(points) {
-        let mut denied = Meter::new(DIV_10).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::MIN,
-        });
-        assert_eq!(
-            mod_10(&IntegerDomain::Mathematical, &mut denied),
-            work_denied(work, point)
-        );
-        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-    }
+    assert!(stopped_cancelled(&mod_10(
+        &IntegerDomain::Mathematical,
+        &Limited::cancelled()
+    )));
 }
 
 #[trace("FSpec-TC-192", "FSpec-FR-147-AC-2", "FSpec-FR-147-AC-6")]
 #[test]
-fn div_11_zero_divisors_are_undefined_after_the_operands_charge() {
-    let one = |limits: ScalarLimits| ScalarLimits {
-        work_units: 1,
-        ..limits
-    };
-    let mut meter = Meter::new(one(DIV_08));
+fn div_11_zero_divisors_are_undefined_under_the_named_limit() {
+    let env = Limited::new(DIV_08);
     assert_eq!(
         divide(
             &admitted(DivisionProfile::Truncating),
@@ -446,47 +407,20 @@ fn div_11_zero_divisors_are_undefined_after_the_operands_charge() {
             &big(7),
             &big(0),
             &IntegerDomain::Mathematical,
-            &mut meter
+            &env.bounds,
+            &env.storage
         ),
-        Outcome::Undefined(Undefined::DivisionByZero)
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::IntegerDivisionOperands]
-    );
-    let mut meter = Meter::new(one(DIV_10));
-    assert_eq!(
-        modulo(&big(7), &big(0), &IntegerDomain::Mathematical, &mut meter),
-        Outcome::Undefined(Undefined::DivisionByZero)
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::IntegerModulusOperands]
-    );
-
-    let zero = |limits: ScalarLimits| ScalarLimits {
-        work_units: 0,
-        ..limits
-    };
-    assert_eq!(
-        divide(
-            &admitted(DivisionProfile::Truncating),
-            DivisionMember::Quotient,
-            &big(7),
-            &big(0),
-            &IntegerDomain::Mathematical,
-            &mut Meter::new(zero(DIV_08))
-        ),
-        work_denied(0, ChargePoint::IntegerDivisionOperands)
+        division_by_zero()
     );
     assert_eq!(
         modulo(
             &big(7),
             &big(0),
             &IntegerDomain::Mathematical,
-            &mut Meter::new(zero(DIV_10))
+            &env.bounds,
+            &env.storage
         ),
-        work_denied(0, ChargePoint::IntegerModulusOperands)
+        division_by_zero()
     );
 }
 
@@ -497,66 +431,27 @@ fn div_11_zero_divisors_are_undefined_after_the_operands_charge() {
     "FSpec-FR-147-AC-6"
 )]
 #[test]
-fn div_12_mod_domain_refusal_precedes_the_retain_charge() {
+fn div_12_mod_domain_refusal_names_the_domain() {
     let unit_interval = IntegerDomain::Bounded(IntegerInterval::new(big(0), big(1)).unwrap());
-    let limits = ScalarLimits {
-        result_units: 0,
-        projection_bytes: 0,
-        ..DIV_10
-    };
-    let mut meter = Meter::new(limits);
     assert_eq!(
-        mod_10(&unit_interval, &mut meter),
-        Outcome::Refused(Refusal::ModuloOutOfDomain {
+        mod_10(&unit_interval, &Limited::new(DIV_08)),
+        refused(Refusal::ModuloOutOfDomain {
             domain: Box::new(IntegerInterval::new(big(0), big(1)).unwrap()),
-        })
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::IntegerModulusOperands,
-            ChargePoint::IntegerModulusArithmetic,
-            ChargePoint::IntegerModulusDomain,
-        ]
-    );
-    assert_eq!(
-        mod_10(
-            &unit_interval,
-            &mut Meter::new(ScalarLimits {
-                work_units: 2,
-                ..limits
-            })
-        ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 2,
-            consumed: 2,
-            next_charge: big(1),
-            charge_point: ChargePoint::IntegerModulusDomain,
         })
     );
 }
 
 #[trace("FSpec-TC-192", "FSpec-FR-147-AC-6")]
 #[test]
-fn div_13_the_first_short_counter_in_field_order_is_reported() {
-    assert_eq!(
-        div_08(
-            DivisionMember::Quotient,
-            &mut Meter::new(ScalarLimits {
-                integer_bits: 2,
-                work_units: 0,
-                ..DIV_08
-            })
-        ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 2,
-            consumed: 0,
-            next_charge: big(3),
-            charge_point: ChargePoint::IntegerDivisionOperands,
-        })
+fn div_13_an_operand_wider_than_the_integer_bit_limit_stops_the_division() {
+    let outcome = div_08(
+        DivisionMember::Quotient,
+        &Limited::new(ValueLimits {
+            integer_bits: 2,
+            ..DIV_08
+        }),
     );
+    assert!(stopped_on_bits(&outcome, 2, 3), "{outcome:?}");
 }
 
 #[trace("FSpec-TC-192")]
@@ -621,22 +516,24 @@ fn oracle(profile: DivisionProfile, a: i128, b: i128) -> (i128, i128) {
     "FSpec-FR-147-AC-9"
 )]
 #[test]
-fn generated_members_match_the_law_oracle_domains_and_every_denial() {
+fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
     let bounded = IntegerDomain::Bounded(IntegerInterval::new(big(-5), big(5)).unwrap());
     let in_bounds = |value: i128| value.abs() <= 5;
+    let exec = TestExec::roomy();
+    let cancelled = Limited::cancelled();
     for profile in DivisionProfile::ALL {
         let selection = admitted(profile);
         for a in -20..=20 {
             for b in -20..=20 {
-                let euclid = modulo(&big(a), &big(b), &bounded, &mut Meter::new(UNLIMITED));
+                let euclid = modulo(&big(a), &big(b), &bounded, exec.bounds(), exec.storage());
                 if b == 0 {
                     for member in [DivisionMember::Quotient, DivisionMember::Remainder] {
                         assert_eq!(
                             run(profile, member, a, b, &IntegerDomain::Mathematical),
-                            Outcome::Undefined(Undefined::DivisionByZero)
+                            division_by_zero()
                         );
                     }
-                    assert_eq!(euclid, Outcome::Undefined(Undefined::DivisionByZero));
+                    assert_eq!(euclid, division_by_zero());
                     continue;
                 }
                 let expected = oracle(profile, a, b);
@@ -648,7 +545,9 @@ fn generated_members_match_the_law_oracle_domains_and_every_denial() {
                 } else {
                     assert!(matches!(
                         euclid,
-                        Outcome::Refused(Refusal::ModuloOutOfDomain { .. })
+                        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                            Refusal::ModuloOutOfDomain { .. }
+                        )))
                     ));
                 }
 
@@ -656,9 +555,15 @@ fn generated_members_match_the_law_oracle_domains_and_every_denial() {
                     (DivisionMember::Quotient, expected.0),
                     (DivisionMember::Remainder, expected.1),
                 ] {
-                    let mut meter = Meter::new(UNLIMITED);
-                    let outcome =
-                        divide(&selection, member, &big(a), &big(b), &bounded, &mut meter);
+                    let outcome = divide(
+                        &selection,
+                        member,
+                        &big(a),
+                        &big(b),
+                        &bounded,
+                        exec.bounds(),
+                        exec.storage(),
+                    );
                     if in_bounds(value) {
                         assert_eq!(
                             completed(outcome),
@@ -669,47 +574,23 @@ fn generated_members_match_the_law_oracle_domains_and_every_denial() {
                         assert!(
                             matches!(
                                 &outcome,
-                                Outcome::Refused(Refusal::DivisionOutOfDomain { member: got, .. })
-                                    if *got == member
+                                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                                    Refusal::DivisionOutOfDomain { member: got, .. }
+                                ))) if *got == member
                             ),
                             "{profile:?} {member:?} ({a},{b}): {outcome:?}"
                         );
-                        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
                     }
 
-                    let mut metered = Meter::new(UNLIMITED);
-                    let _ = divide(
+                    assert!(stopped_cancelled(&divide(
                         &selection,
                         member,
                         &big(a),
                         &big(b),
                         &IntegerDomain::Mathematical,
-                        &mut metered,
-                    );
-                    for point in metered
-                        .admitted_charges()
-                        .iter()
-                        .map(|charge| &charge.point)
-                    {
-                        let mut denied =
-                            Meter::new(UNLIMITED).with_injected_denial(InjectedDenial {
-                                point: *point,
-                                occurrence: NonZeroU64::MIN,
-                            });
-                        assert!(matches!(
-                            divide(
-                                &selection,
-                                member,
-                                &big(a),
-                                &big(b),
-                                &IntegerDomain::Mathematical,
-                                &mut denied
-                            ),
-                            Outcome::Incomplete(Incomplete { charge_point, .. })
-                                if charge_point == *point
-                        ));
-                        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-                    }
+                        &cancelled.bounds,
+                        &cancelled.storage,
+                    )));
                 }
             }
         }
@@ -755,14 +636,14 @@ fn only_the_exposed_member_must_lie_in_the_consumer_domain() {
                 -1,
                 &minus_ten_to_five
             ),
-            Outcome::Refused(Refusal::DivisionOutOfDomain {
+            refused(Refusal::DivisionOutOfDomain {
                 domain: Box::new(IntegerInterval::new(big(-10), big(5)).unwrap()),
                 member: DivisionMember::Quotient,
             })
         );
         assert_eq!(
             run(profile, DivisionMember::Remainder, 10, 5, &one_to_ten),
-            Outcome::Refused(Refusal::DivisionOutOfDomain {
+            refused(Refusal::DivisionOutOfDomain {
                 domain: Box::new(IntegerInterval::new(big(1), big(10)).unwrap()),
                 member: DivisionMember::Remainder,
             })

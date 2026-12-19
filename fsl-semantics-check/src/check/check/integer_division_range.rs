@@ -197,22 +197,9 @@ pub(super) fn infer(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use filament_exact::{DivisionMember, IntegerDomain, Meter, Outcome, ScalarLimits};
+    use crate::check::stage_exec::StageExec;
+    use filament_exact::{DivisionMember, IntegerDomain, Outcome};
     use ix_trace_rs::trace;
-
-    const LIMITS: ScalarLimits = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
 
     #[test]
     #[trace("TC-1284", "FR-495-AC-1")]
@@ -222,6 +209,7 @@ mod tests {
                 function: "range".to_owned(),
                 index: 0,
             });
+        let exec = StageExec::roomy();
         for law in DivisionProfile::ALL {
             let role = match law {
                 DivisionProfile::Truncating => {
@@ -268,7 +256,8 @@ mod tests {
                                             &Integer::from(x),
                                             &Integer::from(y),
                                             &IntegerDomain::Mathematical,
-                                            &mut Meter::new(LIMITS),
+                                            exec.bounds(),
+                                            exec.storage(),
                                         );
                                         let Outcome::Completed(value) = actual else {
                                             panic!("{actual:?}")

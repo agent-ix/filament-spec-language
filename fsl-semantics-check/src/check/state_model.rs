@@ -244,9 +244,12 @@ pub(super) fn attribute_candidates<'a>(
     let ends = if derefed {
         Vec::new()
     } else {
-        scope.relationships().navigable_while(
-            scope.types(), object.clone(), member, || fund(std::mem::size_of::<Navigable<'_>>()),
-        ).collect()
+        scope
+            .relationships()
+            .navigable_while(scope.types(), object.clone(), member, || {
+                fund(std::mem::size_of::<Navigable<'_>>())
+            })
+            .collect()
     };
     fund(0).then_some((field, ends))
 }
@@ -255,7 +258,10 @@ pub(super) enum DispatchLookup<'a> {
     Untyped(&'a super::check::UntypedMember),
     Missing,
     WrongArity,
-    Selected(usize, &'a filament_checked::model::dispatch::DispatchOperation),
+    Selected(
+        usize,
+        &'a filament_checked::model::dispatch::DispatchOperation,
+    ),
 }
 
 pub(super) fn dispatch_lookup<'a>(
@@ -265,7 +271,14 @@ pub(super) fn dispatch_lookup<'a>(
     arity: usize,
     before: impl FnMut() -> bool,
 ) -> DispatchLookup<'a> {
-    dispatch_lookup_in(scope, scope.dispatch_operations().iter(), receiver, member, arity, before)
+    dispatch_lookup_in(
+        scope,
+        scope.dispatch_operations().iter(),
+        receiver,
+        member,
+        arity,
+        before,
+    )
 }
 
 pub(super) fn dispatch_lookup_in<'a>(
@@ -276,7 +289,9 @@ pub(super) fn dispatch_lookup_in<'a>(
     arity: usize,
     mut before: impl FnMut() -> bool,
 ) -> DispatchLookup<'a> {
-    if let Some(untyped) = scope.untyped_member_while(receiver, member, UntypedKind::Operation, &mut before) {
+    if let Some(untyped) =
+        scope.untyped_member_while(receiver, member, UntypedKind::Operation, &mut before)
+    {
         return DispatchLookup::Untyped(untyped);
     }
     let Some((index, operation)) = operations
@@ -667,7 +682,9 @@ impl FamilyContract for StateModelFamily {
                     // FR-056-AC-43: an operation with a parameter or result of
                     // no checked type is refused at the call.
                     match dispatch_lookup(scope, receiver_type, member, *arity, || true) {
-                        DispatchLookup::Untyped(untyped) => return Err(refuse(location, untyped_cause(untyped))),
+                        DispatchLookup::Untyped(untyped) => {
+                            return Err(refuse(location, untyped_cause(untyped)))
+                        }
                         DispatchLookup::Missing => {
                             let mut refusal = missing(member);
                             if let CheckCause::StateModel(model) = refusal.cause.as_mut() {
@@ -721,9 +738,8 @@ impl FamilyContract for StateModelFamily {
         cx.diagnostics.record(
             cx.scopes,
             format!(
-                "state-model: checked form (node limit={}, meter admissions={})",
+                "state-model: checked form (node limit={})",
                 cx.limits().node_count,
-                cx.meter.admission_count()
             ),
         );
         Ok(Staged::new(checked))
@@ -743,8 +759,8 @@ pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
 mod tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
+    use crate::family::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
     use filament_checked::model::dispatch::DispatchOperation;
-    use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
     use ix_trace_rs::trace;
 
     fn check_dispatch_arity(arity: usize) -> Result<Checked, SemanticCheckRefusal> {
@@ -763,7 +779,7 @@ mod tests {
             selected_operation: "note".to_owned(),
             table: 0,
         });
-        let mut meter = filament_exact::Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut context = CheckContext::new(
@@ -772,7 +788,7 @@ mod tests {
                 input_bytes: 123,
                 node_count: 37,
             },
-            &mut meter,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -820,16 +836,10 @@ mod tests {
 
     #[trace("FR-300-AC-1")]
     #[test]
-    fn nested_model_hook_uses_the_enclosing_meter_sink_limits_and_scope() {
+    fn nested_model_hook_uses_the_enclosing_exec_sink_limits_and_scope() {
         let scope = empty_scope();
-        let mut meter = filament_exact::Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED);
-        for _ in 0..3 {
-            meter
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::FunctionCall,
-                ))
-                .unwrap();
-        }
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
+        exec.charge_work(3).unwrap();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         scopes.enter("enclosing");
@@ -840,7 +850,7 @@ mod tests {
                 input_bytes: 123,
                 node_count: 37,
             },
-            &mut meter,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -861,17 +871,15 @@ mod tests {
             assert!(matches!(result, Checked::Admitted));
         }
         assert_eq!(
-            meter.admission_count(),
+            exec.work_used(),
             3,
-            "no replacement meter or double charge"
+            "no replacement context or double charge"
         );
         let entries = diagnostics.entries();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].message, "existing diagnostic");
         assert_eq!(entries[1].scope, "enclosing");
-        assert!(entries[1]
-            .message
-            .contains("node limit=37, meter admissions=3"));
+        assert!(entries[1].message.contains("node limit=37"));
         assert_eq!(scopes.path(), "enclosing");
     }
 
@@ -917,7 +925,7 @@ mod tests {
         )
         .unwrap();
         let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
-        let mut meter = filament_exact::Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut enclosing = CheckContext::new(
@@ -926,7 +934,7 @@ mod tests {
                 input_bytes: 123,
                 node_count: 37,
             },
-            &mut meter,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );

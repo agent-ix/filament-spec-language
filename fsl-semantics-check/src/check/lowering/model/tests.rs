@@ -630,7 +630,7 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
         clauses,
         fixture_source(),
         "fixture".to_owned(),
-        &mut meter,
+        &mut exec,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("{root} links and checks: {refusal:?}"));
@@ -678,7 +678,7 @@ fn lower_in_scope<T>(
 ) -> (T, SemanticGraph, DeclarationOccurrences<Location>) {
     let mut occurrences = DeclarationOccurrences::default();
     let owner = crate::check::SourceOwner::from(&fixture_source());
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         scope,
         &owner,
@@ -689,7 +689,7 @@ fn lower_in_scope<T>(
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     let built = build(&mut lowering);

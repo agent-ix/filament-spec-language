@@ -20,9 +20,6 @@ mod reward_evaluator;
 // identities in individual fixtures remain independent of the source package.
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
-#[path = "../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-pub(crate) use admitted_charge::admitted_charge_points;
 #[path = "../support/package_input.rs"]
 mod package_input;
 pub(crate) use package_input::package_input;
@@ -50,7 +47,6 @@ mod division_law_selection;
 #[cfg(feature = "test-support")]
 mod enum_type_admission;
 mod fr400_checked_graph;
-mod fr400_graph_charges;
 mod ieee_profiles;
 mod import_view_names;
 mod imported_call;

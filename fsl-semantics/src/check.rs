@@ -18,7 +18,7 @@ pub use fsl_semantics_check::check::{
     derived_node_key, duration_window_model_nodes, duration_window_units, environment_bounds,
     field_defect, formula_member_path, fsl_population, granularity_spelling, has_existential_match,
     has_universal_match, history_row_order_key, history_value_type_is_bounded, hybrid_horizon,
-    hybrid_horizon_with_funding, hyper_universals, hyper_unsupported_reason, identifier_defect,
+    hyper_universals, hyper_unsupported_reason, identifier_defect,
     imported_source_location, integer_division_role, interval_key, invariant_site,
     is_clock_unit_node, kind_spelling, mint_union_member_key, model_operation_table,
     model_root_key, model_time_binding, named_populations, node_keys_within, node_predicates,
@@ -151,7 +151,7 @@ pub use fsl_semantics_check::check::{admit_package_plan, PackagePlanAdmissionFai
 pub use fsl_semantics_check::check::{
     admitted_source, check_clauses, check_hyper_clauses, checked_dispatch_selected_operation,
     declaration, empty_scope, fixture_source, json_depth, model_type_environment,
-    received_kernel_causes, root_location, scope_with, CheckedHyper, SCALAR_LIMITS_UNLIMITED,
+    received_kernel_causes, root_location, scope_with, CheckedHyper,
 };
 
 /// The nested expression forms of TC-415 step 10 (FR-093-AC-14), as
@@ -182,7 +182,7 @@ pub mod stratum {
 pub mod test_support {
     pub use fsl_semantics_check::check::test_support::{
         check_context, declaration_signature, declarations_for, limits, ImportedNames, Signature,
-        Signatures, StageLimits, ZeroRewardEvaluator,
+        Signatures, StageLimits, TestExec, ZeroRewardEvaluator,
     };
 }
 

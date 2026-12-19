@@ -159,7 +159,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             clock_units: &package.clock_units,
         },
     };
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -168,7 +168,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &mut meter,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     );

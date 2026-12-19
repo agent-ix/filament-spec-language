@@ -1029,7 +1029,8 @@ impl<'a> SourceScope<'a> {
     }
 
     fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
-        self.scope.form_bounds_by(form, |name| self.alias_declaration(name))
+        self.scope
+            .form_bounds_by(form, |name| self.alias_declaration(name))
     }
 
     /// Every type `name` binds in this unit; see [`Scope::named_types`].
@@ -1072,7 +1073,12 @@ impl<'a> SourceScope<'a> {
     /// [`Scope::object_type_named`].
     pub(crate) fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
         match self.domain_qualifier(name) {
-            Some(owner) => self.scope.model_spellings.domain_type(owner, name)?.object.clone(),
+            Some(owner) => self
+                .scope
+                .model_spellings
+                .domain_type(owner, name)?
+                .object
+                .clone(),
             None => self.scope.object_type_named(self.source, name),
         }
     }
@@ -1090,7 +1096,10 @@ impl<'a> SourceScope<'a> {
     fn variant_case_named(&self, name: &str) -> Option<(EnumShape, &'a EnumValue)> {
         let (type_name, case) = name.rsplit_once("::")?;
         let declared = self.variant_type_named(type_name)?;
-        let member = declared.members().iter().find(|value| value.case() == case)?;
+        let member = declared
+            .members()
+            .iter()
+            .find(|value| value.case() == case)?;
         Some((declared.shape(), member))
     }
 
@@ -2959,22 +2968,6 @@ pub(crate) struct StateContext {
     pub(crate) result_slot: Option<Slot>,
 }
 
-/// A meter that admits no charge: the first charge of an operation is denied,
-/// so an operation typed against it computes nothing (`Typer::power`).
-pub(super) const NO_CHARGE: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
-
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: location.clone(),
@@ -3523,7 +3516,11 @@ impl<'a> Typer<'a> {
     fn invalid_domain_qualifier<'n>(&self, name: &'n str) -> Option<&'n str> {
         let owner = self.domain_owner?;
         let (qualifier, _) = name.split_once("::")?;
-        (!self.scope.model_spellings.names_owner_namespace(owner, qualifier)).then_some(qualifier)
+        (!self
+            .scope
+            .model_spellings
+            .names_owner_namespace(owner, qualifier))
+        .then_some(qualifier)
     }
 
     /// The first token of an unauthorized qualifier with its authored span.
@@ -4574,15 +4571,12 @@ impl<'a> Typer<'a> {
                 }
             }
         }
-        let members: Vec<(&EnumBinding, &EnumValue)> = if self
-            .source_scope()
-            .domain_qualifier(name)
-            .is_some()
-        {
-            Vec::new()
-        } else {
-            self.scope.enum_members_named(name).collect()
-        };
+        let members: Vec<(&EnumBinding, &EnumValue)> =
+            if self.source_scope().domain_qualifier(name).is_some() {
+                Vec::new()
+            } else {
+                self.scope.enum_members_named(name).collect()
+            };
         match members.as_slice() {
             [(binding, member)] => {
                 if let (Some(query), Some(spans)) = (&self.scope.authoring, self.authoring_spans) {
@@ -5401,7 +5395,7 @@ impl<'a> Typer<'a> {
     /// literal (FR-093 "Integer power"): a non-affine quantity, the result in
     /// the compound unit with every root exponent multiplied by `exponent`.
     /// The unit is the quantity core's own: the power is typed against a
-    /// probe quantity under a meter that admits no charge, so only the
+    /// probe quantity under a context that admits no work, so only the
     /// type-time half of the operation runs (FSpec FR-142 "integer power").
     fn power(
         &mut self,
@@ -5420,9 +5414,12 @@ impl<'a> Typer<'a> {
             return Err(mismatch(&location.child(0)));
         };
         // An affine base is the only type-time refusal of a power.
+        let exec = super::stage_exec::StageExec::admitting_nothing();
         let (_, result) = evaluate_quantity_unit(
             QuantityOperation::Power(base, &exponent),
-            &mut filament_exact::Meter::new(NO_CHARGE),
+            exec.canonical_limits(),
+            exec.bounds(),
+            exec.storage(),
         )
         .map_err(|refusal| match refusal {
             QuantityRefusal::IllTyped(_) => ineligible(location),
@@ -5505,9 +5502,12 @@ impl<'a> Typer<'a> {
                 let Some(base) = self.units.resolve(&probe) else {
                     return Err(mismatch(location));
                 };
+                let exec = super::stage_exec::StageExec::admitting_nothing();
                 let (_, _) = evaluate_quantity_unit(
                     QuantityOperation::Negate(base),
-                    &mut filament_exact::Meter::new(NO_CHARGE),
+                    exec.canonical_limits(),
+                    exec.bounds(),
+                    exec.storage(),
                 )
                 .map_err(|refusal| match refusal {
                     QuantityRefusal::IllTyped(_) => ineligible(location),

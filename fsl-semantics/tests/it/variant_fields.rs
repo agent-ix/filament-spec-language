@@ -13,6 +13,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AssemblyLimits, CheckCause, PackageDeclarations, SemanticCheckRefusal, VariantTypeDeclaration,
@@ -2385,34 +2386,20 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         ModelNormalizationLimits::default(),
     )
     .expect("the encoder reads the selected package");
-    let unlimited = filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    let mut meter = filament_exact::Meter::new(unlimited);
+    let exec = TestExec::roomy();
     let text_type =
         filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type");
-    let mut text = |payload: &str| -> Datum {
+    let text = |payload: &str| -> Datum {
         let payload =
             filament_exact::TextPayload::from_utf8(payload.as_bytes()).expect("UTF-8 payload");
-        filament_exact::admit_text(&payload, &text_type, &mut meter)
+        filament_exact::admit_text(&payload, &text_type, exec.bounds(), exec.storage())
             .completed()
             .map(Datum::Text)
             .expect("the text admits")
     };
-    let composed = text("\u{e9}");
-    let decomposed = text("e\u{301}");
-    let mut meter = filament_exact::Meter::new(unlimited);
-    let form = |kind: CollectionKind, elements: Vec<Datum>, meter: &mut filament_exact::Meter| {
+    let composed = || text("\u{e9}");
+    let decomposed = || text("e\u{301}");
+    let form = |kind: CollectionKind, elements: Vec<Datum>| {
         filament_exact::form(
             &filament_exact::CollectionType::new(
                 kind,
@@ -2423,7 +2410,8 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
                 None,
             ),
             elements,
-            meter,
+            exec.bounds(),
+            exec.storage(),
         )
         .completed()
         .expect("the collection forms")
@@ -2432,11 +2420,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     let bag = encoder
         // The kernel keeps the first spelling of a bag member, here the
         // decomposed one, once per occurrence.
-        .encode(&form(
-            CollectionKind::Bag,
-            vec![decomposed.clone(), composed.clone()],
-            &mut meter,
-        ))
+        .encode(&form(CollectionKind::Bag, vec![decomposed(), composed()]))
         .expect("a bag of Text encodes");
     assert_eq!(
         bag.to_json().expect("encodes"),
@@ -2445,8 +2429,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     let sequence = encoder
         .encode(&form(
             CollectionKind::Sequence,
-            vec![composed.clone(), decomposed.clone()],
-            &mut meter,
+            vec![composed(), decomposed()],
         ))
         .expect("a sequence of Text encodes");
     assert_eq!(
@@ -2457,11 +2440,12 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     // A set and a bag of integers are written in the byte order of their
     // encoded elements (`10` before `9`), an ordered set in its own order.
     let integer = |spelling: &str| Datum::Integer(spelling.parse().expect("an integer"));
-    let integers = |kind: CollectionKind, spellings: &[&str], meter: &mut filament_exact::Meter| {
+    let integers = |kind: CollectionKind, spellings: &[&str]| {
         filament_exact::form(
             &filament_exact::CollectionType::new(kind, ValueType::Integer, None),
             spellings.iter().map(|spelling| integer(spelling)).collect(),
-            meter,
+            exec.bounds(),
+            exec.storage(),
         )
         .completed()
         .expect("the collection forms")
@@ -2473,29 +2457,21 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
             .collect::<Vec<_>>())
     };
     let set = encoder
-        .encode(&integers(CollectionKind::Set, &["9", "10"], &mut meter))
+        .encode(&integers(CollectionKind::Set, &["9", "10"]))
         .expect("a set of integers encodes");
     assert_eq!(
         set.to_json().expect("encodes"),
         json!({"set": written(&["10", "9"])})
     );
     let bag = encoder
-        .encode(&integers(
-            CollectionKind::Bag,
-            &["9", "10", "9"],
-            &mut meter,
-        ))
+        .encode(&integers(CollectionKind::Bag, &["9", "10", "9"]))
         .expect("a bag of integers encodes");
     assert_eq!(
         bag.to_json().expect("encodes"),
         json!({"bag": written(&["10", "9", "9"])})
     );
     let ordered = encoder
-        .encode(&integers(
-            CollectionKind::OrderedSet,
-            &["9", "10"],
-            &mut meter,
-        ))
+        .encode(&integers(CollectionKind::OrderedSet, &["9", "10"]))
         .expect("an ordered set of integers encodes");
     assert_eq!(
         ordered.to_json().expect("encodes"),

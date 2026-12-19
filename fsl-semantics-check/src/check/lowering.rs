@@ -44,10 +44,11 @@ use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 
+use super::stage_exec::StageExec;
 use filament_exact::{
-    ArithmeticOperator, CardinalityBound, Charge, ChargePoint, CollectionKind, CollectionType,
-    DecimalType, EffectiveId, Identifier, Integer, MapType, Meter, NodeKey, OrderingOperator,
-    Origin as OccurrenceOrigin, Presence, TextProfile, Value, ValueType,
+    ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType, EffectiveId,
+    Identifier, Integer, MapType, NodeKey, OrderingOperator, Origin as OccurrenceOrigin, Presence,
+    TextProfile, Value, ValueType,
 };
 
 use super::check::{EnumBinding, Scope};
@@ -1222,9 +1223,9 @@ pub(crate) struct Lowering<'a> {
     source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     retained_record_value_nodes: BTreeSet<NodeKey>,
     source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
-    /// The checking stage's work meter (`CheckingLimits::work_budget`):
+    /// The checking stage's work count (`CheckingLimits::work_budget`):
     /// each node built and each group keyed charges it.
-    meter: &'a mut Meter,
+    exec: &'a mut StageExec,
     /// The check stage's node limit (`CheckingLimits::nodes`), and the
     /// units typing left of it: each text, float or recursion leaf costs one
     /// (FR-093 "Text leaves" and FR-397 structural IEEE equality).
@@ -1422,17 +1423,12 @@ fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
     )
 }
 
-/// Charge `work` units to `meter` at `declaration.check`.
-fn charge_work(meter: &mut Meter, work: u64) -> Result<(), NodeKeyRefusal> {
-    meter
-        .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::from(work)))
-        .map_err(|incomplete| NodeKeyRefusal::WorkBudget {
-            limit: incomplete.limit,
-            // The meter's own report: the denied charge carries work units
-            // only, so the refused charge would have taken the cumulative
-            // spend to what was consumed plus this one charge (`work`),
-            // matching `ValueFunctionFamily::check`'s own `WorkBudget` charge.
-            actual: u128::from(incomplete.consumed) + u128::from(work),
+/// Take `work` units of the stage's discrete work (`s3.work_units`).
+fn charge_work(exec: &mut StageExec, work: u64) -> Result<(), NodeKeyRefusal> {
+    exec.charge_work(work)
+        .map_err(|denied| NodeKeyRefusal::WorkBudget {
+            limit: denied.limit,
+            actual: denied.actual,
         })
 }
 
@@ -1909,9 +1905,9 @@ struct LeafWalk<'w> {
     types: &'w TypeEnvironment,
     /// Where the walked type is compared: every refusal names it.
     location: &'w Location,
-    /// The checking work meter: each composite the walk enters charges one
+    /// The checking work count: each composite the walk enters charges one
     /// unit, and each leaf charges its materialized key bytes.
-    meter: &'w mut Meter,
+    exec: &'w mut StageExec,
     /// Whether a text or float profile leaf is reachable from each composite asked so far.
     reach: &'w mut HashMap<NodeKey, bool>,
     /// The path from the compared type.
@@ -2122,8 +2118,7 @@ impl<'w> LeafWalk<'w> {
                         KeyFault::UnknownComposite(declaration.clone()),
                     ));
                 };
-                charge_work(self.meter, 1)
-                    .map_err(|refusal| preimage_refusal(location, refusal))?;
+                charge_work(self.exec, 1).map_err(|refusal| preimage_refusal(location, refusal))?;
                 let open = self.open.len();
                 self.open.push(declaration.clone());
                 self.entered_at
@@ -2296,7 +2291,7 @@ impl<'w> LeafWalk<'w> {
     }
 
     /// Append `leaf` at the current path, charging one unit of the node
-    /// limit and then the leaf's materialized key bytes to the work meter.
+    /// limit and then the leaf's materialized key bytes to the work count.
     fn append(&mut self, leaf: Leaf, location: &Location) -> Result<(), SemanticCheckRefusal> {
         self.budget = self.budget.checked_sub(1).ok_or_else(|| {
             refuse(
@@ -2323,7 +2318,7 @@ impl<'w> LeafWalk<'w> {
         let bytes = path
             .map_or(0, |node| self.prefixes[node].key_bytes)
             .saturating_add(tail);
-        charge_work(self.meter, bytes).map_err(|refusal| preimage_refusal(location, refusal))?;
+        charge_work(self.exec, bytes).map_err(|refusal| preimage_refusal(location, refusal))?;
         self.leaves.push((path, leaf));
         Ok(())
     }
@@ -2372,7 +2367,7 @@ impl<'a> Lowering<'a> {
         protocol_profile: Option<&'a DefinitionReference>,
         function_count: usize,
         occurrences: &'a mut DeclarationOccurrences<Location>,
-        meter: &'a mut Meter,
+        exec: &'a mut StageExec,
         package_name: &str,
     ) -> Self {
         Self {
@@ -2417,7 +2412,7 @@ impl<'a> Lowering<'a> {
             source_value_member_nodes: BTreeMap::new(),
             retained_record_value_nodes: BTreeSet::new(),
             source_result_nodes: BTreeMap::new(),
-            meter,
+            exec,
             node_limit: u64::MAX,
             node_budget: u64::MAX,
             profile_leaf_reach: HashMap::new(),
@@ -2459,7 +2454,7 @@ impl<'a> Lowering<'a> {
     /// Charge `work` units of checking work (`declaration.check`), refusing
     /// `stage_limit_exceeded` on the work budget at `location`.
     fn charge(&mut self, work: u64, location: &Location) -> Result<(), SemanticCheckRefusal> {
-        charge_work(self.meter, work).map_err(|refusal| preimage_refusal(location, refusal))
+        charge_work(self.exec, work).map_err(|refusal| preimage_refusal(location, refusal))
     }
 
     /// The finished graph, its model correspondence and each
@@ -2507,27 +2502,58 @@ impl<'a> Lowering<'a> {
         if let Some(query) = &self.scope.authoring {
             query.with_state(|state| {
                 for (body, (node, site, role)) in std::mem::take(&mut state.owner_sites) {
-                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(
+                            Origin,
+                            filament_semantic_value::provenance::OccurrenceKey,
+                        )>(),
+                    ) {
                         return;
                     }
                     let node = match node {
                         NodeRef::Admitted(key) => key,
                         NodeRef::Pending(handle) => {
-                            let Some(key) = self.settled_placeholders.get(&handle) else { continue; };
+                            let Some(key) = self.settled_placeholders.get(&handle) else {
+                                continue;
+                            };
                             key.clone()
                         }
                     };
-                    if let Some(origin) = self.occurrences.first_origin(&node, role, |at| at == &site) {
-                        state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node, origin));
+                    if let Some(origin) =
+                        self.occurrences.first_origin(&node, role, |at| at == &site)
+                    {
+                        state.owners.insert(
+                            body,
+                            filament_semantic_value::provenance::OccurrenceKey::new(node, origin),
+                        );
                     }
                 }
                 for (body, index) in std::mem::take(&mut state.owner_records) {
-                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(
+                            Origin,
+                            filament_semantic_value::provenance::OccurrenceKey,
+                        )>(),
+                    ) {
                         return;
                     }
-                    let Some(record) = self.use_captures.records.get(index) else { continue; };
-                    let (Some(node), Some(origin)) = (record.node.admitted(), record.origin.clone()) else { continue; };
-                    state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin));
+                    let Some(record) = self.use_captures.records.get(index) else {
+                        continue;
+                    };
+                    let (Some(node), Some(origin)) =
+                        (record.node.admitted(), record.origin.clone())
+                    else {
+                        continue;
+                    };
+                    state.owners.insert(
+                        body,
+                        filament_semantic_value::provenance::OccurrenceKey::new(
+                            node.clone(),
+                            origin,
+                        ),
+                    );
                 }
                 for (binder, key) in &self.binders {
                     if !state.charge(
@@ -2539,18 +2565,41 @@ impl<'a> Lowering<'a> {
                     ) {
                         return;
                     }
-                    let Some(origin) = self.occurrences.first_origin(key, OccurrenceRole::Expression, |location| location == &binder.binder) else { continue };
+                    let Some(origin) = self.occurrences.first_origin(
+                        key,
+                        OccurrenceRole::Expression,
+                        |location| location == &binder.binder,
+                    ) else {
+                        continue;
+                    };
                     state.binders.insert(
                         binder.clone(),
-                        filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin),
+                        filament_semantic_value::provenance::OccurrenceKey::new(
+                            key.clone(),
+                            origin,
+                        ),
                     );
                     if self.parameter_spans.contains_key(binder) {
-                        if let filament_semantic_value::location::ExpressionOwner::Body { index, .. } = &binder.binder.origin {
-                            if let Some(span) = state.formal_tokens.get(&(*index, binder.slot)).copied() {
-                                if !state.charge(1, core::mem::size_of::<(super::authoring::Target, fsl_foundation::Span)>()) {
+                        if let filament_semantic_value::location::ExpressionOwner::Body {
+                            index,
+                            ..
+                        } = &binder.binder.origin
+                        {
+                            if let Some(span) =
+                                state.formal_tokens.get(&(*index, binder.slot)).copied()
+                            {
+                                if !state.charge(
+                                    1,
+                                    core::mem::size_of::<(
+                                        super::authoring::Target,
+                                        fsl_foundation::Span,
+                                    )>(),
+                                ) {
                                     return;
                                 }
-                                state.definitions.insert(super::authoring::Target::Binder(binder.clone()), span);
+                                state
+                                    .definitions
+                                    .insert(super::authoring::Target::Binder(binder.clone()), span);
                             }
                         }
                     }
@@ -2847,42 +2896,82 @@ impl<'a> Lowering<'a> {
     }
 
     fn authoring_bound_parameter(&self, declaration: BinderSite, site: &Location, node: &NodeKey) {
-        let Some(query) = &self.scope.authoring else { return; };
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
             use filament_semantic_value::provenance::OccurrenceKey;
             if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey)>()) {
                 return;
             }
-            if let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) {
-                state.binders.insert(declaration, OccurrenceKey::new(node.clone(), origin));
+            if let Some(origin) =
+                self.occurrences
+                    .first_origin(node, OccurrenceRole::Expression, |at| at == site)
+            {
+                state
+                    .binders
+                    .insert(declaration, OccurrenceKey::new(node.clone(), origin));
             }
         });
     }
 
-    fn authoring_owner_site(&self, body: &Location, site: &Location, node: &NodeRef, role: OccurrenceRole) {
-        let Some(query) = &self.scope.authoring else { return; };
+    fn authoring_owner_site(
+        &self,
+        body: &Location,
+        site: &Location,
+        node: &NodeRef,
+        role: OccurrenceRole,
+    ) {
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
-            if state.charge(1, core::mem::size_of::<(Origin, NodeRef, Location, OccurrenceRole)>()) {
-                state.owner_sites.insert(body.origin.clone(), (node.clone(), site.clone(), role));
+            if state.charge(
+                1,
+                core::mem::size_of::<(Origin, NodeRef, Location, OccurrenceRole)>(),
+            ) {
+                state
+                    .owner_sites
+                    .insert(body.origin.clone(), (node.clone(), site.clone(), role));
             }
         });
     }
 
     fn authoring_formal(&self, site: &Location, slot: usize, node: &NodeKey, owner: usize) {
-        let Some(query) = &self.scope.authoring else { return; };
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
             use filament_semantic_value::provenance::OccurrenceKey;
-            if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey, Origin, usize)>()) {
+            if !state.charge(
+                1,
+                core::mem::size_of::<(BinderSite, OccurrenceKey, Origin, usize)>(),
+            ) {
                 return;
             }
-            let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) else { return; };
-            state.binders.insert(super::authoring::binding_site(site, slot), OccurrenceKey::new(node.clone(), origin));
+            let Some(origin) =
+                self.occurrences
+                    .first_origin(node, OccurrenceRole::Expression, |at| at == site)
+            else {
+                return;
+            };
+            state.binders.insert(
+                super::authoring::binding_site(site, slot),
+                OccurrenceKey::new(node.clone(), origin),
+            );
             state.owner_records.insert(site.origin.clone(), owner);
         });
     }
 
-    fn authoring_body(&self, body: &Location, owner: usize, formals: impl Iterator<Item = BinderSite>) {
-        let Some(query) = &self.scope.authoring else { return; };
+    fn authoring_body(
+        &self,
+        body: &Location,
+        owner: usize,
+        formals: impl Iterator<Item = BinderSite>,
+    ) {
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
             if !state.charge(1, core::mem::size_of::<(Origin, usize)>()) {
                 return;
@@ -2892,7 +2981,9 @@ impl<'a> Lowering<'a> {
                 if !state.charge(1, core::mem::size_of::<(BinderSite, BinderSite)>()) {
                     return;
                 }
-                state.binder_aliases.insert(super::authoring::binding_site(body, slot), declaration);
+                state
+                    .binder_aliases
+                    .insert(super::authoring::binding_site(body, slot), declaration);
             }
         });
     }
@@ -4144,7 +4235,7 @@ impl<'a> Lowering<'a> {
         let mut walk = LeafWalk {
             types: self.scope.types(),
             location,
-            meter: &mut *self.meter,
+            exec: &mut *self.exec,
             reach: &mut self.profile_leaf_reach,
             stack: Vec::new(),
             prefixes: Vec::new(),
@@ -4429,7 +4520,7 @@ impl<'a> Lowering<'a> {
             .iter()
             .enumerate()
             .map(|(at, draft)| {
-                if let Err(refusal) = charge_work(self.meter, 1) {
+                if let Err(refusal) = charge_work(self.exec, 1) {
                     graph_refusal = Some(preimage_refusal(&draft.location, refusal));
                     return Vec::new();
                 }
@@ -4438,7 +4529,7 @@ impl<'a> Lowering<'a> {
                     if graph_refusal.is_some() {
                         return;
                     }
-                    if let Err(refusal) = charge_work(self.meter, 1) {
+                    if let Err(refusal) = charge_work(self.exec, 1) {
                         graph_refusal = Some(preimage_refusal(&drafts[at].location, refusal));
                         return;
                     }
@@ -4463,7 +4554,7 @@ impl<'a> Lowering<'a> {
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
         let components = strongly_connected_metered(&edges, |node| {
-            charge_work(self.meter, 1)
+            charge_work(self.exec, 1)
                 .map_err(|refusal| preimage_refusal(&drafts[node].location, refusal))
         })?;
         for component in components {
@@ -6165,7 +6256,10 @@ impl<'a> Lowering<'a> {
                             NodeKind::PlaceReference { place, .. } => Some(place.clone()),
                             NodeKind::Field { operand, field, .. }
                                 if matches!(collection.element(), ValueType::ClockReference)
-                                    && matches!(source.at(*operand).value_type(), ValueType::Reference(_)) =>
+                                    && matches!(
+                                        source.at(*operand).value_type(),
+                                        ValueType::Reference(_)
+                                    ) =>
                             {
                                 Some(field.declaration())
                             }
@@ -7986,7 +8080,8 @@ impl<'a> Lowering<'a> {
         };
         let NodeKind::Index {
             index,
-            kind: filament_checked::node::IndexedKind::Sequence
+            kind:
+                filament_checked::node::IndexedKind::Sequence
                 | filament_checked::node::IndexedKind::OrderedSet,
             ..
         } = node.at(slot).kind()
@@ -7994,7 +8089,10 @@ impl<'a> Lowering<'a> {
             return Ok(term);
         };
         let selector = node.at(*index);
-        if !matches!(self.scope.facts.lowered_value_type(selector).as_ref(), ValueType::Int(_)) {
+        if !matches!(
+            self.scope.facts.lowered_value_type(selector).as_ref(),
+            ValueType::Int(_)
+        ) {
             return Ok(term);
         }
         let location = selector.location();
@@ -10012,9 +10110,6 @@ pub(crate) mod test_support;
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
 
-#[cfg(test)]
-mod funded_diagnostic_tests;
-
 /// FR-356-AC-9: the lowering walks over operands, member terms and map key
 /// types keep the native stack constant, and agree with the recursive walks
 /// they replaced.
@@ -10547,7 +10642,7 @@ mod stack_safe {
     fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
         let owner = SourceOwner::from(&fixture_source());
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut lowering = Lowering::new_with_source_owners(
             scope,
             &owner,
@@ -10558,7 +10653,7 @@ mod stack_safe {
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &mut exec,
             "fixture",
         );
         body(&mut lowering)

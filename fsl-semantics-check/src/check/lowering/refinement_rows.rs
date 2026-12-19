@@ -364,7 +364,7 @@ fn rows_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefu
 mod tests {
     use std::sync::Arc;
 
-    use filament_exact::{Integer, IntegerInterval, Meter, OptionValue};
+    use filament_exact::{Integer, IntegerInterval, OptionValue};
     use serde_json::json;
 
     use super::*;
@@ -384,7 +384,7 @@ mod tests {
         let scope = empty_scope();
         let owner = SourceOwner::from(&fixture_source());
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut lowering = Lowering::new_with_source_owners(
             &scope,
             &owner,
@@ -395,7 +395,7 @@ mod tests {
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &mut exec,
             "fixture",
         );
         let location = generated_location();

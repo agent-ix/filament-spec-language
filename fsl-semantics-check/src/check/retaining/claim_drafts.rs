@@ -282,7 +282,7 @@ fn check_temporal(
         let mut contract_cx = crate::family::CheckContext::new(
             &temporal_declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -317,7 +317,7 @@ fn check_temporal(
             let mut condition_cx = crate::family::CheckContext::new(
                 &condition_declarations,
                 budget.contract_limits,
-                &mut budget.contract_meter,
+                &mut budget.contract_exec,
                 &mut budget.contract_diagnostics,
                 &mut budget.contract_scopes,
             );
@@ -339,14 +339,16 @@ fn check_temporal(
         match outcome {
             Ok(staged) => {
                 let checked = staged.into_value();
-                if let Some(query) = scope.authoring.as_ref().filter(|query|
-                    unit.source_owners.get(&clause.form.name.name)
+                if let Some(query) = scope.authoring.as_ref().filter(|query| {
+                    unit.source_owners
+                        .get(&clause.form.name.name)
                         .is_none_or(|owner| owner == query.source().reference())
-                ) {
+                }) {
                     let profile = checked.0.profile();
-                    if let Some(provider) = unit.temporal_selections.iter().find(|selection|
-                        selection.alias == clause.form.profile.alias && selection.profile == Some(profile)
-                    ) {
+                    if let Some(provider) = unit.temporal_selections.iter().find(|selection| {
+                        selection.alias == clause.form.profile.alias
+                            && selection.profile == Some(profile)
+                    }) {
                         query.direct_context(clause.span, profile.identity(), &provider.identity);
                     }
                 }
@@ -367,7 +369,7 @@ fn check_temporal(
                 let mut condition_cx = crate::family::CheckContext::new(
                     &condition_declarations,
                     budget.contract_limits,
-                    &mut budget.contract_meter,
+                    &mut budget.contract_exec,
                     &mut budget.contract_diagnostics,
                     &mut budget.contract_scopes,
                 );
@@ -488,7 +490,7 @@ fn check_declared(
     let mut probabilistic_cx = crate::family::CheckContext::new(
         scope,
         budget.contract_limits,
-        &mut budget.contract_meter,
+        &mut budget.contract_exec,
         &mut budget.contract_diagnostics,
         &mut budget.contract_scopes,
     );
@@ -658,7 +660,7 @@ fn check_state_graph(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -758,6 +760,8 @@ fn check_hybrids(
             rational_bits: run.limits.rational_bits(),
             callees: &hybrid_callees,
             node_limit: run.limits.nodes(),
+            bounds: budget.contract_exec.bounds(),
+            storage: budget.contract_exec.storage(),
         },
         &mut budget.nodes_used,
     );
@@ -850,7 +854,7 @@ fn check_hyper(
         let mut contract_cx = crate::family::CheckContext::new(
             &hyper_declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )

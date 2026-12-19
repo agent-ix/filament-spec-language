@@ -19,10 +19,6 @@ pub(crate) mod ring_queue;
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
 #[cfg(feature = "test-support")]
-#[path = "../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-#[cfg(feature = "test-support")]
-pub(crate) use admitted_charge::admitted_charge_points;
 #[path = "../support/package_input.rs"]
 mod package_input;
 pub(crate) use package_input::package_input;

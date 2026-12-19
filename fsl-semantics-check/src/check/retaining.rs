@@ -15,7 +15,7 @@ mod graph_parts;
 pub(super) mod lowering;
 pub(super) mod protocols;
 pub(super) mod records;
-use filament_exact::ScalarLimits;
+use super::stage_exec::StageExec;
 
 /// What the pass does once a protocol declaration's own checks refuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,21 +50,18 @@ pub(super) struct CheckRun<'a> {
 }
 
 impl CheckRun<'_> {
-    /// The limits of the checking stage's work meter.
-    pub(super) fn meter_limits(&self) -> ScalarLimits {
-        ScalarLimits {
-            work_units: self.limits.work_budget(),
-            integer_bits: self.limits.rational_bits(),
-            ..family::SCALAR_LIMITS_UNLIMITED
-        }
+    /// The context of the checking stage: its value limits, cancellation and
+    /// discrete work count.
+    pub(super) fn stage_exec(&self) -> StageExec {
+        StageExec::checking(&self.limits, self.cancel.clone())
     }
 }
 
 /// The work, node and diagnostic accounting the typing stages draw on. The
 /// Functions stage opens it; later stages charge the same one.
 pub(super) struct Budget {
-    /// The checking stage's work meter.
-    pub(super) contract_meter: filament_exact::Meter,
+    /// The checking stage's context.
+    pub(super) contract_exec: StageExec,
     pub(super) contract_limits: crate::family::FamilyContractStageLimits,
     pub(super) contract_diagnostics: crate::family::DiagnosticSink,
     pub(super) contract_scopes: crate::family::ScopeStack,

@@ -240,7 +240,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
     pub(crate) hybrids: &'a [super::HybridDeclaration],
     pub(crate) dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
-    pub(crate) sealing_meter: &'a mut filament_exact::Meter,
+    pub(crate) sealing_exec: &'a mut super::stage_exec::StageExec,
     /// The check's own `s3.*` limits, which each synthesis body is typed
     /// under (FR-255 "Behavior" 13).
     pub(crate) limits: super::CheckingLimits,
@@ -277,7 +277,7 @@ pub(crate) fn check_forms(
         time_sources,
         hybrids,
         dispatch_tables,
-        sealing_meter,
+        sealing_exec,
         limits,
     } = context;
     let mut checked = Vec::with_capacity(forms.len());
@@ -395,7 +395,7 @@ pub(crate) fn check_forms(
                 // Use the same source ownership, model correspondence and
                 // lowering path as final emission. FR441 binds the member to
                 // this settled structural id, never the private plan handle.
-                // Reuse the owning checker session meter and cancellation.
+                // Reuse the owning checker session context and cancellation.
                 let owner = super::node_key::SourceOwner::from(source);
                 let owners = source_owners
                     .iter()
@@ -414,7 +414,7 @@ pub(crate) fn check_forms(
                     None,
                     0,
                     &mut occurrences,
-                    sealing_meter,
+                    sealing_exec,
                     package_name,
                 );
                 let settled = sealing
@@ -615,7 +615,7 @@ fn check_expression(
         context.nodes,
         fsl_forms::ClauseKind::Body,
     );
-    let mut meter = filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = super::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut typer = typer.with_context(CheckContext::new(

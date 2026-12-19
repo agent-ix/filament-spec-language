@@ -596,7 +596,7 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
     let scope = crate::check::family::fixtures::empty_scope();
     let unit = SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &unit,
@@ -607,7 +607,7 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     lowering

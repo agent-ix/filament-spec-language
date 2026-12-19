@@ -16,8 +16,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
-    FieldValue, Integer, IntegerInterval, Meter, ObjectId, ObjectReference, OriginalDeclarationKey,
-    Presence, ScalarLimits, UniverseId, Value, ValueType,
+    FieldValue, Integer, IntegerInterval, ObjectId, ObjectReference, OriginalDeclarationKey,
+    Presence, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
@@ -32,6 +32,7 @@ use filament_semantic_value::object_closure::{
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Stopped};
 use fsl_semantics::check::object_type_supertypes;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
@@ -58,20 +59,6 @@ fn fixture_key(tag: u8) -> filament_exact::NodeKey {
     )
     .expect("a valid fixture key")
 }
-
-const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 // ---- model fixtures ---------------------------------------------------------
 
@@ -176,6 +163,7 @@ fn evaluate_lookup(
     s: &str,
     t: &str,
 ) -> LookupOutcome {
+    let exec = TestExec::roomy();
     let key = LookupKey {
         static_type: DeclarationKey::fixture(s),
         universe: binding.universe().clone(),
@@ -187,7 +175,8 @@ fn evaluate_lookup(
         &DeclarationKey::fixture(t),
         &key,
         AbsenceMode::Empty,
-        &mut Meter::new(SCALAR_UNLIMITED),
+        exec.bounds(),
+        exec.storage(),
     )
 }
 

@@ -304,7 +304,7 @@ pub(in crate::check) fn check(
         environment.protocol_profile.as_ref(),
         work.drafts.len(),
         &mut occurrences,
-        &mut budget.contract_meter,
+        &mut budget.contract_exec,
         &environment.package_name,
     )
     .with_node_limit(run.limits.nodes(), budget.nodes_used);
