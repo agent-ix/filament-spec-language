@@ -36,7 +36,8 @@ model-query refusal with a kernel collection-bound refusal.
 1. Admit a closed population `p: Population<A>[1]` whose binding has two
    members of type `A`.
 2. Evaluate the checked expression `allInstances<A>(p)` through
-   `CheckedPackage::evaluate`, with an unlimited meter.
+   `CheckedPackage::evaluate`, with finite caller-owned value, search, frame
+   and storage bounds sufficient for the query.
 3. Match the result as `Ok(e)` and `e.outcome` as
    `FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause))`, and take
    `cause.catalog_code()`.

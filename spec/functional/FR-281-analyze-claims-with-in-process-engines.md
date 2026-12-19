@@ -199,11 +199,11 @@ run the same certificate check (FR-282).
 
 ### Engine ownership of the state-budget cell
 
-An engine's own state budget settles its own items. EN-1's `max_states`
-(FR-126) settles an EN-1 item `incomplete` with `LimitReached{max_states}`;
-EN-5's `exact_prob.max_states` (FR-203) settles an EN-5 item `incomplete`
-with `LimitReached{ExactProbMaxStates}`. FR-564 says which of these the
-lifecycle matrix uses.
+An engine's own state bound settles its own items. EN-1's `max_states`
+(FR-126) and EN-5's `exact_prob.max_states` (FR-203) each settle an item
+`incomplete` with FR-286's common `StopRecord`, naming the engine-owned
+cause, setting, bound and next required state count. FR-564 says which of
+these the lifecycle matrix uses.
 
 ### External provider arm
 
@@ -354,7 +354,7 @@ pub struct NegotiatedItem {
 }
 
 pub struct AnalyzeLimits {
-    pub accounting: ScalarLimits,
+    pub evaluation: EvaluationBounds,
     pub observation: ObservationLimits,
     pub normalization: ModelNormalizationLimits,
     pub expansion: fsl_eval::simulation::model::ExpansionLimits,
@@ -365,6 +365,24 @@ pub struct AnalyzeLimits {
     pub read: fsl_package::V2ReadLimits, // `i2.*`; `emit` carries the same value to the clause-root read-back
     pub replay: fsl_replay::ReplayLimits,
     pub engines: EngineBounds,
+}
+
+pub struct EvaluationBounds {
+    pub value: ValueSizeLimits,
+    pub search: SearchLimits,   // caller-owned discrete search bounds
+    pub live_occurrences: u64,  // `evaluation.live_occurrences`
+    pub storage: EvaluationStorageLimits,
+}
+
+pub struct ValueSizeLimits {
+    pub integer_bits: u64,
+    pub decimal_digits: u64,
+    pub scale_expansion: u64,
+    pub text_input_bytes: u64,
+    pub text_scalars: u64,
+    pub normalized_scalars: u64,
+    pub unit_edges: u64,
+    pub value_occurrences: u64,
 }
 
 pub struct SimulationLimits {
@@ -435,7 +453,7 @@ pub enum DeadlineSupply {
   FR-272 code, cause and payload of an `unsupported` or `invalid-request`
   disposition (FSpec FR-331), present exactly for those two.
 - `Engines`: the engines "Negotiated items" describes.
-- `AnalyzeLimits`: the accounting limits, observation and model-normalization
+- `AnalyzeLimits`: the caller-owned evaluation bounds, observation and model-normalization
   limits under which the binding is admitted (FR-277), expansion limits
   `expansion`, simulation limits `simulation`, request deadline `deadline`,
   package emission limits `emit`, replay reader limits `replay`, and
@@ -447,7 +465,7 @@ pub enum DeadlineSupply {
   replace it through FR-255's `expansion.max_candidates` setting.
   `DeadlineSupply` has no `Default`, so `AnalyzeLimits` has none and the
   caller supplies `deadline` explicitly, as FR-277 has callers supply
-  `ScalarLimits` and `supplied`: `Unbounded`, or `Milliseconds(n)`, the
+  `evaluation` and `supplied`: `Unbounded`, or `Milliseconds(n)`, the
   FSpec FR-331 `deadline_ms` of the request. `analyze` reads no clock and
   never measures the deadline (FR-276). The frontend that owns the timer
   arms it from `deadline` at the call and, when it expires, cancels the
@@ -505,7 +523,7 @@ in `request_index` order, and exactly one `ItemCounterexample` for each
 backend, counterexample}`: the counterexample a replay reproduced, never the
 engine's unreplayed candidate). A `refuted` record holds no counterexample
 itself and every counterexample lives in that list. Each record has the FR-331 result vocabulary, its O-16
-category, its typed cause, its basis, its certificate where it has one, and its accounting. A record of an item an engine ran
+category, its typed cause, its basis and its certificate where it has one. A record of an item an engine ran
 names that engine's `BackendId` and is settled by its result; a record of an
 item settled `requires-bound`, `unsupported` or `invalid-request`, or refused
 `inapplicable-kind` by FR-507, is settled by that disposition, names no engine
@@ -590,7 +608,7 @@ holding the `ProvisionRefusal` that names the label, and no record.
   `UndefinedEvaluation{where, cause}`, where `where` locates the state or
   step and `cause` is the undefined reason.
 - The `analyze` operation shall give no item the `undefined` label.
-- When an engine budget or an accounting limit is reached, or the `Cancel`
+- When an engine-owned bound, value/search limit or the `Cancel`
   handle is cancelled, `analyze` shall settle each open item `incomplete`
   with the limit or cancellation cause kept.
 - The `analyze` operation shall read no clock.
@@ -598,7 +616,8 @@ holding the `ProvisionRefusal` that names the label, and no record.
   `analyze` operation shall settle each open item `incomplete` with cause
   `cancelled{source: deadline}` and shall preserve records already settled.
   When it is cancelled with `CancelCause::Requested`, each open item shall
-  carry `cancelled{source: requested}`; if an engine or accounting limit
+  carry `cancelled{source: requested}`; if an engine-owned bound or a
+  value/search limit
   stops an item first, `analyze` shall keep that item's typed limit
   result. A binding admission failure shall still return
   `StageFailure::Refused(AnalyzeRefusal::Binding)` before any item runs.
@@ -619,13 +638,13 @@ registry reaches EN-7 (FR-620, FR-633).
 | FR-281-AC-3 | A request of three items over `Engines::fsl()`, one whose claim kind no layer-A engine advertises, settled `Unsupported` with the diagnostic `unsupported_projection`/`unsupported-requested-capability` naming that kind (the settlement `negotiate_*` gives its empty candidate set), one an engine proves and one an engine refutes, each settled `Supported` on its engine, returns exactly three records, the first settled by its `unsupported` disposition, its record carrying the `unsupported_projection`/`unsupported-requested-capability` diagnostic naming the claim kind as its `diagnostic` member and no `cause`, and the FR-286 item serialized from it holding that diagnostic. | Test (TC-762) |
 | FR-281-AC-4 | With the test engine's certificate altered in one member before checking, the item settles `inconclusive` with cause `CertificateRejected`; with an engine that reports a proof no core certificate checker covers (EN-1 under partial-order reduction, ADR-021 RV-1), the item settles `proved`, category success, with the certification `uncertified` naming that engine, and the same item unreduced settles `certified`. This clause is observed at `analyze` over an engine set holding EN-1: the reduced item is an EN-1 item whose request selects partial-order reduction (FR-159), so EN-1 reports `HoldsReduced` and no engine or checker-less seam is added to `analyze`. The step engine's absent-certificate mapping (`BackendCertificate::Absent` to `uncertified`, FR-146) is a separate rule and does not satisfy this clause. | Test (TC-763) |
 | FR-281-AC-5 | With a test engine that reports a counterexample replay does not reproduce, the item settles `inconclusive` with cause `replay_parity`; with one whose counterexample names a parameter the function lacks, `inconclusive` with cause `replay_refused`. | Test (TC-763) |
-| FR-281-AC-6 | (a) AC-2's EN-1 item with `limits.max_states` 1 settles `incomplete` with `LimitReached{max_states}`, exit 22, carries no counterexample and is never `refuted` or `proved`. (b) AC-1's EN-5 item with `exact_prob.max_states` 1 settles `incomplete` with `LimitReached{ExactProbMaxStates}` naming `exact_prob.max_states`. | Test (TC-763) |
+| FR-281-AC-6 | (a) AC-2's EN-1 item with `limits.max_states` 1 settles `incomplete` with FR-286's common `StopRecord` naming the EN-1 state-count cause, setting, bound 1 and next required count, exit 22, carries no counterexample and is never `refuted` or `proved`. (b) AC-1's EN-5 item with `exact_prob.max_states` 1 settles `incomplete` with the same record shape naming the EN-5 state-count cause and setting `exact_prob.max_states`. | Test (TC-763) |
 | FR-281-AC-7 | Over a finite model with one reachable state at which the clause `always holds(q(2 - c.value) >= 0)` divides by zero, where `function q using v(x: Integer): Integer pure { 6 mod x }` has its body checked under `CheckMode::Kernel` and the Linked clause calls it (FR-495-AC-3, FR-952), an EN-1 item claiming that clause settles `refuted`, category violation, with cause `UndefinedEvaluation` whose `where` names that state and whose `cause` is `division-by-zero`; its `ItemCounterexample` is of kind `undefined-evaluation` and replay reproduces the undefined value at that state, the record carries no `undefined` label, and FR-285 maps the outcome to exit 10. | Test (TC-763) |
 | FR-281-AC-8 | With `engines` holding test engines `fsl.test-a` and `fsl.test-b`, both advertising (`value-validity`, `bounded`): an item settled `Supported(fsl.test-b)` runs on `fsl.test-b` alone and its record names it; the same item settled `InvalidRequest` with `invalid_capability`/`ambiguous-backend` naming `fsl.test-a` and `fsl.test-b`, as `negotiate_*` settles it with both candidates and no named backend (FSpec FR-290, FR-331-AC-4), returns a record settled by that disposition with that diagnostic and runs neither engine; settled `Unsupported` with `unsupported_projection`/`unsupported-requested-capability`, a record settled by that disposition and no run; settled `RequiresBound`, a record settled by that disposition with no diagnostic and no run; and settled `Supported(fsl.test-c)`, which `engines` does not hold, `invalid-request` with `invalid_capability`/`unknown-backend` naming `fsl.test-c` and no run. | Test (TC-762) |
 | FR-281-AC-9 | AC-3's request returns its three records in `request_index` order 0, 1, 2. The same request whose binding's `universes` name a population the package does not declare returns `StageFailure::Refused(AnalyzeRefusal::Binding)` holding FR-120's `invalid_runtime_input`/`wrong-role-mapping`, no record, and no engine runs. | Test (TC-762) |
 | FR-281-AC-10 | `Engines::with` holding `fsl.test-a`, given a second engine whose manifest's `BackendId` is `fsl.test-a`, returns `invalid_capability`/`duplicate-backend` naming `fsl.test-a`, and the set still runs the first engine for an item settled `Supported(fsl.test-a)`. With `fsl.test-a` advertising only (`value-validity`, `bounded`), a `temporal-satisfaction` item settled `Supported(fsl.test-a)` settles `invalid-request` with `invalid_capability`/`inconsistent-candidates` naming `fsl.test-a` and the item's kind and mode, and `fsl.test-a` does not run. AC-3's unsupported record carries the diagnostic naming the claim kind and no `cause` member. | Test (TC-762) |
 | FR-281-AC-11 | With test engines that each refuse a `Supported` item, `analyze` settles: an `Admission` refusal `declined` with cause `invalid-input` and its diagnostic, and an incomplete admission `declined` with `incomplete-input`; a `RequiresBound` refusal `unsupported` with `unsupported_projection`/`unbounded-extent` whose payload names the item's kind, the engine's `BackendId` and the modes its manifest advertises for that kind; a `Symmetry` refusal `declined`, `invalid-input`, `invalid_runtime_input`/`invalid-value`; a `NotStatistical` refusal `invalid-request` with `invalid_capability`/`not-statistical` and no result, and an engine-supplied typed `invalid-request` refusal with its own diagnostic; a refusal carrying `unsupported_construct`/`not-yet-implemented` `unsupported` with that diagnostic, and a typed non-stochastic refusal `unsupported` with `unsupported_construct`/`not-stochastic`; and a refusal carrying `invalid_runtime_input`/`wrong-value-kind` `failed` with that diagnostic. Each record names its engine. One request holding the refused-admission case and the five cases after it returns those six records in `request_index` order; the incomplete admission is a seventh case, run as a request of its own because a test engine reports one admission outcome per run, and returns one `declined`, `incomplete-input` record. Over a model one of whose operations `modifies` a field of type `Integer` (an unbounded FR-120 root), an EN-1 item over `Engines::fsl()` settled `Supported` on EN-1 settles `unsupported` with `unsupported_projection`/`unbounded-extent` whose payload names `temporal-satisfaction`, EN-1's `BackendId` and its advertised modes `bounded` and `unbounded`, and the item's exit is 21. | Test (TC-763) |
-| FR-281-AC-12 | A `compile_fail` doctest that builds `AnalyzeLimits` with `..Default::default()` and no `deadline` fails to compile, with a compiling control that states `deadline`. A three-item request with `deadline` `Milliseconds(1)` and an uncancelled handle runs every item to its own settlement, whatever the elapsed time: `analyze` never measures the deadline. The same request with the handle cancelled `CancelCause::Deadline` from a second thread after the first item settles settles the two open items `incomplete` with cause `cancelled{source: deadline}` and keeps the first record unchanged; cancelled `Requested` first, open items carry `cancelled{source: requested}`; if an engine or accounting limit stops an item first, `analyze` keeps that item's typed limit result. A binding admission failure still returns `StageFailure::Refused(AnalyzeRefusal::Binding)` before any item runs. | Test (TC-763) |
+| FR-281-AC-12 | A `compile_fail` doctest that builds `AnalyzeLimits` with `..Default::default()` and no `deadline` fails to compile, with a compiling control that states `deadline`. A three-item request with `deadline` `Milliseconds(1)` and an uncancelled handle runs every item to its own settlement, whatever the elapsed time: `analyze` never measures the deadline. The same request with the handle cancelled `CancelCause::Deadline` from a second thread after the first item settles settles the two open items `incomplete` with cause `cancelled{source: deadline}` and keeps the first record unchanged; cancelled `Requested` first, open items carry `cancelled{source: requested}`; if an engine-owned bound or a value/search limit stops an item first, `analyze` keeps that item's typed stop result. A binding admission failure still returns `StageFailure::Refused(AnalyzeRefusal::Binding)` before any item runs. | Test (TC-763) |
 | FR-281-AC-13 | With `engines` holding `fsl.test-a` advertising only (`value-validity`, `unbounded`), a `finite-replay` item on a state clause's claim settles `invalid-request` with `invalid_capability`/`inapplicable-kind`, payload `family` `state-model`, and no engine runs, in each case: handed `Supported(fsl.test-c)`, which `engines` does not hold (not `unknown-backend`); handed `Supported(fsl.test-a)`, which does not advertise its (kind, mode) (not `inconsistent-candidates`); and handed `InvalidRequest` with `invalid_capability`/`ambiguous-backend` (not that disposition). A `temporal-satisfaction` item on a temporal clause's claim, whose kind applies, handed the same three settles `unknown-backend` naming `fsl.test-c`, `inconsistent-candidates` naming `fsl.test-a`, and `ambiguous-backend` respectively. | Test (TC-762, TC-1302) |
 | FR-281-AC-14 | With a test provider registered under `fsl.test-smt` advertising (`value-validity`, `unbounded`) beside the value-validity arm, the item `function q using v(a: Integer, b: Integer): Integer pure { a div b }` settled `Supported(fsl.test-smt)` whose provider reports `refuted` with the counterexample `a` = 2^100, `b` = 0 settles `refuted`, category violation, naming `fsl.test-smt`, and the item's `ItemCounterexample` holds that counterexample at those integers; the replay of the counterexample reproduces the `division-by-zero` violation at the `div`. The item `if b != 0 then a div b else 0` over the same parameters, whose provider reports `proved`, settles `proved` with basis `inductive` at depth 0, certification `uncertified`, naming `fsl.test-smt`. | Test (TC-1337) |
 | FR-281-AC-15 | With the AC-14 provider reporting `refuted` with `a` = 7, `b` = 2 (an assignment at which the claim holds), with `b` = 0 and a missing second operand, or with a Boolean in place of an `Integer`, the item settles `inconclusive` with cause `replay_parity` and no counterexample, never `refuted`. With the provider reporting `unknown` the item settles `inconclusive` with cause `solver-inconclusive`. | Test (TC-1337) |
@@ -640,7 +659,7 @@ registry reaches EN-7 (FR-620, FR-633).
 | FR-281-AC-24 | When an external provider reports a refuted verdict with each FR-290 unusable-counterexample reason in turn, the item settles `inconclusive` with cause `replay-parity`, carries one item diagnostic with code `invalid_result`, cause `invalid-value` and that typed reason, and carries neither `counterexample` nor `replay`; a refuted verdict with mapped assignments still follows the existing replay rule. | Test (TC-774) |
 
 | FR-281-AC-25 | If an engine returns `undefined` while evaluating a claim at a state or step, the item settles `refuted` with `UndefinedEvaluation{where, cause}` identifying that state or step. It is not settled with an `undefined` label. | Test (TC-763) |
-| FR-281-AC-26 | `AnalyzeLimits::published(deadline)` sets `expansion.max_candidates` to `200000`, `simulation.max_states` to `10000000`, `simulation.max_transitions` to `100000000`, `simulation.max_steps` to `16777216` and `position_limit` to `10000`; replacing only `expansion.max_candidates` with caller value `B` changes only that field. The `AnalyzeLimits` fields are `accounting`, `observation`, `normalization`, `expansion`, `simulation`, `position_limit`, `deadline`, `emit`, `replay` and `engines`. | Test |
+| FR-281-AC-26 | `AnalyzeLimits::published(deadline)` sets `expansion.max_candidates` to `200000`, `simulation.max_states` to `10000000`, `simulation.max_transitions` to `100000000`, `simulation.max_steps` to `16777216` and `position_limit` to `10000`; replacing only `expansion.max_candidates` with caller value `B` changes only that field. The `AnalyzeLimits` fields are `evaluation`, `observation`, `normalization`, `expansion`, `simulation`, `position_limit`, `deadline`, `emit`, `read`, `replay` and `engines`; `evaluation` carries the eight named value-size bounds, caller-owned discrete search bounds, live-occurrence bound and storage bounds; `deadline` is the separate finite operation deadline. | Test |
 | FR-281-AC-27 | Through the public external-provider item path, an owner-validated declined result preserves its native `DeclineCode`, `ProofRefusalCause`, and plugin identity; a provider-request refusal settles every routed item `failed` with its own `OutcomeDiagnostic`; and a refused plugin result is settled by the existing typed plugin refusal as `failed` with its diagnostic. Changing only diagnostic text or detail leaves terminal selection unchanged and leaves an unrelated built-in item's complete outcome equal to the no-plugin control. A valid result wire form that has no typed provider mapping remains a typed refusal and never falls back to `unknown`, a process failure, or another terminal. A plugin proof remains `trusted` without inventing a Kani check count, and a plugin refutation remains a candidate until FSL replay reproduces it. | Test |
 ## Dependencies
 

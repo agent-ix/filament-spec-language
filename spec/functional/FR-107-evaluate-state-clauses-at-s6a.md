@@ -91,17 +91,19 @@ An evaluated `case` remains outside this Boolean-decision observation: the
 observer SHALL return a typed missing-decision refusal rather than omit its
 unselected implication branches from a purported complete stream.
 
-The observation has its own allowance, separate from semantic accounting.
+The observation has its own owner-local allowance, separate from evaluator
+value, search, frame and storage bounds. Its `work_units` is a discrete
+observation-event visit count, not shared evaluator work fuel.
 Before each context/event/pending-observation record is retained it SHALL
 admit its logical owned bytes: Rust array capacity (including unused slots)
 plus copied identity-role and source-reference bytes; shared admitted backing
 is counted only by its retained handle. Bounded operand traversal SHALL use
 the existing nonallocating checked/reader child visitor, stopping before an
-unadmitted edge. The observer SHALL admit one work unit before each context
+unadmitted edge. The observer SHALL count one discrete visit before each context
 creation, implication append/settlement, queued observation task, skipped
 subtree root/node/edge, shared output arena, converted output event, and source
 owner traversal root/node/edge. Restoring an already recorded parent context
-is structural bookkeeping and makes no observation charge. Cumulative admitted bytes bound
+is structural bookkeeping and adds no observation visit. Cumulative admitted bytes bound
 both retained and temporary observation data; released bytes are not refunded.
 Event conversion SHALL draw on the same remaining byte/work allowance.
 Observation code SHALL check arithmetic and use fallible growth. Exhaustion,
@@ -265,7 +267,7 @@ it under the supplied bounds (FR-120).
   order the slice lists them in.
 - The set SHALL stop its preconditions at the first one that is not
   `Completed(true)` (FR-006's short-circuit, FSpec FR-151-AC-19): the
-  preconditions after it are neither evaluated nor charged, and have no
+  preconditions after it are neither evaluated nor assigned observation visits, and have no
   entry.
 - The set SHALL evaluate its postconditions only when it evaluated every
   precondition it holds and every one is `Completed(true)`: a call whose

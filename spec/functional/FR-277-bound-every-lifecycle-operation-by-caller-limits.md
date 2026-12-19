@@ -47,7 +47,9 @@ semantic limit or verdict.
 
 The operation's limits value. Each field has a published default, available
 as the limits type's `Default` value, except a field whose type has no
-`Default`: `filament_exact::ScalarLimits` (every member required),
+`Default`: `ValueSizeLimits` (the eight independently named settings
+`integer_bits`, `decimal_digits`, `scale_expansion`, `text_input_bytes`,
+`text_scalars`, `normalized_scalars`, `unit_edges` and `value_occurrences`),
 `V2ReadLimits.storage`, `EmitLimits.output_bytes` (FR-255) and
 `AnalyzeLimits.deadline` (FR-281's `DeadlineSupply`). A limits type holding
 such a field has no `Default`, and the caller supplies that field explicitly,
@@ -212,11 +214,12 @@ SHALL NOT suppress a node/entry inspection that NFR-009 requires
 at their own public boundaries.
 
 The supplied helper limits are caller-owned supplied-value bounds
-(ADR-014 B-2), not compiler/reader stage limits. The common stop's route
+(ADR-014 B-2), not compiler/reader stage limits. Each is a named value-size
+field, never a shared evaluator meter or work counter. The common stop's route
 position identifies the supplied phase and the location identifies the
 denied helper event. Supplied A/H SHALL NOT be stored in replay `stage_limits` or
-reclassified as B-3 (ADR-014 section 1). The retained per-argument node/occurrence
-bounds remain their existing B-2 `ScalarLimits` fields.
+reclassified as B-3 (ADR-014 section 1). Per-argument value-size limits use
+the same independently named B-2 fields.
 
 ### Acceptance counts
 

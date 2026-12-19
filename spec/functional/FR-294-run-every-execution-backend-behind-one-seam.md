@@ -186,7 +186,7 @@ contract cases do not replace FR-563's qualification gate.
 - ADR-013 T-4: `CallFailure`.
 - [FR-276](FR-276-cancel-a-lifecycle-operation.md): cancellation.
 - [FR-106](FR-106-admit-snapshots-and-invocations.md), [FR-107](FR-107-evaluate-state-clauses-at-s6a.md): the admitted clause input and S6a's clause entry.
-- [FR-277](FR-277-bound-every-lifecycle-operation-by-caller-limits.md): `SuppliedLimits` and explicit supply of `ScalarLimits`.
+- [FR-277](FR-277-bound-every-lifecycle-operation-by-caller-limits.md): owner-specific supplied-value bounds and explicit finite value-size limits.
 - [FR-279](FR-279-execute-a-checked-entry-as-a-library-operation.md): `execute`.
 - [FR-098](FR-098-execute-a-replay-request.md): replay.
 - FSpec FR-306: AOT and JIT execution, as the FSpec half in References aligns it.

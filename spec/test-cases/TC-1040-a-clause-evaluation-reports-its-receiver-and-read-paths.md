@@ -21,7 +21,9 @@ FR-107-AC-12, FR-107-AC-17.
 ## Test Procedure
 
 Admit each clause's observations by FR-106 and evaluate it by `evaluate_clause`
-with an unlimited meter unless a step says otherwise. A path is written
+with finite caller-owned value, search, live-frame and storage bounds unless
+a step says otherwise. The optional observation collector has its own
+discrete `work_units` visit limit. A path is written
 `(observation, subject, steps)`. `object(K)` is the declared object identity of
 the object with key `K`: the universe of its population, its type and `K`.
 The observation `H` is the current snapshot `healthy-parent` of FR-108 (`root`
@@ -31,8 +33,8 @@ Tag the tests `#[trace("TC-1040", "FR-107-AC-n")]`.
 **Object receiver (FR-108 `Config`).**
 
 1. `ParentOrder` over `H`, `self` `child`: `receiver_path()`; `reads()`.
-2. `ParentOrder` over `A`, `self` `root`: `reads()`; and over `H` with a
-   meter whose work budget is 0: `reads()`.
+2. `ParentOrder` over `A`, `self` `root`: `reads()`; and over `H` with
+   `ConsequentObservationLimits.work_units` set to 0: `reads()`.
 3. `VersionAdvances` over changed-version (pre snapshot `R`, `child` 2; post
    snapshot `P`, `child` 4, result `true`), `self` `child`: `reads()`.
 4. Add to the unit the operation `probe(target: ConfigVersion)` with no result
@@ -93,8 +95,9 @@ and `p1` is housed by `t1`.
   `(H, object(child), [member versionNumber])`. `value`, `deref` and `present`
   record no entry.
 - Step 2: over `A` one entry, `self.parent`, `(A, object(root), [member
-  parent])`, because `implies` skips its right operand; with the zero budget
-  no entry, because the meter denies a charge before any read.
+  parent])`, because `implies` skips its right operand; with the zero
+  observation-visit bound, no read-path stream is returned and the optional
+  observation reports its typed stop without changing the clause outcome.
 - Step 3: two entries, `self.versionNumber` `(P, object(child), [member
   versionNumber])` and then `pre(self.versionNumber)`'s selection `(R,
   object(child), [member versionNumber])`.

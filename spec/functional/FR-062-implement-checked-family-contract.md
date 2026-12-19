@@ -167,7 +167,7 @@ that stage needs them. The checking stage's default limits are finite and
 recorded with each checked result
 ([NFR-011](../non-functional/NFR-011-bound-value-checking-work.md)). Every
 walk a stage makes over its input SHALL run over an explicit heap stack whose
-growth those limits charge, and SHALL NOT use native recursion that grows
+retained storage is bounded by its owning storage limit, and SHALL NOT use native recursion that grows
 with the input (ADR-030 D-1,
 [FR-258](FR-258-check-and-lower-expressions-at-any-depth.md)). A family's
 `check` called on a form of any nesting depth (for example, nested function
@@ -178,7 +178,7 @@ The expression-node budget a caller configures for checking a package
 (`CheckingLimits::new(nodes)`) bounds the package as a whole: the
 expression nodes of every declaration in the package count against that one
 budget. No per-declaration node count is compared before typing: the budget
-is charged per node, at the node. When the package's declarations together exceed the package
+counts each node at its entry. When the package's declarations together exceed the package
 budget, package checking SHALL stop with a stage limit: the contract's
 `check` returns the common stop record with kind node count, the caller's
 configured limit as bound, needed count and the locus of the node whose
