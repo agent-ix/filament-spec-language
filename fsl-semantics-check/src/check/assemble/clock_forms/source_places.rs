@@ -4,7 +4,7 @@
 use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{CollectionKind, NodeKey, ValueType};
+use filament_exact::{CollectionKind, NodeKey, Stop, ValueType};
 use fsl_forms::{BuiltinType, DeclarationForm, TypeForm, TypeFormHead};
 
 use crate::check::lowering::{
@@ -107,7 +107,8 @@ pub(in crate::check::assemble) fn source_places(
         })
         .collect();
     let mut result = inherited.clone();
-    let render = |form: &TypeForm| type_identity(form, names, inherited, &declarations);
+    let render =
+        |form: &TypeForm| type_identity(form, names, inherited, &declarations, names.exact());
     for (name, declaration) in &declarations {
         let [ValueType::Composite(key)] = names.named_types(name) else {
             continue;
@@ -124,7 +125,7 @@ pub(in crate::check::assemble) fn source_places(
             slots: BTreeMap::new(),
         };
         let mut pending = Vec::new();
-        members(declaration, root, vec![*name], &mut pending, &render);
+        members(declaration, root, vec![*name], &mut pending, &render)?;
         let mut places = Vec::new();
         while let Some(Pending {
             form,
@@ -166,7 +167,7 @@ pub(in crate::check::assemble) fn source_places(
                         ));
                         place.bit = false;
                         place.case = false;
-                        let identity = render(inner);
+                        let identity = render(inner)?;
                         place
                             .slots
                             .insert(place.path.len().saturating_sub(1), identity.clone());
@@ -181,7 +182,7 @@ pub(in crate::check::assemble) fn source_places(
                 TypeFormHead::Name(name) if !visiting.contains(&name.name.as_str()) => {
                     if let Some(declaration) = declarations.get(name.name.as_str()) {
                         visiting.push(&name.name);
-                        members(declaration, place, visiting, &mut pending, &render);
+                        members(declaration, place, visiting, &mut pending, &render)?;
                     } else if let [ValueType::Composite(key)] = names.named_types(&name.name) {
                         if let Some(layout) = inherited.get(key) {
                             for component in &layout.places {
@@ -211,7 +212,7 @@ pub(in crate::check::assemble) fn source_places(
                 key.clone(),
                 SourceClockLayout {
                     identity: names.exact().key_text(key)?,
-                    members: clock_members(declaration, &declarations, &render),
+                    members: clock_members(declaration, &declarations, &render)?,
                     places,
                 },
             );
@@ -237,34 +238,34 @@ fn clock_entry(
     form: &TypeForm,
     optional: bool,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-    render: &impl Fn(&TypeForm) -> String,
-) -> Option<SourceClockEntry> {
+    render: &impl Fn(&TypeForm) -> Result<String, Stop>,
+) -> Result<Option<SourceClockEntry>, Stop> {
     let mut current = form;
     let mut collections = Vec::new();
     for _ in 0..64 {
         match &current.head {
             TypeFormHead::Builtin(BuiltinType::Clock) => {
-                let declared = render(form);
-                return Some(SourceClockEntry {
+                let declared = render(form)?;
+                return Ok(Some(SourceClockEntry {
                     member_type: member_type_text(declared, optional),
                     optional,
                     collections,
-                });
+                }));
             }
             TypeFormHead::Builtin(BuiltinType::Option) => {
                 let [inner] = current.arguments.as_slice() else {
-                    return None;
+                    return Ok(None);
                 };
                 current = inner;
             }
             TypeFormHead::Collection(kind) => {
                 let [inner] = current.arguments.as_slice() else {
-                    return None;
+                    return Ok(None);
                 };
                 let (minimum, maximum) = match current.bounds.as_slice() {
                     [] => ("0".to_owned(), "unbounded".to_owned()),
                     [min, max] => (min.clone(), max.clone()),
-                    _ => return None,
+                    _ => return Ok(None),
                 };
                 let kind = match (kind.is_ordered(), kind.is_unique()) {
                     (true, false) => "sequence",
@@ -277,54 +278,54 @@ fn clock_entry(
             }
             TypeFormHead::Name(name) => match declarations.get(name.name.as_str()) {
                 Some(DeclarationForm::Alias(alias)) => current = &alias.target,
-                _ => return None,
+                _ => return Ok(None),
             },
-            _ => return None,
+            _ => return Ok(None),
         }
     }
-    None
+    Ok(None)
 }
 
 /// The authored members of `declaration` when one of them is a clock.
 fn clock_members(
     declaration: &DeclarationForm,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-    render: &impl Fn(&TypeForm) -> String,
-) -> Option<SourceClockMembers> {
+    render: &impl Fn(&TypeForm) -> Result<String, Stop>,
+) -> Result<Option<SourceClockMembers>, Stop> {
     let entry = |form: &TypeForm, optional: bool| clock_entry(form, optional, declarations, render);
     let members = match declaration {
         DeclarationForm::Record(record) => SourceClockMembers::Record(
             record
                 .fields
                 .iter()
-                .map(|field| (field.name.clone(), entry(&field.type_form, field.optional)))
-                .collect(),
+                .map(|field| Ok((field.name.clone(), entry(&field.type_form, field.optional)?)))
+                .collect::<Result<_, Stop>>()?,
         ),
         DeclarationForm::Tuple(tuple) => SourceClockMembers::Tuple(
             tuple
                 .elements
                 .iter()
                 .map(|form| entry(form, false))
-                .collect(),
+                .collect::<Result<_, Stop>>()?,
         ),
         DeclarationForm::Union(union) => SourceClockMembers::Union(
             union
                 .members
                 .iter()
                 .map(|member| {
-                    (
+                    Ok((
                         member.name.name.clone(),
                         member
                             .payload
                             .iter()
                             // The payload's own `Option` is part of its rendering.
                             .map(|form| entry(form, false))
-                            .collect(),
-                    )
+                            .collect::<Result<_, Stop>>()?,
+                    ))
                 })
-                .collect(),
+                .collect::<Result<_, Stop>>()?,
         ),
-        _ => return None,
+        _ => return Ok(None),
     };
     let holds = match &members {
         SourceClockMembers::Record(fields) => fields.iter().any(|(_, entry)| entry.is_some()),
@@ -333,7 +334,7 @@ fn clock_members(
             .iter()
             .any(|(_, payload)| payload.iter().any(Option::is_some)),
     };
-    holds.then_some(members)
+    Ok(holds.then_some(members))
 }
 
 fn members<'a>(
@@ -341,8 +342,8 @@ fn members<'a>(
     at: SourceClockPlace,
     visiting: Vec<&'a str>,
     pending: &mut Vec<Pending<'a>>,
-    render: &impl Fn(&TypeForm) -> String,
-) {
+    render: &impl Fn(&TypeForm) -> Result<String, Stop>,
+) -> Result<(), Stop> {
     match declaration {
         DeclarationForm::Record(record) => {
             for field in &record.fields {
@@ -351,7 +352,7 @@ fn members<'a>(
                 place.bit = field.optional && !place.optional;
                 place.case = false;
                 place.optional |= field.optional;
-                let declared = render(&field.type_form);
+                let declared = render(&field.type_form)?;
                 place.members.push((
                     member_type_text(declared, field.optional),
                     Some(format!("{}/{}", record.name.name, field.name)),
@@ -369,7 +370,7 @@ fn members<'a>(
                 place.path.push(ClockPlaceStep::Field(position.to_string()));
                 place.bit = false;
                 place.case = false;
-                place.members.push((render(form), None));
+                place.members.push((render(form)?, None));
                 pending.push(Pending {
                     form,
                     place,
@@ -387,7 +388,7 @@ fn members<'a>(
                     place.case = !place.optional && place.path.len() == 1;
                     place.bit = false;
                     place.optional = true;
-                    place.members.push((render(form), None));
+                    place.members.push((render(form)?, None));
                     pending.push(Pending {
                         form,
                         place,
@@ -403,6 +404,7 @@ fn members<'a>(
         }),
         _ => {}
     }
+    Ok(())
 }
 
 fn type_identity(
@@ -410,7 +412,8 @@ fn type_identity(
     names: &impl TypeNames,
     inherited: &BTreeMap<NodeKey, SourceClockLayout>,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-) -> String {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<String, Stop> {
     enum Part<'a> {
         Form(&'a TypeForm),
         Text(&'static str),
@@ -426,9 +429,8 @@ fn type_identity(
             }
         };
         if let Ok(value_type) = crate::check::type_form::resolve_form(names, form) {
-            if let Some(identity) = clock_type_identity(&value_type, |key| {
-                inherited.get(key).map(|layout| layout.identity.clone())
-            }) {
+            let nominal = |key: &NodeKey| inherited.get(key).map(|layout| layout.identity.clone());
+            if let Some(identity) = clock_type_identity(&value_type, nominal, exact)? {
                 output.push_str(&identity);
                 continue;
             }
@@ -463,7 +465,7 @@ fn type_identity(
             _ => output.push_str(&spelling(form)),
         }
     }
-    output
+    Ok(output)
 }
 
 fn spelling(form: &TypeForm) -> String {
