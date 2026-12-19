@@ -513,7 +513,14 @@ pub fn settle_package_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Analyze)
+    settle_package_run_inner(
+        run,
+        None,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+        &|_| None,
+    )
 }
 
 /// [`settle_package_run`] with the `prove` operation identity and its shared
@@ -524,7 +531,14 @@ pub fn settle_prove_package_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Prove)
+    settle_package_run_inner(
+        run,
+        None,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Prove,
+        &|_| None,
+    )
 }
 
 /// Settle the value-validity records owned by a package call (FR-961).
@@ -536,12 +550,25 @@ pub fn settle_package_call(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
+    settle_package_call_with_checkpoint(run, function, call_items, negotiate, cancel, &|_| None)
+}
+
+/// Settle a package call's requirement items at frontend deadline checkpoints.
+pub fn settle_package_call_with_checkpoint(
+    run: PackageRun<'_>,
+    function: &str,
+    call_items: &[super::CallItem],
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    checkpoint: super::super::ItemCheckpoint<'_>,
+) -> Result<SettledRun, PackageRunError> {
     settle_package_run_inner(
         run,
         Some((function, call_items)),
         negotiate,
         cancel,
         fsl_replay::Operation::Analyze,
+        checkpoint,
     )
 }
 
@@ -562,6 +589,7 @@ fn settle_package_run_inner(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
+    checkpoint: super::super::ItemCheckpoint<'_>,
 ) -> Result<SettledRun, PackageRunError> {
     with_package_settlement(
         run,
@@ -570,6 +598,7 @@ fn settle_package_run_inner(
         cancel,
         operation,
         None,
+        checkpoint,
         |admitted, _| admitted.execute().map(|(_, result)| result),
     )?
 }
@@ -589,13 +618,34 @@ pub fn with_admitted_package_analyze<R>(
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
+    with_admitted_package_and_checkpoint(
+        run,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+        &|_| None,
+        visit,
+    )
+}
+
+/// Visit an admitted package analyze or prove operation with a per-item
+/// frontend cancellation checkpoint.
+pub fn with_admitted_package_and_checkpoint<R>(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
+    checkpoint: super::super::ItemCheckpoint<'_>,
+    visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
+) -> Result<R, PackageRunError> {
     with_package_settlement(
         run,
         None,
         negotiate,
         cancel,
-        fsl_replay::Operation::Analyze,
+        operation,
         None,
+        checkpoint,
         |admitted, _| visit(admitted),
     )
 }
@@ -686,6 +736,7 @@ pub fn with_admitted_package_protocol_monitor<R>(
         cancel,
         fsl_replay::Operation::Analyze,
         Some(&recording),
+        &|_| None,
         |admitted, input| {
             visit(AdmittedProtocolMonitor {
                 input,
@@ -707,14 +758,13 @@ pub fn with_admitted_package_prove<R>(
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
-    with_package_settlement(
+    with_admitted_package_and_checkpoint(
         run,
-        None,
         negotiate,
         cancel,
         fsl_replay::Operation::Prove,
-        None,
-        |admitted, _| visit(admitted),
+        &|_| None,
+        visit,
     )
 }
 
@@ -738,6 +788,7 @@ fn with_package_settlement<R>(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     streamed: Option<&std::cell::OnceCell<Vec<u8>>>,
+    checkpoint: super::super::ItemCheckpoint<'_>,
     visit: impl for<'v> FnOnce(
         super::AdmittedAnalyze<'v, PackageRunError>,
         Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>>,
@@ -1387,13 +1438,14 @@ fn with_package_settlement<R>(
                 output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
-        let mut records = super::super::analyze_items_with_diagnostics(
+        let mut records = super::super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
             analyzed,
             cancel,
             certification,
             limits.diagnostics,
             &mut output_admission,
+            checkpoint,
         )
         .map_err(AnalyzeDocumentError::from)?;
         let details = records

@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 
 mod protocol;
 
-use super::analyze::deadline::{self, RouteDeadline};
+use super::analyze::deadline::{self, DeadlineCheckpoint, RouteDeadline};
 use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
@@ -1049,7 +1049,7 @@ fn drive(
             // Open or resume uses the route's original cancellation handle.
             let session = start(cancel).map_err(cause_of)?;
             deadline.poll();
-            let record_window = deadline.finish_window();
+            deadline.finish_window();
             super::poll_cancel(cancel)?;
             stream(
                 directory,
@@ -1063,7 +1063,7 @@ fn drive(
                     .collect(),
                 sink,
                 cancel,
-                record_window,
+                deadline,
             )
             .map(|summary| match &items {
                 Some(settled) => summary.with_items(settled),
@@ -1085,7 +1085,7 @@ fn stream(
     names: Vec<String>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
-    record_window: std::time::Duration,
+    root: &RouteDeadline<'_>,
 ) -> Result<MonitorSummary> {
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
@@ -1106,106 +1106,130 @@ fn stream(
             break;
         };
         let line = line?;
-        let keep_reading =
-            deadline::with_route_deadline(cancel, record_window, |window| -> Result<bool> {
-                if let Some(cause) = cancel.cause() {
-                    stopped = Some(cause);
-                    return Ok(false);
-                }
-                read += 1;
-                let position = observed.checked_sub(1);
-                let decoded = read_record(&line, &inputs.snapshots, inputs.kind);
-                window.poll();
-                if let Some(cause) = cancel.cause() {
-                    read -= 1;
-                    stopped = Some(cause);
-                    return Ok(false);
-                }
-                let record = match decoded {
-                    Ok(record) => record,
-                    Err(LocatedReason { at: member, reason }) => {
-                        refused += 1;
-                        emit(refusal_event(index, position, &member, &reason));
-                        return Ok(true);
-                    }
-                };
-                let stepped = match record {
-                    Record::End => return Ok(false),
-                    Record::Checkpoint(path) => {
-                        let target = directory.join(&path);
-                        let checkpoint = session.checkpoint().map_err(cause_of)?;
-                        window.poll();
-                        match super::output_file::replace_checkpoint(
-                            &target,
-                            checkpoint.as_bytes(),
-                            cancel,
-                            &|| window.poll(),
-                        ) {
-                            Err(_) if cancel.cause().is_some() => {
-                                read -= 1;
-                                stopped = cancel.cause();
-                                return Ok(false);
-                            }
-                            outcome => outcome?,
-                        }
-                        return Ok(true);
-                    }
-                    Record::Progress(progress) => {
-                        session.assert_progress_with_checkpoint(progress, cancel, &|| window.poll())
-                    }
-                    Record::Through(through) => {
-                        session.assert_through_with_checkpoint(through, cancel, &|| window.poll())
-                    }
-                    Record::Observation(item) => {
-                        let position = match &item.position {
-                            Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
-                            Position::Sample(text) => MonitorPosition::Sample(text),
-                        };
-                        let step = session.step_with_checkpoint(
-                            MonitorObservation {
-                                position,
-                                stamp: item.stamp.clone(),
-                                order_key: item.order_key.clone(),
-                                missing: &item.missing,
-                            },
-                            cancel,
-                            &|| window.poll(),
-                        );
-                        if step.is_ok() {
-                            observed = session.observations_seen();
-                        }
-                        step
-                    }
-                };
-                match stepped {
-                    Ok(step) => {
-                        let position = observed.checked_sub(1);
-                        for value in step_events(index, position, &step)? {
-                            emit(value);
-                        }
-                    }
-                    Err(StageFailure::Refused(refusal)) => {
-                        refused += 1;
-                        // FR-350-AC-35: an admission refusal sits at the position it names.
-                        let at = match &refusal {
-                            MonitorRefusal::Admission { position, .. } => {
-                                u64::try_from(*position).ok()
-                            }
-                            _ => position,
-                        };
-                        emit(session_refusal_event(index, at, &refusal)?);
-                    }
-                    // FR-853: a step the cancellation interrupts is atomic: the
-                    // session is unchanged, and the record is not counted as read.
-                    Err(StageFailure::Cancelled(cause)) => {
+        let keep_reading = root.next_window().run(|window| -> Result<bool> {
+            if let Some(cause) = cancel.cause() {
+                stopped = Some(cause);
+                return Ok(false);
+            }
+            read += 1;
+            let position = observed.checked_sub(1);
+            let decoded = read_record(&line, &inputs.snapshots, inputs.kind);
+            window.poll();
+            if let Some(cause) = cancel.cause() {
+                read -= 1;
+                stopped = Some(cause);
+                return Ok(false);
+            }
+            let record = match decoded {
+                Ok(record) => record,
+                Err(LocatedReason { at: member, reason }) => {
+                    window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    if let Some(cause) = cancel.cause() {
                         read -= 1;
                         stopped = Some(cause);
                         return Ok(false);
                     }
-                    Err(other) => return Err(cause_of(other)),
+                    refused += 1;
+                    emit(refusal_event(index, position, &member, &reason));
+                    return Ok(true);
                 }
-                Ok(true)
-            })?;
+            };
+            let stepped = match record {
+                Record::End => {
+                    window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    if let Some(cause) = cancel.cause() {
+                        read -= 1;
+                        stopped = Some(cause);
+                    }
+                    return Ok(false);
+                }
+                Record::Checkpoint(path) => {
+                    let target = directory.join(&path);
+                    let checkpoint = session.checkpoint().map_err(cause_of)?;
+                    window.poll();
+                    match super::output_file::replace_checkpoint(
+                        &target,
+                        checkpoint.as_bytes(),
+                        cancel,
+                        &|| {
+                            window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                        },
+                    ) {
+                        Err(_) if cancel.cause().is_some() => {
+                            read -= 1;
+                            stopped = cancel.cause();
+                            return Ok(false);
+                        }
+                        outcome => outcome?,
+                    }
+                    return Ok(true);
+                }
+                Record::Progress(progress) => {
+                    session.assert_progress_with_checkpoint(progress, cancel, &|| {
+                        window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    })
+                }
+                Record::Through(through) => {
+                    session.assert_through_with_checkpoint(through, cancel, &|| {
+                        window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    })
+                }
+                Record::Observation(item) => {
+                    let position = match &item.position {
+                        Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
+                        Position::Sample(text) => MonitorPosition::Sample(text),
+                    };
+                    let step = session.step_with_checkpoint(
+                        MonitorObservation {
+                            position,
+                            stamp: item.stamp.clone(),
+                            order_key: item.order_key.clone(),
+                            missing: &item.missing,
+                        },
+                        cancel,
+                        &|| {
+                            window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                        },
+                    );
+                    if step.is_ok() {
+                        observed = session.observations_seen();
+                    }
+                    step
+                }
+            };
+            match stepped {
+                Ok(step) => {
+                    let position = observed.checked_sub(1);
+                    for value in step_events(index, position, &step)? {
+                        emit(value);
+                    }
+                }
+                Err(StageFailure::Refused(refusal)) => {
+                    window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    if let Some(cause) = cancel.cause() {
+                        read -= 1;
+                        stopped = Some(cause);
+                        return Ok(false);
+                    }
+                    refused += 1;
+                    // FR-350-AC-35: an admission refusal sits at the position it names.
+                    let at = match &refusal {
+                        MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
+                        _ => position,
+                    };
+                    emit(session_refusal_event(index, at, &refusal)?);
+                }
+                // FR-853: a step the cancellation interrupts is atomic: the
+                // session is unchanged, and the record is not counted as read.
+                Err(StageFailure::Cancelled(cause)) => {
+                    read -= 1;
+                    stopped = Some(cause);
+                    return Ok(false);
+                }
+                Err(other) => return Err(cause_of(other)),
+            }
+            Ok(true)
+        })?;
         if !keep_reading {
             break;
         }
@@ -1213,14 +1237,18 @@ fn stream(
     // This is the terminal cancellation decision. finish consumes the
     // session, so a second read of the live handle there could discard all
     // admitted records and settlements instead of reporting the prefix.
-    let (outcome, terminal_stop) = deadline::with_route_deadline(cancel, record_window, |window| {
-        if let Some(cause) = stopped {
-            session.cancelled(cause).map(|result| (result, Some(cause)))
-        } else {
-            session.finish_or_cancelled_with_checkpoint(cancel, &|| window.poll())
-        }
-    })
-    .map_err(cause_of)?;
+    let (outcome, terminal_stop) = root
+        .next_window()
+        .run(|window| {
+            if let Some(cause) = stopped {
+                session.cancelled(cause).map(|result| (result, Some(cause)))
+            } else {
+                session.finish_or_cancelled_with_checkpoint(cancel, &|| {
+                    window.commit_at(DeadlineCheckpoint::RunPublication);
+                })
+            }
+        })
+        .map_err(cause_of)?;
     let stopped = terminal_stop;
     let mut clauses = Vec::new();
     let mut codes = Vec::new();
@@ -1510,6 +1538,7 @@ where
         negotiate,
         engines: &engines,
         cancel,
+        deadline: Some(opening),
     };
     let operation = fsl_replay::Operation::Monitor;
     super::with_request_limits(
@@ -1670,12 +1699,13 @@ mod tests {
             negotiate: &NoNegotiation,
             engines: &engines,
             cancel: &cancel,
+            deadline: None,
         };
         let elapsed = Arc::new(AtomicU64::new(0));
         let now = elapsed.clone();
         let mut events = Vec::new();
         let summary = deadline::with_fake_now(
-            Arc::new(move || Duration::from_millis(now.load(Ordering::Relaxed))),
+            Arc::new(move |_| Duration::from_millis(now.load(Ordering::Relaxed))),
             || {
                 deadline::with_route_deadline(&cancel, Duration::from_millis(100), |opening| {
                     drive(

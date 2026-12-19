@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze,
-    with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze,
+    resolve_items_with_protocol_ordinals, settle_run_with_checkpoint,
+    with_admitted_analyze_and_checkpoint, with_admitted_package_and_checkpoint, AdmittedAnalyze,
     AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
     Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
@@ -625,6 +625,7 @@ fn run_package_with<R>(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
@@ -746,13 +747,15 @@ fn run_package_with<R>(
             },
         })
     };
-    if operation == fsl_replay::Operation::Prove {
-        with_admitted_package_prove(run, negotiate, cancel, invoke)
-            .map_err(|failure| package_run_cause(failure, package.package().name()))
-    } else {
-        with_admitted_package_analyze(run, negotiate, cancel, invoke)
-            .map_err(|failure| package_run_cause(failure, package.package().name()))
-    }
+    with_admitted_package_and_checkpoint(
+        run,
+        negotiate,
+        cancel,
+        operation,
+        &|index| deadline.item_checkpoint(index),
+        invoke,
+    )
+    .map_err(|failure| package_run_cause(failure, package.package().name()))
 }
 
 /// A selected clause is distinct from an absent claim name, including when
@@ -1748,6 +1751,7 @@ pub fn with_analyze_execution<R>(
                             providers,
                             options,
                             cancel,
+                            deadline,
                             fsl_replay::Operation::Analyze,
                             visit,
                         ),
@@ -1757,6 +1761,7 @@ pub fn with_analyze_execution<R>(
                             providers,
                             options,
                             cancel,
+                            deadline,
                             fsl_replay::Operation::Analyze,
                             visit,
                         ),
@@ -1947,6 +1952,7 @@ pub(super) fn run_prove(
                                 providers,
                                 options,
                                 cancel,
+                                deadline,
                                 operation,
                                 |execution| execution.settle_prove(),
                             )?;
@@ -1960,6 +1966,7 @@ pub(super) fn run_prove(
                         providers,
                         options,
                         cancel,
+                        deadline,
                         operation,
                         |execution| execution.settle_prove(),
                     )??;
@@ -2114,6 +2121,7 @@ fn run_input_with<R>(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
@@ -2178,6 +2186,7 @@ fn run_input_with<R>(
                     negotiate,
                     engines: &engines,
                     cancel,
+                    deadline: Some(deadline),
                 },
                 operation,
                 |admitted| {
@@ -2667,8 +2676,13 @@ fn settle_over_admitted_package<R>(
         ),
         |run, protocol_ordinals| {
             let name = run.package.package().name().to_owned();
-            let settled =
-                with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
+            let settled = with_admitted_package_and_checkpoint(
+                run,
+                settle.negotiate,
+                settle.cancel,
+                fsl_replay::Operation::Analyze,
+                &|index| settle.checkpoint(index),
+                |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
                         let mut settled =
@@ -2682,7 +2696,8 @@ fn settle_over_admitted_package<R>(
                         settled.bind_run(&routed.request).map_err(document_cause)?;
                         Ok(settled)
                     }))
-                });
+                },
+            );
             match settled {
                 Ok(value) => AdmittedAttempt::Settled(Ok(value)),
                 Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
@@ -3017,9 +3032,15 @@ fn with_settled_items<'u, R>(
         source_observation: routed.source_observation.clone(),
     };
     if operation != fsl_replay::Operation::Analyze {
-        let mut settled = settle_prove_run(run, settle.negotiate, settle.cancel)
-            .and_then(execution::normalize)
-            .map_err(document_cause)?;
+        let mut settled = settle_run_with_checkpoint(
+            run,
+            settle.negotiate,
+            settle.cancel,
+            fsl_replay::Operation::Prove,
+            &|index| settle.checkpoint(index),
+        )
+        .and_then(execution::normalize)
+        .map_err(document_cause)?;
         settled
             .bind_effect_decisions(
                 routed.items.as_deref().unwrap_or_default(),
@@ -3029,11 +3050,12 @@ fn with_settled_items<'u, R>(
         settled.bind_run(&routed.request).map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
-    with_admitted_analyze(
+    with_admitted_analyze_and_checkpoint(
         run,
         &registry,
         settle.negotiate,
         settle.cancel,
+        &|index| settle.checkpoint(index),
         |admitted| {
             visit(admitted.map_settlement(|result| {
                 let mut settled = result.map_err(document_cause)?;

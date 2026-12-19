@@ -1634,7 +1634,7 @@ pub(super) fn execute(prepared: PreparedPackageRun) -> Result<RunResult> {
     super::analyze::deadline::with_route_deadline(
         &cancel,
         std::time::Duration::from_millis(super::analyze::deadline::DEFAULT_DEADLINE_MS),
-        |_| execute_inner(prepared, None, &cancel),
+        |deadline| super::publish_run_result(execute_inner(prepared, None, &cancel), deadline),
     )
 }
 
@@ -2098,7 +2098,7 @@ fn settle_value_call(
     let identity_bytes = identities
         .to_bytes(bare.package())
         .map_err(|_| RunCause::AnalyzeFault)?;
-    fsl_analyze::analyze::document::settle_package_call(
+    fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {
             package: bare,
             package_bytes: bytes,
@@ -2122,6 +2122,7 @@ fn settle_value_call(
         &items,
         settle.negotiate,
         settle.cancel,
+        &|index| settle.checkpoint(index),
     )
     .map_err(super::settle::package_settlement_cause)
 }

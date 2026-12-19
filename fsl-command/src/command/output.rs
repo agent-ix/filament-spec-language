@@ -1440,6 +1440,51 @@ pub(super) fn spine_run_result(
     )
 }
 
+/// A call cancelled before its result is published has no value. Where the
+/// call also settled requirement items, retain those already-decided records
+/// and their registry rather than discarding the settled analysis.
+pub(super) fn cancelled_run_publication(
+    mut result: RunResult,
+    cause: filament_exact::CancelCause,
+) -> super::Result<RunResult> {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::spine::RunRefusal;
+    use fsl_replay::{Operation, OutcomeDocument};
+
+    let refusal = RunRefusal::Cancelled(cause);
+    let Some(requirements) = result.requirements.as_ref() else {
+        return Err(RunCause::SpineRun(Box::new(refusal)));
+    };
+    let document = result.value.0.ordinary_mut();
+    let entries = document["requirements"]
+        .as_array()
+        .cloned()
+        .ok_or(RunCause::AnalyzeFault)?;
+    let registry = document["registry"].clone();
+    let exit_code = Category::most_severe(
+        std::iter::once(Category::Incomplete.exit_code()).chain(
+            requirements
+                .records
+                .iter()
+                .map(|record| record.value().category().exit_code()),
+        ),
+    )
+    .expect("the cancelled call has a category");
+    let category = requirements
+        .records
+        .iter()
+        .map(|record| record.value().category())
+        .find(|category| category.exit_code() == exit_code)
+        .unwrap_or(Category::Incomplete);
+    document["outcome"] = serde_json::json!({"kind":"incomplete", "code":"cancelled", "cause":super::cancel_cause_name(cause)});
+    result.exit_code = exit_code;
+    result.outcome = Some(
+        OutcomeDocument::from_run_refusal(Operation::Execute, &refusal)
+            .with_requirement_items(category, entries, registry),
+    );
+    Ok(result)
+}
+
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
     source: &fsl_foundation::Source,

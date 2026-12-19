@@ -82,15 +82,37 @@ thread_local! {
     static FAKE_NOW: std::cell::RefCell<Option<FakeNow>> = const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-type FakeNow = Arc<dyn Fn() -> Duration + Send + Sync>;
+/// A synchronous boundary at which the frontend samples the operation clock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
+pub enum DeadlineCheckpoint {
+    /// The start of a new operation window.
+    Intake,
+    /// An ordinary timer or intake sample.
+    Elapsed,
+    /// A completed, rendered run result awaiting publication.
+    RunPublication,
+    /// An analyze/prove item about to publish its terminal record.
+    AnalyzeItem(usize),
+    /// A replay byte provision about to be read, in request order.
+    ReplayInput(usize),
+    /// A monitor record at its atomic session commit.
+    MonitorRecord(usize),
+    /// A protocol record at its atomic prefix commit.
+    ProtocolRecord(usize),
+    /// The terminal protocol assessment about to be published.
+    ProtocolSettlement,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type FakeNow = Arc<dyn Fn(DeadlineCheckpoint) -> Duration + Send + Sync>;
 
 #[derive(Clone)]
 struct MonotonicClock {
     started: Instant,
     #[cfg(test)]
     fake_elapsed: Option<Duration>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fake_now: Option<(FakeNow, Duration)>,
 }
 
@@ -101,14 +123,48 @@ impl MonotonicClock {
             #[cfg(test)]
             fake_elapsed: FAKE_ELAPSED.get(),
             #[cfg(test)]
-            fake_now: FAKE_NOW.with(|slot| slot.borrow().as_ref().map(|now| (now.clone(), now()))),
+            fake_now: FAKE_NOW.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .map(|now| (now.clone(), now(DeadlineCheckpoint::Intake)))
+            }),
+            #[cfg(all(not(test), feature = "test-support"))]
+            fake_now: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn with_fake_now(now: FakeNow) -> Self {
+        let started = now(DeadlineCheckpoint::Intake);
+        Self {
+            started: Instant::now(),
+            #[cfg(test)]
+            fake_elapsed: None,
+            fake_now: Some((now, started)),
+        }
+    }
+
+    fn restart(&self) -> Self {
+        Self {
+            started: Instant::now(),
+            #[cfg(test)]
+            fake_elapsed: self.fake_elapsed,
+            #[cfg(any(test, feature = "test-support"))]
+            fake_now: self
+                .fake_now
+                .as_ref()
+                .map(|(now, _)| (now.clone(), now(DeadlineCheckpoint::Intake))),
         }
     }
 
     fn elapsed(&self) -> Duration {
-        #[cfg(test)]
+        self.elapsed_at(DeadlineCheckpoint::Elapsed)
+    }
+
+    fn elapsed_at(&self, _checkpoint: DeadlineCheckpoint) -> Duration {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some((now, started)) = &self.fake_now {
-            return now().saturating_sub(*started);
+            return now(_checkpoint).saturating_sub(*started);
         }
         #[cfg(test)]
         if let Some(elapsed) = self.fake_elapsed {
@@ -164,6 +220,20 @@ impl<'a> RouteDeadline<'a> {
     /// Arm at intake and retain the timer across a split command entry.
     pub(in crate::command) fn start(cancel: &'a Cancel, limit: Duration) -> Self {
         Self::start_at(cancel, MonotonicClock::start(), limit)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(in crate::command) fn start_with_fake_now(
+        cancel: &'a Cancel,
+        limit: Duration,
+        now: FakeNow,
+    ) -> Self {
+        Self::start_at(cancel, MonotonicClock::with_fake_now(now), limit)
+    }
+
+    /// Each monitor record or final settlement has its own finite clock epoch.
+    pub(in crate::command) fn next_window(&self) -> Self {
+        Self::start_at(self.cancel, self.clock.restart(), self.limit.get())
     }
 
     fn start_at(cancel: &'a Cancel, clock: MonotonicClock, limit: Duration) -> Self {
@@ -231,8 +301,42 @@ impl<'a> RouteDeadline<'a> {
     }
 
     pub(in crate::command) fn poll(&self) {
-        if self.state.load(Ordering::Acquire) == EXPIRED || self.remaining().is_zero() {
+        self.poll_at(DeadlineCheckpoint::Elapsed);
+    }
+
+    pub(in crate::command) fn poll_at(&self, checkpoint: DeadlineCheckpoint) {
+        let state = self.state.load(Ordering::Acquire);
+        if state == EXPIRED
+            || (state == ACTIVE && self.clock.elapsed_at(checkpoint) >= self.limit.get())
+        {
             expire(&self.state, self.cancel);
+        }
+    }
+
+    /// Resolve the final decision synchronously, including when the timer
+    /// worker has not been scheduled. A committed operation cannot expire
+    /// later while its already-decided result is being returned.
+    pub(in crate::command) fn commit_at(
+        &self,
+        checkpoint: DeadlineCheckpoint,
+    ) -> Option<CancelCause> {
+        self.poll_at(checkpoint);
+        self.finish_after_poll();
+        self.cancel.cause()
+    }
+
+    /// Sample the shared operation deadline without closing its window. Only
+    /// an expired frontend deadline overrides the current item's decision;
+    /// the original Cancel-only semantics for later caller signals remain.
+    pub(in crate::command) fn item_checkpoint(
+        &self,
+        index: fsl_foundation::RequestIndex,
+    ) -> Option<CancelCause> {
+        self.poll_at(DeadlineCheckpoint::AnalyzeItem(index.get()));
+        if self.state.load(Ordering::Acquire) == EXPIRED {
+            self.cancel.cause()
+        } else {
+            None
         }
     }
 
@@ -251,13 +355,15 @@ impl<'a> RouteDeadline<'a> {
     /// Close a streaming monitor's open window before reading records.
     /// Subsequent records use the same configured duration, each measured
     /// from the arrival of the record rather than the opening of the stream.
-    pub(in crate::command) fn finish_window(&self) -> Duration {
-        self.poll();
-        self.finish();
-        self.limit.get()
+    pub(in crate::command) fn finish_window(&self) {
+        self.commit_at(DeadlineCheckpoint::Elapsed);
     }
 
     fn finish(&self) {
+        self.commit_at(DeadlineCheckpoint::Elapsed);
+    }
+
+    fn finish_after_poll(&self) {
         if self
             .state
             .compare_exchange(ACTIVE, FINISHED, Ordering::AcqRel, Ordering::Acquire)
@@ -427,6 +533,250 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-276-AC-7", "FR-620-AC-6")]
+    fn a_rendered_native_call_must_commit_before_its_deadline() {
+        use crate::command::{self, RunRequest};
+        use std::sync::{
+            atomic::{AtomicBool, AtomicU64, Ordering},
+            Arc,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function add using v(a: Integer, b: Integer): Integer pure { a + b }\n",
+        )
+        .unwrap();
+        let path = directory.path().join("run.json");
+        std::fs::write(&path, serde_json::json!({"format":"native-run/1","request":{
+            "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "call":{"function":"add","arguments":[
+                {"parameter":"a","value":{"type":"integer","value":"1"}},
+                {"parameter":"b","value":{"type":"integer","value":"2"}}]},
+            "deadline_ms":100
+        }}).to_string()).unwrap();
+        for stop_at_publication in [false, true] {
+            let cancel = Cancel::new();
+            let reached = Arc::new(AtomicBool::new(false));
+            let time = Arc::new(AtomicU64::new(0));
+            let now = time.clone();
+            let observed = reached.clone();
+            let result = super::with_fake_now(
+                Arc::new(move |checkpoint| {
+                    if checkpoint == super::DeadlineCheckpoint::RunPublication {
+                        observed.store(true, Ordering::Relaxed);
+                        if stop_at_publication {
+                            now.store(100, Ordering::Relaxed);
+                        }
+                    }
+                    Duration::from_millis(now.load(Ordering::Relaxed))
+                }),
+                || {
+                    command::run(&RunRequest {
+                        cancel: Some(&cancel),
+                        ..RunRequest::new(&path, &NoNegotiation)
+                    })
+                },
+            );
+            assert!(
+                reached.load(Ordering::Relaxed),
+                "a real call reached its result publication"
+            );
+            if stop_at_publication {
+                let error = result.expect_err("expiry at publication cannot return a value");
+                assert_eq!(error.category().exit_code(), 22);
+                assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+                let document =
+                    crate::outcome_format::outcome_document_value(&error.outcome_document())
+                        .unwrap();
+                assert_eq!(
+                    document["diagnostics"][0]["cause"], "deadline",
+                    "{document}"
+                );
+                assert!(document["result"].is_null(), "{document}");
+            } else {
+                let result = result.expect("publication happened in its finite window");
+                assert_eq!(cancel.cause(), None);
+                time.store(100, Ordering::Relaxed);
+                cancel.cancel(CancelCause::Requested);
+                assert_eq!(result.exit_code, 0);
+                assert_eq!(result.value.as_value()["outcome"]["kind"], "completed");
+                assert_eq!(result.value.as_value()["outcome"]["value"]["value"], "3");
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-276-AC-4", "FR-276-AC-7", "FR-620-AC-6")]
+    fn analyze_and_prove_sample_each_terminal_item_and_preserve_the_settled_prefix() {
+        use crate::command::{self, CommandLimits, RunLimits};
+        use filament_checked::model::capability::Capability;
+        use fsl_analyze::analyze::{BackendTool, Engine};
+        use fsl_analyze::provider::{
+            ExternalProvider, ProviderAnswer, ProviderOptions, ProviderRequest, ProviderVerdict,
+        };
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+        use fsl_route::{
+            BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, ProviderParty,
+        };
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        #[derive(Debug)]
+        struct Answers;
+        impl ExternalProvider for Answers {
+            fn settle(
+                &self,
+                request: &ProviderRequest<'_>,
+                _: &Cancel,
+                _: &mut OutputAdmission,
+            ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+                Ok(request
+                    .items()
+                    .iter()
+                    .map(|item| {
+                        ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Proved)
+                            .unwrap()
+                    })
+                    .collect())
+            }
+        }
+        struct Select;
+        impl fsl_analyze::analyze::document::Negotiate for Select {
+            fn negotiate(
+                &self,
+                _: &fsl_analyze::analyze::ClaimItem,
+                candidates: &CandidateOutcome,
+            ) -> (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ) {
+                let CandidateOutcome::Candidates(set) = candidates else {
+                    panic!("the supplied backend is registered")
+                };
+                let [candidate] = set.candidates() else {
+                    panic!("the selected backend admits the value-validity item")
+                };
+                (
+                    fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+                    None,
+                )
+            }
+        }
+        let provider = || {
+            Engine::external(
+                BackendDescriptor::new(
+                    Candidate::new(fsl_foundation::BackendId::new("deadline-test")),
+                    ProviderOrigin::Process,
+                    ProviderParty::ThirdParty,
+                    [
+                        (Capability::ValueValidity, Mode::Bounded),
+                        (Capability::ValueValidity, Mode::Unbounded),
+                    ],
+                    Some(std::collections::BTreeSet::from([
+                        fsl_foundation::bound::DomainKind::Integer,
+                    ])),
+                    None,
+                )
+                .unwrap(),
+                BackendTool::new("deadline-test", "1").unwrap(),
+                Box::new(Answers),
+            )
+            .unwrap()
+        };
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function First using v(n: Integer): Boolean pure { n = n }\n\
+             function Second using v(n: Integer): Boolean pure { n = n }\n\
+             function Third using v(n: Integer): Boolean pure { n = n }\n",
+        )
+        .unwrap();
+        let path = directory.path().join("analyze.json");
+        for prove in [false, true] {
+            std::fs::write(&path, serde_json::json!({"format": if prove { "native-prove/1" } else { "native-analyze/1" }, "request": {
+                "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+                "items":[{"claim":"First","kind":"value-validity","backend":"deadline-test"}, {"claim":"Second","kind":"value-validity","backend":"deadline-test"}, {"claim":"Third","kind":"value-validity","backend":"deadline-test"}],
+                "deadline_ms":100
+            }}).to_string()).unwrap();
+            let run = |expire: bool| {
+                let reached = Arc::new(AtomicBool::new(false));
+                let observed = reached.clone();
+                let cancel = Cancel::new();
+                let (items, exit) = super::with_fake_now(
+                    Arc::new(move |checkpoint| {
+                        if checkpoint == super::DeadlineCheckpoint::AnalyzeItem(1) {
+                            observed.store(true, Ordering::Relaxed);
+                        }
+                        Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                            100
+                        } else {
+                            0
+                        })
+                    }),
+                    || {
+                        if prove {
+                            let (result, _) = super::super::run_prove(
+                                &path,
+                                RunLimits::default(),
+                                &CommandLimits::prove(),
+                                &Select,
+                                vec![provider()],
+                                &ProviderOptions::default(),
+                                &cancel,
+                                None,
+                            )
+                            .unwrap();
+                            (result.items, result.exit_code)
+                        } else {
+                            let result = command::analyze_with_providers(
+                                &path,
+                                &Select,
+                                vec![provider()],
+                                &ProviderOptions::default(),
+                                &cancel,
+                            )
+                            .unwrap();
+                            (
+                                result.value.as_value()["items"].as_array().unwrap().clone(),
+                                result.exit_code,
+                            )
+                        }
+                    },
+                );
+                assert!(
+                    reached.load(Ordering::Relaxed),
+                    "the second item completed engine work"
+                );
+                assert_eq!(cancel.cause(), expire.then_some(CancelCause::Deadline));
+                (items, exit)
+            };
+            let (control, exit) = run(false);
+            assert_eq!(exit, 0, "{control:?}");
+            assert_eq!(control.len(), 3);
+            let (stopped, exit) = run(true);
+            assert_eq!(exit, 22, "{stopped:?}");
+            assert_eq!(stopped.len(), 3);
+            assert_eq!(control[0], stopped[0]);
+            for (index, item) in stopped.iter().enumerate().skip(1) {
+                assert_eq!(item["request_index"], index);
+                assert_eq!(item["category"], "incomplete", "{item}");
+                assert_eq!(item["record"]["result"], "incomplete", "{item}");
+                assert_eq!(
+                    item["record"]["cause"],
+                    serde_json::json!({"kind":"cancelled","source":"deadline"}),
+                    "{item}"
+                );
+            }
+        }
+    }
+
+    #[test]
     #[trace("FR-287-AC-15", "FR-276-AC-7")]
     fn fake_clock_preflight_inherits_configured_default_and_original_intake() {
         use crate::command::{self, CommandLimits, RequestOverrides, RunRequest};
@@ -544,7 +894,7 @@ mod tests {
         let parent = directory.path().to_owned();
         let cancel = Cancel::new();
         let result = super::with_fake_now(
-            Arc::new(move || {
+            Arc::new(move |_| {
                 let mut staged_tree = false;
                 let mut staged_package = false;
                 for entry in std::fs::read_dir(&parent).unwrap().flatten() {
@@ -757,8 +1107,10 @@ mod tests {
     #[test]
     #[trace("FR-644-AC-37", "FR-853-AC-1")]
     fn fake_clock_stops_the_next_monitor_record_and_retains_the_prefix() {
-        use crate::command::{
-            self, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
+        use crate::command::{self, RunRequest};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
         };
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("unit.native"),
@@ -766,44 +1118,99 @@ mod tests {
              profile v = \"filament.value.complete/v1\";\n\
              profile i = \"filament.temporal.infinite-trace/v1\";\n\
              record Reading { level: Int[0, 9]; }\n\
-             temporal Reaches using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 2) }\n"
+             temporal Reaches using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 2) }\n\
+             temporal SeenZero using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 0) }\n"
         ).unwrap();
+        let records = [0, 2].map(|level| serde_json::json!({"observation":{"sample":{"level":{"integer":level.to_string()}}}}).to_string()).join("\n");
+        std::fs::write(directory.path().join("records.jsonl"), records).unwrap();
         let path = directory.path().join("monitor.json");
         std::fs::write(&path, serde_json::json!({"format":"native-monitor/1","request": {
             "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
-            "clauses":[{"name":"Reaches"}], "trace":{"kind":"finite"}, "deadline_ms": 1
+            "clauses":[{"name":"Reaches"},{"name":"SeenZero"}], "trace":{"kind":"finite"}, "deadline_ms": 100, "records":"records.jsonl"
         }}).to_string()).unwrap();
-        let cancel = Cancel::new();
-        let records = [0, 2].into_iter().map(|level| {
-            if level == 2 {
-                super::FAKE_ELAPSED.set(Some(Duration::from_millis(2)));
-            }
-            Ok(serde_json::json!({"observation":{"sample":{"level":{"integer":level.to_string()}}}}).to_string().into_bytes())
-        });
-        let summary = super::with_fake_elapsed(Duration::ZERO, || {
-            command::monitor(
-                &path,
-                records,
-                &mut |_| {},
-                MonitorProviders {
-                    negotiate: &NoNegotiation,
-                    providers: Vec::new(),
-                    options: &fsl_analyze::provider::ProviderOptions::default(),
-                },
-                RunLimits::default(),
-                &CommandLimits::monitor(MonitorPreparationLimits {
-                    work: 16_777_216,
-                    storage: 268_435_456,
+        let run = |expire| {
+            let cancel = Cancel::new();
+            let reached = Arc::new(AtomicBool::new(false));
+            let observed = reached.clone();
+            let result = super::with_fake_now(
+                Arc::new(move |checkpoint| {
+                    if checkpoint == super::DeadlineCheckpoint::MonitorRecord(1) {
+                        observed.store(true, Ordering::Relaxed);
+                    }
+                    Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                        100
+                    } else {
+                        0
+                    })
                 }),
-                &cancel,
+                || {
+                    command::run(&RunRequest {
+                        cancel: Some(&cancel),
+                        ..RunRequest::new(&path, &NoNegotiation)
+                    })
+                },
             )
-        })
-        .expect("a stopped record preserves the earlier monitor session");
-        let value = summary.as_value();
-        assert_eq!(summary.exit_code, 22, "{value}");
-        assert_eq!(value["records"], 1, "{value}");
-        assert_eq!(value["cancelled"], "deadline", "{value}");
-        assert_eq!(value["clauses"][0]["settled"], false, "{value}");
+            .unwrap();
+            assert!(
+                reached.load(Ordering::Relaxed),
+                "second record reached its commit checkpoint"
+            );
+            assert_eq!(cancel.cause(), expire.then_some(CancelCause::Deadline));
+            result
+        };
+        let control = run(false);
+        let completed = control.value.as_value();
+        assert_eq!(completed["summary"]["records"], 2);
+        assert!(
+            completed["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event["record"] == 1
+                    && event["position"] == 1
+                    && event["settled"] == true),
+            "{completed}"
+        );
+        let stopped = run(true);
+        let value = stopped.value.as_value();
+        let summary = &value["summary"];
+        assert_eq!(stopped.exit_code, 22, "{value}");
+        assert_eq!(summary["records"], 1, "{value}");
+        assert_eq!(summary["refused"], 0);
+        assert_eq!(summary["cancelled"], "deadline", "{value}");
+        let find_clause = |document: &serde_json::Value, name| {
+            document["clauses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|clause| clause["clause"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            find_clause(summary, "SeenZero"),
+            find_clause(&completed["summary"], "SeenZero")
+        );
+        let open = find_clause(summary, "Reaches");
+        assert_eq!(open["settled"], false, "{value}");
+        assert_eq!(open["category"], "incomplete", "{value}");
+        assert_eq!(open["basis"], "unsettled", "{value}");
+        assert_eq!(
+            open["settlement"],
+            serde_json::json!({"step":"1","trigger":"cancelled","cause":"deadline"})
+        );
+        assert_eq!(open["disposition"]["temporal"]["kind"], "incomplete");
+        let events = value["events"].as_array().unwrap();
+        assert!(!events.is_empty());
+        let prefix: Vec<_> = completed["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["record"] == 0)
+            .cloned()
+            .collect();
+        assert_eq!(events, &prefix);
+        assert!(events.iter().all(|event| event["position"] == 0));
     }
 
     /// What one function body does that makes it a deadline timer.

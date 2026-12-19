@@ -1011,7 +1011,7 @@ impl Execution<'_> {
         analysis.model = self.plan.model_input();
         let outcome = match crate::analyze::analyze_bound(
             analysis, &request.binding, &request.provision, &request.items, &BTreeMap::new(),
-            crate::analyze::AnalyzeExecution { engines, limits, cancel, certification: inputs.certification, source_read: None },
+            crate::analyze::AnalyzeExecution { engines, limits, cancel, certification: inputs.certification, source_read: None, checkpoint: &|_| None },
         ) {
             Ok(staged) => staged.into_value(),
             // The item's binding or provision did not admit: that step is

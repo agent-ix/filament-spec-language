@@ -441,7 +441,24 @@ pub fn check_outcome_with_source(
     analyze::deadline::with_route_deadline(
         cancel,
         std::time::Duration::from_millis(inputs.deadline_ms),
-        |_| check_outcome_under_deadline(source_path, inputs, source_bytes, overlays, cancel),
+        |deadline| {
+            let outcome =
+                check_outcome_under_deadline(source_path, inputs, source_bytes, overlays, cancel);
+            let before = cancel.cause();
+            match deadline.commit_at(analyze::deadline::DeadlineCheckpoint::RunPublication) {
+                Some(cause)
+                    if before.is_none() || outcome.document.category().exit_code() != 22 =>
+                {
+                    settle_source_check(
+                        Err(RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::Cancelled(cause),
+                        ))),
+                        outcome.sources,
+                    )
+                }
+                _ => outcome,
+            }
+        },
     )
 }
 
@@ -3102,6 +3119,44 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
     run_with_caller_deadline(request, false)
 }
 
+/// A controlled clock for route checkpoint tests. The supplied clock belongs
+/// to this invocation, including any independently bounded monitor records.
+#[cfg(feature = "test-support")]
+pub use analyze::deadline::DeadlineCheckpoint;
+
+#[cfg(feature = "test-support")]
+/// Execute one run with an explicitly supplied monotonic test clock.
+pub fn run_with_test_clock(
+    request: &RunRequest<'_>,
+    now: std::sync::Arc<dyn Fn(DeadlineCheckpoint) -> std::time::Duration + Send + Sync>,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let deadline = analyze::deadline::RouteDeadline::start_with_fake_now(
+        &cancel,
+        std::time::Duration::from_millis(
+            request.limits.deadline_ms(request.overrides.deadline_ms()),
+        ),
+        now,
+    );
+    deadline.run(|deadline| run_with_deadline(request, &cancel, deadline, false))
+}
+
+/// Resolve an in-memory result at its publication boundary. A result which
+/// already reports an observed cancellation keeps the original stop evidence.
+fn publish_run_result(
+    result: Result<RunResult>,
+    deadline: &analyze::deadline::RouteDeadline<'_>,
+) -> Result<RunResult> {
+    let result = result?;
+    let before = deadline.cancel().cause();
+    match deadline.commit_at(analyze::deadline::DeadlineCheckpoint::RunPublication) {
+        Some(cause) if before.is_none() || result.exit_code != 22 => {
+            output::cancelled_run_publication(result, cause)
+        }
+        _ => Ok(result),
+    }
+}
+
 /// Run a specifically trusted local source evaluation without its default
 /// execution deadline. Its bounded intake is still checked and an authored
 /// finite deadline still applies. Replay, checked packages, independent
@@ -3347,6 +3402,7 @@ fn run_configured(
                 negotiate,
                 engines: &engines,
                 cancel,
+                deadline: Some(deadline),
             };
             if let Some(backend) = compiled {
                 let prepared = prepare_run_bytes_with_sources(
@@ -3360,7 +3416,10 @@ fn run_configured(
                     cancel,
                 )?;
                 item_sources = prepared.admitted_sources();
-                return execute_prepared(prepared, &settle, execution);
+                return publish_run_result(
+                    execute_prepared(prepared, &settle, execution),
+                    deadline,
+                );
             }
             if monitor::is_monitor_request(bytes) {
                 monitor::run_bytes(
@@ -3410,10 +3469,10 @@ fn run_configured(
                 plan::check_member(bytes)?;
                 if let Some(result) = plan::run_bytes(directory, bytes, limits, overrides, &settle)?
                 {
-                    return Ok(result);
+                    return publish_run_result(Ok(result), deadline);
                 }
                 if let Some(result) = check_argv(directory, bytes, overrides, operation, cancel)? {
-                    Ok(result)
+                    publish_run_result(Ok(result), deadline)
                 } else if let Some(result) = synthesis::run_bytes(
                     directory,
                     bytes,
@@ -3424,7 +3483,7 @@ fn run_configured(
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {
-                    Ok(result)
+                    publish_run_result(Ok(result), deadline)
                 } else if let Some(result) = items::run_bytes(
                     directory,
                     bytes,
@@ -3445,7 +3504,7 @@ fn run_configured(
                         execution_backend,
                         cancel,
                     )? {
-                        return Ok(result);
+                        return publish_run_result(Ok(result), deadline);
                     }
                     let prepared = prepare_run_bytes_with_sources(
                         directory,
@@ -3459,7 +3518,7 @@ fn run_configured(
                     )?;
                     *operation = prepared.operation();
                     item_sources = prepared.admitted_sources();
-                    execute_prepared(prepared, &settle, execution)
+                    publish_run_result(execute_prepared(prepared, &settle, execution), deadline)
                 }
             }
         },
@@ -7127,7 +7186,7 @@ pub fn execute_tl_lowering(
     analyze::deadline::with_route_deadline(
         &cancel,
         std::time::Duration::from_millis(analyze::deadline::DEFAULT_DEADLINE_MS),
-        |_| execute_lowering(prepared, &cancel),
+        |deadline| publish_run_result(execute_lowering(prepared, &cancel), deadline),
     )
     .map_err(|cause| {
         Box::new(RunError::new(

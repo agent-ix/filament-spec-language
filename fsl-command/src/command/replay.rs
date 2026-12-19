@@ -11,7 +11,7 @@ use fsl_foundation::serde_object::Object;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::analyze::deadline::with_route_deadline;
+use super::analyze::deadline::{with_route_deadline, DeadlineCheckpoint};
 use super::limits::CommandLimits;
 use super::{
     check_file_count, intake_with_bytes, wire, FileCounts, NativeResult, Result, RunCause,
@@ -71,6 +71,23 @@ impl ReplayFailure {
     #[implements("FSpec-FR-461-AC-1")]
     pub(super) fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayRefusal};
+
+        if matches!(self.refusal, ReplayRefusal::Cancelled(_))
+            && matches!(
+                self.outcome
+                    .diagnostics()
+                    .first()
+                    .and_then(OutcomeDiagnostic::locus),
+                Some(OutcomeLocus::Input { .. })
+            )
+        {
+            return OutcomeDocument::new(
+                fsl_replay::Operation::Replay,
+                None,
+                self.refusal.code().category(),
+            )
+            .with_diagnostics(self.outcome.diagnostics().to_vec());
+        }
 
         // Only the original command document knows which request the wire
         // pointer belongs to. Keep its path when replaying the E4 projection.
@@ -245,8 +262,29 @@ pub(super) fn run_bytes(
     let mut request = crate::replay_request::read(
         envelope.request.get().as_bytes(),
         limits.input_bytes,
-        |path, _| {
-            poll()?;
+        |path, pointer| {
+            deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
+            if let Some(cause) = cancel.cause() {
+                let refusal = fsl_replay::ReplayRefusal::Cancelled(cause);
+                let outcome =
+                    fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
+                let diagnostics = outcome
+                    .diagnostics()
+                    .iter()
+                    .cloned()
+                    .map(|diagnostic| {
+                        diagnostic.with_locus(Some(fsl_replay::OutcomeLocus::Input {
+                            operand: request_path.unwrap_or(path).to_owned(),
+                            member: Some(path.to_owned()),
+                            pointer: Some(pointer.to_owned()),
+                        }))
+                    })
+                    .collect();
+                return Err(RunCause::Replay(Box::new(ReplayFailure {
+                    refusal,
+                    outcome: outcome.with_last_stage(None).with_diagnostics(diagnostics),
+                })));
+            }
             files = files.saturating_add(1);
             let read = check_file_count(FileCounts {
                 programs: files,
@@ -293,15 +331,17 @@ pub(super) fn run_bytes(
                     }
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
-            poll()?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());
-            Ok(RunResult {
+            let published = RunResult {
                 exit_code: outcome.category().exit_code(),
                 value: NativeResult::replay_document(json!({ "results": [row] })),
                 outcome: Some(outcome),
                 requirements: None,
                 sources: crate::Sources::default(),
-            })
+            };
+            deadline
+                .commit_at(DeadlineCheckpoint::RunPublication)
+                .map_or(Ok(published), |cause| Err(cancelled(cause)))
         }
         Err(refusal) => {
             let outcome =

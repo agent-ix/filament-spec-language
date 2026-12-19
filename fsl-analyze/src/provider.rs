@@ -180,6 +180,7 @@ pub fn run(
             cancel,
             certification,
             source_read: None,
+            checkpoint: &|_| None,
         },
     ) {
         Ok(staged) => {
