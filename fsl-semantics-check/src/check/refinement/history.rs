@@ -594,7 +594,7 @@ mod stack_safe_history_tests {
                 let payload = TextPayload::from_source_literal(text.text(), text.spelling());
                 let exec = crate::check::stage_exec::StageExec::roomy();
                 match admit_text(&payload, text_type, exec.bounds(), exec.storage()) {
-                    Outcome::Completed(text) => Ok(Value::Text(text)),
+                    filament_exact::Outcome::Completed(text) => Ok(Value::Text(text)),
                     _ => Err(mismatch()),
                 }
             }

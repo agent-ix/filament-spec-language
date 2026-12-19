@@ -4,7 +4,7 @@
 //! faults of [`key_claims`] over hand-built occurrences.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{Integer, RationalDomain, Role};
+use filament_exact::{Integer, IntegerInterval, RationalDomain, Role};
 use filament_semantic_value::checking::CheckMode;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;

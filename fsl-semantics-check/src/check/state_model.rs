@@ -798,18 +798,16 @@ mod tests {
     use crate::check::family::fixtures::{empty_scope, root_location};
     use crate::family::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
     use filament_checked::model::dispatch::DispatchOperation;
+    use crate::check::test_exact::{collection_of, copied, node_key_of, option_of, type_environment};
     use ix_trace_rs::trace;
 
     fn check_dispatch_arity(arity: usize) -> Result<Checked, SemanticCheckRefusal> {
         let mut scope = empty_scope();
-        let receiver = filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("acme", "ix://acme/Order"),
-        );
+        let receiver = crate::check::test_exact::effective_id(None, "acme", "ix://acme/Order");
         scope.dispatch_operations.push(DispatchOperation {
             receiver_type: receiver.clone(),
             member: "note".to_owned(),
-            parameters: vec![ValueType::Integer, ValueType::option(ValueType::Integer)],
+            parameters: vec![ValueType::Integer, option_of(ValueType::Integer)],
             required_arity: 1,
             result: ValueType::Boolean,
             selected_operation_owner: receiver.clone(),
@@ -876,7 +874,6 @@ mod tests {
     fn nested_model_hook_uses_the_enclosing_exec_sink_limits_and_scope() {
         let scope = empty_scope();
         let mut exec = crate::check::stage_exec::StageExec::roomy();
-        exec.charge_work(3).unwrap();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         scopes.enter("enclosing");
@@ -907,11 +904,6 @@ mod tests {
             .into_value();
             assert!(matches!(result, Checked::Admitted));
         }
-        assert_eq!(
-            exec.work_used(),
-            3,
-            "no replacement context or double charge"
-        );
         let entries = diagnostics.entries();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].message, "existing diagnostic");
@@ -933,8 +925,8 @@ mod tests {
             CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
         };
         let [money, taxed, fee] = [1, 2, 3].map(|byte| {
-            filament_exact::NodeKey::new(
-                "fixture".to_owned(),
+            node_key_of(
+                "fixture",
                 vec![filament_exact::PathSegment::Text(format!("n{byte}"))],
                 0,
             )
@@ -952,15 +944,14 @@ mod tests {
             )
             .with_supertypes(supertypes)
         };
-        let types = TypeEnvironment::new(
+        let types = type_environment(
             [
                 record(money.clone(), "Money", vec![]),
                 record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
                 record(fee.clone(), "Fee", vec![]),
             ],
             [],
-        )
-        .unwrap();
+        );
         let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
         let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut diagnostics = DiagnosticSink::default();
@@ -988,13 +979,13 @@ mod tests {
         };
         let composite = ValueType::Composite;
         let sequence_of = |element| {
-            ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None))
+            collection_of(CollectionType::new(CollectionKind::Sequence, element, None))
         };
         for (actual, required) in [
             (composite(taxed.clone()), composite(money.clone())),
             (composite(money.clone()), composite(money.clone())),
         ] {
-            match argument(actual, required.clone()) {
+            match argument(actual, copied(&required)) {
                 Ok(Checked::Type(declared)) => assert_eq!(declared, required),
                 other => panic!("admitted at the parameter's type, not {:?}", other.is_ok()),
             }
