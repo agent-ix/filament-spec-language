@@ -2605,6 +2605,7 @@ pub(super) mod fixtures {
         types: filament_semantic_value::declaration::TypeEnvironment,
         aliases: Vec<(String, filament_exact::ValueType)>,
     ) -> Scope {
+        let exec = crate::check::stage_exec::StageExec::roomy();
         Scope::new(
             types,
             filament_checked::model::operation::OperationTable::default(),
@@ -2613,7 +2614,10 @@ pub(super) mod fixtures {
             Vec::new(),
             None,
             Vec::new(),
+            exec.bounds(),
+            exec.storage(),
         )
+        .expect("a roomy context indexes the fixture scope")
     }
     /// A [`ValueDeclarations`] for tests exercising `check_declaration_body`
     /// or `ValueFunctionFamily::check` directly (PR #303 review round 3,

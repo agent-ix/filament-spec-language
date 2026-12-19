@@ -519,10 +519,28 @@ fn check_fifo(
         }
         return None;
     }
-    let key_type = body.root().value_type().clone();
-    if keys.declarations.scope.reaches_float(&key_type)
-        || keys.declarations.scope.reaches_event(&key_type)
-    {
+    let typed_key = {
+        let scope = &keys.declarations.scope;
+        let (bounds, storage) = (keys.cx.exec.bounds(), keys.cx.exec.storage());
+        body.root()
+            .value_type()
+            .checked_copy(bounds, storage)
+            .and_then(|key_type| {
+                let reaches = scope.reaches_float(&key_type, bounds, storage)?
+                    || scope.reaches_event(&key_type, bounds, storage)?;
+                Ok((key_type, reaches))
+            })
+    };
+    let (key_type, reaches) = match typed_key {
+        Ok(typed_key) => typed_key,
+        Err(stop) => {
+            let location = Location::root(Origin::Expression);
+            let span = span_of(key, &location);
+            refusals.push((span, super::stage_exec::stop_refusal(&location, &stop)));
+            return None;
+        }
+    };
+    if reaches {
         let span = span_of(key, &Location::root(Origin::Expression));
         refusals.push((
             span,

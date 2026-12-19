@@ -861,7 +861,7 @@ struct QueryFrame<'e> {
     location: Location,
     /// The typed source, the binder's slot and the source's collection
     /// type, once the source is typed.
-    source: Option<(NodeDraft, Slot, Arc<CollectionType>)>,
+    source: Option<(NodeDraft, Slot, StorageBox<CollectionType>)>,
 }
 
 #[implements("FSpec-FR-772-AC-5")]
@@ -900,7 +900,7 @@ enum AccumulateStage {
         source: NodeDraft,
         accumulator: Slot,
         binder: Slot,
-        source_type: Arc<CollectionType>,
+        source_type: StorageBox<CollectionType>,
         previous_min_max_fold_step: bool,
     },
     Identity(Fold),
@@ -912,7 +912,7 @@ struct Fold {
     step: NodeDraft,
     accumulator: Slot,
     binder: Slot,
-    source_type: Arc<CollectionType>,
+    source_type: StorageBox<CollectionType>,
     /// Whether the step is in the FR-145 set-and-bag catalog.
     catalogued: bool,
 }

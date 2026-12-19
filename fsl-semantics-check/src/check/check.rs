@@ -96,6 +96,7 @@ use filament_exact::MapType;
 use filament_exact::NodeKey;
 use filament_exact::Presence;
 use filament_exact::Rational;
+use filament_exact::StorageBox;
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Integer};
 use filament_exact::{Decimal, DecimalType};
@@ -1351,6 +1352,35 @@ pub struct UntypedMember {
 }
 
 impl ScopeIndex {
+    /// This index copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut types = BTreeMap::new();
+        for (name, bound) in &self.types {
+            let mut copies = Vec::with_capacity(bound.len());
+            for value_type in bound {
+                copies.push(value_type.checked_copy(bounds, storage)?);
+            }
+            types.insert(name.clone(), copies);
+        }
+        Ok(Self {
+            types,
+            enum_members: self.enum_members.clone(),
+            model_operations: self.model_operations.clone(),
+            enum_shapes: self.enum_shapes.clone(),
+            object_types: self.object_types.clone(),
+            enum_member_index: self.enum_member_index.clone(),
+            variant_cases: self.variant_cases.clone(),
+            variant_shapes: self.variant_shapes.clone(),
+            bare_cases: self.bare_cases.clone(),
+            protocols: self.protocols.clone(),
+            units: self.units.clone(),
+        })
+    }
+
     fn new(
         types: &TypeEnvironment,
         enums: &[EnumBinding],
@@ -1578,7 +1608,7 @@ impl Scope {
     /// The kernel stop of copying the environment or indexing the enum
     /// under `bounds` and `storage`.
     pub(crate) fn with_plan_types(
-        mut self,
+        &self,
         composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
         operations: EnumBinding,
         bounds: &filament_exact::Bounds,
@@ -1588,7 +1618,67 @@ impl Scope {
         let Some(types) = self.extended_types(composites, units, bounds, storage)? else {
             return Ok(None);
         };
-        self.types = types;
+        let mut scope = self.copied_over(types, bounds, storage)?;
+        scope.add_plan_operations(operations, bounds, storage)?;
+        Ok(Some(scope))
+    }
+
+    /// This scope over `types`, every other part copied under `bounds` and
+    /// `storage`.
+    fn copied_over(
+        &self,
+        types: TypeEnvironment,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            authoring: self.authoring.clone(),
+            decimal_literal_limits: self.decimal_literal_limits,
+            decimal_literal_total: self.decimal_literal_total.clone(),
+            types,
+            model_records: self.model_records.clone(),
+            unit_bounds: self.unit_bounds.clone(),
+            signature_bounds: self.signature_bounds.clone(),
+            relationships: self.relationships.clone(),
+            enums: self.enums.clone(),
+            variant_types: self.variant_types.clone(),
+            operations: self.operations.checked_copy(bounds, storage)?,
+            ieee_profile: self.ieee_profile.clone(),
+            ieee_operation: self.ieee_operation,
+            integer_division: self.integer_division.clone(),
+            complete_value: self.complete_value,
+            facts: self.facts.clone(),
+            known_populations: self.known_populations.clone(),
+            clock_places: self.clock_places.clone(),
+            clock_presence_places: self.clock_presence_places.clone(),
+            clock_reading: self.clock_reading.clone(),
+            history_names: self.history_names.clone(),
+            complete_model: self.complete_model,
+            model_spellings: self.model_spellings.clone(),
+            untyped_members: self.untyped_members.clone(),
+            source_owners: self.source_owners.clone(),
+            primary_source: self.primary_source.clone(),
+            own_aliases: self.own_aliases.clone(),
+            model_aliases: self.model_aliases.clone(),
+            model_ports: self.model_ports.clone(),
+            dispatch_operations: self
+                .dispatch_operations
+                .iter()
+                .map(|operation| operation.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            symmetric_objects: self.symmetric_objects.clone(),
+            index: self.index.checked_copy(bounds, storage)?,
+            imports: self.imports.clone(),
+        })
+    }
+
+    /// Declare a plan synthesis's `operations` enum in this scope.
+    fn add_plan_operations(
+        &mut self,
+        operations: EnumBinding,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), filament_exact::Stop> {
         let position = self.enums.len();
         for member in &operations.members {
             self.index
@@ -1616,7 +1706,7 @@ impl Scope {
             self.index.enum_shapes.insert(shape, (position, members));
         }
         self.enums.push(operations);
-        Ok(Some(self))
+        Ok(())
     }
 
     /// Seal one generated plan union with the actual lowered declaration id
@@ -2883,6 +2973,29 @@ pub(crate) struct Signature {
     pub(crate) callable_by_name: bool,
 }
 
+impl Signature {
+    /// This signature copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop of copying a declared type.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut parameters = Vec::with_capacity(self.parameters.len());
+        for (name, value_type) in &self.parameters {
+            parameters.push((name.clone(), value_type.checked_copy(bounds, storage)?));
+        }
+        Ok(Self {
+            name: self.name.clone(),
+            parameters,
+            result: self.result.checked_copy(bounds, storage)?,
+            callable_by_name: self.callable_by_name,
+        })
+    }
+}
+
 /// Whether a [`Local`] is an operation/function parameter (bound once, for
 /// the whole declaration, never re-bound) or an ordinary bound local (a
 /// `let`, or a query/count/sum/accumulate binder) -- the distinction
@@ -2967,7 +3080,7 @@ pub(crate) struct Typer<'a> {
     named: Option<NamedScope>,
     /// The history fields a refinement row reads (FR-138); empty outside a
     /// refinement declaration, where the name of one is a missing field.
-    history: Vec<ScopedHistory>,
+    history: &'a [ScopedHistory],
     /// What a `hyper` clause's condition reads beyond a state clause's
     /// (FR-487); `None` everywhere else.
     hyper: Option<HyperTyping>,
@@ -3641,7 +3754,7 @@ impl<'a> Typer<'a> {
             body: BodyBuilder::default(),
             populations: None,
             named: None,
-            history: Vec::new(),
+            history: &[],
             hyper: None,
             presence_places: Vec::new(),
             step_targets: None,
@@ -3841,7 +3954,7 @@ impl<'a> Typer<'a> {
     /// This pass reading the history fields `history` as a refinement row
     /// does (FR-138).
     #[must_use]
-    pub(crate) fn with_history(mut self, history: Vec<ScopedHistory>) -> Self {
+    pub(crate) fn with_history(mut self, history: &'a [ScopedHistory]) -> Self {
         self.history = history;
         self
     }
@@ -5095,8 +5208,11 @@ impl<'a> Typer<'a> {
                             unit_id,
                         )))),
                     })?;
+                let unit = unit
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 units
-                    .insert(unit.clone(), self.bounds(), self.storage())
+                    .insert(unit, self.bounds(), self.storage())
                     .map_err(|stop| self.stopped(location, &stop))?
                     .map_err(|refusal| SemanticCheckRefusal {
                         location: location.clone(),
@@ -5392,8 +5508,11 @@ impl<'a> Typer<'a> {
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let left_type = self.copy_type(&left.value_type, location)?;
         let right_type = self.copy_type(&right.value_type, location)?;
-        let left_literal = super::facts::rational_literal_domain(&left.kind);
-        let right_literal = super::facts::rational_literal_domain(&right.kind);
+        let exact = super::exact_ops::Exact::new(self.bounds(), self.storage());
+        let left_literal = super::facts::rational_literal_domain(&left.kind, exact)
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let right_literal = super::facts::rational_literal_domain(&right.kind, exact)
+            .map_err(|stop| self.stopped(location, &stop))?;
         let (left_box, right_box) = (self.push(left), self.push(right));
         let (kind, value_type) = match (&left_type, &right_type, operator) {
             (
@@ -6099,22 +6218,22 @@ impl<'a> Typer<'a> {
             return Err(mismatch(location));
         };
         let object = object.clone();
-        let scope = self.scope;
-        let find_place = |object: EffectiveId, path: &[(Option<&str>, Option<Location>)]| {
-            scope
-                .clock_places
-                .iter()
-                .find_map(|(place_owner, steps, node)| {
-                    (scope.types.conforms(object.clone(), place_owner.clone()))
-                        .then(|| {
-                            named_by(steps, path).map(|slots| (steps.clone(), slots, node.clone()))
-                        })
-                        .flatten()
-                })
+        let find_place = |typer: &Self,
+                          object: &EffectiveId,
+                          path: &[(Option<&str>, Option<Location>)]|
+         -> Result<_, SemanticCheckRefusal> {
+            for (place_owner, steps, node) in &typer.scope.clock_places {
+                if typer.conforms_to(object, place_owner, location)? {
+                    if let Some(slots) = named_by(steps, path) {
+                        return Ok(Some((steps.clone(), slots, node.clone())));
+                    }
+                }
+            }
+            Ok(None)
         };
         let mut selected_owner = owner;
         let mut path_offset = 0;
-        let mut place = find_place(object, path);
+        let mut place = find_place(self, &object, path)?;
         if place.is_none() && path.len() > 1 {
             // A longer path can cross an object-reference field. Read that
             // field as the owner of the remaining clock place, preserving
@@ -6124,7 +6243,7 @@ impl<'a> Typer<'a> {
                     break;
                 };
                 let field_location = location;
-                selected_owner = match selected_owner.value_type.clone() {
+                selected_owner = match &selected_owner.value_type {
                     ValueType::Reference(_) => match self.attribute(
                         selected_owner,
                         field,
@@ -6147,7 +6266,7 @@ impl<'a> Typer<'a> {
                 };
                 if let ValueType::Reference(object) = &selected_owner.value_type {
                     path_offset = index + 1;
-                    place = find_place(object.clone(), &path[path_offset..]);
+                    place = find_place(self, object, &path[path_offset..])?;
                     if place.is_some() {
                         break;
                     }
@@ -6238,7 +6357,7 @@ impl<'a> Typer<'a> {
                         }
                         _ => return Err(mismatch(selector_location.as_ref().unwrap_or(location))),
                     };
-                    (kind, collection.element().clone())
+                    (kind, self.copy_type(collection.element(), location)?)
                 }
                 _ => return Err(mismatch(selector_location.as_ref().unwrap_or(location))),
             };
@@ -6282,23 +6401,21 @@ impl<'a> Typer<'a> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Ok(None);
         };
-        let Some((shape, place_key)) =
-            self.scope
-                .clock_places
-                .iter()
-                .find_map(|(candidate, path, key)| {
-                    (self.scope.types.conforms(object.clone(), candidate.clone()))
-                        .then(|| match path.as_slice() {
-                            [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
-                                if name == field =>
-                            {
-                                key.as_ref().map(|key| (*shape, key.clone()))
-                            }
-                            _ => None,
-                        })
-                        .flatten()
-                })
-        else {
+        let mut found = None;
+        for (candidate, path, key) in &self.scope.clock_places {
+            if !self.conforms_to(object, candidate, location)? {
+                continue;
+            }
+            if let ([ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)], Some(key)) =
+                (path.as_slice(), key)
+            {
+                if name == field {
+                    found = Some((*shape, key.clone()));
+                    break;
+                }
+            }
+        }
+        let Some((shape, place_key)) = found else {
             return Ok(None);
         };
         let kind = match (shape.ordered(), shape.unique(), shape.is_map()) {
@@ -6311,11 +6428,16 @@ impl<'a> Typer<'a> {
             .max()
             .map(|maximum| bound(shape.min(), maximum, location))
             .transpose()?;
-        let value_type = ValueType::collection(CollectionType::new(
-            kind,
-            crate::model::clock_reference::clock_reference_type(),
-            cardinality,
-        ));
+        let value_type = ValueType::collection(
+            CollectionType::new(
+                kind,
+                crate::model::clock_reference::clock_reference_type(),
+                cardinality,
+            ),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))?;
         Ok(Some(node(
             NodeKind::Field {
                 operand: self.push(owner),
@@ -6343,7 +6465,7 @@ impl<'a> Typer<'a> {
         operand: &NodeDraft,
         field: &str,
         location: &Location,
-    ) -> Option<NodeDraft> {
+    ) -> Result<Option<NodeDraft>, SemanticCheckRefusal> {
         use ClockPlaceStep;
         let mut names: Vec<Option<String>> = vec![None, Some(field.to_owned())];
         // The selector nodes, innermost first while walking; `None` is the
@@ -6353,7 +6475,10 @@ impl<'a> Typer<'a> {
         let (owner_id, object) = loop {
             let node = match current {
                 None => operand,
-                Some(id) => self.body.get(id)?,
+                Some(id) => match self.body.get(id) {
+                    Some(node) => node,
+                    None => return Ok(None),
+                },
             };
             let (next, name) = match &node.kind {
                 NodeKind::Index { collection, .. } => {
@@ -6368,39 +6493,46 @@ impl<'a> Typer<'a> {
                 NodeKind::Attribute {
                     reference, field, ..
                 } => (*reference, Some(field.name.clone())),
-                _ => return None,
+                _ => return Ok(None),
             };
             names.push(name);
             current = Some(next);
-            if let ValueType::Reference(object) = &self.body.get(next)?.value_type {
+            let Some(next_node) = self.body.get(next) else {
+                return Ok(None);
+            };
+            if let ValueType::Reference(object) = &next_node.value_type {
                 break (next, object.clone());
             }
         };
         names.reverse();
         slot_nodes.reverse();
-        let (shape, place_key) =
-            self.scope
-                .clock_places
-                .iter()
-                .find_map(|(owner, steps, key)| {
-                    (steps.len() == names.len()
-                        && self.scope.types.conforms(object.clone(), owner.clone())
-                        && steps
-                            .iter()
-                            .zip(&names)
-                            .all(|(step, name)| match (step, name) {
-                                (ClockPlaceStep::Field(step), Some(name)) => step == name,
-                                (ClockPlaceStep::Slot(_), None) => true,
-                                _ => false,
-                            }))
-                    .then(|| match steps.last() {
-                        Some(ClockPlaceStep::Slot(shape)) if !shape.is_map() => {
-                            key.clone().map(|key| (*shape, key))
-                        }
-                        _ => None,
-                    })
-                    .flatten()
-                })?;
+        let mut found = None;
+        for (owner, steps, key) in &self.scope.clock_places {
+            let named = steps.len() == names.len()
+                && steps
+                    .iter()
+                    .zip(&names)
+                    .all(|(step, name)| match (step, name) {
+                        (ClockPlaceStep::Field(step), Some(name)) => step == name,
+                        (ClockPlaceStep::Slot(_), None) => true,
+                        _ => false,
+                    });
+            if !named || !self.conforms_to(&object, owner, location)? {
+                continue;
+            }
+            found = match (steps.last(), key) {
+                (Some(ClockPlaceStep::Slot(shape)), Some(key)) if !shape.is_map() => {
+                    Some((*shape, key.clone()))
+                }
+                _ => None,
+            };
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some((shape, place_key)) = found else {
+            return Ok(None);
+        };
         // The slot domain of the collection (FSpec FR-772): the selectors of
         // its live slots, `Set<Integer>` bounded by the collection's maximum.
         // Its slot terms are the selectors of the slot steps before the last.
@@ -6410,12 +6542,13 @@ impl<'a> Typer<'a> {
             .map(|slot| slot.unwrap_or(operand_id))
             .collect();
         let cardinality = shape.max().map(CardinalityBound::at_most);
-        let value_type = ValueType::collection(CollectionType::new(
-            CollectionKind::Set,
-            ValueType::Integer,
-            cardinality,
-        ));
-        Some(node(
+        let value_type = ValueType::collection(
+            CollectionType::new(CollectionKind::Set, ValueType::Integer, cardinality),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))?;
+        Ok(Some(node(
             NodeKind::PlaceReference {
                 reference: owner_id,
                 place: place_key,
@@ -6423,7 +6556,7 @@ impl<'a> Typer<'a> {
             },
             value_type,
             location,
-        ))
+        )))
     }
 
     pub(crate) fn is_model_receiver(&self, value_type: &ValueType, name: &str) -> bool {
@@ -6514,16 +6647,18 @@ impl<'a> Typer<'a> {
         derefed: bool,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let ValueType::Reference(object) = &reference.value_type {
-            let history = self.history.iter().find(|history| {
-                history.name == field
-                    && self
-                        .scope
-                        .types
-                        .conforms(object.clone(), history.object_type.clone())
-            });
-            if let Some(history) = history {
-                let (object_type, value_type) =
-                    (history.object_type.clone(), history.value_type.clone());
+            let mut found = None;
+            for history in self.history {
+                if history.name == field
+                    && self.conforms_to(object, &history.object_type, location)?
+                {
+                    found = Some(history);
+                    break;
+                }
+            }
+            if let Some(history) = found {
+                let object_type = history.object_type.clone();
+                let value_type = self.copy_type(&history.value_type, location)?;
                 return Ok(node(
                     NodeKind::History {
                         reference: self.push(reference),
@@ -6536,7 +6671,7 @@ impl<'a> Typer<'a> {
             }
         }
         let field_reads = derefed || self.in_state_clause() || self.model_family;
-        let value_type = reference.value_type.clone();
+        let value_type = self.copy_type(&reference.value_type, location)?;
         let on_self = self.state.as_ref().is_some_and(
             |state| matches!(&reference.kind, NodeKind::Local(slot) if *slot == state.self_slot),
         );
@@ -6567,10 +6702,12 @@ impl<'a> Typer<'a> {
                     .and_then(|state| state.parent_projections.get(&*field));
                 if let Some((declared, presence)) = projected {
                     *optional = *presence == Presence::Optional;
+                    let declared = self.copy_type(declared, location)?;
                     attribute.value_type = if *optional {
-                        ValueType::option(declared.clone())
+                        ValueType::option(declared, self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))?
                     } else {
-                        declared.clone()
+                        declared
                     };
                 }
             }
@@ -6627,7 +6764,7 @@ impl<'a> Typer<'a> {
             .ok_or_else(|| mismatch(location))?;
         Ok(node(
             NodeKind::Local(slot),
-            local.value_type.clone(),
+            self.copy_type(&local.value_type, location)?,
             location,
         ))
     }
@@ -6646,8 +6783,8 @@ impl<'a> Typer<'a> {
         edge: &str,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let source_type = source.value_type.clone();
-        let target_type = target.value_type.clone();
+        let source_type = self.copy_type(&source.value_type, location)?;
+        let target_type = self.copy_type(&target.value_type, location)?;
         let source = self.push(source);
         let target = self.push(target);
         self.model_node(
@@ -6767,7 +6904,12 @@ impl<'a> Typer<'a> {
                 location,
             ));
         }
-        let Some(declaration) = self.scope.types.composite(key.clone()) else {
+        let declaration = self
+            .scope
+            .types
+            .composite(key, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let Some(declaration) = declaration else {
             return Err(mismatch(location));
         };
         let CompositeShape::Record(fields) = declaration.shape() else {
@@ -6777,7 +6919,7 @@ impl<'a> Typer<'a> {
             // A record's clock fields are places, not data (FR-230 "Records,
             // tuples and unions"): `size(self.ts[0].ys)` reads the size of
             // the clock collection the selected element holds (FR-230-AC-67).
-            if let Some(collection) = self.record_clock_collection(&operand, field, location) {
+            if let Some(collection) = self.record_clock_collection(&operand, field, location)? {
                 return Ok(collection);
             }
             self.observe_missing_record_field(member_span);
@@ -6799,10 +6941,12 @@ impl<'a> Typer<'a> {
             ));
         };
         let optional = declared.presence() == Presence::Optional;
+        let declared_type = self.copy_type(declared.value_type(), location)?;
         let value_type = if optional {
-            ValueType::option(declared.value_type().clone())
+            ValueType::option(declared_type, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))?
         } else {
-            declared.value_type().clone()
+            declared_type
         };
         let field = RecordField::new(key.clone(), field);
         self.observe_record_field(member_span, &field, fields);
@@ -6842,7 +6986,7 @@ impl<'a> Typer<'a> {
     ) -> Result<(usize, &'a DispatchOperation), SemanticCheckRefusal> {
         let index = match self.model_check(
             super::state_model::Form::DispatchOperation {
-                receiver_type: receiver.value_type.clone(),
+                receiver_type: self.copy_type(&receiver.value_type, location)?,
                 member: member.to_owned(),
                 arity,
             },
@@ -6881,8 +7025,8 @@ impl<'a> Typer<'a> {
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let upcast_type = self.model_type(
             super::state_model::Form::Argument {
-                actual: typed.value_type.clone(),
-                required: required.clone(),
+                actual: self.copy_type(&typed.value_type, location)?,
+                required: self.copy_type(required, location)?,
             },
             location,
         )?;
@@ -6893,10 +7037,14 @@ impl<'a> Typer<'a> {
             )
         {
             if let ValueType::Int(target) = required {
+                let target = target
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
+                let value_type = self.copy_type(required, location)?;
                 let location = typed.location.clone();
                 return Ok(NodeDraft {
-                    kind: NodeKind::Coerce(self.push(typed), target.clone()),
-                    value_type: required.clone(),
+                    kind: NodeKind::Coerce(self.push(typed), target),
+                    value_type,
                     location,
                     equality_producer: None,
                     field_population: None,
@@ -6925,10 +7073,12 @@ impl<'a> Typer<'a> {
             return Err(mismatch(location));
         };
         let key = key.clone();
-        let Some(CompositeShape::Record(declared)) = scope
+        let declaration = scope
             .types
-            .composite(key.clone())
-            .map(|declaration| declaration.shape())
+            .composite(&key, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let Some(CompositeShape::Record(declared)) =
+            declaration.map(filament_semantic_value::declaration::CompositeDeclaration::shape)
         else {
             return Err(mismatch(location));
         };
@@ -7108,9 +7258,11 @@ impl<'a> Typer<'a> {
                         | ValueType::Quantity(_)
                 ) =>
             {
+                let converted = self.copy_type(target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
-                    NodeKind::ConvertText(target.clone(), self.push(operand)),
-                    target.clone(),
+                    NodeKind::ConvertText(converted, self.push(operand)),
+                    value_type,
                     location,
                 ))
             }
@@ -7131,12 +7283,16 @@ impl<'a> Typer<'a> {
                         return Err(refusal);
                     }
                 }
+                let converted = to
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertCollection {
-                        target: (**to).clone(),
+                        target: converted,
                         operand: self.push(operand),
                     },
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
@@ -7147,9 +7303,13 @@ impl<'a> Typer<'a> {
                 if self.scope.ieee_profile.is_none() {
                     return Err(refuse(location, CheckCause::IeeeProfileNotAdmitted));
                 }
+                let domain = domain
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
-                    NodeKind::IeeeToRational(self.push(operand), domain.clone()),
-                    target.clone(),
+                    NodeKind::IeeeToRational(self.push(operand), domain),
+                    value_type,
                     location,
                 ))
             }
@@ -7158,7 +7318,7 @@ impl<'a> Typer<'a> {
             // the type; no node is built, nothing is charged.
             (ValueType::Float(source), ValueType::Float(to)) if source.width() == to.width() => {
                 let mut retyped = operand;
-                retyped.value_type = target.clone();
+                retyped.value_type = self.copy_type(target, location)?;
                 Ok(retyped)
             }
             // A cross-width float, or an `Integer`, `Int[..]`, `Rational[..]`
@@ -7174,11 +7334,11 @@ impl<'a> Typer<'a> {
                 if self.scope.ieee_profile.is_none() {
                     return Err(refuse(location, CheckCause::IeeeProfileNotAdmitted));
                 }
-                let converted =
-                    EqualityOperand::converted(operand.value_type.clone(), target.clone());
+                let converted = self.converted(&operand.value_type, target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertScalar(converted, self.push(operand)),
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
@@ -7198,13 +7358,15 @@ impl<'a> Typer<'a> {
                 })?;
                 let kind =
                     if let (Class::ScaleReduction, ValueType::Decimal(decimal)) = (class, target) {
-                        NodeKind::ConvertDecimal(self.push(operand), decimal.clone())
+                        let decimal = decimal
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))?;
+                        NodeKind::ConvertDecimal(self.push(operand), decimal)
                     } else {
-                        let converted =
-                            EqualityOperand::converted(operand.value_type.clone(), target.clone());
+                        let converted = self.converted(&operand.value_type, target, location)?;
                         NodeKind::ConvertScalar(converted, self.push(operand))
                     };
-                Ok(node(kind, target.clone(), location))
+                Ok(node(kind, self.copy_type(target, location)?, location))
             }
             (
                 ValueType::Quantity(_) | ValueType::CarriedQuantity(_),
@@ -7221,25 +7383,37 @@ impl<'a> Typer<'a> {
                 let Some(target_unit) = quantity_unit(target) else {
                     return Err(mismatch(location));
                 };
-                let compatible = self
+                let compatible = match self
                     .units
                     .get(source_unit.clone())
                     .zip(self.units.get(target_unit.clone()))
-                    .is_some_and(|(source, target)| source.converts_to(target));
+                {
+                    Some((source, target)) => source
+                        .converts_to(target, self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
+                    None => false,
+                };
                 if !compatible {
                     return Err(mismatch(location));
                 }
-                let converted =
-                    EqualityOperand::converted(operand.value_type.clone(), target.clone());
+                let converted = self.converted(&operand.value_type, target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertScalar(converted, self.push(operand)),
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
             (source, _) => {
                 if matches!(source, ValueType::Float(_))
-                    || !admits_equality_conversion(source, target, &self.units)
+                    || !admits_equality_conversion(
+                        source,
+                        target,
+                        &self.units,
+                        self.bounds(),
+                        self.storage(),
+                    )
+                    .map_err(|stop| self.stopped(location, &stop))?
                 {
                     return Err(self
                         .identity_observing(
@@ -7250,14 +7424,29 @@ impl<'a> Typer<'a> {
                         )
                         .unwrap_or_else(|| mismatch(location)));
                 }
-                let converted = EqualityOperand::converted(source.clone(), target.clone());
+                let converted = self.converted(source, target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertScalar(converted, self.push(operand)),
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
         }
+    }
+
+    /// The operand `convert<target>(e)` for `e` of static type `source`,
+    /// both types copied under this pass's bounds and storage.
+    fn converted(
+        &self,
+        source: &ValueType,
+        target: &ValueType,
+        location: &Location,
+    ) -> Result<Arc<EqualityOperand>, SemanticCheckRefusal> {
+        Ok(Arc::new(EqualityOperand::converted(
+            self.copy_type(source, location)?,
+            self.copy_type(target, location)?,
+        )))
     }
 
     /// The queried type `T` of `allInstances<T>(p)` or `lookup<T>(p, r)`
@@ -7280,12 +7469,13 @@ impl<'a> Typer<'a> {
         population: NodeDraft,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let population_type = population.value_type.clone();
+        let population_type = self.copy_type(&population.value_type, location)?;
+        let target = self.copy_type(target, location)?;
         let operand_location = population.location.clone();
         let population = self.push(population);
         self.model_node(
             super::state_model::Form::AllInstances {
-                target: target.clone(),
+                target,
                 population,
                 population_type,
                 operand_location,
@@ -7299,10 +7489,9 @@ impl<'a> Typer<'a> {
     /// `ill_typed`/`operator-ineligible` (TC-198 L06): the operand is the
     /// wrong kind, not merely the wrong type name.
     fn lookup_population(&mut self, population: &NodeDraft) -> Result<(), SemanticCheckRefusal> {
+        let value_type = self.copy_type(&population.value_type, &population.location)?;
         self.model_check(
-            super::state_model::Form::Population {
-                value_type: population.value_type.clone(),
-            },
+            super::state_model::Form::Population { value_type },
             &population.location,
         )
         .map(|_| ())
@@ -7327,13 +7516,14 @@ impl<'a> Typer<'a> {
         absence: AbsenceMode,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let reference_type = reference.value_type.clone();
+        let reference_type = self.copy_type(&reference.value_type, location)?;
+        let target = self.copy_type(target, location)?;
         let reference_location = reference.location.clone();
         let population = self.push(population);
         let reference = self.push(reference);
         self.model_node(
             super::state_model::Form::Lookup {
-                target: target.clone(),
+                target,
                 population,
                 reference,
                 reference_type,
@@ -7352,14 +7542,15 @@ impl<'a> Typer<'a> {
         source: &NodeDraft,
         binder: &str,
         location: &Location,
-    ) -> Result<(Slot, Arc<CollectionType>), SemanticCheckRefusal> {
+    ) -> Result<(Slot, StorageBox<CollectionType>), SemanticCheckRefusal> {
         let ValueType::Collection(source_type) = &source.value_type else {
             return Err(mismatch(location));
         };
         let source_type = source_type.clone();
+        let element = self.copy_type(source_type.element(), location)?;
         let slot = self.bind_declared(
             binder,
-            source_type.element().clone(),
+            element,
             location,
             LocalKind::Bound,
             Some((location, 0)),
@@ -7367,12 +7558,30 @@ impl<'a> Typer<'a> {
         Ok((slot, source_type))
     }
 
+    /// The `kind` collection of a copy of `element` within `bound`, built
+    /// under this pass's bounds and storage.
+    fn collection_of(
+        &self,
+        kind: CollectionKind,
+        element: &ValueType,
+        bound: Option<CardinalityBound>,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
+        let element = self.copy_type(element, location)?;
+        ValueType::collection(
+            CollectionType::new(kind, element, bound),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))
+    }
+
     /// A one-binder query `q(x in source: body)` over its typed source and
     /// body, the binder bound at `slot`; unbinds the binder.
     fn query(
         &mut self,
         query: BinderQuery,
-        (slot, source_type): (Slot, Arc<CollectionType>),
+        (slot, source_type): (Slot, StorageBox<CollectionType>),
         source: NodeDraft,
         body: NodeDraft,
         location: &Location,
@@ -7392,9 +7601,12 @@ impl<'a> Typer<'a> {
                         super::check::bound(minimum, bound.maximum(), location)
                     })
                     .transpose()?;
-                let mapped =
-                    CollectionType::new(source_type.kind(), body.value_type.clone(), mapped_bound);
-                let value_type = ValueType::collection(mapped);
+                let value_type = self.collection_of(
+                    source_type.kind(),
+                    &body.value_type,
+                    mapped_bound,
+                    location,
+                )?;
                 self.check_declared_type(&value_type, location)?;
                 let map = node(
                     NodeKind::Query {
@@ -7414,14 +7626,15 @@ impl<'a> Typer<'a> {
                 }
             }
             BinderQuery::Filter => {
-                let filtered = CollectionType::new(
+                let filtered = self.collection_of(
                     source_type.kind(),
-                    source_type.element().clone(),
+                    source_type.element(),
                     source_type
                         .bound()
                         .map(|bound| super::check::bound(0, bound.maximum(), location))
                         .transpose()?,
-                );
+                    location,
+                )?;
                 node(
                     NodeKind::Query {
                         visit: Visit::Filter,
@@ -7430,7 +7643,7 @@ impl<'a> Typer<'a> {
                         source: self.push(source),
                         body: self.push(body),
                     },
-                    ValueType::collection(filtered),
+                    filtered,
                     location,
                 )
             }
@@ -7458,7 +7671,7 @@ impl<'a> Typer<'a> {
                 {
                     return Err(mismatch(location));
                 }
-                let value_type = body.value_type.clone();
+                let value_type = self.copy_type(&body.value_type, location)?;
                 node(
                     NodeKind::Query {
                         visit: Visit::Only,
@@ -7512,8 +7725,8 @@ impl<'a> Typer<'a> {
             }
             (None, _) | (_, None) => None,
         };
-        let flattened = CollectionType::new(outer.kind(), inner.element().clone(), flattened_bound);
-        let value_type = ValueType::collection(flattened);
+        let value_type =
+            self.collection_of(outer.kind(), inner.element(), flattened_bound, location)?;
         self.check_declared_type(&value_type, location)?;
         Ok(node(
             NodeKind::Flatten(self.push(source)),
@@ -7533,7 +7746,7 @@ impl<'a> Typer<'a> {
         (accumulator, binder): (&str, &str),
         source: &NodeDraft,
         location: &Location,
-    ) -> Result<(Slot, Slot, Arc<CollectionType>), SemanticCheckRefusal> {
+    ) -> Result<(Slot, Slot, StorageBox<CollectionType>), SemanticCheckRefusal> {
         let ValueType::Collection(source_type) = &source.value_type else {
             return Err(mismatch(location));
         };
@@ -7547,16 +7760,18 @@ impl<'a> Typer<'a> {
         if form == Accumulation::Reduce && source_type.element() != value_type {
             return Err(mismatch(location));
         }
+        let accumulator_type = self.copy_type(value_type, location)?;
         let accumulator_slot = self.bind_declared(
             accumulator,
-            value_type.clone(),
+            accumulator_type,
             location,
             LocalKind::Bound,
             Some((location, 0)),
         )?;
+        let element = self.copy_type(source_type.element(), location)?;
         let binder_slot = self.bind_declared(
             binder,
-            source_type.element().clone(),
+            element,
             location,
             LocalKind::Bound,
             Some((location, 1)),
@@ -7589,17 +7804,29 @@ impl Typer<'_> {
         element: ValueType,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
+        let left = self.copy_type(&element, location)?;
         self.scope
             .types
             .check_equality_in(
                 &self.units,
                 EqualityOperator::Equal,
-                EqualityOperand::typed(element.clone()),
+                EqualityOperand::typed(left),
                 EqualityOperand::typed(element),
-                &|shape: &EnumShape| self.scope.enum_members_of(shape),
+                &|shape: &EnumShape, bounds, storage| {
+                    self.scope.enum_members_of(shape, bounds, storage)
+                },
+                self.bounds(),
+                self.storage(),
             )
             .map(|_| ())
-            .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))
+            .map_err(|error| match error {
+                filament_semantic_value::declaration::EqualityCheckError::IllTyped(refusal) => {
+                    SemanticCheckRefusal::from_ill_typed(location, refusal)
+                }
+                filament_semantic_value::declaration::EqualityCheckError::Stopped(stop) => {
+                    self.stopped(location, &stop)
+                }
+            })
     }
 
     /// `removeOne(c, v)` over its typed collection `c`, of element type
@@ -7624,11 +7851,7 @@ impl Typer<'_> {
             )?),
             None => None,
         };
-        let value_type = ValueType::collection(CollectionType::new(
-            source.kind(),
-            source.element().clone(),
-            shrunk,
-        ));
+        let value_type = self.collection_of(source.kind(), source.element(), shrunk, location)?;
         self.check_declared_type(&value_type, location)?;
         Ok(node(
             NodeKind::RemoveOne(self.push(collection), self.push(item)),
@@ -7662,11 +7885,8 @@ impl Typer<'_> {
             )?),
             None => None,
         };
-        let value_type = ValueType::collection(CollectionType::new(
-            collection.kind(),
-            collection.element().clone(),
-            shrunk,
-        ));
+        let value_type =
+            self.collection_of(collection.kind(), collection.element(), shrunk, location)?;
         self.check_declared_type(&value_type, location)?;
         Ok(node(
             NodeKind::DropFirst(self.push(source)),
@@ -7828,7 +8048,8 @@ pub(crate) fn bind_parameters(
         if !matches!(value_type, ValueType::Population(_)) {
             typer.check_declared_type(value_type, location)?;
         }
-        typer.bind(name, value_type.clone(), location, LocalKind::Parameter)?;
+        let value_type = typer.copy_type(value_type, location)?;
+        typer.bind(name, value_type, location, LocalKind::Parameter)?;
     }
     Ok(())
 }
@@ -7836,11 +8057,16 @@ pub(crate) fn bind_parameters(
 /// Whether `ty` is, or holds through an option, a collection or a map's
 /// values, a `Float` (the IEEE profile is needed exactly then).
 pub(super) fn holds_float(ty: &ValueType) -> bool {
-    reaches_leaf(
-        ty,
-        |leaf| matches!(leaf, ValueType::Float(_)),
-        |_| Vec::new(),
-    )
+    let mut current = ty;
+    loop {
+        current = match current {
+            ValueType::Float(_) => return true,
+            ValueType::Option(option) => option.payload(),
+            ValueType::Collection(collection) => collection.element(),
+            ValueType::Map(map) => map.values(),
+            _ => return false,
+        };
+    }
 }
 
 /// Whether `root` is, or holds through an option, a collection, a map's

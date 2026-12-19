@@ -3999,13 +3999,16 @@ impl<'a> Lowering<'a> {
             // A type of the package names a unit the compiling unit declares,
             // or else a unit the package's own document declares
             // (FR-505-AC-7, AC-9).
-            let units = crate::check::check::package_unit_ids(declared, model);
             let location = type_declaration(
                 model
                     .alias
                     .as_deref()
                     .unwrap_or(&model.declarations.selection.identity),
             );
+            let exact =
+                crate::check::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
+            let units = crate::check::check::package_unit_ids(declared, model, exact)
+                .map_err(|stop| crate::check::stage_exec::stop_refusal(&location, &stop))?;
             for (key, record) in &model.declarations.records {
                 let mut references = Vec::new();
                 let scalar_unit = match record {

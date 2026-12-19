@@ -3719,7 +3719,7 @@ impl SourceCheckedGraph {
             &mut scopes,
         );
         let mut typer = typer.with_context(cx.reborrow(&self.scope));
-        typer.include_formed_units(&self.evaluation_units);
+        typer.include_formed_units(&self.evaluation_units, &location)?;
         if let Err(refusal) = bind_parameters(&mut typer, &parameters, &location) {
             fn contains_composite_key(value_type: &ValueType, missing: &str) -> bool {
                 let mut pending = Vec::new();

@@ -5961,7 +5961,7 @@ impl PackageDeclarations {
             let package_units = match admitted.last() {
                 Some(admitted_model) => {
                     super::check::package_unit_ids(&model_units, admitted_model, exact)
-                        .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?
+                        .map_err(|stop| stopped(selection.span, stop))?
                 }
                 None => model_units.clone(),
             };

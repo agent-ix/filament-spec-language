@@ -403,7 +403,7 @@ pub(in crate::check) fn build(
         task_sets_admitted,
     } = admitted;
     let package_unit_ids = declarations.model_spellings.package_unit_ids();
-    let scope = scope(&mut declarations);
+    let scope = scope(&mut declarations, &exec)?;
     let model_function_bodies = model_function_bodies(&declarations);
     let dispatch_tables = std::mem::take(&mut declarations.dispatch_tables);
     let (scope, signatures) = signatures(scope, &declarations)?;
@@ -710,7 +710,13 @@ fn later_declarations(
 
 /// The package scope the declarations resolve against, with the object
 /// types that are symmetric in it.
-fn scope(declarations: &mut PackageDeclarations) -> Scope {
+fn scope(
+    declarations: &mut PackageDeclarations,
+    exec: &crate::check::stage_exec::StageExec,
+) -> Result<Scope, Vec<SemanticCheckRefusal>> {
+    let (bounds, storage) = (exec.bounds(), exec.storage());
+    let location = root(Origin::Expression);
+    let stopped = |stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)];
     let complete_value = declarations
         .function_selections
         .values()
@@ -731,8 +737,12 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
         std::mem::take(&mut declarations.model_operations),
         std::mem::take(&mut declarations.ieee_profile),
         std::mem::take(&mut declarations.dispatch_operations),
+        bounds,
+        storage,
     )
-    .with_variant_types(std::mem::take(&mut declarations.variant_types))
+    .map_err(stopped)?
+    .with_variant_types(std::mem::take(&mut declarations.variant_types), bounds, storage)
+    .map_err(stopped)?
     .with_untyped_members(std::mem::take(&mut declarations.untyped_members))
     .with_model_spellings(std::mem::take(&mut declarations.model_spellings))
     .with_source_owners(declarations.source_owners.clone())
@@ -742,7 +752,8 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
         declarations.model_type_aliases.clone(),
     )
     .with_model_records(std::mem::take(&mut declarations.model_records))
-    .with_unit_bounds(&declarations.models)
+    .with_unit_bounds(&declarations.models, bounds, storage)
+    .map_err(stopped)?
     .with_relationships(std::mem::take(&mut declarations.relationships))
     .with_imports(std::mem::take(&mut declarations.imports))
     .with_integer_division(std::mem::take(&mut declarations.integer_division))
@@ -771,7 +782,13 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
             .flat_map(AdmittedModel::port_roles)
             .collect(),
     )
-    .with_declared_units(&declarations.units)
+    .with_declared_units(&declarations.units, bounds, storage)
+    .map_err(|error| match error {
+        filament_semantic_value::declaration::EnvironmentError::Stopped(stop) => stopped(stop),
+        failure @ filament_semantic_value::declaration::EnvironmentError::Failure(_) => {
+            vec![crate::check::type_admission_refusal(failure)]
+        }
+    })?
     .with_protocols(
         declarations
             .protocols
@@ -784,7 +801,7 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
         .iter()
         .flat_map(|model| model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup)))
         .collect();
-    scope.with_symmetric_objects(symmetric_objects)
+    Ok(scope.with_symmetric_objects(symmetric_objects))
 }
 
 /// The functions each clause, claim and declaration outside the functions
