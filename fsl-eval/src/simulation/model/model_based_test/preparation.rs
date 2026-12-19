@@ -2,9 +2,9 @@
 //! Occurrence-local native facts belong to the original admitted invocation.
 
 use super::*;
-use ix_trace_rs::implements;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
+use ix_trace_rs::implements;
 
 #[cfg(test)]
 #[path = "preparation_tests.rs"]
@@ -83,7 +83,9 @@ pub(super) enum Selection {
 impl Selection {
     fn claim(&self) -> &OccurrenceKey {
         match self {
-            Self::Value { claim, .. } | Self::Temporal { claim, .. } | Self::State { claim, .. } => claim,
+            Self::Value { claim, .. }
+            | Self::Temporal { claim, .. }
+            | Self::State { claim, .. } => claim,
         }
     }
 }
@@ -137,7 +139,9 @@ pub(super) fn select(
                     ) => ModelBasedTestError::Fault(original),
                     original => ModelBasedTestError::PackageValueInput {
                         node: identity.clone(),
-                        failure: Box::new(super::super::PendingPackageForm::World(Box::new(original))),
+                        failure: Box::new(super::super::PendingPackageForm::World(Box::new(
+                            original,
+                        ))),
                     },
                 })?;
             if input
@@ -286,10 +290,11 @@ impl super::super::PackageModelInput<'_> {
             ))
         })?;
         let key = selected.claim();
-        let native_failure = |failure: InputPreparationFailure| ModelBasedTestError::PackageValueInput {
-            node: key.node().clone(),
-            failure: Box::new(super::super::PendingPackageForm::from(failure)),
-        };
+        let native_failure =
+            |failure: InputPreparationFailure| ModelBasedTestError::PackageValueInput {
+                node: key.node().clone(),
+                failure: Box::new(super::super::PendingPackageForm::from(failure)),
+            };
         let found = self.fund_cache_access(key.node(), "model-based-target", |preparation| {
             let found = find_prepared(
                 &cache,
@@ -327,10 +332,17 @@ impl super::super::PackageModelInput<'_> {
                 entry.target
             }
             None => match selected {
-                Selection::Value { owner, function, .. } => {
+                Selection::Value {
+                    owner, function, ..
+                } => {
                     let bare = self.prepared_owner(*owner, key.node())?;
-                    let target =
-                        ValueTarget::prepare_package(self, bare, function, key, request.max_value_bits)?;
+                    let target = ValueTarget::prepare_package(
+                        self,
+                        bare,
+                        function,
+                        key,
+                        request.max_value_bits,
+                    )?;
                     self.fund_cache_access(key.node(), "model-based-target", |preparation| {
                         let bytes = std::mem::size_of::<ValueTarget<'_>>()
                             + 2 * std::mem::size_of::<usize>();
@@ -346,9 +358,14 @@ impl super::super::PackageModelInput<'_> {
                     })?;
                     PreparedTarget::Value(std::sync::Arc::new(target))
                 }
-                Selection::Temporal { owner, .. } => PreparedTarget::Temporal(
-                    TemporalTarget::prepare_package(self, self.prepared_owner(*owner, key.node())?, key, request.position_limit)?,
-                ),
+                Selection::Temporal { owner, .. } => {
+                    PreparedTarget::Temporal(TemporalTarget::prepare_package(
+                        self,
+                        self.prepared_owner(*owner, key.node())?,
+                        key,
+                        request.position_limit,
+                    )?)
+                }
                 Selection::State { .. } => PreparedTarget::State,
             },
         };
@@ -390,13 +407,17 @@ impl super::super::PackageModelInput<'_> {
     }
 
     #[implements("FR-752-AC-26")]
-    fn prepared_owner(&self, index: usize, node: &NodeKey)
-        -> Result<&fsl_package_read::BarePackage<'_>, ModelBasedTestError> {
+    fn prepared_owner(
+        &self,
+        index: usize,
+        node: &NodeKey,
+    ) -> Result<&fsl_package_read::BarePackage<'_>, ModelBasedTestError> {
         self.fund_cache_access(node, "model-based-owner", |preparation| {
             preparation.work(index as u128 + 1)?;
             Ok(())
         })?;
-        std::iter::once(self.package()).chain(self.package().dependency_views())
+        std::iter::once(self.package())
+            .chain(self.package().dependency_views())
             .nth(index)
             .ok_or_else(|| request_error(refuse_binding("package")))
     }

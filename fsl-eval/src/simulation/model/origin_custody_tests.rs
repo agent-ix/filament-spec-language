@@ -6,8 +6,10 @@ use super::{
     Cell, ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest, ModelSystem,
     PackageModelInput, PopulationUniverse,
 };
+use crate::context::{EvalContext, StorageSettings};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ScalarLimits, Value};
+use filament_eval::StorageLimits;
+use filament_exact::{Bounds, Cancel, Value, ValueLimits};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
@@ -16,20 +18,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentRef, Observation, ObservationLimits};
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
-
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 100_000,
-    decimal_digits: 100_000,
-    scale_expansion: 100_000,
-    text_input_bytes: 100_000,
-    text_scalars: 100_000,
-    normalized_scalars: 100_000,
-    unit_edges: 100_000,
-    value_occurrences: 100_000,
-    work_units: 1_000_000,
-    result_units: 100_000,
-    projection_bytes: 0,
-};
 
 pub(super) fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
     let models = fsl_model_intake::package_input([include_bytes!(
@@ -114,7 +102,6 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             expansion: ExpansionLimits {
                 max_candidates: 100,
             },
-            meter: LIMITS,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -374,147 +361,6 @@ fn arbitrary_equal_state_mutation_cannot_keep_original_admission_authority() {
     });
 }
 
-// This adapter owns NO counters or payload ledger. The control below qualifies
-// only the native outgoing-handle operation, not full backing registration/GC.
-struct Handles<'a> {
-    owner: &'a fsl_foundation::budget::DiagnosticBudget,
-    first: Option<fsl_foundation::budget::BudgetStop>,
-}
-impl Handles<'_> {
-    fn result(
-        &mut self,
-        result: Result<(), fsl_foundation::budget::BudgetStop>,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        match result {
-            Ok(()) => Ok(()),
-            Err(original) => {
-                if self.first.is_none() {
-                    self.first = Some(original);
-                }
-                Err(filament_exact::ReservationDenied)
-            }
-        }
-    }
-}
-impl filament_exact::Reservation for Handles<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        let bytes = u64::try_from(bytes).expect("actual native handle bytes fit u64");
-        self.result(self.owner.retain(bytes))
-    }
-}
-impl filament_exact::IntegerDecimalBudget for Handles<'_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.result(
-            self.owner.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(units)),
-            ),
-        )
-    }
-}
-
-#[trace("FR-226-AC-13")]
-#[test]
-fn original_custody_handles_keep_exact_zero_boundary_work_and_cancel_prefix() {
-    fixture(|source, bare| {
-        for system in [&source, &bare] {
-            use filament_exact::{Cancel, CancelCause, LimitKind};
-            use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-            let (indices, _) = system.initial_base[0]
-                .origin_custody()
-                .expect("real reader product");
-            // This actual reader installs field+population roots; the
-            // original product has no context or written delta. EACH real outgoing ref is8.
-            let exact = 16;
-            for retained in [0, exact - 1, exact, exact + 1] {
-                let request = Cancel::new();
-                let _counting = request.count_charges();
-                let owner = DiagnosticBudget::new(retained, LIMITS, &request);
-                let mut handles = Handles {
-                    owner: &owner,
-                    first: None,
-                };
-                let result = indices.try_clone_with_budget(&mut handles);
-                if retained >= exact {
-                    let copied = result.expect("exact actual outgoing roots fit");
-                    assert!(handles.first.is_none());
-                    assert_eq!(owner.usage().retained_bytes, exact);
-                    assert_eq!(owner.usage().work_units, 2);
-                    let expected = indices
-                        .population_node_with_work(&population(), &mut |_| {
-                            Ok::<_, std::convert::Infallible>(())
-                        })
-                        .expect("native lookup")
-                        .expect("original P");
-                    assert_eq!(
-                        copied
-                            .population_node_with_work(&population(), &mut |_| Ok::<
-                                _,
-                                std::convert::Infallible,
-                            >(
-                                ()
-                            ))
-                            .expect("same lookup"),
-                        Some(expected)
-                    );
-                } else {
-                    assert!(result.is_err());
-                    let Some(BudgetStop::Limit(original)) = handles.first.take() else {
-                        panic!("original retained stop")
-                    };
-                    assert_eq!(
-                        original.setting(),
-                        fsl_foundation::setting::Setting::AnalysisRetainedBytes
-                    );
-                    assert_eq!(original.configured_bound(), retained);
-                    assert_eq!(
-                        owner.usage().retained_bytes,
-                        if retained == 0 { 0 } else { 8 }
-                    );
-                }
-                assert_eq!(
-                    request.charges(),
-                    0,
-                    "diagnostic metadata must not poll the verdict"
-                );
-            }
-            let request = Cancel::new();
-            let mut limits = LIMITS;
-            limits.work_units = 1;
-            let owner = DiagnosticBudget::new(exact, limits, &request);
-            let mut handles = Handles {
-                owner: &owner,
-                first: None,
-            };
-            assert!(indices.try_clone_with_budget(&mut handles).is_err());
-            let Some(BudgetStop::Accounting(original)) = handles.first.take() else {
-                panic!("original work stop")
-            };
-            assert_eq!(original.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(original.consumed, 1);
-            assert_eq!(owner.usage().retained_bytes, 8);
-            owner.cancel(CancelCause::Requested);
-            assert_eq!(
-                original.limit, 1,
-                "later cancellation cannot rewrite the returned native prefix"
-            );
-            let owner = DiagnosticBudget::new(exact, LIMITS, &request);
-            owner.cancel(CancelCause::Requested);
-            let mut handles = Handles {
-                owner: &owner,
-                first: None,
-            };
-            assert!(indices.try_clone_with_budget(&mut handles).is_err());
-            assert!(matches!(
-                handles.first,
-                Some(BudgetStop::Cancelled(CancelCause::Requested))
-            ));
-            assert_eq!(owner.usage().work_units, 0);
-            assert_eq!(owner.usage().retained_bytes, 0);
-        }
-    });
-}
-
 #[trace("FR-226-AC-9", "FR-120-AC-37")]
 #[test]
 fn original_generated_reference_choice_shadows_an_equal_written_field() {
@@ -660,6 +506,30 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
 fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shadows_origins() {
     reference_operation_fixture(|source, bare| {
         let mut charges = Vec::new();
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 100_000,
+                decimal_digits: 100_000,
+                scale_expansion: 100_000,
+                text_input_bytes: 100_000,
+                text_scalars: 100_000,
+                normalized_scalars: 100_000,
+                unit_edges: 100_000,
+                value_occurrences: 100_000,
+            },
+            Cancel::new(),
+        );
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 24,
+                builder_bytes: 1 << 24,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for system in [&source, &bare] {
             let state = &system.initial_base[0];
             let population = DeclarationKey {
@@ -677,11 +547,13 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             .expect("raw field evidence")
             .population()
             .is_some());
-            let row = super::walk::rows_of(system, state.state())
-                .expect("original native row")
-                .into_iter()
-                .next()
-                .expect("actual receiver");
+            let row = super::key_purpose_tests::with_context(|ctx| {
+                super::walk::rows_of(system, state.state(), ctx)
+            })
+            .expect("original native row")
+            .into_iter()
+            .next()
+            .expect("actual receiver");
             let operation = super::application::OperationRef {
                 declaring: row.type_id().clone(),
                 name: "touch",
@@ -689,7 +561,7 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             };
             let mut zero = super::walk::CandidateCount::new(0);
             assert!(system
-                .apply_operation(state, &operation, &|_| true, &mut zero)
+                .apply_operation(state, &operation, &|_| true, &mut zero, &mut ctx)
                 .is_err());
             assert_eq!(
                 zero.used(),
@@ -698,7 +570,7 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             );
             let mut candidates = super::walk::CandidateCount::new(100);
             let result = system
-                .apply_operation(state, &operation, &|_| true, &mut candidates)
+                .apply_operation(state, &operation, &|_| true, &mut candidates, &mut ctx)
                 .expect("actual native application/clauses");
             assert!(result.findings.is_empty());
             assert_eq!(

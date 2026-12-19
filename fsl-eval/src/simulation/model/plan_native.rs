@@ -7,7 +7,11 @@ use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
-use super::{encode, frames, Application, ModelSimState, ModelSystem, PendingPackageForm};
+use super::key_budget::KeyAdmission;
+use super::{
+    encode, frames, Application, ModelKeyError, ModelSimState, ModelSystem, PendingPackageForm,
+};
+use crate::context::EvalContext;
 
 impl ModelSystem<'_> {
     /// Check the authentic initial state against the original selected plan's
@@ -21,6 +25,7 @@ impl ModelSystem<'_> {
         shape: &'a filament_checked::model::plan::PlanShape,
         bounds: &[(filament_checked::key::DeclarationKey, u64)],
         states: &[ModelSimState],
+        ctx: &EvalContext<'_>,
     ) -> Result<
         Option<(
             &'a filament_checked::model::plan::PlanPopulation,
@@ -29,21 +34,12 @@ impl ModelSystem<'_> {
         )>,
         crate::automaton::PolicyStateError,
     > {
-        use crate::automaton::{fund_plan_matrix, PolicyStateError};
+        use crate::automaton::PolicyStateError;
         use filament_checked::key::DeclarationKey;
 
         let same = |left: &DeclarationKey, right: &DeclarationKey| {
-            fund_plan_matrix(self, |admission, _| {
-                admission.work(1)?;
-                let compared = left
-                    .package
-                    .len()
-                    .min(right.package.len())
-                    .saturating_add(left.node.len().min(right.node.len()));
-                admission.work(u64::try_from(compared).unwrap_or(u64::MAX))?;
-                Ok::<_, filament_exact::ReservationDenied>(left == right)
-            })?
-            .map_err(PolicyStateError::from)
+            ctx.bounds().poll().map_err(PolicyStateError::from)?;
+            Ok::<_, PolicyStateError>(left == right)
         };
         for (key, maximum) in bounds {
             let mut declared = None;
@@ -78,6 +74,7 @@ impl ModelSystem<'_> {
         declaring: &EffectiveId,
         operation: &str,
         result_type: &ValueType,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Vec<Value>>, PendingPackageForm> {
         use crate::value::plan_nodes::ReaderNode;
         let Some(input) = self.input.package_owner() else {
@@ -92,8 +89,7 @@ impl ModelSystem<'_> {
             {
                 continue;
             }
-            let projected =
-                input.project_plan_postcondition(entry, &mut self.evaluation_meter())?;
+            let projected = input.project_plan_postcondition(entry, ctx)?;
             let Some((_, result_slot)) = projected
                 .parameters()
                 .iter()
@@ -110,57 +106,48 @@ impl ModelSystem<'_> {
     }
 }
 
-/// Construct the native invocation on the current plan's identity and scalar
-/// allowances before the visitor can begin the operation's semantic work.
+/// Construct the native invocation on the current plan's identity and the
+/// route's value and storage bounds before the visitor can begin the
+/// operation's semantic work.
 pub(super) fn plan_transition(
     system: &ModelSystem<'_>,
     application: &Application,
     receiver: &ObjectReference,
     arguments: &[(String, Value)],
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelTransition, crate::automaton::PolicyStateError> {
-    use super::{ModelKeyError, SingleOwnerRunBudget};
-    use crate::automaton::{fund_plan_matrix, PolicyStateError};
+    use crate::automaton::PolicyStateError;
     use filament_semantic_value::model_transition::TransitionFundingRefusal;
-    use fsl_eval_kernel::policy_budget::Budget;
 
     let identity = system.identity_limits();
     let limits = CanonicalLimits::new(identity.input_bytes);
-    let (operation, mut texts) = {
-        let mut admitted = system.evaluation_meter();
-        let storage = Budget::<PolicyStateError>::new(&mut admitted);
-        let operation = storage.text(&application.text)?;
-        let mut texts = Vec::new();
-        storage.growth(&mut texts, arguments.len())?;
-        (operation, texts)
-    };
-    let result = fund_plan_matrix(system, |budget, cancel| {
-        let mut encoding = SingleOwnerRunBudget::new(budget);
-        let receiver = encode::bounded::reference_text(receiver, identity, &mut encoding, cancel)?;
-        for (_, value) in arguments {
-            texts.push(encode::bounded::value_text(
-                value,
-                system.typing(),
-                identity,
-                &mut encoding,
-                cancel,
-            )?);
-        }
-        ModelTransition::new_with_funding(
-            operation,
-            Some(receiver),
-            texts,
-            limits,
-            &mut |requested| {
-                budget.permit_key_allocation(requested).map_err(ModelKeyError::from)
-            },
-        )
-        .map_err(|original| match original {
+    let admission = KeyAdmission::new(ctx);
+    admission
+        .reserve(application.text.len())
+        .map_err(PolicyStateError::NativeKey)?;
+    let operation = application.text.clone();
+    let mut texts = Vec::new();
+    admission
+        .grow(&mut texts, arguments.len())
+        .map_err(PolicyStateError::NativeKey)?;
+    let receiver = encode::bounded::reference_text(receiver, identity, ctx)
+        .map_err(PolicyStateError::NativeKey)?;
+    for (_, value) in arguments {
+        texts.push(
+            encode::bounded::value_text(value, system.typing(), identity, ctx)
+                .map_err(PolicyStateError::NativeKey)?,
+        );
+    }
+    ModelTransition::new_with_funding(operation, Some(receiver), texts, limits, &mut |requested| {
+        admission.reserve(requested)
+    })
+    .map_err(|original| {
+        PolicyStateError::NativeKey(match original {
             TransitionFundingRefusal::Caller(original) => original,
             TransitionFundingRefusal::Invalid(original) => ModelKeyError::Transition(original),
             TransitionFundingRefusal::Identity(original) => {
                 ModelKeyError::TransitionIdentity(original)
             }
         })
-    })?;
-    result.map_err(PolicyStateError::NativeKey)
+    })
 }

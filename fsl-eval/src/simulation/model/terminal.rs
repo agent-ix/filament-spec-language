@@ -15,13 +15,13 @@ use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use super::input::{ModelTerminalDeclaration, TerminalWhen};
-use filament_exact::Meter;
 use filament_semantic_value::location::ExpressionLocation;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
-use super::walk::{exhausted, stop, walk_of};
+use super::walk::{stop, stopped, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionStop;
 use crate::temporal::UndefinedCause;
 
 /// The model a `terminal` declaration is on, named by its selection
@@ -156,8 +156,8 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// `resource_exhausted`/`insufficient-next-charge` naming the evaluation
-    /// meter when `P`'s evaluation exhausts it;
+    /// The kernel stop, with its observed cause, when `P`'s evaluation reaches
+    /// a value limit or is cancelled;
     /// `runtime_invariant`/`established-invariant-broken` when the state
     /// cannot be observed or the evaluator faults.
     #[implements("FR-124-AC-11", "FR-168-AC-16")]
@@ -165,6 +165,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         has_successor: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<TerminalClass, ExpansionStop> {
         if has_successor {
             return Ok(TerminalClass::NotTerminal);
@@ -191,16 +192,18 @@ impl ModelSystem<'_> {
         {
             match terminal.declaration {
                 ModelTerminalDeclaration::Any => return Ok(TerminalClass::Intended),
-                ModelTerminalDeclaration::When(predicate) => match self.read(state, predicate)? {
-                    Reading::True => return Ok(TerminalClass::Intended),
-                    Reading::False => {}
-                    Reading::Undefined(cause) => {
-                        undefined.get_or_insert((terminal.model.clone(), cause));
+                ModelTerminalDeclaration::When(predicate) => {
+                    match self.read(state, predicate, ctx)? {
+                        Reading::True => return Ok(TerminalClass::Intended),
+                        Reading::False => {}
+                        Reading::Undefined(cause) => {
+                            undefined.get_or_insert((terminal.model.clone(), cause));
+                        }
+                        Reading::Refused => {
+                            refused.get_or_insert_with(|| terminal.model.clone());
+                        }
                     }
-                    Reading::Refused => {
-                        refused.get_or_insert_with(|| terminal.model.clone());
-                    }
-                },
+                }
             }
         }
         Ok(if let Some(model) = refused {
@@ -213,14 +216,15 @@ impl ModelSystem<'_> {
     }
 
     /// `predicate` at `state`: each conforming object in ascending
-    /// reference order, each with a fresh meter. A false object outweighs
+    /// reference order, each under the one context. A false object outweighs
     /// undefined objects. A predicate without `self` is read once.
     fn read(
         &self,
         state: &ModelSimState,
         predicate: TerminalWhen<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Reading, ExpansionStop> {
-        let walk = walk_of(self, state, None)?;
+        let walk = walk_of(self, state, None, ctx)?;
         let mut objects: Vec<_> = if let Some(context) = predicate.context() {
             walk.rows
                 .iter()
@@ -243,7 +247,7 @@ impl ModelSystem<'_> {
                     predicate,
                     &walk.observation.environment,
                     object,
-                    &mut Meter::new(self.meter),
+                    &mut **walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(evaluation.outcome, evaluation.location.as_ref()) {
@@ -257,10 +261,8 @@ impl ModelSystem<'_> {
                         undefined.get_or_insert(cause);
                         continue;
                     }
-                    if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                        return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                            incomplete.limit_kind,
-                        )));
+                    if let ClauseOutcome::KernelStopped(kernel) = outcome {
+                        return Err(stopped(kernel));
                     }
                     return Ok(Reading::Refused);
                 }
