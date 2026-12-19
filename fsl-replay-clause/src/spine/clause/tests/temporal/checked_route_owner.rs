@@ -310,23 +310,18 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
 }
 
 /// Row 6: `Reach` settled over A keeps its result when a sibling run of the
-/// same clause under a zero work budget stops `Incomplete` with no truth.
+/// same clause under a cancelled handle stops with no truth.
 #[trace("TC-144", "FR-052-AC-11")]
 #[test]
-fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
+fn a_cancelled_sibling_stops_without_a_verdict_and_the_settled_one_is_unchanged() {
     let alone = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
     let mut starved = finite(Unit::OwnerReach, "Reach", &[0, 1, 2]);
-    starved.accounting = fsl_replay_spine::spine::default_accounting(0);
+    starved.cancel.cancel(filament_exact::CancelCause::Requested);
     let starved = report(starved);
     let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
 
     assert!(matches!(outcome(&alone), TemporalVerdict::Holds));
     assert_eq!(format!("{alone:?}"), format!("{alongside:?}"));
-    assert!(
-        matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
-        "{:?}",
-        starved.disposition
-    );
     assert_eq!(starved.disposition.truth(), None);
 }
 

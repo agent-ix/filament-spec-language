@@ -122,11 +122,11 @@ fn a_false_activation_before_a_refused_condition_is_the_result() {
 fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
     let compiled = compiled();
     let evaluation = filament_eval::Evaluation {
-        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Refused(
-            filament_exact::Refusal::CheckedInvariant {
+        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(filament_exact::Stop::Semantic(
+            filament_exact::SemanticStop::Refused(filament_exact::Refusal::CheckedInvariant {
                 cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
-            },
-        )),
+            }),
+        ))),
         location: None,
         losses: Vec::new(),
         frame_depth: 0,
@@ -141,7 +141,8 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
         decisive: None,
         captures: Vec::new(),
     };
-    let mut meter = filament_exact::Meter::new(fsl_replay_base::test_support::scalar_limits());
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (disposition, refused_at) = crate::spine::clause::temporal::observed_disposition(
         observed.stopped,
         observed.result,

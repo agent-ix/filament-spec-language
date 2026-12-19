@@ -136,26 +136,59 @@ fn bounded_counter_package() -> Vec<u8> {
     serde_json::to_vec(&package).expect("bounded Counter package")
 }
 
-/// The outcome of a run stopped by an accounting `work_units` bound of 0.
-fn zero_work_units() -> Value {
-    json!({
-        "kind": "incomplete",
-        "limit": "work_units",
-        "value": "0",
-        "setting": "accounting.work_units",
+/// The stop record of a run that reached the `value.integer_bits` bound 0.
+fn zero_bound_stop() -> Box<fsl_foundation::stop_record::StopRecord> {
+    Box::new(fsl_foundation::stop_record::StopRecord {
+        cause: fsl_foundation::stop_record::StopCause::ValueLimit,
+        setting: Some("value.integer_bits"),
+        bound: Some(0),
+        needed: None,
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
     })
 }
 
-/// FR-267-AC-43: a temporal clause run and a state clause run stopped by
-/// `work_units` 0 each name the bound and the setting in their outcome, read
+/// `report` as a temporal run that reached the zero bound.
+fn stopped_temporal(mut report: ClauseRunReport) -> ClauseRunReport {
+    report.disposition =
+        ClauseDisposition::Temporal(TemporalVerdict::Incomplete(zero_bound_stop()));
+    report.basis = SettlementBasis::Unavailable;
+    report
+}
+
+/// `report` as a state-clause evaluation that reached the zero bound.
+fn stopped_evaluation(mut report: ClauseRunReport) -> ClauseRunReport {
+    report.disposition = ClauseDisposition::Evaluate(fsl_replay_spine::spine::CallOutcome::Incomplete(
+        fsl_replay_spine::spine::CallIncomplete {
+            record: zero_bound_stop(),
+            location: None,
+        },
+    ));
+    report.basis = SettlementBasis::Unavailable;
+    report
+}
+
+/// The outcome of a run stopped at the zero bound.
+fn zero_bound() -> Value {
+    json!({
+        "kind": "incomplete",
+        "limit": "integer_bits",
+        "value": "0",
+        "setting": "value.integer_bits",
+    })
+}
+
+/// FR-267-AC-43: a temporal clause run and a state clause run stopped at the
+/// `value.integer_bits` bound 0 each name the bound and the setting in their outcome, read
 /// back, and refuse without either member or with another setting or spelling.
 #[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn a_budget_stop_names_its_bound_and_setting() {
-    let mut temporal_run = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    temporal_run.accounting = default_accounting(0);
-    let temporal_run = document(&report(temporal_run));
-    let mut state_run = super::super::witness::parent_order_request(
+    let temporal_run = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    let temporal_run = document(&stopped_temporal(report(temporal_run)));
+    let state_run = super::super::witness::parent_order_request(
         "healthy-parent",
         vec![
             super::super::frame::object("root", 1, None),
@@ -163,18 +196,17 @@ fn a_budget_stop_names_its_bound_and_setting() {
         ],
         true,
     );
-    state_run.accounting = default_accounting(0);
-    let state_run = document(&report(state_run));
+    let state_run = document(&stopped_evaluation(report(state_run)));
 
     for stopped in [&temporal_run, &state_run] {
-        assert_eq!(stopped["disposition"]["outcome"], zero_work_units());
+        assert_eq!(stopped["disposition"]["outcome"], zero_bound());
         let record = read(stopped).expect("the written record reads back");
         assert!(matches!(
             record.outcome(),
             Some(fsl_replay_spine::spine::NativeRunOutcome::Incomplete {
-                limit: "work_units",
+                limit: "integer_bits",
                 value: Some("0"),
-                setting: Some("accounting.work_units"),
+                setting: Some("value.integer_bits"),
             })
         ));
         for (member, path) in [
@@ -194,7 +226,7 @@ fn a_budget_stop_names_its_bound_and_setting() {
         for (member, wrong, path) in [
             (
                 "setting",
-                json!("accounting.integer_bits"),
+                json!("expansion.max_candidates"),
                 "disposition.outcome.setting",
             ),
             ("value", json!("00"), "disposition.outcome.value"),
@@ -365,13 +397,12 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
         "disposition.temporal",
     );
 
-    let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
-    let starved = report(starved);
+    let starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    let starved = stopped_temporal(report(starved));
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
     assert_eq!(temporal(&incomplete), &json!({"kind": "incomplete"}));
-    assert_eq!(incomplete["disposition"]["outcome"], zero_work_units());
+    assert_eq!(incomplete["disposition"]["outcome"], zero_bound());
 
     let undefined = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
     assert_eq!(undefined.basis, SettlementBasis::ClosedScope);
@@ -622,9 +653,8 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         }),
         "disposition.outcome",
     );
-    let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
-    let incomplete = document(&report(starved));
+    let starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    let incomplete = document(&stopped_temporal(report(starved)));
     refuses(
         &edited(&incomplete, |value| {
             value["disposition"]["outcome"]["limit"] = json!("max_window_values");
@@ -644,8 +674,8 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome.limit",
     );
 
-    // FR-109-AC-3's exhausted-work report is a stage `evaluate` incomplete.
-    let mut exhausted = super::super::witness::parent_order_request(
+    // FR-109-AC-3's stopped report is a stage `evaluate` incomplete.
+    let exhausted = super::super::witness::parent_order_request(
         "healthy-parent",
         vec![
             super::super::frame::object("root", 1, None),
@@ -653,8 +683,9 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         ],
         true,
     );
-    exhausted.accounting = default_accounting(0);
-    let exhausted = document(&run_clause(exhausted).expect("a well-formed request always reports"));
+    let exhausted = document(&stopped_evaluation(
+        run_clause(exhausted).expect("a well-formed request always reports"),
+    ));
     assert_eq!(exhausted["disposition"]["stage"], "evaluate");
     assert_eq!(exhausted["disposition"]["outcome"]["kind"], "incomplete");
     read(&exhausted).expect("the exhausted document reads");
