@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_contract_model::CheckedUseLocationSlot as UseSlot;
-use filament_exact::{Identifier, Integer, NodeKey, Rational, Value, ValueType};
+use filament_exact::{Integer, NodeKey, Rational, Stop, Value, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -34,6 +34,7 @@ use ix_trace_rs::implements;
 
 use super::use_capture::{CapturedLeaf, FormulaPart};
 use super::{fault, require_admitted, Binder, Binders, Lowering};
+use crate::check::exact_ops::Exact;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     Binding, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MemberTerm,
@@ -270,7 +271,7 @@ impl Lowering<'_> {
                 Vec::new(),
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(key)
     }
 
@@ -292,7 +293,7 @@ impl Lowering<'_> {
         let (over_name, over_type) = clause.over();
         let over_type = self.binder_type(over_type, None, &over_at)?;
         let over = self.parameter(over_name, 0, over_type.clone(), &over_at)?;
-        self.record(over_type.clone(), OccurrenceRole::Type, over_at);
+        self.record(over_type.clone(), OccurrenceRole::Type, over_at)?;
         let scope = [Binder {
             slot: 0,
             parameter: over.clone().into(),
@@ -309,7 +310,7 @@ impl Lowering<'_> {
             Some((trigger_name, _)) => {
                 let trigger_at = at(TemporalSite::Trigger);
                 let trigger = self.parameter(trigger_name, 1, over_type.clone(), &trigger_at)?;
-                self.record(over_type.clone(), OccurrenceRole::Type, trigger_at);
+                self.record(over_type.clone(), OccurrenceRole::Type, trigger_at)?;
                 parameters.push(trigger.clone());
                 scope.push(Binder {
                     slot: 1,
@@ -342,7 +343,7 @@ impl Lowering<'_> {
             let declared = self.binder_type(declared, None, &at_name)?;
             let level = first_capture + index;
             let capture = self.parameter(name, level, declared.clone(), &at_name)?;
-            self.record(declared.clone(), OccurrenceRole::Type, at_name);
+            self.record(declared.clone(), OccurrenceRole::Type, at_name)?;
             capture_terms.push(GroupMember::Binding(Binding::new(name, term.term)));
             parameters.push(capture.clone());
             scope.push(Binder {
@@ -431,8 +432,11 @@ impl Lowering<'_> {
                     let location = at(TemporalSite::Fairness(source));
                     let operation = constraint.operation();
                     let declaration = self.object_node(operation.declaring_type(), &location)?;
-                    let name = Identifier::new(operation.name().to_owned())
-                        .map_err(|_| stage_fault(&location, "fairness-operation-named"))?;
+                    let name = self.stage_identifier(
+                        operation.name(),
+                        &location,
+                        "fairness-operation-named",
+                    )?;
                     (
                         constraint.kind(),
                         constraint.granularity(),
@@ -477,9 +481,11 @@ impl Lowering<'_> {
                                         stage_fault(&location, "branch-fairness-node-emitted")
                                     })
                                     .and_then(|node| require_admitted(node, &location))?,
-                                branch: Identifier::new(branch.clone()).map_err(|_| {
-                                    stage_fault(&location, "branch-fairness-label-valid")
-                                })?,
+                                branch: self.stage_identifier(
+                                    branch,
+                                    &location,
+                                    "branch-fairness-label-valid",
+                                )?,
                             }
                         }
                         CheckedProtocolTarget::CompensationTemplate { index } => {
@@ -663,8 +669,8 @@ impl Lowering<'_> {
                 } => (
                     unary_identity(*operator),
                     Some(
-                        temporal_interval(interval.as_ref(), input.tick_intervals)
-                            .map_err(|fault| stage_fault(&location, fault.invariant()))?,
+                        temporal_interval(interval.as_ref(), input.tick_intervals, self.exact())
+                            .map_err(|failure| failure.refusal(&location))?,
                     ),
                     vec![operand(*only)?],
                 ),
@@ -676,8 +682,8 @@ impl Lowering<'_> {
                 } => (
                     binary_identity(*operator),
                     Some(
-                        temporal_interval(interval.as_ref(), input.tick_intervals)
-                            .map_err(|fault| stage_fault(&location, fault.invariant()))?,
+                        temporal_interval(interval.as_ref(), input.tick_intervals, self.exact())
+                            .map_err(|failure| failure.refusal(&location))?,
                     ),
                     vec![operand(*left)?, operand(*right)?],
                 ),
@@ -813,10 +819,13 @@ impl Lowering<'_> {
                 if !model_owned {
                     self.unit_nodes(unit.clone(), location)?;
                 }
+                let exact = self.exact();
+                let copy =
+                    |bound: &Rational| exact.copy_rational(bound).map_err(super::stopped(location));
                 (
                     "duration",
-                    LeafTerm::literal(unit.clone(), LiteralValue::Quantity(lower.clone())),
-                    LeafTerm::literal(unit.clone(), LiteralValue::Quantity(upper.clone())),
+                    LeafTerm::literal(unit.clone(), LiteralValue::Quantity(copy(lower)?)),
+                    LeafTerm::literal(unit.clone(), LiteralValue::Quantity(copy(upper)?)),
                 )
             }
         };
@@ -875,16 +884,27 @@ impl Lowering<'_> {
         };
         let term = match literal {
             Value::Integer(value) if rational => {
-                self.rational_literal(&Rational::from_integer(value.clone()), location)?
+                let value = self
+                    .exact()
+                    .of_integer(value)
+                    .map_err(super::stopped(location))?;
+                self.owned_rational_literal(value, location)?
             }
-            Value::Integer(value) => self.integer_literal(value.clone(), location)?,
+            Value::Integer(value) => {
+                let value = self.exact().copy(value).map_err(super::stopped(location))?;
+                self.integer_literal(value, location)?
+            }
             Value::Rational(value) => self.rational_literal(value, location)?,
             Value::Quantity(quantity) => {
                 let unit = match root.value_type() {
                     ValueType::Quantity(unit) => self.quantity_type(unit.clone(), location)?,
                     _ => return Ok(None),
                 };
-                LeafTerm::literal(unit, LiteralValue::Quantity(quantity.magnitude().clone()))
+                let magnitude = self
+                    .exact()
+                    .copy_rational(quantity.magnitude())
+                    .map_err(super::stopped(location))?;
+                LeafTerm::literal(unit, LiteralValue::Quantity(magnitude))
             }
             _ => return Ok(None),
         };
@@ -902,17 +922,29 @@ impl Lowering<'_> {
         self.captured_expression(condition.root, &mut binders)
     }
 
-    /// An exact rational literal typed at the builtin `Rational` node.
+    /// An exact rational literal typed at the builtin `Rational` node, a
+    /// copy of `value` under the stage's bounds.
     pub(super) fn rational_literal(
         &mut self,
         value: &Rational,
         location: &Location,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        let value = self
+            .exact()
+            .copy_rational(value)
+            .map_err(super::stopped(location))?;
+        self.owned_rational_literal(value, location)
+    }
+
+    /// The exact rational literal `value` typed at the builtin `Rational`
+    /// node.
+    fn owned_rational_literal(
+        &mut self,
+        value: Rational,
+        location: &Location,
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let rational = self.scalar("rational", location)?;
-        Ok(LeafTerm::literal(
-            rational,
-            LiteralValue::Rational(value.clone()),
-        ))
+        Ok(LeafTerm::literal(rational, LiteralValue::Rational(value)))
     }
 }
 
@@ -969,6 +1001,25 @@ impl TickProfileTimedInterval {
     }
 }
 
+/// Why a checked operator's interval has no FR-370 wire form.
+#[derive(Debug)]
+enum IntervalFailure {
+    /// A timed interval in a finite-window clause.
+    TickProfile(TickProfileTimedInterval),
+    /// The kernel stopped copying the interval's bounds.
+    Stopped(Stop),
+}
+
+impl IntervalFailure {
+    /// The refusal of the operator at `location`.
+    fn refusal(self, location: &Location) -> SemanticCheckRefusal {
+        match self {
+            Self::TickProfile(fault) => stage_fault(location, fault.invariant()),
+            Self::Stopped(stop) => crate::check::stage_exec::stop_refusal(location, &stop),
+        }
+    }
+}
+
 /// A checked operator's interval in the FR-370 wire form. A timed interval
 /// in a clause of the finite-window profile breaks an invariant of that
 /// profile's check (FR-326: only integral closed tick intervals) and is a
@@ -976,27 +1027,41 @@ impl TickProfileTimedInterval {
 fn temporal_interval(
     interval: Option<&CheckedInterval>,
     ticks: bool,
-) -> Result<Member, TickProfileTimedInterval> {
+    exact: Exact<'_>,
+) -> Result<Member, IntervalFailure> {
     Ok(match interval {
         None => Member::TemporalInterval { interval: None },
         Some(CheckedInterval::Steps(interval)) => Member::TemporalInterval {
             interval: Some(*interval),
         },
         Some(CheckedInterval::Timed(_)) if ticks => {
-            return Err(TickProfileTimedInterval);
+            return Err(IntervalFailure::TickProfile(TickProfileTimedInterval));
         }
-        Some(CheckedInterval::Timed(interval)) => timed_member(interval),
+        Some(CheckedInterval::Timed(interval)) => {
+            timed_member(interval, exact).map_err(IntervalFailure::Stopped)?
+        }
     })
 }
 
-/// A timed interval in its rational wire form.
-fn timed_member(interval: &filament_semantic_value::bound::TimedInterval) -> Member {
-    Member::TimedInterval(Box::new(TimedMember {
-        lower: interval.lower().clone(),
-        lower_closed: interval.lower_closed(),
-        upper: interval.upper().cloned(),
-        upper_closed: interval.upper_closed(),
-    }))
+/// A timed interval in its rational wire form, its bounds copied under
+/// `exact`.
+fn timed_member(
+    interval: &filament_semantic_value::bound::TimedInterval,
+    exact: Exact<'_>,
+) -> Result<Member, Stop> {
+    let lower = exact.copy_rational(interval.lower())?;
+    let upper = interval
+        .upper()
+        .map(|upper| exact.copy_rational(upper))
+        .transpose()?;
+    Ok(Member::TimedInterval(Box::new(TimedMember::new(
+        lower,
+        interval.lower_closed(),
+        upper,
+        interval.upper_closed(),
+        exact.bounds(),
+        exact.storage(),
+    )?)))
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

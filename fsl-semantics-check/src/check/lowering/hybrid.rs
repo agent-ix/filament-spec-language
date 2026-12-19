@@ -258,7 +258,7 @@ impl Lowering<'_> {
                         MemberTerm::binding("resets", BindingValue::Tuple(TupleTerm::new(resets))),
                     ]),
                 )?;
-                self.record(key.clone(), OccurrenceRole::Expression, transition_at);
+                self.record(key.clone(), OccurrenceRole::Expression, transition_at)?;
                 transitions.push(TupleMember::Leaf(LeafTerm::reference(key)));
             }
             let key = self.insert(
@@ -276,7 +276,7 @@ impl Lowering<'_> {
                     ),
                 ]),
             )?;
-            self.record(key.clone(), OccurrenceRole::Declaration, mode_at);
+            self.record(key.clone(), OccurrenceRole::Declaration, mode_at)?;
             modes.push(key);
         }
 
@@ -329,7 +329,7 @@ impl Lowering<'_> {
             Some(vec![model.name.clone()]),
             BodyTerm::aggregate(members),
         )?;
-        self.record(key.clone(), OccurrenceRole::Declaration, declared);
+        self.record(key.clone(), OccurrenceRole::Declaration, declared)?;
         Ok(LoweredHybridModel {
             key,
             variables,
@@ -511,7 +511,7 @@ impl Lowering<'_> {
                 Vec::new(),
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(key)
     }
 
@@ -623,9 +623,12 @@ impl Lowering<'_> {
                     arguments.reverse();
                     children.reverse();
                     let member = match interval {
-                        Some(interval) => {
-                            Some(interval_member(claim.profile, interval.as_ref(), location)?)
-                        }
+                        Some(interval) => Some(interval_member(
+                            claim.profile,
+                            interval.as_ref(),
+                            location,
+                            self.exact(),
+                        )?),
                         None => None,
                     };
                     // FSpec FR-322 "Authored temporal interval members": a
@@ -787,15 +790,19 @@ impl Lowering<'_> {
                     }
                     HybridTerm::Constant(value) => {
                         let ty = self.scalar("rational", location)?;
+                        let value = self
+                            .exact()
+                            .copy_rational(value)
+                            .map_err(super::stopped(location))?;
                         let key = self.insert(
                             location,
                             NodeTag::Value,
                             "literal",
                             Some(ty.clone()),
                             None,
-                            BodyTerm::literal(ty, LiteralValue::Rational(value.clone())),
+                            BodyTerm::literal(ty, LiteralValue::Rational(value)),
                         )?;
-                        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+                        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
                         let leaf = CapturedLeaf::atomic(LeafTerm::reference(key));
                         done.push((leaf, TermKind::Real));
                     }
@@ -809,7 +816,7 @@ impl Lowering<'_> {
                             None,
                             BodyTerm::literal(ty, LiteralValue::Boolean(*value)),
                         )?;
-                        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+                        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
                         let leaf = CapturedLeaf::atomic(LeafTerm::reference(key));
                         done.push((leaf, TermKind::Boolean));
                     }
@@ -1023,17 +1030,31 @@ fn interval_member(
     profile: TemporalProfile,
     interval: Option<&HybridInterval>,
     location: &Location,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<Member, SemanticCheckRefusal> {
     let Some(interval) = interval else {
         return Ok(Member::TemporalInterval { interval: None });
     };
     if profile == TemporalProfile::Timed {
-        return Ok(Member::TimedInterval(Box::new(TimedMember {
-            lower: interval.lower.clone(),
-            lower_closed: !interval.lower_open,
-            upper: interval.upper.clone(),
-            upper_closed: interval.upper.is_some() && !interval.upper_open,
-        })));
+        let timed = || -> Result<TimedMember, filament_exact::Stop> {
+            let lower = exact.copy_rational(&interval.lower)?;
+            let upper = interval
+                .upper
+                .as_ref()
+                .map(|upper| exact.copy_rational(upper))
+                .transpose()?;
+            TimedMember::new(
+                lower,
+                !interval.lower_open,
+                upper,
+                interval.upper.is_some() && !interval.upper_open,
+                exact.bounds(),
+                exact.storage(),
+            )
+        };
+        return Ok(Member::TimedInterval(Box::new(
+            timed().map_err(super::stopped(location))?,
+        )));
     }
     let whole = |value: &filament_exact::Rational| {
         value

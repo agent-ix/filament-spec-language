@@ -49,7 +49,7 @@ impl Lowering<'_> {
             return Err(unkeyable());
         };
         let self_type = self.type_node(receiver, &at)?;
-        self.record(self_type.clone(), OccurrenceRole::Type, at.clone());
+        self.record(self_type.clone(), OccurrenceRole::Type, at.clone())?;
         let parameter = self.parameter(name, 0, self_type.clone(), &at)?;
         // The declaring type's own model node: a composite's receiver type
         // is that node; an object's receiver is a reference to it.

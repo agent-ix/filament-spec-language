@@ -176,7 +176,7 @@ impl Lowering<'_> {
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let key = node(self)?;
         if !self.occurrences.has(key.clone()) {
-            self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+            self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
         }
         Ok(key)
     }
@@ -243,7 +243,7 @@ impl Lowering<'_> {
         for (level, (name, value_type)) in row.parameters.iter().enumerate() {
             let type_key = self.binder_type(value_type, None, &location)?;
             let key = self.parameter(name, level, type_key.clone(), &location)?;
-            self.record(type_key.clone(), OccurrenceRole::Type, location.clone());
+            self.record(type_key.clone(), OccurrenceRole::Type, location.clone())?;
             self.record_binder(
                 BinderSite {
                     binder: location.clone(),
@@ -313,7 +313,7 @@ impl Lowering<'_> {
                 binding.anchor.clone(),
                 OccurrenceRole::Anchor,
                 location.clone(),
-            );
+            )?;
         }
         Ok(binding.anchor)
     }

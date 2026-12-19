@@ -3140,7 +3140,7 @@ impl<'a> Lowering<'a> {
         for (declaration, location) in declarations {
             let key = self.model_node(&declaration, &location)?;
             if !self.occurrences.has(key.clone()) {
-                self.record(key, OccurrenceRole::Generated, location);
+                self.record(key, OccurrenceRole::Generated, location)?;
             }
         }
         Ok(())
@@ -3454,7 +3454,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for field in fields {
             let type_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location);
+            self.record_selected_model_type(&type_node, &source_location)?;
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), type_node);
         }
@@ -3486,7 +3486,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for (position, value_type) in positions.iter().enumerate() {
             let type_node = self.type_node(value_type, &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location);
+            self.record_selected_model_type(&type_node, &source_location)?;
             self.source_value_member_nodes
                 .insert((key.clone(), position.to_string()), type_node);
         }
@@ -3515,7 +3515,7 @@ impl<'a> Lowering<'a> {
         for attribute in attributes.iter() {
             let field = attribute.field();
             let value_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&value_node, &source_location);
+            self.record_selected_model_type(&value_node, &source_location)?;
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), value_node);
         }
@@ -3523,7 +3523,7 @@ impl<'a> Lowering<'a> {
         for operation in scope.operations().declared_by(effective) {
             for (parameter, value_type) in operation.parameters() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location);
+                self.record_selected_model_type(&value_node, &source_location)?;
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     value_node,
@@ -3531,7 +3531,7 @@ impl<'a> Lowering<'a> {
             }
             if let Some(value_type) = operation.result() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location);
+                self.record_selected_model_type(&value_node, &source_location)?;
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), value_node);
             }
@@ -3541,14 +3541,19 @@ impl<'a> Lowering<'a> {
 
     /// Keep one generated value-type occurrence at the real model-selection
     /// site. Several retained members can share the same type node.
-    fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
+    fn record_selected_model_type(
+        &mut self,
+        key: &NodeKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
         if self
             .occurrences
             .first_origin(key, OccurrenceRole::Generated, |at| at == location)
             .is_none()
         {
-            self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+            self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
         }
+        Ok(())
     }
 
     /// Root one checked object in the unit's source model. The placeholder is
@@ -3592,7 +3597,7 @@ impl<'a> Lowering<'a> {
             declaration.clone(),
         )
         .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
-        self.record(key.clone(), OccurrenceRole::Declaration, location.clone());
+        self.record(key.clone(), OccurrenceRole::Declaration, location.clone())?;
 
         let effective = model
             .object_type_id(declaration)
@@ -3653,7 +3658,7 @@ impl<'a> Lowering<'a> {
         for operation in scope.operations().declared_by(effective.clone()) {
             for (parameter, value_type) in operation.parameters() {
                 let node = self.type_node(value_type, location)?;
-                self.record(node.clone(), OccurrenceRole::Generated, location.clone());
+                self.record(node.clone(), OccurrenceRole::Generated, location.clone())?;
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     node,
@@ -3661,7 +3666,7 @@ impl<'a> Lowering<'a> {
             }
             if let Some(value_type) = operation.result() {
                 let node = self.type_node(value_type, location)?;
-                self.record(node.clone(), OccurrenceRole::Generated, location.clone());
+                self.record(node.clone(), OccurrenceRole::Generated, location.clone())?;
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), node);
             }
@@ -3720,7 +3725,7 @@ impl<'a> Lowering<'a> {
                     key.clone(),
                     OccurrenceRole::Declaration,
                     type_declaration(name.as_str()),
-                );
+                )?;
             }
             return Ok(key);
         }
@@ -3847,7 +3852,7 @@ impl<'a> Lowering<'a> {
             // A relationship has no checked value or frame occurrence to
             // anchor it. Record its generated model root at the selected
             // model declaration span so emission can resolve provenance.
-            self.record(key, OccurrenceRole::Generated, location);
+            self.record(key, OccurrenceRole::Generated, location)?;
         }
         Ok(())
     }
@@ -3875,7 +3880,7 @@ impl<'a> Lowering<'a> {
         }
         for (variant, location) in declarations {
             let key = self.variant_type_nodes(&variant, &location)?;
-            self.record(key, OccurrenceRole::Generated, location);
+            self.record(key, OccurrenceRole::Generated, location)?;
         }
         Ok(())
     }
@@ -3909,7 +3914,7 @@ impl<'a> Lowering<'a> {
                 .node(key.clone())
                 .is_some_and(|node| matches!(node.owner(), Some(Owner::Source(_))))
             {
-                self.record(key, OccurrenceRole::Generated, location);
+                self.record(key, OccurrenceRole::Generated, location)?;
             }
         }
         Ok(())
@@ -4140,7 +4145,7 @@ impl<'a> Lowering<'a> {
         let site = type_declaration(&bound_origin(&bound.label));
         let node = self.population_type(near, Some(bound.maximum), reachability)?;
         if self.bound_sites.insert((bound.label.clone(), node.clone())) {
-            self.record(node.clone(), OccurrenceRole::Type, site);
+            self.record(node.clone(), OccurrenceRole::Type, site)?;
         }
         Ok(node)
     }
@@ -4504,9 +4509,9 @@ impl<'a> Lowering<'a> {
                     // it at the `model` declaration that selects its package,
                     // as a model record is.
                     Some(alias) => {
-                        self.record(key, OccurrenceRole::Generated, type_declaration(&alias));
+                        self.record(key, OccurrenceRole::Generated, type_declaration(&alias))?;
                     }
-                    None => self.record(key, OccurrenceRole::Declaration, site),
+                    None => self.record(key, OccurrenceRole::Declaration, site)?,
                 }
             }
         }

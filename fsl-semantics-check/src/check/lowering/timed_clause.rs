@@ -156,7 +156,7 @@ impl Lowering<'_> {
             body,
         )?;
         if !self.claim_constraints.iter().any(|held| held.node == node) {
-            self.record(node.clone(), OccurrenceRole::Expression, location.clone());
+            self.record(node.clone(), OccurrenceRole::Expression, location.clone())?;
             self.claim_constraints.push(ClaimConstraint {
                 place,
                 owner: input.owner.clone(),
@@ -668,7 +668,7 @@ impl Lowering<'_> {
                             &crate::check::timed_model::clock_selector_site(&context, *span),
                         );
                         let key = self.slot_literal_node(*index, &site)?;
-                        self.record(key.clone(), OccurrenceRole::Generated, site);
+                        self.record(key.clone(), OccurrenceRole::Generated, site)?;
                         Ok(key)
                     }
                     ClockSlotRef::Family => {
@@ -726,7 +726,7 @@ impl Lowering<'_> {
                 vec![MemberTerm::Leaf(LeafTerm::reference(owner))],
             )?;
             let field_type = self.type_node(&ValueType::Reference(next.clone()), location)?;
-            self.record(field_type.clone(), OccurrenceRole::Type, location.clone());
+            self.record(field_type.clone(), OccurrenceRole::Type, location.clone())?;
             let name = super::identifier(name.as_str(), location, self.exact())?;
             let read = self.typed_application(
                 location,
@@ -756,7 +756,7 @@ impl Lowering<'_> {
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let self_type = self.type_node(&ValueType::Reference(context), location)?;
-        self.record(self_type.clone(), OccurrenceRole::Type, location.clone());
+        self.record(self_type.clone(), OccurrenceRole::Type, location.clone())?;
         self.parameter("self", 0, self_type, location)
     }
 
@@ -780,7 +780,7 @@ impl Lowering<'_> {
                 continue;
             }
             let semantic_type = self.binder_type(value_type, None, site)?;
-            self.record(semantic_type.clone(), OccurrenceRole::Type, site.clone());
+            self.record(semantic_type.clone(), OccurrenceRole::Type, site.clone())?;
             let parameter = self.parameter(name, slot, semantic_type.clone(), site)?;
             scope.push(Binder {
                 slot,
@@ -811,7 +811,7 @@ impl Lowering<'_> {
             literal.clone(),
             OccurrenceRole::Expression,
             location.clone(),
-        );
+        )?;
         self.boolean_expression(literal, location)
     }
 
@@ -1114,20 +1114,21 @@ impl Lowering<'_> {
             )?;
             // The writer keys the place by its content under the ordinal the
             // checker gave it (`timed_node_ordinal`).
-            let settled = operands.and_then(|operands| {
-                crate::check::derived_node_key(
+            if let Some(operands) = operands {
+                let exact = self.exact();
+                let settled = crate::check::derived_node_key(
                     &self.package_name,
                     NodeTag::TimedModel,
                     "clock_place",
                     operands,
                     crate::check::timed_node_ordinal("clock_place", node.ordinal()),
+                    exact.bounds(),
+                    exact.storage(),
                 )
-                .ok()
-            });
-            if let Some(settled) = settled {
+                .map_err(super::stopped(location))?;
                 self.place_final.insert(node.clone(), settled);
             }
-            self.record(node.clone(), OccurrenceRole::Expression, location.clone());
+            self.record(node.clone(), OccurrenceRole::Expression, location.clone())?;
             self.timed_places.push(TimedPlace {
                 owner: clock.owner(),
                 path: clock.path().to_vec(),
@@ -1396,7 +1397,7 @@ impl Lowering<'_> {
             wrapped.clone(),
             OccurrenceRole::Expression,
             location.clone(),
-        );
+        )?;
         Ok(wrapped)
     }
 }

@@ -363,7 +363,7 @@ impl Lowering<'_> {
             ),
         )?;
         for clause in post_set.declarations() {
-            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone());
+            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone())?;
         }
         Ok(())
     }
@@ -478,7 +478,7 @@ impl Lowering<'_> {
             ),
         )?;
         for clause in set.declarations() {
-            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone());
+            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone())?;
         }
         built.clauses.insert((kind, keys), key.clone());
         Ok(key)
