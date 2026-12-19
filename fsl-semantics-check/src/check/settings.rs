@@ -13,7 +13,6 @@ pub fn checking_bounds(limits: &CheckingLimits) -> Vec<(Setting, u64)> {
     vec![
         (Setting::S3Nodes, limits.nodes()),
         (Setting::S3InputBytes, limits.input_bytes()),
-        (Setting::S3WorkUnits, limits.work_budget()),
         (Setting::S3RationalBits, limits.rational_bits()),
     ]
 }
@@ -25,7 +24,6 @@ pub fn set_checking_bound(limits: &mut CheckingLimits, setting: Setting, bound: 
     match setting {
         Setting::S3Nodes => *limits = limits.with_nodes(bound),
         Setting::S3InputBytes => *limits = limits.with_input_bytes(bound),
-        Setting::S3WorkUnits => *limits = limits.with_work_budget(bound),
         Setting::S3RationalBits => *limits = limits.with_rational_bits(bound),
         _ => return false,
     }
@@ -34,10 +32,7 @@ pub fn set_checking_bound(limits: &mut CheckingLimits, setting: Setting, bound: 
 
 /// Every field of `limits` with its setting and bound.
 pub fn environment_bounds(limits: &TypeEnvironmentLimits) -> Vec<(Setting, u64)> {
-    vec![
-        (Setting::EnvironmentAncestorSteps, limits.ancestor_steps),
-        (Setting::EnvironmentWorkUnits, limits.work_units),
-    ]
+    vec![(Setting::EnvironmentAncestorSteps, limits.ancestor_steps)]
 }
 
 /// Set the field of `limits` that `setting` names and change nothing else.
@@ -50,7 +45,6 @@ pub fn set_environment_bound(
 ) -> bool {
     match setting {
         Setting::EnvironmentAncestorSteps => limits.ancestor_steps = bound,
-        Setting::EnvironmentWorkUnits => limits.work_units = bound,
         _ => return false,
     }
     true

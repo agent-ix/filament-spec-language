@@ -1392,7 +1392,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             // A place expression: the comparison that reads it expands it.
             return Ok(None);
         }
-        budget.unfold(self.located.span(id))?;
+        budget.unfold()?;
         let call = Arguments {
             called: declaration,
             arguments: arguments.clone(),
@@ -1997,7 +1997,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 if declaration.result != ClockSlot::Clock {
                     return Ok(Next::Read(Read::Site(None)));
                 }
-                budget.unfold(self.located.span(id))?;
+                budget.unfold()?;
                 let call = Arguments {
                     called: declaration,
                     arguments: arguments.clone(),
@@ -2029,7 +2029,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
         budget: &mut PartBudget,
     ) -> Result<Next<'e>, CheckCause> {
         let recursive = stack.contains(&called.function.name);
-        budget.unfold(self.located.span(current.frame().site))?;
+        budget.unfold()?;
         let call = Arguments {
             called,
             arguments,

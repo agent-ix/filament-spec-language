@@ -679,13 +679,19 @@ pub(crate) fn named_domains(
 /// when the unit bounds it: what a reachability over `object` links to.
 fn walked_bound(
     models: &[AdmittedModel],
-    object: EffectiveId,
+    object: &EffectiveId,
     types: &TypeEnvironment,
-) -> Option<AuthoredBound> {
-    models
-        .iter()
-        .flat_map(|model| model.populations_of(object.clone(), |sub, sup| types.conforms(sub, sup)))
-        .find_map(|(_, _, _, bound)| bound.cloned())
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<AuthoredBound>, filament_exact::Stop> {
+    for model in models {
+        let covering = model.populations_of(object.clone(), |sub, sup| {
+            types.conforms(sub, sup, exact.bounds(), exact.storage())
+        })?;
+        if let Some(bound) = covering.into_iter().find_map(|(_, _, _, bound)| bound) {
+            return Ok(Some(bound.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// `refusal`'s cause attributed to the `StateModel` family.
@@ -771,6 +777,7 @@ fn parent_slot_refusal(
     let cause = match failure {
         ParentSlotFailure::Incomplete(incomplete) => CheckCause::ModelIncomplete(incomplete),
         ParentSlotFailure::Pending(failure) => super::pending_refusal(failure),
+        ParentSlotFailure::Stopped(stop) => CheckCause::Stopped(stop),
     };
     SemanticCheckRefusal {
         location: location.clone(),
@@ -908,7 +915,13 @@ fn check_clause_typed(
         let mut failed = None;
         staged.read(&mut |staged| {
             for model in input.models {
-                match model.parent_projections(context.clone(), operation, staged, u64::MAX) {
+                match model.parent_projections(
+                    context.clone(),
+                    operation,
+                    staged,
+                    u64::MAX,
+                    super::exact_ops::Exact::new(typer.bounds(), typer.storage()),
+                ) {
                     Ok(projected) => parent_projections.extend(projected),
                     Err(failure) => {
                         failed = Some(parent_slot_refusal(failure, location));
@@ -1015,7 +1028,13 @@ fn check_clause_typed(
                 .clone()
                 .is_some_and(|domain| domain.maximum().is_some())
             {
-                let bound = walked_bound(input.models, object, input.scope.types());
+                let bound = walked_bound(
+                    input.models,
+                    &object,
+                    input.scope.types(),
+                    super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
+                )
+                .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
                 linked.extend(bound.map(|bound| (node.id(), bound)));
             }
             bound_populations.extend(walked.clone());
@@ -1046,15 +1065,23 @@ fn check_clause_typed(
             populations: form.frame_population.clone().into_iter().collect(),
         });
     }
-    let mut bounds: Vec<AuthoredBound> = claims
+    let mut bounds: Vec<AuthoredBound> = Vec::new();
+    for domain in claims
         .iter()
         .flat_map(|claim| &claim.populations)
         .filter(|domain| domain.maximum().is_some() && !named_only.contains(*domain))
-        .filter_map(|domain| {
-            walked_bound(input.models, domain.object().clone(), input.scope.types())
-        })
-        .chain(named_bounds)
-        .collect();
+    {
+        bounds.extend(
+            walked_bound(
+                input.models,
+                domain.object(),
+                input.scope.types(),
+                super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
+            )
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?,
+        );
+    }
+    bounds.extend(named_bounds);
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
     let census_populations = if form.kind == StateClauseKind::Constraint {

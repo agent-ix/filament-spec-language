@@ -1932,14 +1932,6 @@ pub enum NodeKeyRefusal {
     /// placeholder names no member: an internal fault of the caller.
     #[error("a recursion group is empty, names a member twice, or names no member")]
     InvalidGroup,
-    /// The checking stage's work budget cannot pay for keying a group.
-    #[error("keying the recursion group exceeds the work budget {limit}")]
-    WorkBudget {
-        /// The work budget.
-        limit: u64,
-        /// The cumulative spend the refused charge would have reached.
-        actual: u128,
-    },
     /// A literal's `type`, an application's `result_type` or an operation
     /// member's `declaration` names a member of the node's own recursion
     /// group. FR-092: those positions name type and model nodes, which are

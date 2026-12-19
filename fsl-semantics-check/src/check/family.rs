@@ -2331,35 +2331,13 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         // check: the package-wide `nodes` budget is charged per node, at the
         // node, by `check_declaration_body`'s own `Typer` counter below,
         // through `ValueDeclarations::nodes_used`/
-        // `CheckedDeclarationBody::nodes_used`. This check (and the meter
-        // charge below) runs *before* `check_declaration_body` -- the real
+        // `CheckedDeclarationBody::nodes_used`. This check
+        // runs *before* `check_declaration_body` -- the real
         // typing/definedness pass -- ever starts, since it guards the work
         // that pass is about to do, not a check on its output.
         if let Err(exceeded) = cx.check_input_bytes(metrics.input_bytes) {
             cx.scopes.leave();
             return Err(located(exceeded));
-        }
-        // PR #302 review finding 3: `WorkBudget` is a `Limit` outcome
-        // produced by a denied charge against `cx.exec`'s work count -- the
-        // stage's own discrete count every family's `check` already
-        // receives -- not by comparing the preimage's own write count
-        // against a `FamilyContractStageLimits` field (that field's meaning
-        // was "how many times the encoder wrote," never a caller-configured
-        // budget). One charge per checked declaration, sized by the same
-        // preimage pass's field-write count, taken cumulatively against the
-        // stage's own `work_units` bound (`FamilyContractStageLimits`'s own
-        // doc: this is the checking stage's total spend, not one
-        // declaration's own shape). This bounds `work_budget` alone --
-        // `nodes` has its own separate, package-wide accounting, restored in
-        // `check_declaration_body` (PR #303 review round 3, finding F1),
-        // not this charge.
-        if let Err(denied) = cx.exec.charge_work(metrics.work_budget) {
-            cx.scopes.leave();
-            return Err(located(LimitExceeded::new(
-                Setting::S3WorkUnits,
-                denied.limit,
-                denied.actual,
-            )));
         }
         // The real typing and static-definedness verdict, made
         // here -- inside the contract's own `check` -- rather than by a

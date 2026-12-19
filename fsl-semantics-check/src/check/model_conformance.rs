@@ -61,6 +61,8 @@ pub(crate) enum StageDenial {
     MissingModel(String),
     /// A staged-admission read was refused.
     Pending(PendingFieldFailure),
+    /// A bounded read stopped.
+    Stopped(filament_exact::Stop),
 }
 
 impl From<NormalizationIncomplete> for StageDenial {
@@ -80,6 +82,7 @@ impl From<ParentSlotFailure> for StageDenial {
         match failure {
             ParentSlotFailure::Incomplete(incomplete) => Self::Incomplete(incomplete),
             ParentSlotFailure::Pending(failure) => Self::Pending(failure),
+            ParentSlotFailure::Stopped(stop) => Self::Stopped(stop),
         }
     }
 }
@@ -98,7 +101,7 @@ fn lineage_parents(
         return Ok(vec![target.clone()]);
     };
     let mut parents: Vec<DeclarationKey> = model
-        .parent_slots(staged, owner, target, ancestor_steps)?
+        .parent_slots(staged, owner, target, ancestor_steps, |_| Ok(()))?
         .into_iter()
         .map(|slot| slot.key.unwrap_or_else(|| target.clone()))
         .collect();

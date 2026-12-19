@@ -20,7 +20,7 @@
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_checked::node::{CheckedLiteral, NodeKind};
-use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};
+use filament_exact::{EffectiveId, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -68,7 +68,7 @@ pub(crate) struct TimedClauseInput<'a> {
 /// One `clock_constraint` node a claim's `clock_predicate` names: its
 /// `clock_place` template node and what it holds, which the timed model's
 /// root lists.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct ClaimConstraint {
     pub(crate) place: NodeKey,
     pub(crate) owner: NodeKey,
@@ -139,7 +139,11 @@ impl Lowering<'_> {
                 "bound",
                 LeafTerm::literal(
                     input.unit.clone(),
-                    LiteralValue::ClockBound(input.bound.clone()),
+                    LiteralValue::ClockBound(
+                        self.exact()
+                            .copy_rational(&input.bound)
+                            .map_err(super::stopped(location))?,
+                    ),
                 ),
             ),
         ]);
@@ -157,7 +161,10 @@ impl Lowering<'_> {
                 place,
                 owner: input.owner.clone(),
                 comparison: input.comparison,
-                bound: input.bound.clone(),
+                bound: self
+                    .exact()
+                    .copy_rational(&input.bound)
+                    .map_err(super::stopped(location))?,
                 span: input.span,
                 node: node.clone(),
             });
@@ -387,7 +394,10 @@ impl Lowering<'_> {
                     operation: operation.clone(),
                     point_anchor: point_anchor.clone(),
                     target,
-                    value: reset.value().clone(),
+                    value: self
+                        .exact()
+                        .copy_rational(reset.value())
+                        .map_err(super::stopped(location))?,
                     span: reset_facts
                         .span()
                         .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
@@ -610,7 +620,10 @@ impl Lowering<'_> {
                     parameter: clock_parameter_name(operation, position, location)?,
                 },
                 comparison: constraint.op(),
-                bound: constraint.bound().clone(),
+                bound: self
+                    .exact()
+                    .copy_rational(constraint.bound())
+                    .map_err(super::stopped(location))?,
                 span: site
                     .source_span()
                     .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
@@ -671,7 +684,10 @@ impl Lowering<'_> {
                 slots,
             },
             comparison: constraint.op(),
-            bound: constraint.bound().clone(),
+            bound: self
+                .exact()
+                .copy_rational(constraint.bound())
+                .map_err(super::stopped(location))?,
             span: site
                 .source_span()
                 .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
@@ -711,7 +727,7 @@ impl Lowering<'_> {
             )?;
             let field_type = self.type_node(&ValueType::Reference(next.clone()), location)?;
             self.record(field_type.clone(), OccurrenceRole::Type, location.clone());
-            let name = Identifier::new(name.as_str()).map_err(|_| unreachable())?;
+            let name = super::identifier(name.as_str(), location, self.exact())?;
             let read = self.typed_application(
                 location,
                 field_type,
@@ -875,58 +891,62 @@ impl Lowering<'_> {
     /// holding the place and followed down the path; `None` for any other
     /// step.
     #[ix_trace_rs::string_edge]
-    fn map_key_types(&self, clock: &ClockFieldDraft) -> Vec<Option<ValueType>> {
+    fn map_key_types(
+        &self,
+        clock: &ClockFieldDraft,
+        location: &Location,
+    ) -> Result<Vec<Option<ValueType>>, SemanticCheckRefusal> {
+        use filament_semantic_value::declaration::{CompositeShape, FieldDeclaration};
         let types = self.scope.types();
-        let mut keys = vec![None; clock.path().len()];
+        let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
+        let stopped = super::stopped(location);
+        let mut keys: Vec<Option<ValueType>> = clock.path().iter().map(|_| None).collect();
         let Some(ClockPlaceStep::Field(field)) = clock.path().first() else {
-            return keys;
+            return Ok(keys);
         };
+        let owner = clock.owner();
         // A map-valued clock field is no ordinary attribute of its object:
         // its key type comes from the model's own record of the place.
         if let [_, ClockPlaceStep::Slot(shape)] = clock.path() {
             if shape.is_map() {
-                keys[1] = self
-                    .models
-                    .iter()
-                    .find_map(|model| model.clock_map_key_type(clock.owner().clone(), field));
-                return keys;
+                keys[1] = self.clock_map_key_type(&owner, field, location)?;
+                return Ok(keys);
             }
         }
-        let Some(mut current) = types.object_type(clock.owner()).and_then(|object| {
+        let Some(mut current) = types.object_type_ref(&owner).and_then(|object| {
             object
                 .attributes()
                 .iter()
                 .find(|attribute| attribute.name() == field)
-                .map(|attribute| attribute.value_type().clone())
+                .map(FieldDeclaration::value_type)
         }) else {
-            return keys;
+            return Ok(keys);
         };
         for (index, step) in clock.path().iter().enumerate().skip(1) {
-            while let ValueType::Option(payload) = &current {
-                let payload = (**payload).clone();
-                current = payload;
+            while let ValueType::Option(option) = current {
+                current = option.payload();
             }
-            let next = match (step, &current) {
+            current = match (step, current) {
                 (ClockPlaceStep::Slot(shape), ValueType::Map(map)) if shape.is_map() => {
-                    keys[index] = Some(map.key().clone());
-                    map.values().clone()
+                    keys[index] = Some(map.key().checked_copy(bounds, storage).map_err(&stopped)?);
+                    map.values()
                 }
                 (ClockPlaceStep::Slot(_), ValueType::Collection(collection)) => {
-                    collection.element().clone()
+                    collection.element()
                 }
                 (ClockPlaceStep::Field(name), ValueType::Composite(handle)) => {
-                    match types.composite(handle.clone()).map(|c| c.shape()) {
-                        Some(filament_semantic_value::declaration::CompositeShape::Record(
-                            fields,
-                        )) => {
+                    match types
+                        .composite(handle, bounds, storage)
+                        .map_err(&stopped)?
+                        .map(|c| c.shape())
+                    {
+                        Some(CompositeShape::Record(fields)) => {
                             let Some(found) = fields.iter().find(|f| f.name() == name) else {
-                                return keys;
+                                return Ok(keys);
                             };
-                            found.value_type().clone()
+                            found.value_type()
                         }
-                        Some(filament_semantic_value::declaration::CompositeShape::Tuple(
-                            positions,
-                        )) => {
+                        Some(CompositeShape::Tuple(positions)) => {
                             let Some(position) = name
                                 .parse::<usize>()
                                 .ok()
@@ -935,33 +955,34 @@ impl Lowering<'_> {
                                 })
                                 .and_then(|position| positions.get(position))
                             else {
-                                return keys;
+                                return Ok(keys);
                             };
-                            position.clone()
+                            position
                         }
-                        _ => return keys,
+                        _ => return Ok(keys),
                     }
                 }
                 (ClockPlaceStep::Union(case), ValueType::Composite(handle)) => {
-                    let Some(filament_semantic_value::declaration::CompositeShape::Union(members)) =
-                        types.composite(handle.clone()).map(|c| c.shape())
+                    let Some(CompositeShape::Union(members)) = types
+                        .composite(handle, bounds, storage)
+                        .map_err(&stopped)?
+                        .map(|c| c.shape())
                     else {
-                        return keys;
+                        return Ok(keys);
                     };
                     let Some(member) = members.iter().find(|member| member.identifier() == case)
                     else {
-                        return keys;
+                        return Ok(keys);
                     };
                     let [payload] = member.positions() else {
-                        return keys;
+                        return Ok(keys);
                     };
-                    payload.clone()
+                    payload
                 }
-                _ => return keys,
+                _ => return Ok(keys),
             };
-            current = next;
         }
-        keys
+        Ok(keys)
     }
 
     /// The `clock_place` template node of every clock of `clocks`, the
@@ -995,7 +1016,7 @@ impl Lowering<'_> {
         let mut nodes = Vec::with_capacity(clocks.len());
         for clock in clocks {
             let mut path = Vec::with_capacity(clock.path().len());
-            let keys = self.map_key_types(clock);
+            let keys = self.map_key_types(clock, location)?;
             for (index, step) in clock.path().iter().enumerate() {
                 let members = match step {
                     ClockPlaceStep::Field(name) => match name.parse::<u64>() {
@@ -1081,7 +1102,8 @@ impl Lowering<'_> {
                 MemberTerm::binding("path", BindingValue::Tuple(TupleTerm::new(path))),
                 MemberTerm::binding("resolved_path", BindingValue::Tuple(TupleTerm::new(rows))),
             ]);
-            let operands = super::timed_body_operands(&body);
+            let operands = super::timed_body_operands(&body, self.exact())
+                .map_err(super::stopped(location))?;
             let node = self.insert(
                 location,
                 NodeTag::TimedModel,
@@ -1152,23 +1174,44 @@ impl Lowering<'_> {
     /// collection field.
     pub(super) fn timed_place_slot(
         &self,
-        owner: EffectiveId,
+        owner: &EffectiveId,
         field: &str,
-    ) -> Option<(NodeKey, ClockCollectionShape)> {
-        self.timed_places.iter().find_map(|place| {
-            if !self
-                .scope
-                .types()
-                .conforms(owner.clone(), place.owner.clone())
-                || !matches!(place.path.first(), Some(ClockPlaceStep::Field(name)) if name == field)
+        location: &Location,
+    ) -> Result<Option<(NodeKey, ClockCollectionShape)>, SemanticCheckRefusal> {
+        for place in &self.timed_places {
+            if !matches!(place.path.first(), Some(ClockPlaceStep::Field(name)) if name == field)
+                || !self
+                    .scope
+                    .types()
+                    .conforms(owner, &place.owner, self.exec.bounds(), self.exec.storage())
+                    .map_err(super::stopped(location))?
             {
-                return None;
+                continue;
             }
-            let Some(ClockPlaceStep::Slot(shape)) = place.path.last() else {
-                return None;
-            };
-            Some((place.node.clone(), *shape))
-        })
+            if let Some(ClockPlaceStep::Slot(shape)) = place.path.last() {
+                return Ok(Some((place.node.clone(), *shape)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The key type the first model records for the map-valued clock place
+    /// field `field` of `owner`.
+    pub(super) fn clock_map_key_type(
+        &self,
+        owner: &EffectiveId,
+        field: &str,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        for model in self.models {
+            let key = model
+                .clock_map_key_type(owner, field, self.exact())
+                .map_err(super::stopped(location))?;
+            if key.is_some() {
+                return Ok(key);
+            }
+        }
+        Ok(None)
     }
 
     /// The `presence_read` of the place `place` at the owner term `owner`

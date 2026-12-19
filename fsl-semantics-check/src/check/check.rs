@@ -3033,7 +3033,6 @@ pub(crate) struct Typer<'a> {
     context: Option<crate::family::CheckContext<'a, Scope>>,
     limits: CheckingLimits,
     nodes: &'a mut u64,
-    integer_division_work: u64,
     /// Whether the current expression is a Set/Bag fold step (FR-701).
     min_max_fold_step: bool,
     /// Let slots whose bound integer value lowers at Integer despite a
@@ -3739,7 +3738,6 @@ impl<'a> Typer<'a> {
             context: None,
             limits,
             nodes,
-            integer_division_work: 0,
             min_max_fold_step: false,
             integer_lowered_locals: BTreeSet::new(),
             cancel: None,

@@ -7,10 +7,7 @@ use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Value, ValueType};
 
-use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, SemanticCheckRefusal, SourceCheckedGraph,
-    StageLimitCause,
-};
+use super::{CheckCause, SemanticCheckRefusal, SourceCheckedGraph};
 use crate::model::reward::RewardEvaluator;
 
 enum Domain {
@@ -122,18 +119,11 @@ fn check_reward(
     }
 
     loop {
-        if let Err(denied) = exec.charge_work(1) {
-            let refusal = SemanticCheckRefusal {
-                location: crate::check::probabilistic::evaluation_location(reward.declared()),
-                cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                    stage: CheckingStage::Typing,
-                    kind: CheckingLimitKind::WorkBudget,
-                    limit: denied.limit,
-                    actual: denied.actual,
-                    region: None,
-                }))),
-            };
-            return Err(vec![refusal]);
+        if let Err(stop) = exec.bounds().poll() {
+            return Err(vec![super::stage_exec::stop_refusal(
+                &crate::check::probabilistic::evaluation_location(reward.declared()),
+                &stop,
+            )]);
         }
 
         match evaluator.evaluate(

@@ -55,7 +55,7 @@ impl Lowering<'_> {
             input.form.node_kind.clone(),
             clauses,
         );
-        let declaration = identifiers([input.form.name.as_str()], &at)?;
+        let declaration = identifiers([input.form.name.as_str()], &at, self.exact())?;
         let node = self.insert_ref(
             &at,
             NodeTag::Extension,
