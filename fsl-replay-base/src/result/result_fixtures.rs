@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
+use fsl_replay_base::identity::TracePosition;
+use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord, WitnessCheck};
 use filament_exact::{ScalarLimits, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_replay_base::identity::TracePosition;
-use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord, WitnessCheck};
 
 pub fn regions() -> Vec<SourceRegion> {
     use fsl_foundation::source::provenance::RawSourceRef;

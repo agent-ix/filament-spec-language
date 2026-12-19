@@ -127,10 +127,7 @@ impl StepTotal {
 
 #[doc(hidden)]
 pub fn retained_step(value: Rational, carried: filament_exact::Value) -> StepTotal {
-    StepTotal {
-        value,
-        carried: Some(carried),
-    }
+    StepTotal { value, carried: Some(carried) }
 }
 #[doc(hidden)]
 pub fn retained_value(total: &StepTotal) -> Option<&filament_exact::Value> {

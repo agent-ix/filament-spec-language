@@ -854,6 +854,7 @@ impl CompileRefusal {
             _ => vec![OutcomeDiagnostic::from_compile_refusal(self)],
         }
     }
+
 }
 
 /// Internal operations on [`CompileRefusal`] used by higher replay layers.

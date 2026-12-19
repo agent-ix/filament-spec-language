@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared typed refusal and outcome records for native protocol analysis.
 
-use crate::proof_result::protocol_key::MissingMember;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::CancelCause;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
-use fsl_package_read::protocol_view::ViewRefusal;
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_package_read::protocol_view::ViewRefusal;
+use crate::proof_result::protocol_key::MissingMember;
 
 use super::artifact::vocabulary::ProjectionWitness;
 use super::strategy::{RealizabilityCounterexample, RealizabilityWitness};
 use super::vocabulary::PremiseRefusal;
-use crate::proof_result::protocol_evidence::ProjectionCounterexample;
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
-use crate::protocol_analysis::vocabulary::AnalysisOutcome;
 use crate::spine::protocol_structure::vocabulary::StructureError;
+use crate::protocol_analysis::vocabulary::AnalysisOutcome;
 use fsl_eval::simulation::ExpansionStop;
+use crate::proof_result::protocol_evidence::ProjectionCounterexample;
 
 /// A request the engine refuses before any projection analysis.
 #[derive(Debug, thiserror::Error)]

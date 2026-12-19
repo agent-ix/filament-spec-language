@@ -14,10 +14,7 @@ use ix_trace_rs::implements;
 /// Compare canonical step identity and the actor supplied by a typed witness.
 /// Wire replay recovers the role from the matched native transition.
 #[implements("FR-217-AC-13")]
-pub fn same_typed_protocol_step(
-    replayed: &ProtocolTransition,
-    recorded: &ProtocolTransition,
-) -> bool {
+pub fn same_typed_protocol_step(replayed: &ProtocolTransition, recorded: &ProtocolTransition) -> bool {
     replayed == recorded && replayed.actor() == recorded.actor()
 }
 

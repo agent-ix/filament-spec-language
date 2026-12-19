@@ -9,8 +9,8 @@ use fsl_eval::simulation::StateKey;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
-use crate::model_check::outcome::{product_key_wire, HyperTransitionTuple};
 use crate::probability_certificate_data::ProbabilityCertificatePart;
+use crate::model_check::outcome::{product_key_wire, HyperTransitionTuple};
 use crate::product_action::ProbabilityProductKey;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::failed_step::FailedStep;

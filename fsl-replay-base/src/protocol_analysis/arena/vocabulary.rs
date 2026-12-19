@@ -25,6 +25,7 @@ pub struct ArenaNames {
 }
 
 impl ArenaNames {
+
     /// The roles, ascending by node.
     #[must_use]
     pub fn roles(&self) -> &[CheckedNodeId] {

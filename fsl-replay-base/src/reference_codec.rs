@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package-bound boundary between native and backend reference identities.
 
-use crate::shared_wire::{
-    identity_digits, identity_octets, write_reference_identities, TransitionIdentity,
-};
+use crate::shared_wire::{identity_digits, identity_octets, write_reference_identities, TransitionIdentity};
 use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
-use filament_contract_model::CheckedPackageV2;
 use filament_exact::{
     Cancel, EffectiveId, IdentityCopyError, Integer, IntegerDecimalBudget, ObjectId,
     ObjectReference,
@@ -14,6 +11,7 @@ use filament_exact::{
 use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTransition};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
+use filament_contract_model::CheckedPackageV2;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::reference_catalog::{ReferenceCatalog, ReferenceDeclaration};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -26,8 +24,8 @@ mod json;
 mod output;
 mod source;
 use source::Arguments;
-pub mod refusal;
 mod wire_ext;
+pub mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
@@ -40,9 +38,9 @@ mod values;
 /// A missing value means the native reference has no supported wire spelling.
 #[implements("FR-628-AC-4", "FR-741-AC-7")]
 pub(crate) fn typed_reference(reference: &ObjectReference) -> Option<Value> {
-    let mut written = fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(
-        reference.clone(),
-    ))?;
+    let mut written = fsl_eval::simulation::model::value_json(
+        &filament_exact::Value::Reference(reference.clone()),
+    )?;
     write_reference_identities(&mut written, "").ok()?;
     Some(written)
 }
@@ -211,9 +209,14 @@ impl TaskTransitionTemplate {
 }
 
 impl ReferenceScope<'_, '_, '_, '_> {
+
     pub(crate) fn resource_poll(&mut self) -> Result<(), ReferenceCodecError> {
         self.scope.poll()
     }
+
+
+
+
 
     pub(crate) fn resource_at<T, E: From<ReferenceCodecError>>(
         &mut self,
@@ -226,6 +229,9 @@ impl ReferenceScope<'_, '_, '_, '_> {
         self.scope.path = before;
         result
     }
+
+
+
 
     pub(crate) fn resource_coprime(
         &mut self,
@@ -253,6 +259,8 @@ impl ReferenceScope<'_, '_, '_, '_> {
             Ok(result.map_err(integer_reserve_error)? == Integer::one())
         })
     }
+
+
 
     pub(crate) fn resource_rational_unavailable(&mut self) -> ReferenceCodecError {
         ReferenceCodecError::HelperUnavailable {
@@ -319,8 +327,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         transition: &ModelTransition,
     ) -> Result<Value, ReferenceCodecError> {
         self.scope.member(name, |scope| {
-            self.codec
-                .encode_transition_in(transition, scope, Arguments::Source)
+            self.codec.encode_transition_in(transition, scope, Arguments::Source)
         })
     }
 
@@ -417,8 +424,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ) -> Result<ModelTransition, ReferenceCodecError> {
         self.scope.member(name, |scope| {
             scope.member("operation", |s| s.string(&value["operation"]).map(drop))?;
-            self.codec
-                .restore_transition_in(value, scope, self.limits, Arguments::Source)
+            self.codec.restore_transition_in(value, scope, self.limits, Arguments::Source)
         })
     }
 
@@ -462,8 +468,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ) -> Result<ModelTransition, ReferenceCodecError> {
         self.scope
             .member("operation", |s| s.string(&value["operation"]).map(drop))?;
-        self.codec
-            .restore_transition_in(value, &mut self.scope, self.limits, Arguments::Source)
+        self.codec.restore_transition_in(value, &mut self.scope, self.limits, Arguments::Source)
     }
 }
 
@@ -506,8 +511,14 @@ pub trait ReferenceScopeExt: Sized {
         pointer: &str,
         action: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<T, E>;
-    fn resource_integer(&mut self, text: &str) -> Result<Option<Integer>, ReferenceCodecError>;
-    fn resource_decimal(&mut self, value: &Integer) -> Result<String, ReferenceCodecError>;
+    fn resource_integer(
+        &mut self,
+        text: &str,
+    ) -> Result<Option<Integer>, ReferenceCodecError>;
+    fn resource_decimal(
+        &mut self,
+        value: &Integer,
+    ) -> Result<String, ReferenceCodecError>;
     fn resource_clock_name(
         &mut self,
         source: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
@@ -632,7 +643,10 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
         }
         result
     }
-    fn resource_integer(&mut self, text: &str) -> Result<Option<Integer>, ReferenceCodecError> {
+    fn resource_integer(
+        &mut self,
+        text: &str,
+    ) -> Result<Option<Integer>, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
             // The owner's decimal parse touches at most ceil(10n/3)/32
             // 32-bit limbs per digit, including its canonicality scan.
@@ -657,7 +671,10 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
             }
         })
     }
-    fn resource_decimal(&mut self, value: &Integer) -> Result<String, ReferenceCodecError> {
+    fn resource_decimal(
+        &mut self,
+        value: &Integer,
+    ) -> Result<String, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
             let result = value
                 .try_to_decimal_string_with_budget(usize::MAX, &mut IntegerProvision(admission));
@@ -666,9 +683,9 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
                 filament_exact::IntegerDecimalBudgetError::Denied => ModelKeyError::Denied,
                 filament_exact::IntegerDecimalBudgetError::Decimal(
                     filament_exact::IntegerDecimalError::Allocation { requested },
-                ) => ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                ),
+                ) => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested,
+                }),
                 filament_exact::IntegerDecimalBudgetError::Decimal(_) => {
                     ModelKeyError::SizeOverflow
                 }
@@ -2401,9 +2418,7 @@ fn integer_reserve_error(error: filament_exact::IntegerReserveError) -> ModelKey
     match error {
         filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
         filament_exact::IntegerReserveError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested,
-            })
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
         }
     }
 }
@@ -2553,6 +2568,7 @@ pub mod tests {
             &mut self.meter
         }
     }
+
 }
 
 /// Materialize only bytes from the original sealed native/plain integer writer.

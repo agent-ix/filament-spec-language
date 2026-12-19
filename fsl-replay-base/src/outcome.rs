@@ -21,18 +21,16 @@ pub mod spine_stage;
 pub mod unspelled;
 pub mod wire_values;
 
-pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire, WireLocus};
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
-pub(crate) use counterexample::binding_wire;
 pub use counterexample::{
     read_protocol_step, read_protocol_step_owned, read_protocol_step_owned_with_budget,
     CounterexampleWireError, ProtocolWireStep, TemporalCounterexampleReadRefusal,
 };
-pub use diagnostic::{
-    native_allocation_details, OutcomeDiagnostic, RecordingDiagnostic, RecordingDocumentDiagnostics,
-};
+pub use diagnostic::{OutcomeDiagnostic, RecordingDiagnostic, RecordingDocumentDiagnostics, native_allocation_details};
+pub(crate) use counterexample::binding_wire;
 pub use label::{undefined_reason, ItemLabel, ResultLimit, Stop, OUTCOME_SCHEMA_1};
 pub use locus::OutcomeLocus;
+pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire, WireLocus};
 pub use recording::read_recording_result_entry;
 pub use recording_vocabulary::{
     ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,

@@ -43,7 +43,10 @@ impl<'a> ModelKeyScope<'a> {
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[doc(hidden)]
-    pub fn work(&self, units: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+    pub fn work(
+        &self,
+        units: usize,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         self.poll()?;
         let result = self
@@ -70,7 +73,10 @@ impl<'a> ModelKeyScope<'a> {
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[doc(hidden)]
-    pub fn reserve(&self, bytes: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+    pub fn reserve(
+        &self,
+        bytes: usize,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         self.poll()?;
         let result = self.budget.borrow_mut().reserve(bytes);
         self.poll()?;
@@ -152,31 +158,32 @@ impl<'a> ModelKeyScope<'a> {
     ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         self.work(bytes.len())?;
-        let parsed =
-            filament_canonical::read_with_reservation(
-                bytes,
-                self.identity.input_bytes,
-                &mut ModelKeyReserve(self),
-            )
-            .map_err(|error| match error {
-                filament_canonical::ReadError::ReservationDenied { .. } => match self.poll() {
-                    Err(error) => error,
-                    Ok(()) => ModelKeyError::Denied,
-                },
-                filament_canonical::ReadError::Allocation { requested } => ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                ),
-                filament_canonical::ReadError::Limit(limit) => {
-                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-                        fsl_foundation::diagnostic::LimitExceeded::new(
-                            fsl_foundation::Setting::IdentityInputBytes,
-                            self.identity.input_bytes,
-                            u128::from(limit.required),
-                        ),
-                    ))
-                }
-                _ => ModelKeyError::Unsupported("canonical product-key JSON"),
-            })?;
+        let parsed = filament_canonical::read_with_reservation(
+            bytes,
+            self.identity.input_bytes,
+            &mut ModelKeyReserve(self),
+        )
+        .map_err(|error| match error {
+            filament_canonical::ReadError::ReservationDenied { .. } => match self.poll() {
+                Err(error) => error,
+                Ok(()) => ModelKeyError::Denied,
+            },
+            filament_canonical::ReadError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+            filament_canonical::ReadError::Limit(limit) => {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::Setting::IdentityInputBytes,
+                        self.identity.input_bytes,
+                        u128::from(limit.required),
+                    ),
+                ))
+            }
+            _ => ModelKeyError::Unsupported("canonical product-key JSON"),
+        })?;
         if !self.compare(&self.encode(&parsed)?, bytes)?.is_eq() {
             return Err(ModelKeyError::Unsupported("canonical product-key octets"));
         }

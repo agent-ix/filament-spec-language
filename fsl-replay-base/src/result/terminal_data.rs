@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain terminal-result data shared by engine owners.
 
-use crate::limits::statistical_limits::StatisticalLimit;
 use filament_exact::{CancelCause, Integer, LimitKind, Rational};
+use crate::limits::statistical_limits::StatisticalLimit;
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request

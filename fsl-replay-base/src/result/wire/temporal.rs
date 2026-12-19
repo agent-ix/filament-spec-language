@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use crate::result::wire::fairness::fairness_wire;
 use crate::result::CauseCodecError;
 use crate::shared_wire::StateLocus;
-use fsl_eval::temporal::{ObservedLocus, TemporalOutcome};
+use crate::result::wire::fairness::fairness_wire;
 use fsl_semantics::model::observation::DocumentRef;
+use fsl_eval::temporal::{ObservedLocus, TemporalOutcome};
 use ix_trace_rs::implements;
 
 /// `requires` or `ensures`, the clause list of a model operation.
@@ -549,7 +549,9 @@ pub fn replay_outcome_wire(
         TemporalOutcome::FamilyIncomplete(cause) => {
             retained_family_wire(cause, owner.as_deref_mut())?
         }
-        TemporalOutcome::FamilyIncompleteShared(cause) => retained_family_wire(cause, owner)?,
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            retained_family_wire(cause, owner)?
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -640,3 +642,4 @@ mod tests {
         assert_eq!(bytes, br#"{"kind":"holds"}"#);
     }
 }
+

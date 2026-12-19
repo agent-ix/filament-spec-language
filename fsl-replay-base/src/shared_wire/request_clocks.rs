@@ -99,13 +99,7 @@ pub trait RequestClocksExt {
     fn dependency_members(&self) -> &BTreeMap<String, ClockConfiguration>;
 }
 impl RequestClocksExt for RequestClocks {
-    fn program_source(&self) -> Option<&(String, String)> {
-        self.program_source.as_ref()
-    }
-    fn members(&self) -> &BTreeMap<String, ClockConfiguration> {
-        &self.members
-    }
-    fn dependency_members(&self) -> &BTreeMap<String, ClockConfiguration> {
-        &self.dependency_members
-    }
+    fn program_source(&self) -> Option<&(String, String)> { self.program_source.as_ref() }
+    fn members(&self) -> &BTreeMap<String, ClockConfiguration> { &self.members }
+    fn dependency_members(&self) -> &BTreeMap<String, ClockConfiguration> { &self.dependency_members }
 }

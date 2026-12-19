@@ -16,6 +16,7 @@ pub(crate) const INFINITY: &str = "infinity";
 pub struct DbmBound(pub Option<(Integer, bool)>);
 
 impl DbmBound {
+
     /// The finite entry's members.
     pub const MEMBERS: [&'static str; 2] = ["bound", "strict"];
 

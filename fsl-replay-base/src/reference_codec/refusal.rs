@@ -7,9 +7,7 @@ use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
 #[doc(hidden)]
-pub fn catalog_error_code(
-    cause: &fsl_package_read::reference_catalog::ReferenceCatalogError,
-) -> Code {
+pub fn catalog_error_code(cause: &fsl_package_read::reference_catalog::ReferenceCatalogError) -> Code {
     use fsl_package_read::reference_catalog::ReferenceCatalogError;
     match cause {
         ReferenceCatalogError::Normalization(_) | ReferenceCatalogError::Allocation => {
@@ -48,21 +46,15 @@ pub fn catalog_error_cause(
                 .catalog
                 .cause(),
         ),
-        fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(denied) => {
-            Some(match denied.kind {
-                filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
-            })
-        }
-        fsl_package_read::reference_catalog::ReferenceCatalogError::Projection(error) => {
-            Some(error.code.as_str())
-        }
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(denied) => Some(match denied.kind {
+            filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+            filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+        }),
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Projection(error) => Some(error.code.as_str()),
         fsl_package_read::reference_catalog::ReferenceCatalogError::Allocation => None,
         fsl_package_read::reference_catalog::ReferenceCatalogError::UnknownDeclaration
         | fsl_package_read::reference_catalog::ReferenceCatalogError::ConflictingMapping
-        | fsl_package_read::reference_catalog::ReferenceCatalogError::ForeignModel => {
-            Some("foreign-model-selection")
-        }
+        | fsl_package_read::reference_catalog::ReferenceCatalogError::ForeignModel => Some("foreign-model-selection"),
     }
 }
 
@@ -121,13 +113,9 @@ fn key_code(error: &ModelKeyError) -> Code {
         ModelKeyError::Cancelled(_) => Code::Cancelled,
         ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Encoding(error) => match error {
-            fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
-                Code::ResourceExhausted
-            }
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
             fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
-                Code::UnknownRequiredFeature
-            }
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
         },
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
@@ -201,7 +189,9 @@ pub fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str
 }
 
 #[doc(hidden)]
-pub fn reference_cancel_cause(error: &ReferenceCodecError) -> Option<filament_exact::CancelCause> {
+pub fn reference_cancel_cause(
+    error: &ReferenceCodecError,
+) -> Option<filament_exact::CancelCause> {
     match error {
         ReferenceCodecError::Key {
             source: ModelKeyError::Cancelled(cause),

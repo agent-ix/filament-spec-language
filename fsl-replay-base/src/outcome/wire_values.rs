@@ -2,8 +2,8 @@
 //! Outcome-specific constructors for shared wire values.
 
 use crate::outcome::counterexample::CounterexampleWireError;
-pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire};
 use ix_trace_rs::implements;
+pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire};
 
 impl StateGraphInstance {
     /// The binding of the claim parameter to its typed canonical object.

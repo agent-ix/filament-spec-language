@@ -262,6 +262,7 @@ pub struct PackageId {
 }
 
 impl PackageId {
+
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
     pub(crate) fn from_identity(identity: &str) -> Self {
         Self {
@@ -312,4 +313,5 @@ impl std::fmt::Display for PackageId {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+}

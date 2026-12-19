@@ -70,11 +70,7 @@ impl MappingRowRef {
             Self::Object { concrete_type } => size(concrete_type),
             Self::Argument { operation, .. } => size(operation),
             Self::Field { object_type, field } => size(object_type).saturating_add(size(field)),
-            Self::History {
-                object_type,
-                field,
-                operation,
-            } => size(object_type)
+            Self::History { object_type, field, operation } => size(object_type)
                 .saturating_add(field.len())
                 .saturating_add(size(operation)),
         }
