@@ -4934,7 +4934,9 @@ impl<'a> Typer<'a> {
                 // A scrutinee refusal, including a type that is no declared
                 // union, ends the case before any arm is resolved.
                 let scope: &'a super::Scope = self.scope;
-                let union = UnionRef::of(scope.types(), &typed.value_type)
+                let exact = super::super::exact_ops::Exact::new(self.bounds(), self.storage());
+                let union = UnionRef::of(scope.types(), &typed.value_type, exact)
+                    .map_err(|stop| self.stopped(&typed.location, &stop))?
                     .ok_or_else(|| mismatch(&typed.location))?;
                 let scrutinee = self.push(typed);
                 Box::new(CaseArms {

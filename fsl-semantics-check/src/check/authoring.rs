@@ -1379,7 +1379,13 @@ fn resolve_target(
             let MemberTerm::Binding(binding) = group.members.get(*index)? else {
                 return None;
             };
-            let member = super::sum_case::mint_union_member_key(&union, &binding.name).ok()?;
+            let member = super::sum_case::mint_union_member_key(
+                &union,
+                &binding.name,
+                state.values.bounds(),
+                state.values.storage(),
+            )
+            .ok()?;
             let resolved_type = if materialize_type {
                 Some(Callable {
                     parameters: binding_types(state, &binding.value, |parameter| {

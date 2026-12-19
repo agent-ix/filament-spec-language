@@ -27,21 +27,28 @@ pub(crate) enum ResolvedTarget<'a, V> {
 }
 
 /// The declared unions named `qualifier` that have a member `member`, as
-/// (declaration, position) pairs, in declaration order.
-fn unions<'a>(typer: &Typer<'a>, qualifier: &str, member: &str) -> Vec<(NodeKey, usize)> {
+/// (declaration, position) pairs, in declaration order, each looked up under
+/// the typer's bounds.
+fn unions(
+    typer: &Typer<'_>,
+    qualifier: &str,
+    member: &str,
+) -> Result<Vec<(NodeKey, usize)>, filament_exact::Stop> {
     let scope = typer.scope();
-    typer
-        .source_scope()
-        .named_types(qualifier)
-        .iter()
-        .filter_map(|named| match named {
-            ValueType::Composite(declaration) => {
-                let union = UnionRef::declared(scope.types(), declaration.clone())?;
-                Some((declaration.clone(), union.position_of(member)?))
-            }
-            _ => None,
-        })
-        .collect()
+    let exact = super::exact_ops::Exact::new(typer.bounds(), typer.storage());
+    let mut found = Vec::new();
+    for named in typer.source_scope().named_types(qualifier) {
+        let ValueType::Composite(declaration) = named else {
+            continue;
+        };
+        let Some(union) = UnionRef::declared(scope.types(), declaration.clone(), exact)? else {
+            continue;
+        };
+        if let Some(position) = union.position_of(member) {
+            found.push((declaration.clone(), position));
+        }
+    }
+    Ok(found)
 }
 
 /// Whether a declared union is named `qualifier`, each declaration looked up
@@ -97,7 +104,7 @@ pub(crate) fn resolve_with_import<'a, V>(
     };
     typer.check_domain_qualifier(name, location)?;
     let scope = typer.scope();
-    let declared = unions(typer, qualifier, member);
+    let declared = unions(typer, qualifier, member).map_err(|stop| typer.stopped(location, &stop))?;
     let enums: Vec<NodeKey> = if typer.is_domain_clause() {
         Vec::new()
     } else {
@@ -134,7 +141,9 @@ pub(crate) fn resolve_with_import<'a, V>(
     }
     if let ([(declaration, position)], true) = (&declared[..], enums.is_empty() && import.is_none())
     {
-        let member = UnionRef::declared(scope.types(), declaration.clone())
+        let exact = super::exact_ops::Exact::new(typer.bounds(), typer.storage());
+        let member = UnionRef::declared(scope.types(), declaration.clone(), exact)
+            .map_err(|stop| typer.stopped(location, &stop))?
             .and_then(|union| UnionMember::of(union, *position));
         if let Some(member) = member {
             return Ok(ResolvedTarget::UnionMember(member));

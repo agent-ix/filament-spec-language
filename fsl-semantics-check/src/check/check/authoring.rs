@@ -840,9 +840,11 @@ impl<'a> Typer<'a> {
         }
         for ty in self.source_scope().named_types(prefix) {
             if let filament_exact::ValueType::Composite(node) = ty {
-                if let Some(union) =
-                    super::super::sum_case::UnionRef::declared(self.scope.types(), node.clone())
-                {
+                if let Ok(Some(union)) = super::super::sum_case::UnionRef::declared(
+                    self.scope.types(),
+                    node.clone(),
+                    super::super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                ) {
                     for name in union.member_names() {
                         if !state.charge(1, size_of::<(&str, Option<&NodeKey>)>()) {
                             return;

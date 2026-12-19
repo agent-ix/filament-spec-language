@@ -40,13 +40,13 @@ impl Definedness<'_> {
         operand: CheckedNode<'_>,
         facts: &Facts,
     ) -> Result<(), SemanticCheckRefusal> {
+        let exact = self.exact;
         if !matches!(
-            classify(operand.value_type(), node.value_type()),
+            Self::completed(node, classify(operand.value_type(), node.value_type(), exact))?,
             Some(Class::RangeNarrowing | Class::RationalNarrowing)
         ) {
             return Ok(());
         }
-        let exact = self.exact;
         // An integer guard refines the value interval, never the conversion class.
         let interval = self.interval(operand, facts);
         let proved = match (&interval.lower, &interval.upper) {
