@@ -870,6 +870,7 @@ fn mix(value: u64) -> u64 {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
+    use crate::check::test_exact::node_key_of;
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
@@ -927,15 +928,15 @@ mod tests {
         let shared = chain(200, "shared");
         let apart = chain(200, "shared");
         let keys = [
-            NodeKey::new(
+            node_key_of(
                 "p",
                 vec![text("first"), PathSegment::Node(shared.clone())],
                 0,
             )
             .unwrap(),
-            NodeKey::new("p", vec![text("first"), PathSegment::Node(apart)], 0).unwrap(),
-            NodeKey::new("p", vec![text("first"), PathSegment::Node(shared)], 1).unwrap(),
-            NodeKey::new("p", vec![text("last")], 0).unwrap(),
+            node_key_of("p", vec![text("first"), PathSegment::Node(apart)], 0).unwrap(),
+            node_key_of("p", vec![text("first"), PathSegment::Node(shared)], 1).unwrap(),
+            node_key_of("p", vec![text("last")], 0).unwrap(),
         ];
         let run = |budget: &mut Allowance| {
             let mut ranking = SourceUseKeyOrder::new();
@@ -1008,7 +1009,7 @@ mod tests {
         }
         let left = chain(64, "m");
         let right = chain(64, "z");
-        let before_both = NodeKey::new("a", vec![text("first")], 0).unwrap();
+        let before_both = node_key_of("a", vec![text("first")], 0).unwrap();
         let locus = SourceUseLocus::CanonicalNode(9);
         let unlimited = || Allowance {
             limit: u128::MAX,
@@ -1170,13 +1171,13 @@ mod tests {
         let make = || {
             let shared = chain(200, "shared");
             [
-                NodeKey::new(
+                node_key_of(
                     "p",
                     vec![text("left"), PathSegment::Node(shared.clone())],
                     0,
                 )
                 .unwrap(),
-                NodeKey::new("p", vec![text("right"), PathSegment::Node(shared)], 0).unwrap(),
+                node_key_of("p", vec![text("right"), PathSegment::Node(shared)], 0).unwrap(),
             ]
         };
         let measure = |keys: &[NodeKey]| {
@@ -1287,9 +1288,9 @@ mod tests {
 
     /// A chain of `depth` nested keys, built apart on every call.
     fn chain(depth: usize, package: &str) -> NodeKey {
-        let mut key = NodeKey::new(package, vec![text("leaf")], 0).unwrap();
+        let mut key = node_key_of(package, vec![text("leaf")], 0).unwrap();
         for _ in 0..depth {
-            key = NodeKey::new(package, vec![PathSegment::Node(key)], 0).unwrap();
+            key = node_key_of(package, vec![PathSegment::Node(key)], 0).unwrap();
         }
         key
     }
@@ -1315,7 +1316,7 @@ mod tests {
     fn clones_and_a_shared_child_keep_one_class_and_the_node_key_order() {
         let shared = chain(50, "p");
         let parent =
-            |ordinal| NodeKey::new("p", vec![PathSegment::Node(shared.clone())], ordinal).unwrap();
+            |ordinal| node_key_of("p", vec![PathSegment::Node(shared.clone())], ordinal).unwrap();
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
@@ -1350,13 +1351,13 @@ mod tests {
     #[test]
     fn exact_rank_capacity_uses_usize_fallback() {
         let leaf = |package: &str, name: &str, ordinal| {
-            NodeKey::new(package, vec![text(name)], ordinal).unwrap()
+            node_key_of(package, vec![text(name)], ordinal).unwrap()
         };
         let nested = chain(32, "p");
         let keys = [
             leaf("q", "a", 0),
             leaf("p", "a", 1),
-            NodeKey::new("p", vec![PathSegment::Node(nested.clone())], 0).unwrap(),
+            node_key_of("p", vec![PathSegment::Node(nested.clone())], 0).unwrap(),
             leaf("p", "a", 0),
             leaf("p", "a", 0),
             nested,
@@ -1388,18 +1389,18 @@ mod tests {
     #[test]
     fn shape_table_sorts_in_token_stream_order() {
         let leaf = |package: &str, name: &str, ordinal| {
-            NodeKey::new(package, vec![text(name)], ordinal).unwrap()
+            node_key_of(package, vec![text(name)], ordinal).unwrap()
         };
         let inner = leaf("p", "a", 0);
         let wrap = |name: &str, ordinal| {
-            NodeKey::new(
+            node_key_of(
                 "p",
                 vec![text(name), PathSegment::Node(inner.clone())],
                 ordinal,
             )
             .unwrap()
         };
-        let nested_only = NodeKey::new("p", vec![PathSegment::Node(inner.clone())], 0).unwrap();
+        let nested_only = node_key_of("p", vec![PathSegment::Node(inner.clone())], 0).unwrap();
         // (key, owner): owner 1 and 4 hold equal keys built apart.
         let table = [
             (nested_only.clone(), 0),
@@ -1448,7 +1449,7 @@ mod tests {
                 }
             }
             let package = ["p", "q"][next(2)];
-            keys.push(NodeKey::new(package, path, next(2) as u64).unwrap());
+            keys.push(node_key_of(package, path, next(2) as u64).unwrap());
         }
         keys
     }
@@ -1475,8 +1476,8 @@ mod tests {
     /// Equal keys keep their input order.
     #[test]
     fn sorting_is_stable() {
-        let a = NodeKey::new("p", vec![text("a")], 0).unwrap();
-        let b = NodeKey::new("p", vec![text("b")], 0).unwrap();
+        let a = node_key_of("p", vec![text("a")], 0).unwrap();
+        let b = node_key_of("p", vec![text("b")], 0).unwrap();
         let items = vec![
             (b.clone(), 0),
             (a.clone(), 1),
@@ -1494,11 +1495,11 @@ mod tests {
     /// either end.
     #[test]
     fn a_deep_chain_sorts_by_rank() {
-        let mut chain = vec![NodeKey::new("p", vec![text("leaf")], 0).unwrap()];
+        let mut chain = vec![node_key_of("p", vec![text("leaf")], 0).unwrap()];
         for _ in 0..50_000 {
             let inner = chain.last().cloned().unwrap();
             chain.push(
-                NodeKey::new("p", vec![text("option"), PathSegment::Node(inner)], 0).unwrap(),
+                node_key_of("p", vec![text("option"), PathSegment::Node(inner)], 0).unwrap(),
             );
         }
         let positions: Vec<usize> = (0..chain.len()).collect();

@@ -628,13 +628,15 @@ mod tests {
     use filament_checked::node::{
         CheckedBody, CheckedLiteral, CheckedNode, NodeChildIds, NodeId, NodeKind, Slot,
     };
-    use filament_exact::{MapType, NodeKey, Value, ValueType};
+    use filament_exact::{MapType, Value, ValueType};
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
     use ix_trace_rs::trace;
 
+    use crate::check::exact_ops::completed;
     use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
+    use crate::check::test_exact::{bounds, node_key_of, storage};
 
     /// How many nodes the deep body holds.
     const DEEP: usize = 100_000;
@@ -675,45 +677,61 @@ mod tests {
     }
 
     /// A literal holding a float, alone or inside an option, or a
-    /// population has no canonical key, and still equals its own clone and
-    /// differs from another bit pattern or identity.
+    /// population has no canonical key, and still equals a literal of the
+    /// same value and differs from another bit pattern or identity.
     #[trace("TC-725", "FR-258-AC-1")]
     #[test]
-    fn a_float_literal_equals_its_clone_and_differs_by_bit_pattern() {
+    fn a_float_literal_equals_its_copy_and_differs_by_bit_pattern() {
         let float = |bits| Value::Float(filament_exact::IeeeValue::binary64(bits));
         let option = |bits| {
-            filament_exact::OptionValue::present(
+            completed(filament_exact::OptionValue::construct(
                 filament_exact::ValueType::Float(filament_exact::FloatType::new(
                     filament_exact::IeeeWidth::Binary64,
                     filament_exact::RoundingMode::Exact,
                 )),
-                float(bits),
-            )
+                Some(float(bits)),
+                bounds(),
+                storage(),
+            ))
             .expect("the payload fits its type")
         };
+        let same = |left: &CheckedLiteral, right: &CheckedLiteral| {
+            left.equals(right, bounds(), storage())
+                .expect("within the fixture limits")
+        };
+        let no_key = |literal: &CheckedLiteral| {
+            filament_exact::compare_keys(&literal.0, &literal.0, bounds(), storage())
+                .expect("within the fixture limits")
+                .is_none()
+        };
         let nan = CheckedLiteral(float(0x7ff8_0000_0000_0001));
-        assert!(filament_exact::compare_keys(&nan.0, &nan.0).is_none());
-        assert_eq!(nan, nan.clone());
-        assert_ne!(nan, CheckedLiteral(float(0x7ff8_0000_0000_0002)));
-        assert_ne!(nan, CheckedLiteral(float(0x3ff0_0000_0000_0000)));
+        assert!(no_key(&nan));
+        assert!(same(&nan, &CheckedLiteral(float(0x7ff8_0000_0000_0001))));
+        assert!(!same(&nan, &CheckedLiteral(float(0x7ff8_0000_0000_0002))));
+        assert!(!same(&nan, &CheckedLiteral(float(0x3ff0_0000_0000_0000))));
         let nested = CheckedLiteral(option(0x7ff8_0000_0000_0001));
-        assert_eq!(nested, nested.clone());
-        assert_ne!(nested, CheckedLiteral(option(0x7ff8_0000_0000_0002)));
+        assert!(same(&nested, &CheckedLiteral(option(0x7ff8_0000_0000_0001))));
+        assert!(!same(&nested, &CheckedLiteral(option(0x7ff8_0000_0000_0002))));
         // A population has no canonical key and is compared by identity.
         let population = |byte: u8| {
-            Value::Population(filament_exact::PopulationId::new(
-                NodeKey::new(
-                    "fixture".to_owned(),
-                    vec![filament_exact::PathSegment::Text(format!("p{byte}"))],
-                    0,
+            Value::Population(
+                filament_exact::PopulationId::construct(
+                    node_key_of(
+                        "fixture",
+                        vec![filament_exact::PathSegment::Text(format!("p{byte}"))],
+                        0,
+                    )
+                    .expect("a fixture key"),
+                    bounds(),
+                    storage(),
                 )
-                .expect("a fixture key"),
-            ))
+                .expect("a fixture population"),
+            )
         };
         let one = CheckedLiteral(population(1));
-        assert!(filament_exact::compare_keys(&one.0, &one.0).is_none());
-        assert_eq!(one, one.clone());
-        assert_ne!(one, CheckedLiteral(population(2)));
+        assert!(no_key(&one));
+        assert!(same(&one, &CheckedLiteral(population(1))));
+        assert!(!same(&one, &CheckedLiteral(population(2))));
     }
 
     /// A clock-place reference traverses its owner before each slot selector.
@@ -721,8 +739,8 @@ mod tests {
     #[test]
     fn place_reference_children_visit_owner_then_selectors_in_order() {
         let id = construct::node_id;
-        let place = NodeKey::new(
-            "fixture".to_owned(),
+        let place = node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text("clock".to_owned())],
             0,
         )
@@ -811,24 +829,21 @@ mod tests {
         assert!(children.next().is_none());
     }
 
-    /// FR-258 behaviour 2: a 100,000-deep checked body clones, compares
-    /// equal to its clone and unequal to a body differing at its deepest
-    /// node, walks every node, formats for debug and drops on a 512 KiB
-    /// stack, since each of those runs over the arena's one vector.
+    /// FR-258 behaviour 2: a 100,000-deep checked body walks every node,
+    /// formats for debug and drops on a 512 KiB stack, since each of those
+    /// runs over the arena's one vector. The provider's body no longer
+    /// clones or compares, so the clone and equality steps are not
+    /// expressible here.
     #[trace("TC-725", "FR-258-AC-1")]
     #[test]
-    fn a_100000_deep_checked_body_clones_compares_formats_and_drops_on_a_small_stack() {
+    fn a_100000_deep_checked_body_walks_formats_and_drops_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
                 let body = negations(0);
                 assert_eq!(body.len(), DEEP);
                 assert_eq!(reached(body.root()), DEEP);
-                let clone = body.clone();
-                assert_eq!(clone, body);
-                assert_ne!(negations(1), body);
-                assert!(format!("{clone:?}").matches("Negate").count() == DEEP - 1);
-                drop(clone);
+                assert!(format!("{body:?}").matches("Negate").count() == DEEP - 1);
                 drop(body);
             })
             .expect("the thread spawns")
