@@ -16,17 +16,12 @@ use filament_semantic_value::declaration::{
 use fsl_package::CheckedPackage;
 use ix_trace_rs::trace;
 
-use super::{default_run, refused_parameter, WitnessValue, UNLIMITED};
+use super::{default_run, refused_parameter, unlimited, WitnessValue};
 use crate::execute::argument::convert_arguments;
 use fsl_replay_base::witness::{WitnessField, WitnessSlot};
 
 fn key(label: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(label.to_owned())],
-        0,
-    )
-    .expect("a fixture node")
+    super::node_key(label)
 }
 
 fn record(label: &str, fields: &[&str], supertypes: &[&str]) -> CompositeDeclaration {
@@ -114,7 +109,7 @@ fn converted(value: WitnessValue, declared: ValueType) -> Result<Value, usize> {
         &package(),
         &[declared],
         &[value],
-        &UNLIMITED,
+        &unlimited(),
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {

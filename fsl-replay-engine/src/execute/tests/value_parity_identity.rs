@@ -248,7 +248,7 @@ fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let graph = compiled.package.checker_record();
     let application = graph
         .occurrences()
-        .filter(|(_, origin, _)| origin.role() == &Role::new("expression"))
+        .filter(|(_, origin, _)| origin.role() == &super::role("expression"))
         .find(|(_, _, location)| {
             graph.region(location).is_some_and(|region| {
                 let (start, end) = (region.start() as usize, region.end() as usize);
@@ -263,7 +263,7 @@ fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let keys = [
         site(&source, "add").site.declaration,
         application,
-        OccurrenceKey::new(inc_node, Origin::new(Role::new("declaration"), 1)),
+        OccurrenceKey::new(inc_node, super::origin("declaration", 1)),
     ];
     for key in keys {
         let mut wire = retained_request(&source, "inc", 3);

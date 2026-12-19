@@ -2,7 +2,7 @@
 //! FR-358 (TC-907): a composite equality-parity claim settles `Diverged`,
 //! `Agrees` or refused when falsified, and by rows V-1 to V-5 when verified.
 
-use filament_exact::{Integer, LimitKind, ScalarLimits};
+use filament_exact::{Integer, ValueLimits};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::bound::DomainKind;
@@ -255,7 +255,7 @@ impl Unit {
             operator,
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds,
-            limits: UNLIMITED,
+            limits: unlimited(),
         }
     }
 
@@ -472,9 +472,9 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             NativeParityObservation::ExecutionFault(NativeCause::new(cause.to_owned())),
         ]
     };
-    let tight = || ScalarLimits {
+    let tight = || ValueLimits {
         value_occurrences: 0,
-        ..UNLIMITED
+        ..unlimited()
     };
 
     // F-2: a native stop settles `GeneratedFault` with no admission and no
@@ -482,7 +482,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
     // refinement ceiling: an artifact fault is never hidden.
     for native in native_stop("the run stopped") {
         for (limits, refinement) in [
-            (UNLIMITED, Refinement::Exhausted),
+            (unlimited(), Refinement::Exhausted),
             (tight(), Refinement::CeilingReached),
         ] {
             let (left, right) = two();
@@ -575,7 +575,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
                 report.result()
             );
         };
-        assert_eq!(incomplete.limit_kind, LimitKind::ValueOccurrences);
+        assert_eq!(incomplete.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
         assert_resource_exhausted(&report.terminal_value());
     }
 
@@ -1180,9 +1180,9 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
         replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default())
     };
     let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
-    let tight = ScalarLimits {
+    let tight = ValueLimits {
         value_occurrences: 0,
-        ..UNLIMITED
+        ..unlimited()
     };
 
     let mut cases: Vec<(CompositeParityClaim, FalsifiedParity)> = vec![
@@ -1495,9 +1495,9 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());
     let agreeing = outcome(false, 4);
     let base = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), agreeing);
-    let tight = || ScalarLimits {
+    let tight = || ValueLimits {
         value_occurrences: 0,
-        ..UNLIMITED
+        ..unlimited()
     };
     type Scenario<'a> =
         Box<dyn Fn(&mut ReplayRequestWire, &mut CompositeParityClaim, &mut FalsifiedParity) + 'a>;

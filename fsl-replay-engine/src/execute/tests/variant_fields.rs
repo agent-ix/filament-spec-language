@@ -5,13 +5,13 @@
 //! shape of FR-070 with the same type and case. Two units that select the
 //! package under different aliases assign equal keys of both kinds.
 
-use filament_exact::{EnumMember, Value, ValueType};
+use filament_exact::{Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
 use ix_trace_rs::trace;
 
-use super::{default_run, refused_parameter, WitnessValue, UNLIMITED};
+use super::{default_run, refused_parameter, unlimited, WitnessValue};
 use crate::execute::argument::convert_arguments;
 
 #[path = "../../../../fsl-semantics/tests/support/variant_fields.rs"]
@@ -102,7 +102,7 @@ fn converted(
         package,
         &[slot],
         &[value],
-        &UNLIMITED,
+        &unlimited(),
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {
@@ -127,7 +127,7 @@ fn member_of(declaration: &fsl_semantics::check::VariantTypeDeclaration, case: &
         .iter()
         .position(|candidate| candidate.name() == case)
         .expect("the case is declared");
-    Value::Enum(EnumMember::new(
+    Value::Enum(super::enum_member(
         declaration.cases()[rank].variant(),
         u32::try_from(rank).unwrap(),
     ))

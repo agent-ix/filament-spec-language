@@ -290,9 +290,12 @@ fn replay_materialization_preserves_typed_resource_failures() {
 
 /// A supplied-value run at the default ceilings over a handle nobody cancels.
 fn default_run() -> filament_semantic_value::supplied_stop::SuppliedRun {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     filament_semantic_value::supplied_stop::SuppliedRun::new(
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        filament_exact::Cancel::new(),
+        exec.bounds().clone(),
+        exec.storage().budget().clone(),
     )
     .expect("a run")
 }
@@ -3994,10 +3997,32 @@ fn object_id(text: &str) -> filament_exact::ObjectId {
 /// An enum member of `variant` at `rank` under the test bounds.
 fn enum_member(
     variant: filament_exact::VariantId,
-    rank: u64,
+    rank: u32,
 ) -> filament_exact::EnumMember {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     filament_exact::EnumMember::construct(variant, rank, exec.bounds(), exec.storage().budget())
         .expect("a valid enum member")
+}
+
+/// A kernel role of `text` under the test bounds.
+fn role(text: &str) -> filament_exact::Role {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    filament_exact::Role::construct(text.to_owned(), exec.bounds(), exec.storage().budget())
+        .expect("a valid role")
+}
+
+/// A kernel node key of `label` under the test bounds.
+fn node_key(label: &str) -> filament_exact::NodeKey {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    filament_exact::NodeKey::construct(
+        "fixture".to_owned(),
+        vec![filament_exact::PathSegment::Text(label.to_owned())],
+        0,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("a fixture node")
 }

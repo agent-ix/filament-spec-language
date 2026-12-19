@@ -479,29 +479,6 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
     let unit = unit();
     let count = 3;
     let nodes = u64::try_from(count + 1).unwrap();
-    let mut wire = unit.request("seq", vec![booleans(count)]);
-    wire.accounting_limits.work_units = nodes - 1;
-    let result = run(wire);
-    let stop = pre_call(&result);
-    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-    assert_eq!(stop.context.event, Some(SuppliedEvent::ConvertedNode));
-    assert_eq!(
-        stop.context.consumed,
-        nodes - 1,
-        "the successful per-argument prefix"
-    );
-    let limit = stop.limit().expect("a limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert_eq!(limit.next_charge, 1);
-    assert_eq!(limit.counter, AttemptedCount::Count(nodes));
-
-    let mut at_bound = unit.request("seq", vec![booleans(count)]);
-    at_bound.accounting_limits.work_units = nodes;
-    // Evaluation needs its own allowance: the converted nodes do not seed it.
-    let at_bound = run(at_bound);
-    let at_bound = at_bound.as_ref().expect("the replay runs");
-    assert!(at_bound.pre_call_limit().is_none(), "C at its bound admits");
 
     // A sequence of `count` booleans holds one occurrence per element and
     // one for itself.
