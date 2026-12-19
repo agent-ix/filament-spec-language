@@ -23,7 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
+use filament_exact::{
+    Bounds, Identifier, NodeKey, SemanticStop, Stop, StorageBudget, StorageLease,
+};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, PropertyForm,
@@ -40,6 +42,7 @@ use fsl_foundation::{Code, Span};
 use ix_trace_rs::implements;
 
 use super::abstraction::name_parts;
+use super::exact_ops::Exact;
 use super::guarantee::{
     granularity_spelling, kind_spelling, ClauseConstraint, EnvironmentMember, ExtentClass,
     ItemKind, ReadEnvironment, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
@@ -940,13 +943,16 @@ struct Component<'g> {
 
 /// The facts of the model `alias` of the package `graph` (identity
 /// `library`): its subject identity, its subject node and every operation of
-/// the object types it exports.
+/// the object types it exports, read under `exact`.
 fn component_facts(
     graph: &SourceCheckedGraph,
     library: &str,
     alias: &str,
-) -> Option<ComponentFacts> {
-    let names = graph.model_names.read(alias, None)?;
+    exact: Exact<'_>,
+) -> Result<Option<ComponentFacts>, Stop> {
+    let Some(names) = graph.model_names.read(alias, None) else {
+        return Ok(None);
+    };
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
     for key in names.exports() {
@@ -957,26 +963,60 @@ fn component_facts(
             continue;
         };
         subject_node.get_or_insert_with(|| node.clone());
-        for (declaring, operation) in graph
-            .scope
-            .operations()
-            .effective(graph.scope.types(), id.clone())
-        {
-            let (_, context) = graph.context_of(&declaring)?;
-            operations.insert(SubjectOperation {
-                context,
-                operation: Identifier::new(operation.name()).ok()?,
-            });
+        for (declaring, operation) in graph.scope.operations().effective(
+            graph.scope.types(),
+            id.clone(),
+            exact.bounds(),
+            exact.storage(),
+        )? {
+            let Some((_, context)) = graph.context_of(&declaring) else {
+                return Ok(None);
+            };
+            let Some(operation) = identifier(operation.name(), exact)? else {
+                return Ok(None);
+            };
+            operations.insert(SubjectOperation { context, operation });
         }
     }
-    Some(ComponentFacts {
+    let Some(subject_node) = subject_node else {
+        return Ok(None);
+    };
+    Ok(Some(ComponentFacts {
         subject: ComponentSubject {
             package: library.to_owned(),
             model: names.package().to_owned(),
         },
-        subject_node: subject_node?,
+        subject_node,
         operations,
-    })
+    }))
+}
+
+/// `name` as an identifier built under `exact`; `None` when it is not one.
+fn identifier(name: &str, exact: Exact<'_>) -> Result<Option<Identifier>, Stop> {
+    match Identifier::construct(name.to_owned(), exact.bounds(), exact.storage()) {
+        Ok(identifier) => Ok(Some(identifier)),
+        Err(Stop::Semantic(SemanticStop::InvalidIdentifier)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Why a composition check produced no composition: the declaration's
+/// refusal, or the kernel's stop.
+enum Failed {
+    Refused(CompositionRefusal),
+    Stopped(Stop),
+}
+
+impl From<CompositionRefusal> for Failed {
+    fn from(refusal: CompositionRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<Stop> for Failed {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// A fairness kind a node spells.
@@ -1226,8 +1266,13 @@ impl Members {
 /// `successors` (Tarjan's algorithm, iterative so a long chain of members
 /// cannot exhaust the stack).
 fn strongly_connected(successors: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    composition_components_core(successors, &mut CompositionProvision { budget: None })
-        .expect("source composition adjacency names declared guarantees")
+    let mut components =
+        crate::check::scc::components(successors, &mut crate::check::scc::Unmetered)
+            .expect("source composition adjacency names declared guarantees");
+    for component in &mut components {
+        component.sort_unstable();
+    }
+    components
 }
 
 /// Stable conditions returned by the bounded composition graph walk.
@@ -1543,49 +1588,56 @@ impl SourceCheckedGraph {
         })
     }
 
-    /// FSpec FR-491 "Static checks" 2 to 5 over every `compose` declaration.
-    /// A declaration's first refusal is reported with its index; a
-    /// declaration that checks is produced.
+    /// FSpec FR-491 "Static checks" 2 to 5 over every `compose` declaration,
+    /// under `exact`. A declaration's first refusal is reported with its
+    /// index; a declaration that checks is produced.
     ///
     /// # Errors
     ///
-    /// Each declaration's first refusal, in declaration order.
+    /// The kernel stop met while checking a declaration, with its index; it
+    /// ends the check of every later declaration.
     pub(super) fn check_declared_compositions(
         &self,
-    ) -> Result<Vec<CheckedComposition>, Vec<(usize, CompositionRefusal)>> {
+        exact: Exact<'_>,
+    ) -> Result<Result<Vec<CheckedComposition>, Vec<(usize, CompositionRefusal)>>, (usize, Stop)>
+    {
         let mut checked = Vec::new();
         let mut refusals = Vec::new();
         for (index, form) in self.composition_forms.iter().enumerate() {
-            match self.check_composition(form) {
+            match self.check_composition(form, exact) {
                 Ok(composition) => checked.push(composition),
-                Err(refusal) => refusals.push((index, refusal)),
+                Err(Failed::Refused(refusal)) => refusals.push((index, refusal)),
+                Err(Failed::Stopped(stop)) => return Err((index, stop)),
             }
         }
-        if refusals.is_empty() {
+        Ok(if refusals.is_empty() {
             Ok(checked)
         } else {
             Err(refusals)
-        }
+        })
     }
 
     /// The structural key of the node of the composition named `name`.
-    pub(super) fn composition_node_key(&self, name: &str) -> Option<NodeKey> {
+    pub(super) fn composition_node_key(
+        &self,
+        name: &str,
+        exact: Exact<'_>,
+    ) -> Result<NodeKey, Stop> {
         super::declared_node_key(
-            self.checked().package_name().to_owned(),
-            vec![name.to_owned()],
+            self.checked().package_name(),
+            &[name.to_owned()],
             0,
+            exact.bounds(),
+            exact.storage(),
         )
-        .ok()
     }
 
     #[implements("FR-530-AC-11")]
     fn check_composition(
         &self,
         form: &CompositionDeclarationForm,
-    ) -> Result<CheckedComposition, CompositionRefusal> {
-        let internal = |invariant| {
-            CompositionRefusal::Internal(InternalFault::new("check.composition", invariant))
-        };
+        exact: Exact<'_>,
+    ) -> Result<CheckedComposition, Failed> {
         let missing = |what, name: &str, span| CompositionRefusal::MissingName {
             what,
             name: name.to_owned(),
@@ -1623,20 +1675,22 @@ impl SourceCheckedGraph {
                 )
             })?;
             let graph = import.graph.as_ref();
-            let facts = component_facts(graph, import.identity.as_str(), &member.model.name)
-                .ok_or_else(|| {
-                    missing(
-                        CompositionName::Model,
-                        &member.model.name,
-                        member.model.span,
-                    )
-                })?;
+            let facts =
+                component_facts(graph, import.identity.as_str(), &member.model.name, exact)?
+                    .ok_or_else(|| {
+                        missing(
+                            CompositionName::Model,
+                            &member.model.name,
+                            member.model.span,
+                        )
+                    })?;
             if let Some(first) = components.iter().find(|c| c.name == member.name.name) {
                 return Err(CompositionRefusal::ConflictingComponent {
                     name: member.name.name.clone(),
                     first: first.source,
                     second: member.span,
-                });
+                }
+                .into());
             }
             if let Some(first) = components.iter().find(|c| c.facts.subject == facts.subject) {
                 return Err(CompositionRefusal::ConflictingSubject {
@@ -1645,7 +1699,8 @@ impl SourceCheckedGraph {
                     second_component: member.name.name.clone(),
                     first: first.source,
                     second: member.span,
-                });
+                }
+                .into());
             }
             components.push(Component {
                 name: member.name.name.clone(),
@@ -1657,7 +1712,7 @@ impl SourceCheckedGraph {
         }
         // Check 2: the clauses the members name.
         let mut clauses: Vec<CompositionClauseFacts> = Vec::new();
-        let mut resolve = |name: &ComponentClauseForm| -> Result<ClauseRef, CompositionRefusal> {
+        let mut resolve = |name: &ComponentClauseForm| -> Result<ClauseRef, Failed> {
             let component = components
                 .iter()
                 .find(|component| component.name == name.component.name)
@@ -1677,10 +1732,15 @@ impl SourceCheckedGraph {
                 .find(|node| node.clause().name() == name.clause.name)
                 .ok_or_else(absent)?;
             if graph.temporal_subject_aliases.get(&name.clause.name) != Some(&component.alias) {
-                return Err(absent());
+                return Err(absent().into());
             }
             let facts = graph
-                .guarantee_clause(node, component.alias.clone())
+                .guarantee_clause(
+                    node,
+                    component.alias.clone(),
+                    exact.bounds(),
+                    exact.storage(),
+                )?
                 .ok_or_else(absent)?;
             let reference = ClauseRef {
                 component: name.component.name.clone(),
@@ -1738,7 +1798,7 @@ impl SourceCheckedGraph {
             match member {
                 CompositionMemberForm::Supplies(member) => {
                     let (context, operation) =
-                        resolve_operation(&components, &member.constraint.operation)?;
+                        resolve_operation(&components, &member.constraint.operation, exact)?;
                     supplies.push(CompositionSupply {
                         kind: super::temporal_clause::checked_kind(&member.constraint),
                         granularity: super::temporal_clause::checked_granularity(
@@ -1750,7 +1810,7 @@ impl SourceCheckedGraph {
                     });
                 }
                 CompositionMemberForm::Environment(member) => {
-                    let name = Identifier::new(&member.name.name).map_err(|_| {
+                    let name = identifier(&member.name.name, exact)?.ok_or_else(|| {
                         missing(
                             CompositionName::Operation,
                             &member.name.name,
@@ -1760,7 +1820,7 @@ impl SourceCheckedGraph {
                     let supplies = match &member.supplies {
                         GuaranteeSuppliesForm::Fairness(constraint) => {
                             let (context, operation) =
-                                resolve_operation(&components, &constraint.operation)?;
+                                resolve_operation(&components, &constraint.operation, exact)?;
                             Supplies::Fairness {
                                 kind: super::temporal_clause::checked_kind(constraint),
                                 granularity: super::temporal_clause::checked_granularity(
@@ -1787,9 +1847,7 @@ impl SourceCheckedGraph {
             }
         }
         members.check_distinct(&supplies, &environment)?;
-        let key = self
-            .composition_node_key(&form.name.name)
-            .ok_or_else(|| internal("composition-node-is-keyed"))?;
+        let key = self.composition_node_key(&form.name.name, exact)?;
         Ok(self.finish_composition(
             form.name.name.clone(),
             key,
@@ -1892,7 +1950,8 @@ impl SourceCheckedGraph {
 fn resolve_operation(
     components: &[Component<'_>],
     name: &NameForm,
-) -> Result<(NodeKey, Identifier), CompositionRefusal> {
+    exact: Exact<'_>,
+) -> Result<(NodeKey, Identifier), Failed> {
     let missing = || CompositionRefusal::MissingName {
         what: CompositionName::Operation,
         name: name.name.clone(),
@@ -1926,14 +1985,16 @@ fn resolve_operation(
             graph.scope.types(),
             owner.clone(),
             operation_name.as_str(),
-        )
+            exact.bounds(),
+            exact.storage(),
+        )?
         else {
             continue;
         };
         let Some((_, context)) = graph.context_of(&resolved) else {
             continue;
         };
-        let Ok(operation) = Identifier::new(operation.name()) else {
+        let Some(operation) = identifier(operation.name(), exact)? else {
             continue;
         };
         let wanted = SubjectOperation {
@@ -1944,7 +2005,7 @@ fn resolve_operation(
             return Ok((context, operation));
         }
     }
-    Err(missing())
+    Err(missing().into())
 }
 
 /// One component of a composition node as a reader found it.
@@ -2035,17 +2096,33 @@ impl SourceCheckedGraph {
     /// shape, identity, term and canonical-order checks: each target is a node
     /// of the component package it names, in `dependency`'s resolution of the
     /// package identities (FR-322), then static checks 2 to 5 on the read
-    /// values.
+    /// values, read under `bounds` and `storage`. `Ok(Err(_))` is the first
+    /// defect, in the reader's order.
     ///
     /// # Errors
     ///
-    /// The first defect, in the reader's order.
+    /// The kernel [`Stop`] met while reading.
     #[implements("FR-530-AC-11")]
     pub fn read_composition<'g>(
         &self,
         dependency: &dyn Fn(&str) -> Option<&'g SourceCheckedGraph>,
         read: &ReadComposition,
-    ) -> Result<CheckedComposition, CompositionRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<CheckedComposition, CompositionRefusal>, Stop> {
+        match self.read_composition_under(dependency, read, Exact::new(bounds, storage)) {
+            Ok(composition) => Ok(Ok(composition)),
+            Err(Failed::Refused(refusal)) => Ok(Err(refusal)),
+            Err(Failed::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    fn read_composition_under<'g>(
+        &self,
+        dependency: &dyn Fn(&str) -> Option<&'g SourceCheckedGraph>,
+        read: &ReadComposition,
+        exact: Exact<'_>,
+    ) -> Result<CheckedComposition, Failed> {
         let internal = |invariant| {
             CompositionRefusal::Internal(InternalFault::new("check.composition-read", invariant))
         };
@@ -2054,36 +2131,36 @@ impl SourceCheckedGraph {
             name: name.to_owned(),
             span,
         };
-        let key = self
-            .composition_node_key(&read.name)
-            .ok_or_else(|| internal("composition-node-is-keyed"))?;
+        let key = self.composition_node_key(&read.name, exact)?;
         // Check 2: the components, whose subjects are nodes of their packages.
         let mut components: Vec<Component<'_>> = Vec::new();
         for entry in &read.components {
             let graph = dependency(&entry.package)
                 .ok_or_else(|| missing(CompositionName::Import, &entry.package, entry.span))?;
-            let (alias, facts) = graph
-                .model_names
-                .aliases()
-                .map(|(alias, _)| alias)
-                .find_map(|alias| {
-                    component_facts(graph, &entry.package, alias)
-                        .filter(|facts| facts.subject_node == entry.subject)
-                        .map(|facts| (alias.clone(), facts))
-                })
-                .ok_or_else(|| {
-                    missing(
-                        CompositionName::Model,
-                        &entry.subject.to_string(),
-                        entry.span,
-                    )
-                })?;
+            let mut found = None;
+            for (alias, _) in graph.model_names.aliases() {
+                if let Some(facts) = component_facts(graph, &entry.package, alias, exact)? {
+                    if facts.subject_node == entry.subject {
+                        found = Some((alias.clone(), facts));
+                        break;
+                    }
+                }
+            }
+            let Some((alias, facts)) = found else {
+                return Err(missing(
+                    CompositionName::Model,
+                    &exact.key_text(&entry.subject)?,
+                    entry.span,
+                )
+                .into());
+            };
             if let Some(first) = components.iter().find(|c| c.name == entry.name) {
                 return Err(CompositionRefusal::ConflictingComponent {
                     name: entry.name.clone(),
                     first: first.source,
                     second: entry.span,
-                });
+                }
+                .into());
             }
             if let Some(first) = components.iter().find(|c| c.facts.subject == facts.subject) {
                 return Err(CompositionRefusal::ConflictingSubject {
@@ -2092,7 +2169,8 @@ impl SourceCheckedGraph {
                     second_component: entry.name.clone(),
                     first: first.source,
                     second: entry.span,
-                });
+                }
+                .into());
             }
             components.push(Component {
                 name: entry.name.clone(),
@@ -2104,41 +2182,55 @@ impl SourceCheckedGraph {
         }
         // Check 2: the clauses the entries name.
         let mut clauses: Vec<CompositionClauseFacts> = Vec::new();
-        let mut resolve =
-            |entry: &ReadClause, span: Span| -> Result<ClauseRef, CompositionRefusal> {
-                let component = components
-                    .iter()
-                    .find(|component| component.name == entry.component)
-                    .ok_or_else(|| missing(CompositionName::Component, &entry.component, span))?;
-                let absent = || missing(CompositionName::Clause, &entry.clause.to_string(), span);
-                let graph = component.graph;
-                let node = graph
-                    .checked
-                    .temporal_clauses()
-                    .iter()
-                    .find(|node| *node.identity() == entry.clause)
-                    .ok_or_else(absent)?;
-                let name = node.clause().name().to_owned();
-                if graph.temporal_subject_aliases.get(&name) != Some(&component.alias) {
-                    return Err(absent());
-                }
-                let facts = graph
-                    .guarantee_clause(node, component.alias.clone())
-                    .ok_or_else(absent)?;
-                let reference = ClauseRef {
-                    component: entry.component.clone(),
-                    name,
-                    node: facts.node.clone(),
-                };
-                if !clauses.iter().any(|known| known.reference == reference) {
-                    clauses.push(CompositionClauseFacts {
-                        reference: reference.clone(),
-                        form: facts.form,
-                        fairness: facts.fairness,
-                    });
-                }
-                Ok(reference)
+        let mut resolve = |entry: &ReadClause, span: Span| -> Result<ClauseRef, Failed> {
+            let component = components
+                .iter()
+                .find(|component| component.name == entry.component)
+                .ok_or_else(|| missing(CompositionName::Component, &entry.component, span))?;
+            let absent = || -> Result<Failed, Stop> {
+                Ok(missing(
+                    CompositionName::Clause,
+                    &exact.key_text(&entry.clause)?,
+                    span,
+                )
+                .into())
             };
+            let graph = component.graph;
+            let Some(node) = graph
+                .checked
+                .temporal_clauses()
+                .iter()
+                .find(|node| *node.identity() == entry.clause)
+            else {
+                return Err(absent()?);
+            };
+            let name = node.clause().name().to_owned();
+            if graph.temporal_subject_aliases.get(&name) != Some(&component.alias) {
+                return Err(absent()?);
+            }
+            let Some(facts) = graph.guarantee_clause(
+                node,
+                component.alias.clone(),
+                exact.bounds(),
+                exact.storage(),
+            )?
+            else {
+                return Err(absent()?);
+            };
+            let reference = ClauseRef {
+                component: entry.component.clone(),
+                name,
+                node: facts.node.clone(),
+            };
+            if !clauses.iter().any(|known| known.reference == reference) {
+                clauses.push(CompositionClauseFacts {
+                    reference: reference.clone(),
+                    form: facts.form,
+                    fairness: facts.fairness,
+                });
+            }
+            Ok(reference)
+        };
         let mut guarantees = Vec::new();
         for member in &read.guarantees {
             guarantees.push(CompositionGuarantee {
@@ -2146,19 +2238,18 @@ impl SourceCheckedGraph {
                 source: member.span,
             });
         }
-        let mut premises =
-            |entries: &[ReadPremise]| -> Result<Vec<CompositionPremise>, CompositionRefusal> {
-                entries
-                    .iter()
-                    .map(|entry| {
-                        Ok(CompositionPremise {
-                            guarantee: resolve(&entry.guarantee, entry.span)?,
-                            on: resolve(&entry.on, entry.span)?,
-                            source: entry.span,
-                        })
+        let mut premises = |entries: &[ReadPremise]| -> Result<Vec<CompositionPremise>, Failed> {
+            entries
+                .iter()
+                .map(|entry| {
+                    Ok(CompositionPremise {
+                        guarantee: resolve(&entry.guarantee, entry.span)?,
+                        on: resolve(&entry.on, entry.span)?,
+                        source: entry.span,
                     })
-                    .collect()
-            };
+                })
+                .collect()
+        };
         let mut relies = premises(&read.relies)?;
         let mut liveness_dependencies = premises(&read.liveness_dependencies)?;
         // The source map gives source order back.
@@ -2186,14 +2277,12 @@ impl SourceCheckedGraph {
         };
         let mut supplies = Vec::new();
         for entry in &read.supplies {
-            let operation = Identifier::new(&entry.operation)
-                .map_err(|_| missing(CompositionName::Operation, &entry.operation, entry.span))?;
+            let operation = identifier(&entry.operation, exact)?
+                .ok_or_else(|| missing(CompositionName::Operation, &entry.operation, entry.span))?;
             if !is_operation(&entry.context, &operation) {
-                return Err(missing(
-                    CompositionName::Operation,
-                    &entry.operation,
-                    entry.span,
-                ));
+                return Err(
+                    missing(CompositionName::Operation, &entry.operation, entry.span).into(),
+                );
             }
             supplies.push(CompositionSupply {
                 kind: kind_of(&entry.kind).ok_or_else(|| internal("fairness-kind-is-spelled"))?,
@@ -2217,10 +2306,13 @@ impl SourceCheckedGraph {
                         .admitted()
                         .cloned()
                         .ok_or_else(|| internal("environment-context-is-admitted"))?;
-                    let identifier = Identifier::new(operation)
-                        .map_err(|_| missing(CompositionName::Operation, operation, entry.span))?;
+                    let identifier = identifier(operation, exact)?.ok_or_else(|| {
+                        missing(CompositionName::Operation, operation, entry.span)
+                    })?;
                     if !is_operation(&context, &identifier) {
-                        return Err(missing(CompositionName::Operation, operation, entry.span));
+                        return Err(
+                            missing(CompositionName::Operation, operation, entry.span).into()
+                        );
                     }
                     Supplies::Fairness {
                         kind: kind_of(kind).ok_or_else(|| internal("fairness-kind-is-spelled"))?,
@@ -2240,21 +2332,27 @@ impl SourceCheckedGraph {
                     } else if self.semantic_graph().node(node.clone()).is_some() {
                         return Err(CompositionRefusal::Malformed {
                             reason: MalformedMember::AssumptionNotPredicate,
-                            member: format!("environment {} assumes {node}", entry.name),
+                            member: format!(
+                                "environment {} assumes {}",
+                                entry.name,
+                                exact.key_text(&node)?
+                            ),
                             span: entry.span,
-                        });
+                        }
+                        .into());
                     } else {
                         return Err(missing(
                             CompositionName::Assumption,
-                            &node.to_string(),
+                            &exact.key_text(&node)?,
                             entry.span,
-                        ));
+                        )
+                        .into());
                     }
                 }
             };
             environment.push(EnvironmentMember {
-                name: Identifier::new(&entry.name)
-                    .map_err(|_| internal("environment-name-is-an-identifier"))?,
+                name: identifier(&entry.name, exact)?
+                    .ok_or_else(|| internal("environment-name-is-an-identifier"))?,
                 supplier: entry.supplier.clone(),
                 supplies,
                 source: entry.span,

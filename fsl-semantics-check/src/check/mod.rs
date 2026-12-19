@@ -2645,8 +2645,16 @@ impl SourceCheckedGraph {
             synthesis_claims: self.synthesis_claims.clone(),
             syntheses: self.syntheses.clone(),
             hybrid_syntheses: self.hybrid_syntheses.clone(),
-            hybrid_models: self.hybrid_models.clone(),
-            hybrid_claims: self.hybrid_claims.clone(),
+            hybrid_models: self
+                .hybrid_models
+                .iter()
+                .map(|model| model.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            hybrid_claims: self
+                .hybrid_claims
+                .iter()
+                .map(|claim| claim.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
             hybrid_claim_sites: self.hybrid_claim_sites.clone(),
             probabilistic_facts: self.probabilistic_facts.clone(),
             task_set_facts: self.task_set_facts.clone(),

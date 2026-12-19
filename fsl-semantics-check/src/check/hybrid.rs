@@ -944,6 +944,113 @@ impl HybridInterval {
     }
 }
 
+impl CheckedHybridModel {
+    /// A copy of this model, its terms copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a term.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let term = |term: &HybridTerm| term.checked_copy(bounds, storage);
+        Ok(Self {
+            name: self.name.clone(),
+            variables: self.variables.clone(),
+            initial: self
+                .initial
+                .iter()
+                .map(|entry| {
+                    Ok(InitialEntry {
+                        mode: entry.mode,
+                        condition: term(&entry.condition)?,
+                    })
+                })
+                .collect::<Result<_, Stop>>()?,
+            modes: self
+                .modes
+                .iter()
+                .map(|mode| {
+                    Ok(CheckedMode {
+                        name: mode.name.clone(),
+                        invariant: term(&mode.invariant)?,
+                        rates: mode.rates.iter().map(term).collect::<Result<_, _>>()?,
+                        transitions: mode
+                            .transitions
+                            .iter()
+                            .map(|transition| {
+                                Ok(CheckedTransition {
+                                    target: transition.target,
+                                    guard: term(&transition.guard)?,
+                                    resets: transition
+                                        .resets
+                                        .iter()
+                                        .map(|reset| {
+                                            Ok(ResetConstraint {
+                                                variable: reset.variable,
+                                                relation: reset.relation,
+                                                value: term(&reset.value)?,
+                                            })
+                                        })
+                                        .collect::<Result<_, Stop>>()?,
+                                })
+                            })
+                            .collect::<Result<_, Stop>>()?,
+                    })
+                })
+                .collect::<Result<_, Stop>>()?,
+        })
+    }
+}
+
+impl CheckedHybridClaim {
+    /// A copy of this claim, its terms, types and bounds copied under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a part.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let exact = Exact::new(bounds, storage);
+        Ok(Self {
+            model: self.model,
+            profile: self.profile,
+            over: self.over.clone(),
+            clock: self.clock,
+            activation: match &self.activation {
+                HybridActivation::Origin => HybridActivation::Origin,
+                HybridActivation::Each { parameter, guard } => HybridActivation::Each {
+                    parameter: parameter.clone(),
+                    guard: guard
+                        .as_ref()
+                        .map(|guard| guard.checked_copy(bounds, storage))
+                        .transpose()?,
+                },
+            },
+            captures: self
+                .captures
+                .iter()
+                .map(|capture| {
+                    Ok(HybridCapture {
+                        name: capture.name.clone(),
+                        ty: capture.ty.checked_copy(bounds, storage)?,
+                        value: capture.value.checked_copy(bounds, storage)?,
+                    })
+                })
+                .collect::<Result<_, Stop>>()?,
+            fairness: self.fairness.clone(),
+            formula: self.formula.checked_copy(bounds, storage)?,
+            horizon: match &self.horizon {
+                None => None,
+                Some(HybridHorizon::Seconds(seconds)) => {
+                    Some(HybridHorizon::Seconds(exact.copy_rational(seconds)?))
+                }
+                Some(HybridHorizon::Positions(positions)) => {
+                    Some(HybridHorizon::Positions(*positions))
+                }
+            },
+        })
+    }
+}
+
 impl PartialEq for HybridInterval {
     // The source ordinal is provenance, never part of the interval's value.
     fn eq(&self, other: &Self) -> bool {
