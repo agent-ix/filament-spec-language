@@ -5320,7 +5320,8 @@ impl<'a> Typer<'a> {
         hint: Option<&ValueType>,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let (left_type, right_type) = (left.value_type.clone(), right.value_type.clone());
+        let left_type = self.copy_type(&left.value_type, location)?;
+        let right_type = self.copy_type(&right.value_type, location)?;
         let left_literal = super::facts::rational_literal_domain(&left.kind);
         let right_literal = super::facts::rational_literal_domain(&right.kind);
         let (left_box, right_box) = (self.push(left), self.push(right));
@@ -5369,14 +5370,21 @@ impl<'a> Typer<'a> {
                 )
             }
             (l, r, ArithmeticOperator::Divide) if is_integer(l) && is_integer(r) => match hint {
-                Some(ValueType::Rational(domain)) if self.complete_value => (
-                    NodeKind::Divide {
-                        left: left_box,
-                        right: right_box,
-                        domain: domain.clone(),
-                    },
-                    ValueType::Rational(domain.clone()),
-                ),
+                Some(ValueType::Rational(domain)) if self.complete_value => {
+                    let copy = || {
+                        domain
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))
+                    };
+                    (
+                        NodeKind::Divide {
+                            left: left_box,
+                            right: right_box,
+                            domain: copy()?,
+                        },
+                        ValueType::Rational(copy()?),
+                    )
+                }
                 Some(ValueType::Rational(_)) => {
                     return Err(refuse(
                         location,
@@ -5408,7 +5416,9 @@ impl<'a> Typer<'a> {
             }
             (ValueType::Rational(l), ValueType::Rational(r), _) => {
                 let domain = match hint {
-                    Some(ValueType::Rational(expected)) => expected.clone(),
+                    Some(ValueType::Rational(expected)) => expected
+                        .checked_copy(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
                     _ => left_literal
                         .as_ref()
                         .unwrap_or(l)
@@ -5419,7 +5429,9 @@ impl<'a> Typer<'a> {
                         operator,
                         left: left_box,
                         right: right_box,
-                        domain: domain.clone(),
+                        domain: domain
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))?,
                     },
                     ValueType::Rational(domain),
                 )
@@ -5429,23 +5441,28 @@ impl<'a> Typer<'a> {
                     return Err(mismatch(location));
                 }
                 let target = match hint {
-                    Some(ValueType::Decimal(target)) if target == left_decimal => target.clone(),
+                    Some(ValueType::Decimal(target)) if target == left_decimal => target,
                     Some(ValueType::Decimal(_)) => return Err(mismatch(location)),
                     Some(_) => return Err(mismatch(location)),
                     // No expected type: decimal operands and result share one
                     // named type (FSpec FR-140-AC-7), so `+`, `-`, `*` and `/`
                     // are typed by their operands' type wherever they are
                     // written (FR-104). A literal operand took its peer's type.
-                    None => left_decimal.clone(),
+                    None => left_decimal,
+                };
+                let copy = || {
+                    target
+                        .checked_copy(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))
                 };
                 (
                     NodeKind::Decimal {
                         operator,
                         left: left_box,
                         right: right_box,
-                        target: target.clone(),
+                        target: copy()?,
                     },
-                    ValueType::Decimal(target),
+                    ValueType::Decimal(copy()?),
                 )
             }
             (ValueType::Float(l), ValueType::Float(r), _) => {
@@ -5478,15 +5495,21 @@ impl<'a> Typer<'a> {
                 ) else {
                     return Err(mismatch(location));
                 };
-                let unit = result_unit(operation, l, r)
+                let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
+                let stopped = |stop| super::stage_exec::stop_refusal(location, &stop);
+                let unit = result_unit(operation, l, r, bounds, storage)
+                    .map_err(stopped)?
                     .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?;
-                let unit = IdentifiedUnit::new(unit).map_err(|refusal| SemanticCheckRefusal {
-                    location: location.clone(),
-                    cause: Box::new(CheckCause::Identity(refusal)),
-                })?;
+                let unit = IdentifiedUnit::new(unit, self.exec.canonical_limits(), bounds, storage)
+                    .map_err(stopped)?
+                    .map_err(|refusal| SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::Identity(refusal)),
+                    })?;
+                let unit = self.units.form(unit, bounds, storage).map_err(stopped)?;
                 (
                     NodeKind::Quantity(operator, left_box, right_box),
-                    ValueType::Quantity(self.units.form(unit)),
+                    ValueType::Quantity(unit),
                 )
             }
             _ if matches!(left_type, ValueType::Bytes | ValueType::JsonObject)

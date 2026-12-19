@@ -66,7 +66,7 @@ impl StageExec {
 
     /// The byte limit of the canonical encodings an identity is minted from:
     /// what the stage's construction storage can hold.
-    pub(crate) const fn canonical_limits(&self) -> filament_canonical::Limits {
+    pub(crate) fn canonical_limits(&self) -> filament_canonical::Limits {
         filament_canonical::Limits::new(self.storage.bound())
     }
 
