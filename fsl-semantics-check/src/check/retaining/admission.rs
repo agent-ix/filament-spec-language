@@ -55,7 +55,12 @@ pub(in crate::check) fn admit(
     let regions = declarations.regions();
     let mut refusals = Vec::new();
     let (checked_task_sets, task_sets_admitted) =
-        task_sets(&declarations, &run.limits, &mut refusals);
+        task_sets(
+            &declarations,
+            &run.limits,
+            &mut refusals,
+            crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+        );
     name_refusals(&declarations, &mut refusals);
     if !refusals.is_empty() {
         return Err(refusals);
@@ -137,7 +142,9 @@ fn admit_timed_declarations(
         &declarations.dimension_equivalences,
         &declarations.source,
         &declarations.package_name,
+        exact,
     )
+    .map_err(|stop| vec![units_stopped(&stop)])?
     .owned_by(&declarations.source_owners, &declarations.package_name);
     // The model a `time invariant` or `urgent` declaration belongs
     // to (FR-230 "Timed facet gate"): the one model the unit's
@@ -303,8 +310,9 @@ fn admit_time_source<'a>(
             }
         }
     };
-    let target = match units.target(&source.unit.name) {
+    let target = match units.target(&source.unit.name, exact) {
         Ok(Some(target)) => target,
+        Err(TimeUnitCause::Stopped(stop)) => return Err(stopped(stop)),
         Ok(None) => {
             return Err(SemanticCheckRefusal {
                 location: owned_location(owner),
@@ -344,6 +352,7 @@ fn admit_time_source<'a>(
                 period,
                 &target,
                 limits,
+                exact,
             )?;
             let declaring_node = match model
                 .operation_anchor_declaration(resolved)
@@ -393,6 +402,7 @@ fn tick_period<'a>(
     period: &fsl_forms::QuantityForm,
     target: &time_units::TimeScale,
     limits: &CheckingLimits,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(&'a DeclarationKey, Rational), SemanticCheckRefusal> {
     let operations = model.tick_operation_keys(operation);
     let [resolved] = operations.as_slice() else {
@@ -412,8 +422,12 @@ fn tick_period<'a>(
             cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
         });
     };
-    let magnitude = match probabilistic::exact_value(&period.magnitude, limits.rational_bits()) {
+    let magnitude = match probabilistic::exact_value(&period.magnitude, limits.rational_bits(), exact)
+    {
         Ok(value) => value,
+        Err(probabilistic::ExactFault::Stopped(stop)) => {
+            return Err(crate::check::stage_exec::stop_refusal(&owner.location(), &stop));
+        }
         Err(probabilistic::ExactFault::ZeroDenominator) => {
             return Err(SemanticCheckRefusal {
                 location: owner.location(),
@@ -437,8 +451,11 @@ fn tick_period<'a>(
             });
         }
     };
-    let converted = match units.convert(&magnitude, &period.unit.name, target) {
+    let converted = match units.convert(&magnitude, &period.unit.name, target, exact) {
         Ok(value) => value,
+        Err(TimeUnitCause::Stopped(stop)) => {
+            return Err(crate::check::stage_exec::stop_refusal(&owner.location(), &stop));
+        }
         Err(cause) => {
             // A period of another time
             // dimension refuses at the
@@ -510,7 +527,9 @@ fn timed_drafts(
         &declarations.dimension_equivalences,
         &declarations.source,
         &declarations.package_name,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
     )
+    .map_err(|stop| vec![units_stopped(&stop)])?
     .owned_by(&declarations.source_owners, &declarations.package_name);
     timed_model::prepare(
         &timed_model::Inputs {
@@ -546,6 +565,7 @@ fn task_sets(
     declarations: &PackageDeclarations,
     limits: &CheckingLimits,
     refusals: &mut Vec<SemanticCheckRefusal>,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> (task_set::TaskSetsDraft, bool) {
     // FSL FR-246: the task sets and the claims over them. They are timed
     // forms, so FR-230's facet gate admits them; every defect is reported.
@@ -557,20 +577,31 @@ fn task_sets(
         let admitted = crate::value::layer::HeaderLayer::closure(&selected).contains(&required);
         task_sets_admitted = admitted;
         if admitted {
-            let units = time_units::TimeUnits::new(
+            let checked = time_units::TimeUnits::new(
                 &declarations.units,
                 &declarations.nominal_spans,
                 &declarations.models,
                 &declarations.dimension_equivalences,
                 &declarations.source,
                 &declarations.package_name,
-            );
-            let checked = task_set::check(
-                &declarations.task_set_forms,
-                &units,
-                limits.rational_bits(),
-                &declarations.package_name,
-            );
+                exact,
+            )
+            .and_then(|units| {
+                task_set::check(
+                    &declarations.task_set_forms,
+                    &units,
+                    limits.rational_bits(),
+                    &declarations.package_name,
+                    exact,
+                )
+            });
+            let checked = match checked {
+                Ok(checked) => checked,
+                Err(stop) => {
+                    refusals.push(units_stopped(&stop));
+                    return (checked_task_sets, task_sets_admitted);
+                }
+            };
             for (index, finding) in checked.findings {
                 let owner = task_set_owner(index);
                 refusals.push(SemanticCheckRefusal {
@@ -740,6 +771,12 @@ impl Owner<'_> {
 /// The root of the declaration whose source-owner key is `key`, which
 /// `DeclarationRegions::refusal_region` resolves in the unit that declares
 /// it.
+/// The refusal of a stop that ended reading the unit graph's time units,
+/// which belong to no one declaration.
+fn units_stopped(stop: &filament_exact::Stop) -> SemanticCheckRefusal {
+    crate::check::stage_exec::stop_refusal(&root(Origin::Expression), stop)
+}
+
 fn owned_location(key: &str) -> Location {
     root(Origin::TypeDeclaration {
         name: key.to_owned(),

@@ -427,19 +427,16 @@ fn package_unit_preimage(
     dimension: &NodeKey,
     exact: Exact<'_>,
 ) -> Result<Option<(UnitPreimage, NodeKey)>, Stop> {
-    if scalar_type_key(&unit.key, "unit").is_none() {
-        return Ok(None);
-    }
     let (Some(scale), Some(offset)) = (
         rational(&unit.scale, exact)?,
         rational(&unit.offset, exact)?,
     ) else {
         return Ok(None);
     };
-    let target = unit
-        .target
-        .as_ref()
-        .and_then(|target| scalar_type_key(target, "unit"));
+    let target = match &unit.target {
+        Some(target) => Some(scalar_type_key(target, "unit", exact)?),
+        None => None,
+    };
     let node_owner = NodeOwner::Model(ModelSubject {
         identity: model.selection().identity.clone(),
         node: unit.key.node.clone(),

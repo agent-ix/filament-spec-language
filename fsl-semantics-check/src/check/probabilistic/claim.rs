@@ -3168,9 +3168,7 @@ fn normalized_quantity_threshold(
             ConvertedValue::Exact(value) => Ok(value.clone()),
             _ => Err(broken("exact-conversion-is-exact")),
         },
-        filament_exact::Outcome::Stopped(stop) => Err(stop_refusal(
-            location,
-            &stop)),
+        filament_exact::Outcome::Stopped(stop) => Err(stop_refusal(location, &stop)),
     }
 }
 

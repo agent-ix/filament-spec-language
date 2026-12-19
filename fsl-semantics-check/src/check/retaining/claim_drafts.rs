@@ -122,7 +122,17 @@ pub(in crate::check) fn check(
         &unit.dimension_equivalences,
         &environment.source,
         &environment.package_name,
-    );
+        crate::check::exact_ops::Exact::new(
+            budget.contract_exec.bounds(),
+            budget.contract_exec.storage(),
+        ),
+    )
+    .map_err(|stop| {
+        vec![crate::check::stage_exec::stop_refusal(
+            &root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let mut typing = Typing {
         unit,
         environment: &environment,

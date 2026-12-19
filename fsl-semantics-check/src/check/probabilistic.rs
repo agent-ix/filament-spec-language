@@ -73,8 +73,9 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_forms::{
-    ConfidenceItemForm, ConfidenceKey, DelayForm, ExactValueForm, ExactValueKind, ExprNode, IntegerLiteral,
-    MeasureForm, ProbabilisticBody, ProbabilisticForm, RandomForm, RewardForm, WorkloadForm,
+    ConfidenceItemForm, ConfidenceKey, DelayForm, ExactValueForm, ExactValueKind, ExprNode,
+    IntegerLiteral, MeasureForm, ProbabilisticBody, ProbabilisticForm, RandomForm, RewardForm,
+    WorkloadForm,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
@@ -962,19 +963,19 @@ fn claim(form: &ProbabilisticForm, exact: Exact<'_>) -> Result<Vec<Probabilistic
     let qualitative =
         |value: &ExactValueForm, causes: &mut Vec<ProbabilisticCause>| -> Result<bool, Stop> {
             match magnitude(value) {
-            Magnitude::UnitInterval => Ok(true),
-            Magnitude::ZeroDenominator => {
-                causes.push(ProbabilisticCause::ZeroDenominator { span: value.span });
-                Ok(false)
-            }
-            Magnitude::NonPositive | Magnitude::AtLeastOne => {
-                causes.push(ProbabilisticCause::QualitativeThreshold {
-                    claim: claim.clone(),
-                    qualitative_form: qualitative_form(value, exact)?,
-                    span: value.span,
-                });
-                Ok(false)
-            }
+                Magnitude::UnitInterval => Ok(true),
+                Magnitude::ZeroDenominator => {
+                    causes.push(ProbabilisticCause::ZeroDenominator { span: value.span });
+                    Ok(false)
+                }
+                Magnitude::NonPositive | Magnitude::AtLeastOne => {
+                    causes.push(ProbabilisticCause::QualitativeThreshold {
+                        claim: claim.clone(),
+                        qualitative_form: qualitative_form(value, exact)?,
+                        span: value.span,
+                    });
+                    Ok(false)
+                }
             }
         };
     // The probability, level or fraction the confidence parameters are

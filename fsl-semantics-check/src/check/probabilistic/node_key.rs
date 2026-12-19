@@ -10,7 +10,7 @@
 //! claim and S4 writes each node under the same keys, so both read this module.
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{Bounds, NodeKey, PathSegment, Rational, StorageBudget, Stop, Value};
+use filament_exact::{Bounds, NodeKey, PathSegment, Rational, Stop, StorageBudget, Value};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
@@ -18,8 +18,8 @@ use ix_trace_rs::implements;
 
 use super::claim::{EventDraft, MeasureDraft, ProbFormDraft};
 use super::{ClaimDraft, ProbabilisticModelDraft, RewardDraft};
-use crate::check::source_facts::ClaimFacts;
 use crate::check::exact_ops::Exact;
+use crate::check::source_facts::ClaimFacts;
 use crate::model::key::declaring_node_key;
 use crate::value::node_path;
 use filament_checked::model::probabilistic::DelayDistribution;
@@ -32,7 +32,12 @@ use filament_checked::model::task::Workload;
 mod owned_operations;
 
 /// The `probabilistic` node key of `form` with `operand`.
-fn key(form: &str, operand: Vec<PathSegment>, package: &str, exact: Exact<'_>) -> Result<NodeKey, Stop> {
+fn key(
+    form: &str,
+    operand: Vec<PathSegment>,
+    package: &str,
+    exact: Exact<'_>,
+) -> Result<NodeKey, Stop> {
     let path = node_path::probabilistic_path(form, operand, exact.bounds())?;
     node_path::node_key(package, path, 0, exact.bounds(), exact.storage())
 }
@@ -231,7 +236,11 @@ pub fn delay_node_key(
         DelayDistribution::Discrete(rows) => {
             let mut spelled = Vec::with_capacity(rows.len());
             for (delay, weight) in rows {
-                spelled.push(format!("{}*{}", spelling(delay, exact)?, spelling(weight, exact)?));
+                spelled.push(format!(
+                    "{}*{}",
+                    spelling(delay, exact)?,
+                    spelling(weight, exact)?
+                ));
             }
             ("discrete", spelled.join(","))
         }
@@ -1072,7 +1081,9 @@ pub fn reward_node_key(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<NodeKey>, Stop> {
-    let (Some(declaring), Some(expression)) = (reward.declaring_node(), reward.expression_operand()) else {
+    let (Some(declaring), Some(expression)) =
+        (reward.declaring_node(), reward.expression_operand())
+    else {
         return Ok(None);
     };
     let operation = reward.operation();

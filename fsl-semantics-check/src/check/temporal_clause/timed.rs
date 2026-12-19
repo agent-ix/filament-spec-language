@@ -256,7 +256,7 @@ pub struct TimeNominalNode {
     pub dependencies: Vec<filament_exact::NodeKey>,
     /// The terms, target and exact conversion of a dimension or unit node,
     /// for source-owned and model-selected nodes alike.
-    pub nominal: Option<crate::value::nominal_payload::NominalPayload>,
+    pub nominal: Option<filament_exact::StorageBox<crate::value::nominal_payload::NominalPayload>>,
 }
 
 impl DebugWith for TimeNominalNode {

@@ -283,12 +283,12 @@ impl Dimension {
     /// The key the equivalence relates this dimension by: a model's base
     /// dimension is the `scalar_type` node its time units name, keyed by its
     /// declaration; any other dimension is keyed as resolved.
-    fn node_key(&self) -> Option<NodeKey> {
+    fn node_key(&self, exact: Exact<'_>) -> Result<Option<NodeKey>, Stop> {
         match &self.id {
             DimensionRef::Package(declaration) if self.base => {
-                scalar_type_key(declaration, "dimension")
+                scalar_type_key(declaration, "dimension", exact).map(Some)
             }
-            _ => self.key.clone(),
+            _ => Ok(self.key.clone()),
         }
     }
 
@@ -502,9 +502,9 @@ impl Resolved<'_> {
     }
 
     /// The two dimensions' keys as the emitted node relates them.
-    fn emitted_keys(&self) -> Option<[NodeKey; 2]> {
+    fn emitted_keys(&self, exact: Exact<'_>) -> Result<Option<[NodeKey; 2]>, Stop> {
         let [first, second] = &self.dimensions;
-        Some([first.node_key()?, second.node_key()?])
+        Ok(first.node_key(exact)?.zip(second.node_key(exact)?).map(|(first, second)| [first, second]))
     }
 }
 
@@ -852,7 +852,7 @@ fn decide(
                 .into(),
             ))
         };
-        let Some([first, second]) = resolved.emitted_keys() else {
+        let Some([first, second]) = resolved.emitted_keys(exact)? else {
             return Ok(Err(non_canonical()));
         };
         let source_owner = source_owners

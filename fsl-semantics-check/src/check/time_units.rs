@@ -15,11 +15,10 @@ use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeValueMap, ValueMap, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
-use filament_exact::{Integer, NodeKey, Rational};
+use filament_exact::{Integer, NodeKey, Rational, Stop, StorageBox};
 use filament_semantic_value::quantity::UnitTable;
 use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode, UnitGraph};
 use ix_trace_rs::implements;
@@ -31,6 +30,7 @@ use crate::model::domain_package::PackageUnitRecord;
 use crate::value::nominal_payload::{DimensionPayload, NominalPayload, UnitPayload};
 use crate::value::semantic_node::{ModelSubject, OwnerSubject};
 
+use super::exact_ops::Exact;
 use super::refusal::{ClockSelectionFault, TimeUnitCause};
 
 /// Why a timestamped-event clause's clock names no clock unit node (FR-965).
@@ -40,6 +40,8 @@ pub(crate) enum ClockUnitRefusal {
     Fault(ClockSelectionFault),
     /// The unit is a time unit the clock cannot count in (an affine one).
     Unit(Box<TimeUnitCause>),
+    /// Reading the clock unit stopped under the check's bounds or storage.
+    Stopped(Stop),
 }
 
 /// The name FR-230 fixes for the time dimension's base node.
@@ -57,8 +59,8 @@ pub(crate) fn is_base_time_dimension(node: &NominalUnitNode) -> bool {
 struct DeclaredUnit {
     node: Option<NodeKey>,
     dimension: Option<NodeKey>,
-    scale: Rational,
-    offset: Rational,
+    scale: StorageBox<Rational>,
+    offset: StorageBox<Rational>,
 }
 
 impl DebugWith for DeclaredUnit {
@@ -191,9 +193,10 @@ impl TimeUnits {
         equivalences: &[DimensionEquivalence],
         source: &fsl_foundation::source::provenance::RawSourceRef,
         package_name: &str,
-    ) -> Self {
+        exact: Exact<'_>,
+    ) -> Result<Self, Stop> {
         let source_owner = OwnerSubject::new(source.authority(), source.identity(), package_name);
-        let table = UnitTable::declared(graph);
+        let table = UnitTable::declared(graph, exact.bounds(), exact.storage())?;
         let mut time = None;
         let mut time_dimensions = BTreeMap::new();
         let mut units = BTreeMap::new();
@@ -226,12 +229,13 @@ impl TimeUnits {
                         qualified_declaration: node.declaration.qualified_declaration.clone(),
                         name_span: *span,
                     },
-                    nominal: Some(match &node.form {
+                    nominal: Some(exact.retain(match &node.form {
                         NominalUnitForm::Dimension { base, terms } => {
+                            let terms = copy_terms(terms, exact)?;
                             let payload = if *base {
-                                DimensionPayload::new(terms.clone())
+                                DimensionPayload::new(terms)
                             } else {
-                                DimensionPayload::new_derived(terms.clone())
+                                DimensionPayload::new_derived(terms)
                             };
                             NominalPayload::Dimension(payload)
                         }
@@ -240,13 +244,13 @@ impl TimeUnits {
                             target,
                             scale,
                             offset,
-                        } => NominalPayload::Unit(UnitPayload::new(
+                        } => NominalPayload::Unit(Box::new(UnitPayload::new(
                             dimension.clone(),
                             target.clone(),
-                            scale.clone(),
-                            offset.clone(),
-                        )),
-                    }),
+                            exact.copy_rational(scale)?,
+                            exact.copy_rational(offset)?,
+                        ))),
+                    })?),
                     dependencies,
                 },
             );
@@ -266,8 +270,10 @@ impl TimeUnits {
                             DeclaredUnit {
                                 node: Some(key.clone()),
                                 dimension: Some(unit.dimension_node()),
-                                scale: unit.canonical().scale().clone(),
-                                offset: unit.canonical().offset().clone(),
+                                scale: exact
+                                    .retain(exact.copy_rational(unit.canonical().scale())?)?,
+                                offset: exact
+                                    .retain(exact.copy_rational(unit.canonical().offset())?)?,
                             },
                         );
                     }
@@ -280,8 +286,10 @@ impl TimeUnits {
                 .dimensions
                 .iter()
                 .find(|dimension| dimension.base && dimension.name == TIME_DIMENSION);
-            let time_node =
-                dimension.and_then(|dimension| scalar_type_key(&dimension.key, "dimension"));
+            let time_node = match dimension {
+                Some(dimension) => Some(scalar_type_key(&dimension.key, "dimension", exact)?),
+                None => None,
+            };
             let time_key = time_node.clone();
             if let Some(time_key) = time_node {
                 nominal_nodes.insert(
@@ -296,7 +304,9 @@ impl TimeUnits {
                                 .unwrap_or_default(),
                         }),
                         dependencies: Vec::new(),
-                        nominal: Some(NominalPayload::Dimension(DimensionPayload::new(Vec::new()))),
+                        nominal: Some(exact.retain(NominalPayload::Dimension(
+                            DimensionPayload::new(Vec::new()),
+                        ))?),
                     },
                 );
             }
@@ -305,15 +315,21 @@ impl TimeUnits {
                 time_dimensions.insert(prefix.to_owned(), time_key);
             }
             for unit in &model.units {
-                let Some((scale, offset)) = package_unit_scale(unit, &model.units) else {
+                let Some((scale, offset)) = package_unit_scale(unit, &model.units, exact)? else {
                     continue;
                 };
-                let package_nodes = dimension.and_then(|dimension| {
-                    let time_key = time_key.clone()?;
-                    (unit.dimension == dimension.key).then(|| {
-                        package_unit_nominal_nodes(unit, &model.units, time_key, &package.identity)
-                    })?
-                });
+                let package_nodes = match (dimension, time_key.clone()) {
+                    (Some(dimension), Some(time_key)) if unit.dimension == dimension.key => {
+                        package_unit_nominal_nodes(
+                            unit,
+                            &model.units,
+                            time_key,
+                            &package.identity,
+                            exact,
+                        )?
+                    }
+                    _ => None,
+                };
                 if let Some(package_nodes) = &package_nodes {
                     for node in package_nodes {
                         nominal_nodes.insert(node.key.clone(), node.clone());
@@ -331,39 +347,52 @@ impl TimeUnits {
                     DeclaredUnit {
                         node,
                         dimension: dimension_key,
-                        scale,
-                        offset,
+                        scale: exact.retain(scale)?,
+                        offset: exact.retain(offset)?,
                     },
                 );
             }
         }
-        Self {
+        Ok(Self {
             time,
             time_dimensions,
             units,
             nominal_nodes,
-            classes: EquivalenceClasses::new(equivalences),
-        }
+            classes: EquivalenceClasses::new(equivalences, exact.bounds(), exact.storage())?,
+        })
     }
 
     /// The resolved table evaluation reads: each declared unit's
     /// [`Self::scale`], with whether a name can resolve a `Time` dimension.
+    ///
+    /// # Errors
+    ///
+    /// The stop that ends copying a scale under `exact`.
     #[implements("FR-230-AC-5", "FR-400-AC-76")]
-    pub(crate) fn publish(&self) -> filament_checked::model::time_unit::TimeUnitTable {
-        filament_checked::construct::time_unit_table(
+    pub(crate) fn publish(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<filament_checked::model::time_unit::TimeUnitTable, Stop> {
+        let mut scales = BTreeMap::new();
+        for name in self.units.keys() {
+            let scale = match self.scale(name, exact) {
+                Ok(scale) => Some(exact.copy_rational(scale)?),
+                Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
+                Err(_) => None,
+            };
+            scales.insert(name.clone(), scale);
+        }
+        Ok(filament_checked::construct::time_unit_table(
             self.time.is_some(),
             self.time_dimensions.keys().cloned().collect(),
-            self.units
-                .keys()
-                .map(|name| (name.clone(), self.scale(name).ok().cloned()))
-                .collect(),
-        )
+            scales,
+        ))
     }
 
     /// The exact scale from the time unit `name` to its root
     /// (`root = scale × name`), or why `name` is not a time unit, in
-    /// FR-230's order.
-    pub(crate) fn scale(&self, name: &str) -> Result<&Rational, TimeUnitCause> {
+    /// FR-230's order. An affine unit's offset is rendered under `exact`.
+    pub(crate) fn scale(&self, name: &str, exact: Exact<'_>) -> Result<&Rational, TimeUnitCause> {
         let owner_time = name
             .split_once("::")
             .and_then(|(owner, _)| self.time_dimensions.get(owner).cloned());
@@ -386,7 +415,9 @@ impl TimeUnits {
         if !unit.offset.is_zero() {
             return Err(TimeUnitCause::AffineUnit {
                 name: name.to_owned(),
-                offset: unit.offset.clone(),
+                offset: exact
+                    .rational_text(&unit.offset)
+                    .map_err(TimeUnitCause::Stopped)?,
             });
         }
         Ok(&unit.scale)
@@ -394,8 +425,8 @@ impl TimeUnits {
 
     /// The exact nominal dimension node for a successfully resolved time
     /// unit, used by the checked timed-model root.
-    pub(crate) fn dimension(&self, name: &str) -> Result<NodeKey, TimeUnitCause> {
-        self.scale(name)?;
+    pub(crate) fn dimension(&self, name: &str, exact: Exact<'_>) -> Result<NodeKey, TimeUnitCause> {
+        self.scale(name, exact)?;
         let unit = self
             .units
             .get(name)
@@ -412,9 +443,13 @@ impl TimeUnits {
     /// The time unit `name` as a conversion target: the reciprocal of its
     /// root scale. `Ok(None)` only if the scale is zero, which the unit
     /// graph refuses at admission (an invariant, not a refusal).
-    pub(crate) fn target(&self, name: &str) -> Result<Option<TimeScale>, TimeUnitCause> {
-        let scale = self.scale(name)?;
-        let dimension = self.dimension(name)?;
+    pub(crate) fn target(
+        &self,
+        name: &str,
+        exact: Exact<'_>,
+    ) -> Result<Option<TimeScale>, TimeUnitCause> {
+        let scale = self.scale(name, exact)?;
+        let dimension = self.dimension(name, exact)?;
         let unit = self
             .units
             .get(name)
@@ -423,26 +458,46 @@ impl TimeUnits {
                 name: name.to_owned(),
             })?;
         let nominal_nodes = self.nominal_dependency_closure([dimension.clone(), unit.clone()]);
-        Ok(Rational::from_integer(Integer::one())
-            .div(scale)
-            .map(|reciprocal| TimeScale {
-                reciprocal,
-                dimension,
-                unit,
-                nominal_nodes,
-            }))
+        if scale.is_zero() {
+            return Ok(None);
+        }
+        let reciprocal = exact
+            .rational_one()
+            .and_then(|one| exact.rational_div(&one, scale))
+            .and_then(|reciprocal| exact.retain(reciprocal))
+            .map_err(TimeUnitCause::Stopped)?;
+        Ok(Some(TimeScale {
+            reciprocal,
+            dimension,
+            unit,
+            nominal_nodes,
+        }))
     }
 
     /// The time unit whose node is the clock unit node a timestamped-event
     /// clock's `timestamp_unit` names (FSpec FR-370), as a conversion
     /// target; `None` when no time unit of the graph has that node.
-    pub(crate) fn clock_target(&self, timestamp_unit: &str) -> Option<TimeScale> {
-        let (name, _) = self.units.iter().find(|(_, unit)| {
+    ///
+    /// # Errors
+    ///
+    /// The stop that ends reading the unit under `exact`.
+    pub(crate) fn clock_target(
+        &self,
+        timestamp_unit: &str,
+        exact: Exact<'_>,
+    ) -> Result<Option<TimeScale>, Stop> {
+        let Some((name, _)) = self.units.iter().find(|(_, unit)| {
             unit.node
                 .as_ref()
                 .is_some_and(|node| is_clock_unit_node(node, timestamp_unit))
-        })?;
-        self.target(name).ok().flatten()
+        }) else {
+            return Ok(None);
+        };
+        match self.target(name, exact) {
+            Ok(target) => Ok(target),
+            Err(TimeUnitCause::Stopped(stop)) => Err(stop),
+            Err(_) => Ok(None),
+        }
     }
 
     /// FR-965: the clock unit node of a timestamped-event clause whose clock's
@@ -460,12 +515,19 @@ impl TimeUnits {
     /// another dimension than `Time` (FR-933's causes), and the unit's
     /// [`TimeUnitCause::AffineUnit`] for an affine time unit, which refuses
     /// `ill_typed`/`type-mismatch` (FR-337).
-    pub(crate) fn clock_unit(&self, timestamp_unit: &str) -> Result<TimeScale, ClockUnitRefusal> {
-        if let Some(target) = self.clock_target(timestamp_unit) {
+    pub(crate) fn clock_unit(
+        &self,
+        timestamp_unit: &str,
+        exact: Exact<'_>,
+    ) -> Result<TimeScale, ClockUnitRefusal> {
+        if let Some(target) = self
+            .clock_target(timestamp_unit, exact)
+            .map_err(ClockUnitRefusal::Stopped)?
+        {
             return Ok(target);
         }
         let unit = || timestamp_unit.to_owned();
-        match self.target(timestamp_unit) {
+        match self.target(timestamp_unit, exact) {
             Ok(Some(target)) => Ok(target),
             Ok(None) => Err(ClockUnitRefusal::Fault(
                 ClockSelectionFault::ClockUnitDimension { unit: unit() },
@@ -481,6 +543,7 @@ impl TimeUnits {
             ) => Err(ClockUnitRefusal::Fault(
                 ClockSelectionFault::ClockUnitDimension { unit: unit() },
             )),
+            Err(TimeUnitCause::Stopped(stop)) => Err(ClockUnitRefusal::Stopped(stop)),
         }
     }
 
@@ -503,22 +566,31 @@ impl TimeUnits {
         magnitude: &Rational,
         from: &str,
         to: &TimeScale,
+        exact: Exact<'_>,
     ) -> Result<Rational, TimeUnitCause> {
-        let scale = self.scale(from)?;
-        let (from_class, from_size) = self.classes.class(self.dimension(from)?);
-        let (to_class, to_size) = self.classes.class(to.dimension.clone());
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let scale = self.scale(from, exact)?;
+        let (from_class, from_size) = self
+            .classes
+            .class(self.dimension(from, exact)?, bounds, storage)
+            .map_err(TimeUnitCause::Stopped)?;
+        let (to_class, to_size) = self
+            .classes
+            .class(to.dimension.clone(), bounds, storage)
+            .map_err(TimeUnitCause::Stopped)?;
         let other = || TimeUnitCause::OtherTimeDimension {
             name: from.to_owned(),
         };
-        if from_class != to_class {
+        if from_class != to_class || to_size.is_zero() {
             return Err(other());
         }
-        let roots = magnitude
-            .mul(scale)
-            .mul(&from_size)
-            .div(&to_size)
-            .ok_or_else(other)?;
-        Ok(roots.mul(&to.reciprocal))
+        let roots = exact
+            .rational_mul(magnitude, scale)
+            .and_then(|roots| exact.rational_mul(&roots, &from_size))
+            .and_then(|roots| exact.rational_div(&roots, &to_size))
+            .and_then(|roots| exact.rational_mul(&roots, &to.reciprocal))
+            .map_err(TimeUnitCause::Stopped)?;
+        Ok(roots)
     }
 }
 
@@ -581,16 +653,22 @@ pub(crate) fn package_unit_scale(
 /// The key of a model package's dimension or unit node: package the
 /// declaring model package, path `["scalar_type", form, <FCD identity>]` (the
 /// identity opaque, never split) and ordinal 0.
+///
+/// # Errors
+///
+/// The stop that ends forming the key under `exact`.
 pub(crate) fn scalar_type_key(
     key: &filament_checked::key::DeclarationKey,
     form: &str,
-) -> Option<NodeKey> {
+    exact: Exact<'_>,
+) -> Result<NodeKey, Stop> {
     crate::check::declared_node_key(
-        key.package.clone(),
-        vec!["scalar_type".to_owned(), form.to_owned(), key.node.clone()],
+        &key.package,
+        &["scalar_type".to_owned(), form.to_owned(), key.node.clone()],
         0,
+        exact.bounds(),
+        exact.storage(),
     )
-    .ok()
 }
 
 /// The nominal nodes `roots` depend on, each after the nodes it depends on
@@ -650,7 +728,8 @@ fn package_unit_nominal_nodes(
     units: &[PackageUnitRecord],
     dimension: NodeKey,
     identity: &str,
-) -> Option<Vec<TimeNominalNode>> {
+    exact: Exact<'_>,
+) -> Result<Option<Vec<TimeNominalNode>>, Stop> {
     // The target chain from `start`, each unit checked for a repeat before
     // its target is looked up, then the nodes built from the end of the chain
     // back to `start`: the same order of refusals as the recursive walk.
@@ -659,22 +738,29 @@ fn package_unit_nominal_nodes(
     let mut unit = start;
     loop {
         if !seen.insert(unit.key.clone()) {
-            return None;
+            return Ok(None);
         }
         chain.push(unit);
         match &unit.target {
-            Some(key) => unit = units.iter().find(|candidate| candidate.key == *key)?,
+            Some(key) => match units.iter().find(|candidate| candidate.key == *key) {
+                Some(next) => unit = next,
+                None => return Ok(None),
+            },
             None => break,
         }
     }
     let mut nodes: Vec<TimeNominalNode> = Vec::new();
     for unit in chain.into_iter().rev() {
         let target = nodes.last().map(|node| node.key.clone());
-        let factor = rational(&unit.scale)?;
-        let offset = rational(&unit.offset)?;
+        let (Some(factor), Some(offset)) = (
+            rational(&unit.scale, exact)?,
+            rational(&unit.offset, exact)?,
+        ) else {
+            return Ok(None);
+        };
         // The reader pins a model-owned unit's path to its wire tag and form:
         // `[scalar_type, unit, <declaration>]`, like the `Time` dimension.
-        let key = scalar_type_key(&unit.key, "unit")?;
+        let key = scalar_type_key(&unit.key, "unit", exact)?;
         nodes.push(TimeNominalNode {
             key,
             form: TimeNominalForm::Unit,
@@ -682,16 +768,27 @@ fn package_unit_nominal_nodes(
                 identity: identity.to_owned(),
                 node: unit.key.node.clone(),
             }),
-            nominal: Some(NominalPayload::Unit(UnitPayload::new(
+            nominal: Some(exact.retain(NominalPayload::Unit(Box::new(UnitPayload::new(
                 dimension.clone(),
                 target.clone(),
                 factor,
                 offset,
-            ))),
+            ))))?),
             dependencies: std::iter::once(dimension.clone()).chain(target).collect(),
         });
     }
-    Some(nodes)
+    Ok(Some(nodes))
+}
+
+/// A copy of a derived dimension's `(base dimension, exponent)` terms.
+fn copy_terms(
+    terms: &[(NodeKey, Integer)],
+    exact: Exact<'_>,
+) -> Result<Vec<(NodeKey, Integer)>, Stop> {
+    terms
+        .iter()
+        .map(|(key, exponent)| Ok((key.clone(), exact.copy(exponent)?)))
+        .collect()
 }
 
 /// A canonical FCD integer or `n/d` coefficient as an exact rational.
@@ -704,7 +801,8 @@ pub(crate) fn rational(
     let canonical = |text: &str| {
         fsl_forms::IntegerLiteral::parse(text).filter(|literal| literal.as_str() == text)
     };
-    let (Some(numerator), Some(denominator)) = (canonical(numerator), canonical(denominator)) else {
+    let (Some(numerator), Some(denominator)) = (canonical(numerator), canonical(denominator))
+    else {
         return Ok(None);
     };
     let denominator = denominator.to_integer(exact.bounds(), exact.storage())?;
@@ -719,7 +817,7 @@ pub(crate) fn rational(
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct TimeScale {
     /// `1 / scale` of the unit to its root.
-    reciprocal: Rational,
+    reciprocal: StorageBox<Rational>,
     /// The exact nominal dimension node of this unit.
     dimension: NodeKey,
     /// The exact nominal node key of the selected time unit.
@@ -912,7 +1010,7 @@ mod stack_safe {
             let target = target_nodes.last().map(|node| node.key.clone());
             let factor = rational(&unit.scale)?;
             let offset = rational(&unit.offset)?;
-            let key = scalar_type_key(&unit.key, "unit")?;
+            let key = scalar_type_key(&unit.key, "unit", exact)?;
             let mut nodes = target_nodes;
             nodes.push(TimeNominalNode {
                 key,

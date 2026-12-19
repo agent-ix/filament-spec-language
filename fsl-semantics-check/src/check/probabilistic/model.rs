@@ -12,10 +12,10 @@
 //! typed over the operation's parameters and must be an integer or a
 //! quantity.
 
+use crate::check::exact_ops::Exact;
 use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::internal::semantic_stage;
 use crate::check::source_facts::ProbabilisticModelFacts;
-use crate::check::exact_ops::Exact;
 use crate::check::stage_exec::{stop_refusal, StageExec};
 use crate::check::Edge;
 use filament_checked::construct;
