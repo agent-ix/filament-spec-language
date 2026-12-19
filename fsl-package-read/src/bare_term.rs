@@ -289,9 +289,6 @@ impl From<crate::checked_views::ClauseBodyRefusal> for BareClauseFormRefusal {
             crate::checked_views::ClauseBodyRefusal::NativeAllocation { requested, source } => {
                 Self::NativeAllocation { requested, source }
             }
-            crate::checked_views::ClauseBodyRefusal::Unpaid => unreachable!(
-                "the scope reader restores its original native denial before returning"
-            ),
         }
     }
 }
@@ -1205,7 +1202,9 @@ impl<'p> BarePackage<'p> {
             clause_id.ok_or_else(|| SlotSelectionFailure::MissingNode(clause.clone()))?;
         let malformed =
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(clause.clone()));
-        let subject = temporal_subject(package, clause_id).map_err(|_| malformed())?;
+        let subject = temporal_subject(package, clause_id, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-clause-subject"))?
+            .map_err(|_| malformed())?;
         let (trigger, guard) = match subject.activation() {
             ActivationArgument::Origin => (None, None),
             ActivationArgument::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
@@ -2752,7 +2751,8 @@ impl<'p> BarePackage<'p> {
                 BareClauseRefusal::Stopped(stop) => OccurrenceSourceRefusal::Stopped(stop),
                 _ => OccurrenceSourceRefusal::UnknownNode,
             })?;
-        let view = temporal_subject(package, &node.node_id)
+        let view = temporal_subject(package, &node.node_id, bounds, storage)
+            .map_err(OccurrenceSourceRefusal::Stopped)?
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
         view.name_row_of(&crate::checked_views::ClauseOccurrence {
             node: node.node_id.clone(),
@@ -2841,7 +2841,8 @@ impl<'p> BarePackage<'p> {
         let malformed =
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(clause.clone()));
         let node = self.temporal_clause_semantic_node(clause, bounds, storage)?;
-        let view = temporal_subject(package, &node.node_id).map_err(|_| malformed())?;
+        let view = temporal_subject(package, &node.node_id, bounds, storage)?
+            .map_err(|_| malformed())?;
         // W58: structurally equal clauses share one node; each declaration is
         // its own `claim` occurrence with its own name row.
         let row = view

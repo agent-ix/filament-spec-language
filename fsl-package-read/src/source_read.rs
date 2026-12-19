@@ -591,10 +591,11 @@ impl AdmittedPackageRead<'_> {
             budget.storage(),
         )
         .map_err(|stop| {
-            let rows = crate::row_ledger::stopped("reader-evaluation-view-source-nodes")(stop);
+            let rows =
+                crate::row_ledger::stopped("reader-evaluation-view-source-nodes")(stop.clone());
             match limits.native_join_limits().refusal(rows, &budget) {
                 Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                None => fault(),
+                None => ViewFailure::Stopped(stop),
             }
         })?;
         if !within {
@@ -603,12 +604,13 @@ impl AdmittedPackageRead<'_> {
                 "reader-evaluation-view-retains-source-nodes",
             )));
         }
-        let exhausted = |native, budget: &filament_contract_model::NativeJoinBudget| match limits
-            .native_join_limits()
-            .refusal(native, budget)
-        {
-            Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-            None => fault(),
+        let exhausted = |native: filament_contract_model::ExactTypeProjectionError,
+                         budget: &filament_contract_model::NativeJoinBudget| {
+            let stop = native.stop.clone();
+            match limits.native_join_limits().refusal(native, budget) {
+                Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
+                None => stop.map_or_else(fault, ViewFailure::Stopped),
+            }
         };
         let witness = |refusal: crate::bare::IdentityWitnessRefusal| {
             ViewFailure::Unsupported(Box::new(
@@ -624,9 +626,10 @@ impl AdmittedPackageRead<'_> {
                 return Err(exhausted(*native, &budget));
             }
             Err(WitnessSupplyFailure::Rows(rows)) => {
+                let stop = rows.stop().cloned();
                 return Err(match limits.native_join_limits().refusal(rows, &budget) {
                     Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                    None => fault(),
+                    None => stop.map_or_else(fault, ViewFailure::Stopped),
                 });
             }
             Err(WitnessSupplyFailure::Fault) => return Err(fault()),
@@ -663,11 +666,14 @@ impl AdmittedPackageRead<'_> {
                 Ok((admitted, emission))
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
+        let requests = self
+            .slot_requests(budget.bounds(), budget.storage())
+            .map_err(ViewFailure::Stopped)?;
         let slots = project_package(
             &self.read.admitted,
             &self.emission,
             self.emission.package().name(),
-            self.slot_requests(),
+            requests,
             identities,
             &dependencies,
             &mut budget,
@@ -691,7 +697,11 @@ impl AdmittedPackageRead<'_> {
     /// lists it, with its root, origin name and binders in local-slot order.
     /// The source package selects the slots and names their binders; their
     /// expressions come from the admitted graph alone.
-    fn slot_requests(&self) -> Vec<crate::reader_protocol_projection::SlotRequest> {
+    fn slot_requests(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<crate::reader_protocol_projection::SlotRequest>, filament_exact::Stop> {
         let graph = self.source.checker_record();
         let mut requests = Vec::new();
         let mut seen = BTreeSet::new();
@@ -701,10 +711,10 @@ impl AdmittedPackageRead<'_> {
             };
             for body in crate::protocol_selection::slot_bodies(protocol) {
                 let location = body.root().location();
-                let (Some(origin), Some(root)) = (
-                    crate::protocol_selection::slot_origin(body),
-                    crate::protocol_selection::root_node(self.source, body),
-                ) else {
+                let root = crate::protocol_selection::root_node(self.source, body, bounds, storage)?;
+                let (Some(origin), Some(root)) =
+                    (crate::protocol_selection::slot_origin(body), root)
+                else {
                     continue;
                 };
                 if !self.reader_nodes.contains(&root) || !seen.insert(location) {
@@ -730,7 +740,7 @@ impl AdmittedPackageRead<'_> {
                 });
             }
         }
-        requests
+        Ok(requests)
     }
 
     pub(crate) fn source_package(&self) -> &CheckedPackage {

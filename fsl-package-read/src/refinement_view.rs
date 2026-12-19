@@ -384,21 +384,38 @@ impl crate::BarePackage<'_> {
                 .iter()
                 .find(|node| node.node_id == *id)
         };
+        let mut stopped = None;
         if let Some(receiver) = receiver {
             crate::introduced_binders::reach_term(&lookup, receiver, None, &mut |node| {
-                if crate::reader_protocol_projection::parameter_name(&node.body) == Some("self")
-                    && seen_binders.insert(node.node_id.clone())
+                if stopped.is_some() {
+                    return;
+                }
+                match crate::reader_protocol_projection::parameter_name(&node.body, bounds, storage)
                 {
-                    binders.push(node.node_id.clone());
+                    Ok(Some("self")) if seen_binders.insert(node.node_id.clone()) => {
+                        binders.push(node.node_id.clone());
+                    }
+                    Ok(_) => {}
+                    Err(stop) => stopped = Some(stop),
                 }
             });
         }
         crate::introduced_binders::reach_term(&lookup, term, None, &mut |node| {
-            let is_self =
-                crate::reader_protocol_projection::parameter_name(&node.body) == Some("self");
+            if stopped.is_some() {
+                return;
+            }
+            let name =
+                match crate::reader_protocol_projection::parameter_name(&node.body, bounds, storage)
+                {
+                    Ok(name) => name,
+                    Err(stop) => {
+                        stopped = Some(stop);
+                        return;
+                    }
+                };
+            let is_self = name == Some("self");
             let is_allowed_parameter = allow_operation_parameter
-                && crate::reader_protocol_projection::parameter_name(&node.body)
-                    .is_some_and(|name| !name.is_empty() && name != "self");
+                && name.is_some_and(|name| !name.is_empty() && name != "self");
             if !is_self && !is_allowed_parameter {
                 unsupported_parameter = true;
                 return;
@@ -407,6 +424,9 @@ impl crate::BarePackage<'_> {
                 binders.push(node.node_id.clone());
             }
         });
+        if let Some(stop) = stopped {
+            return Err(crate::input_preparation::InputPreparationFailure::from(stop).into());
+        }
         if unsupported_parameter || binders.len() > usize::from(receiver.is_some()) + 1 {
             return Err(unsupported(Code::Expression, "mapping operation parameters").into());
         }

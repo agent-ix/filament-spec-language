@@ -348,6 +348,21 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
             }
         }
     }
+    /// The declared name of the parameter node whose body is `body`: decoded
+    /// under the actual caller's bounds and storage owner, or borrowed as
+    /// written on the unmetered walk, which decodes nothing.
+    #[implements("FR-226-AC-13")]
+    fn parameter_name<'n>(&mut self, body: &'n CheckedTerm) -> WalkResult<Option<&'n str>> {
+        match self {
+            Self::Existing => Ok(crate::protocol_view::group_member(body, "name")
+                .and_then(crate::protocol_view::text)),
+            Self::Caller(budget) => Ok(crate::reader_protocol_projection::parameter_name(
+                body,
+                budget.bounds(),
+                budget.storage(),
+            )?),
+        }
+    }
     #[implements("FR-226-AC-13")]
     fn position(
         &mut self,
@@ -835,9 +850,7 @@ where
                 self.provision.work(1)?;
                 let hides_node = self.provision.contains_id(&shadow.nodes, &node.node_id)?;
                 let hides_name = if !hides_node {
-                    if let Some(name) =
-                        crate::reader_protocol_projection::parameter_name(&node.body)
-                    {
+                    if let Some(name) = self.provision.parameter_name(&node.body)? {
                         self.provision.name_comparisons(name, shadow.names.len())?;
                         shadow.names.contains(name)
                     } else {

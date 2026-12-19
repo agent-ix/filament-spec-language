@@ -3499,7 +3499,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             if let CheckedTerm::Aggregate { members, .. } = &parameter.body {
                 self.work(members.len())?;
             }
-            let name = parameter_name(&parameter.body)
+            let name = parameter_name(&parameter.body, self.index.bounds, self.index.storage)?
                 .ok_or_else(|| fault("reader-function-parameter-name-is-admitted"))?;
             let parameter = ReaderProtocolParameter {
                 name: self.copy_text(name)?,
@@ -5621,11 +5621,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let target = reference_target(binder)
                     .ok_or_else(|| fault("reader-union-case-binder-has-identity"))?;
                 // FR-400: the declared name is the parameter node's `name`.
-                let declared = self
-                    .index
-                    .node(target)
-                    .and_then(|node| parameter_name(&node.body))
-                    .ok_or_else(|| fault("reader-union-case-binder-has-name"))?;
+                let declared = match self.index.node(target) {
+                    Some(node) => {
+                        parameter_name(&node.body, self.index.bounds, self.index.storage)?
+                    }
+                    None => None,
+                }
+                .ok_or_else(|| fault("reader-union-case-binder-has-name"))?;
                 let name = self.copy_text(declared)?;
                 self.room(&mut arm_names)?;
                 arm_names.push(name);
@@ -5751,7 +5753,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .map_err(|_| fault("reader-let-slot-is-in-range"))?;
                 for node in found {
                     caller.work(1).map_err(BuildError::from)?;
-                    if parameter_level(&node.body) == Some(slot) {
+                    if parameter_level(&node.body, self.index.bounds, self.index.storage)?
+                        == Some(slot)
+                    {
                         return caller
                             .copy_id(&node.node_id)
                             .map(Some)
@@ -5770,12 +5774,23 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             };
         }
         let mut found = BTreeSet::new();
+        let mut stopped = None;
         let lookup = |id: &CheckedNodeId| self.index.node(id);
         crate::introduced_binders::reach_term(&lookup, scope, Some(name), &mut |node| {
-            if parameter_name(&node.body) == Some(name) {
-                found.insert(node.node_id.clone());
+            if stopped.is_some() {
+                return;
+            }
+            match parameter_name(&node.body, self.index.bounds, self.index.storage) {
+                Ok(declared) if declared == Some(name) => {
+                    found.insert(node.node_id.clone());
+                }
+                Ok(_) => {}
+                Err(stop) => stopped = Some(stop),
             }
         });
+        if let Some(stop) = stopped {
+            return Err(stop.into());
+        }
         if crate::introduced_binders::is_ieee_operand(name) {
             // The checker names every operand binder of an IEEE ordering
             // lowering `#ieee_operand` and nests them, so a scope reads the
@@ -5792,13 +5807,17 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             };
             let slot = u64::try_from(slot.saturating_add(offset))
                 .map_err(|_| fault("reader-let-slot-is-in-range"))?;
-            return found
-                .into_iter()
-                .find(|node| {
-                    self.index.node(node).and_then(|n| parameter_level(&n.body)) == Some(slot)
-                })
-                .map(Some)
-                .ok_or_else(|| fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
+            for node in found {
+                let Some(binder) = self.index.node(&node) else {
+                    continue;
+                };
+                if parameter_level(&binder.body, self.index.bounds, self.index.storage)?
+                    == Some(slot)
+                {
+                    return Ok(Some(node));
+                }
+            }
+            return Err(fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
         }
         let mut found = found.into_iter();
         match (found.next(), found.next()) {
@@ -6041,7 +6060,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             {
                 ValueType::JsonObject
             }
-            Err(_) => match project_literal_type_using(literal.type_id, &types) {
+            Err(_) => match project_literal_type_using(literal.type_id, &types)
+                .map_err(BuildError::from)?
+            {
                 Some(value) => value,
                 None => {
                     if let Some(caller) = self.preparation {
@@ -7729,18 +7750,14 @@ fn collection_node_type(
 /// `#[string_edge]`: `name` is an admitted binding key in the parameter wire
 /// form.
 #[ix_trace_rs::string_edge]
-pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
-    let CheckedTerm::Aggregate { members, .. } = term else {
-        return None;
-    };
-    members.iter().find_map(|member| {
-        let CheckedTerm::Binding { name, value, .. } = member else {
-            return None;
-        };
-        (name.as_ref() == "name").then(|| match value.literal_read()?.value {
-            filament_contract_model::CheckedLiteralValue::Text(name) => Some(name),
-            _ => None,
-        })?
+pub(crate) fn parameter_name<'t>(
+    term: &'t CheckedTerm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<&'t str>, filament_exact::Stop> {
+    binding_literal(term, "name", bounds, storage, |value| match value {
+        filament_contract_model::CheckedLiteralValue::Text(name) => Some(name),
+        _ => None,
     })
 }
 
@@ -7750,22 +7767,45 @@ pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
 /// form.
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
-fn parameter_level(term: &CheckedTerm) -> Option<u64> {
-    let CheckedTerm::Aggregate { members, .. } = term else {
-        return None;
-    };
-    members.iter().find_map(|member| {
-        let CheckedTerm::Binding { name, value, .. } = member else {
-            return None;
-        };
-        if name.as_ref() != "level" {
-            return None;
-        }
-        match value.literal_read()?.value {
-            filament_contract_model::CheckedLiteralValue::Integer(level) => level.to_u64(),
-            _ => None,
-        }
+fn parameter_level(
+    term: &CheckedTerm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<u64>, filament_exact::Stop> {
+    binding_literal(term, "level", bounds, storage, |value| match value {
+        filament_contract_model::CheckedLiteralValue::Integer(level) => level.to_u64(),
+        _ => None,
     })
+}
+
+/// The first literal bound to `key` in `term`'s aggregate body that `accept`
+/// reads, decoded under the caller's bounds and storage owner; a stop is the
+/// error.
+fn binding_literal<'t, T>(
+    term: &'t CheckedTerm,
+    key: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    accept: impl Fn(filament_contract_model::CheckedLiteralValue<'t>) -> Option<T>,
+) -> Result<Option<T>, filament_exact::Stop> {
+    let CheckedTerm::Aggregate { members, .. } = term else {
+        return Ok(None);
+    };
+    for member in members {
+        let CheckedTerm::Binding { name, value, .. } = member else {
+            continue;
+        };
+        if name.as_ref() != key {
+            continue;
+        }
+        if let Some(read) = value
+            .literal_read(bounds, storage)?
+            .and_then(|read| accept(read.value))
+        {
+            return Ok(Some(read));
+        }
+    }
+    Ok(None)
 }
 
 fn reference_target(term: &CheckedTerm) -> Option<&CheckedNodeId> {
@@ -8065,8 +8105,11 @@ fn literal_value_using(
         Literal::None => {
             let mut types = index.types();
             types.set_preparation(preparation);
-            let ValueType::Option(ref payload) = project_literal_type_using(type_id, &types)?
-            else {
+            let literal_type = match literal_type_or_stop(type_id, &types) {
+                Ok(literal_type) => literal_type?,
+                Err(stop) => return Some(Err(stop)),
+            };
+            let ValueType::Option(ref payload) = literal_type else {
                 return None;
             };
             match filament_exact::OptionValue::construct(
@@ -8094,7 +8137,10 @@ fn literal_value_using(
                 };
             let mut types = index.types();
             types.set_preparation(preparation);
-            let literal_type = project_literal_type_using(type_id, &types)?;
+            let literal_type = match literal_type_or_stop(type_id, &types) {
+                Ok(literal_type) => literal_type?,
+                Err(stop) => return Some(Err(stop)),
+            };
             match &literal_type {
                 ValueType::Quantity(unit) => {
                     let unit = match preparation {
@@ -8168,7 +8214,10 @@ fn literal_value_using(
                     },
                 })));
             }
-            let literal_type = project_literal_type_using(type_id, &types)?;
+            let literal_type = match literal_type_or_stop(type_id, &types) {
+                Ok(literal_type) => literal_type?,
+                Err(stop) => return Some(Err(stop)),
+            };
             let ValueType::Text(text_type) = &literal_type else {
                 return None;
             };
@@ -8291,7 +8340,7 @@ fn bounded_rational_literal_type(
     error: &filament_contract_model::ExactTypeProjectionError,
     type_id: &CheckedNodeId,
     index: &TypeReader<'_>,
-) -> Option<ValueType> {
+) -> Option<Result<ValueType, TypeError>> {
     if error.code != filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType
         || refused_kind(error.form.as_deref())
             != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Rational))
@@ -8316,22 +8365,53 @@ fn bounded_rational_literal_type(
     {
         return None;
     }
-    rational_range_type_with_reader(index, range).ok()
+    Some(rational_range_type_with_reader(index, range))
 }
 
+/// A type read's value, `None` for a failure that is no stop; a stop (direct,
+/// or retained by the provision) stays the error.
+fn unless_type_stopped<T>(read: Result<T, TypeError>) -> Result<Option<T>, TypeError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(stop @ (TypeError::Stopped(_) | TypeError::Preparation)) => Err(stop),
+        Err(TypeError::Unsupported | TypeError::Fault(_)) => Ok(None),
+    }
+}
+
+/// [`project_literal_type_using`] for a literal value read: a direct stop is
+/// the error; a stop the provision retained reads as untyped, and the
+/// provision's own check reports it.
+fn literal_type_or_stop(
+    type_id: &CheckedNodeId,
+    index: &TypeReader<'_>,
+) -> Result<Option<ValueType>, filament_exact::Stop> {
+    match project_literal_type_using(type_id, index) {
+        Ok(literal_type) => Ok(literal_type),
+        Err(TypeError::Stopped(stop)) => Err(stop),
+        Err(TypeError::Preparation | TypeError::Unsupported | TypeError::Fault(_)) => Ok(None),
+    }
+}
+
+/// The value type of a literal declared at `type_id`, `None` where no route
+/// types it; a stop is the error.
 #[implements("FR-226-AC-13")]
 fn project_literal_type_using(
     type_id: &CheckedNodeId,
     index: &TypeReader<'_>,
-) -> Option<ValueType> {
-    match index.projection(type_id)?.as_ref() {
-        Ok(projection) => index.copy_type(projection.value_type()).ok(),
+) -> Result<Option<ValueType>, TypeError> {
+    let Some(projection) = index.projection(type_id) else {
+        return Ok(None);
+    };
+    match projection.as_ref() {
+        Ok(projection) => unless_type_stopped(index.copy_type(projection.value_type())),
         Err(error) => {
-            if let Ok(value_type) = declared_value_type(index, type_id) {
-                return Some(value_type);
+            if let Some(value_type) = unless_type_stopped(declared_value_type(index, type_id))? {
+                return Ok(Some(value_type));
             }
-            if let Some(value_type) = bounded_rational_literal_type(error, type_id, index) {
-                return Some(value_type);
+            if let Some(read) = bounded_rational_literal_type(error, type_id, index) {
+                if let Some(value_type) = unless_type_stopped(read)? {
+                    return Ok(Some(value_type));
+                }
             }
             if !matches!(error.code,
                 filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType |
@@ -8342,20 +8422,21 @@ fn project_literal_type_using(
                     ScalarTypeForm::Unit | ScalarTypeForm::Dimension
                 ))
             ) {
-                return None;
+                return Ok(None);
             }
-            let unit_node = index.node(type_id)?;
+            let Some(unit_node) = index.node(type_id) else {
+                return Ok(None);
+            };
             if !has_kind(
                 index.admitted,
                 unit_node,
                 CheckedNodeKind::ScalarType(ScalarTypeForm::Unit),
             ) {
-                return None;
+                return Ok(None);
             }
-            declared_unit(index, type_id)
-                .ok()
+            Ok(unless_type_stopped(declared_unit(index, type_id))?
                 .flatten()
-                .map(ValueType::Quantity)
+                .map(ValueType::Quantity))
         }
     }
 }
@@ -8377,7 +8458,7 @@ pub fn route_types_of(
     Ok(RouteTypes {
         node: node_value_type(&index.types(), id).ok(),
         declared: declared_value_type(&index.types(), id).ok(),
-        literal: project_literal_type_using(id, &index.types()),
+        literal: literal_type_or_stop(id, &index.types()).map_err(RouteTypesRefusal::Stopped)?,
     })
 }
 
@@ -8396,6 +8477,7 @@ pub enum RouteTypesRefusal {
     Unsupported(UnsupportedView),
     Fault(InternalFault),
     Exhausted(fsl_package_base::NativeJoinFailure),
+    Stopped(filament_exact::Stop),
 }
 
 #[cfg(any(test, feature = "test-support"))]

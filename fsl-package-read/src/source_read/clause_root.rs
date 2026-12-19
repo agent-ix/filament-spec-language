@@ -67,7 +67,7 @@ fn capture_parameters(
     storage: &StorageBudget,
 ) -> Stopped<Result<Vec<Option<NodeKey>>, InternalFault>> {
     use crate::checked_views::temporal_subject;
-    let Ok(subject) = temporal_subject(package, declaration) else {
+    let Ok(subject) = temporal_subject(package, declaration, bounds, storage)? else {
         return Ok(Err(NODE_ID_FAULT));
     };
     let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {

@@ -121,8 +121,10 @@ pub trait AnalysisView: sealed::Sealed {
     fn composition(
         &self,
         node: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::CompositionView<'_>, crate::CompositionViewRefusal> {
-        crate::composition_view::composition_view(self.package(), node)
+        crate::composition_view::composition_view(self.package(), node, bounds, storage)
     }
 
     /// Read a composition under the invocation's cumulative native budget.
@@ -284,12 +286,15 @@ pub trait AnalysisView: sealed::Sealed {
     ///
     /// # Errors
     ///
+    /// The caller's stop under `bounds` and `storage` outermost;
     /// [`ViewRefusal`] when the node is no readable temporal clause.
     fn temporal_subject(
         &self,
         clause: &CheckedNodeId,
-    ) -> Result<TemporalSubjectView<'_>, ViewRefusal> {
-        checked_views::temporal_subject(self.package(), clause)
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<TemporalSubjectView<'_>, ViewRefusal>, filament_exact::Stop> {
+        checked_views::temporal_subject(self.package(), clause, bounds, storage)
     }
 
     /// The declared name of each temporal clause occurrence: the package's

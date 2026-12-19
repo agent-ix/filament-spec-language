@@ -234,7 +234,10 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             &mut |node| {
                 if let Some(wanted) = name {
                     self.work(1).map_err(BuildError::from)?;
-                    let Some(actual) = parameter_name(&node.body) else {
+                    let Some(actual) =
+                        parameter_name(&node.body, self.bounds(), self.storage_budget())
+                            .map_err(BuildError::from)?
+                    else {
                         return Ok(());
                     };
                     self.work(actual.len()).map_err(BuildError::from)?;
