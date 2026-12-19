@@ -107,7 +107,7 @@ impl<'a> Lowering<'a> {
                 ));
             }
         };
-        let declaration = super::qualified_name(&form.name.name, &claim_at)?;
+        let declaration = super::qualified_name(&form.name.name, &claim_at, self.exact())?;
         let symmetry = self.text_literal("identity", &claim_at)?;
         let mut members = vec![
             MemberTerm::bound("grammar", LeafTerm::reference(grammar)),

@@ -3383,7 +3383,7 @@ impl<'a> Lowering<'a> {
             .get(name)
             .cloned()
             .unwrap_or_else(|| self.owner.clone());
-        let qualified = identifiers([name], location)?;
+        let qualified = identifiers([name], location, self.exact())?;
         let content = NodeContent {
             owner_model: None,
             node_tag: NodeTag::Model,
@@ -4234,7 +4234,7 @@ impl<'a> Lowering<'a> {
             let (declaration, owner, model_alias) = if key.package() == self.package_name {
                 let declaration_name = qualified.join(".");
                 (
-                    Some(identifiers(qualified.iter().map(String::as_str), &site)?),
+                    Some(identifiers(qualified.iter().map(String::as_str), &site, self.exact())?),
                     Owner::Source(
                         self.source_owners
                             .get(&declaration_name)

@@ -765,20 +765,29 @@ impl CheckedComposition {
     }
 
     /// The checked-graph node `S` is emitted as (FSpec FR-491), and the
-    /// location of its `declaration` occurrence.
-    pub fn semantic_node(&self) -> (SemanticNode, Location) {
+    /// location of its `declaration` occurrence, its name admitted under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop of admitting the name.
+    pub fn semantic_node(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(SemanticNode, Location), filament_exact::Stop> {
         let location = Location::root(Origin::TypeDeclaration {
             name: declaration_origin(&self.name),
         });
-        (
+        Ok((
             SemanticNode::component_composition(
                 self.key.clone(),
                 &self.name,
                 self.owner.clone(),
                 self.term(),
-            ),
+                super::exact_ops::Exact::new(bounds, storage),
+            )?,
             location,
-        )
+        ))
     }
 
     /// The term the composition node's body is (FSpec FR-491 "Checked-package
