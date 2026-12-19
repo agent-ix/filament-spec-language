@@ -11,15 +11,16 @@
 //! joins it to the selected domain packages and rebuilds S3's records.
 
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeKind, CheckedPackageV2, CheckedTerm, LiteralKind,
-    ProbabilisticForm,
+    CheckedLiteralRead, CheckedLiteralValue, CheckedNodeKind, CheckedPackageV2, CheckedTerm,
+    LiteralKind, ProbabilisticForm,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Bounds, Rational, Stop, StorageBudget};
 use fsl_semantics::check::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic, PackageRandomParameter,
     PackageReward, PackageSupport, PackageWeight, PackageWorkload,
 };
 
+use crate::exact;
 use crate::read::wire_graph;
 use crate::BarePackage;
 
@@ -31,7 +32,13 @@ pub enum ProbabilisticReadFault {
     Malformed(&'static str),
     /// The caller's bounds, cancellation or storage owner stopped the read.
     #[error("the probabilistic read stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(Stop),
+}
+
+impl From<Stop> for ProbabilisticReadFault {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 fn bound(term: &CheckedTerm, position: usize) -> Option<&CheckedTerm> {
@@ -51,48 +58,87 @@ fn members(term: &CheckedTerm) -> Option<&[CheckedTerm]> {
     }
 }
 
-fn text(term: &CheckedTerm) -> Option<&str> {
-    match term.literal_read()?.value {
-        CheckedLiteralValue::Text(text) => Some(text),
-        _ => None,
+/// The literal `term` holds, if it is one.
+fn literal_read<'t>(
+    term: Option<&'t CheckedTerm>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<CheckedLiteralRead<'t>>, Stop> {
+    match term {
+        Some(term) => term.literal_read(bounds, storage),
+        None => Ok(None),
     }
 }
 
-fn rational(term: &CheckedTerm) -> Option<Rational> {
-    match term.literal_read()?.value {
+fn text<'t>(
+    term: Option<&'t CheckedTerm>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<&'t str>, Stop> {
+    Ok(match literal_read(term, bounds, storage)? {
+        Some(CheckedLiteralRead {
+            value: CheckedLiteralValue::Text(text),
+            ..
+        }) => Some(text),
+        _ => None,
+    })
+}
+
+fn rational(
+    term: Option<&CheckedTerm>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Rational>, Stop> {
+    match literal_read(term, bounds, storage)? {
+        Some(read) => ratio(read.value, bounds, storage),
+        None => Ok(None),
+    }
+}
+
+/// The rational a rational or integer literal spells.
+fn ratio(
+    value: CheckedLiteralValue<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Rational>, Stop> {
+    match value {
         CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } => Rational::new(
-            numerator.to_string().parse().ok()?,
-            denominator.to_string().parse().ok()?,
-        )
-        .ok(),
-        CheckedLiteralValue::Integer(value) => Some(Rational::from_integer(
-            value.to_string().parse::<Integer>().ok()?,
-        )),
-        _ => None,
+        } => exact::ratio(&numerator, &denominator, bounds, storage),
+        CheckedLiteralValue::Integer(value) => exact::of_integer(&value, bounds, storage).map(Some),
+        _ => Ok(None),
     }
 }
 
-fn literal(term: &CheckedTerm) -> Option<PackageLiteral> {
-    let read = term.literal_read()?;
-    Some(match (read.kind, read.value) {
+fn literal(
+    term: Option<&CheckedTerm>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<PackageLiteral>, Stop> {
+    let Some(read) = literal_read(term, bounds, storage)? else {
+        return Ok(None);
+    };
+    Ok(match (read.kind, read.value) {
         (LiteralKind::Boolean, CheckedLiteralValue::Boolean(value)) => {
-            PackageLiteral::Boolean(value)
+            Some(PackageLiteral::Boolean(value))
         }
         (LiteralKind::Integer, CheckedLiteralValue::Integer(value)) => {
-            PackageLiteral::Integer(value.to_string().parse().ok()?)
+            Some(PackageLiteral::Integer(value))
         }
-        (LiteralKind::Quantity, _) => PackageLiteral::Quantity(rational(term)?),
-        (LiteralKind::Rational, _) => PackageLiteral::Rational(rational(term)?),
+        (LiteralKind::Quantity, value) => {
+            ratio(value, bounds, storage)?.map(PackageLiteral::Quantity)
+        }
+        (LiteralKind::Rational, value) => {
+            ratio(value, bounds, storage)?.map(PackageLiteral::Rational)
+        }
         (LiteralKind::Text, CheckedLiteralValue::Text(value)) => {
-            PackageLiteral::Text(value.to_owned())
+            Some(PackageLiteral::Text(value.to_owned()))
         }
         (LiteralKind::Enum, CheckedLiteralValue::Enum(case)) => {
-            PackageLiteral::Enum(case.to_owned())
+            Some(PackageLiteral::Enum(case.to_owned()))
         }
-        _ => return None,
+        _ => None,
     })
 }
 
@@ -144,56 +190,53 @@ fn read(
         .zip(package.node_kinds())
     {
         let body = &node.body;
+        let text_at = |position: usize, what: &'static str| -> Result<String, ProbabilisticReadFault> {
+            Ok(text(bound(body, position), bounds, storage)?
+                .ok_or(fault(what))?
+                .to_owned())
+        };
         match kind {
             CheckedNodeKind::Probabilistic(ProbabilisticForm::RandomParameter) => {
-                let support = members(bound(body, 3).ok_or(fault("random-parameter-support"))?)
-                    .ok_or(fault("random-parameter-support"))?
-                    .iter()
-                    .map(|row| {
-                        Some(PackageSupport {
-                            value: literal(bound(row, 0)?)?,
-                            weight: rational(bound(row, 1)?)?,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(fault("random-parameter-support-row"))?;
+                let rows = members(bound(body, 3).ok_or(fault("random-parameter-support"))?)
+                    .ok_or(fault("random-parameter-support"))?;
+                let mut support = Vec::new();
+                for row in rows {
+                    let value = literal(bound(row, 0), bounds, storage)?;
+                    let weight = rational(bound(row, 1), bounds, storage)?;
+                    let (Some(value), Some(weight)) = (value, weight) else {
+                        return Err(fault("random-parameter-support-row"));
+                    };
+                    support.push(PackageSupport { value, weight });
+                }
                 read.random_parameters.push(PackageRandomParameter {
                     declaring: key(bound(body, 0))?
                         .ok_or(fault("random-parameter-declaring"))?,
-                    operation: bound(body, 1)
-                        .and_then(text)
-                        .ok_or(fault("random-parameter-operation"))?
-                        .to_owned(),
-                    parameter: bound(body, 2)
-                        .and_then(text)
-                        .ok_or(fault("random-parameter-parameter"))?
-                        .to_owned(),
+                    operation: text_at(1, "random-parameter-operation")?,
+                    parameter: text_at(2, "random-parameter-parameter")?,
                     support,
                 });
             }
             CheckedNodeKind::Probabilistic(ProbabilisticForm::Workload) => {
-                let weights = members(bound(body, 2).ok_or(fault("workload-weights"))?)
-                    .ok_or(fault("workload-weights"))?
-                    .iter()
-                    .map(|row| {
-                        let Some(declaring) = key(bound(row, 0))? else {
-                            return Ok(None);
-                        };
-                        Ok((|| {
-                            Some(PackageWeight {
-                                declaring,
-                                operation: text(bound(row, 1)?)?.to_owned(),
-                                weight: rational(bound(row, 2)?)?,
-                            })
-                        })())
-                    })
-                    .collect::<Result<Option<Vec<_>>, ProbabilisticReadFault>>()?
-                    .ok_or(fault("workload-weight-row"))?;
+                let rows = members(bound(body, 2).ok_or(fault("workload-weights"))?)
+                    .ok_or(fault("workload-weights"))?;
+                let mut weights = Vec::new();
+                for row in rows {
+                    let declaring = key(bound(row, 0))?;
+                    let operation = text(bound(row, 1), bounds, storage)?;
+                    let weight = rational(bound(row, 2), bounds, storage)?;
+                    let (Some(declaring), Some(operation), Some(weight)) =
+                        (declaring, operation, weight)
+                    else {
+                        return Err(fault("workload-weight-row"));
+                    };
+                    weights.push(PackageWeight {
+                        declaring,
+                        operation: operation.to_owned(),
+                        weight,
+                    });
+                }
                 read.workloads.push(PackageWorkload {
-                    name: bound(body, 1)
-                        .and_then(text)
-                        .ok_or(fault("workload-name"))?
-                        .to_owned(),
+                    name: text_at(1, "workload-name")?,
                     model: key(bound(body, 0))?
                         .ok_or(fault("workload-model"))?,
                     weights,
@@ -203,25 +246,16 @@ fn read(
                 read.delays.push(PackageDelay {
                     declaring: key(bound(body, 0))?
                         .ok_or(fault("delay-declaring"))?,
-                    operation: bound(body, 1)
-                        .and_then(text)
-                        .ok_or(fault("delay-operation"))?
-                        .to_owned(),
-                    family: delay_family(body).ok_or(fault("delay-family"))?,
+                    operation: text_at(1, "delay-operation")?,
+                    family: delay_family(body, bounds, storage)?.ok_or(fault("delay-family"))?,
                 });
             }
             CheckedNodeKind::Probabilistic(ProbabilisticForm::Reward) => {
                 read.rewards.push(PackageReward {
                     declaring: key(bound(body, 0))?
                         .ok_or(fault("reward-declaring"))?,
-                    operation: bound(body, 1)
-                        .and_then(text)
-                        .ok_or(fault("reward-operation"))?
-                        .to_owned(),
-                    name: bound(body, 2)
-                        .and_then(text)
-                        .ok_or(fault("reward-name"))?
-                        .to_owned(),
+                    operation: text_at(1, "reward-operation")?,
+                    name: text_at(2, "reward-name")?,
                     value_type: key(bound(body, 3))?
                         .ok_or(fault("reward-value-type"))?,
                     function: key(bound(body, 4))?
@@ -236,23 +270,37 @@ fn read(
 
 /// The family of a `delay_distribution` body and its parameters.
 #[ix_trace_rs::string_edge]
-fn delay_family(body: &CheckedTerm) -> Option<PackageDelayFamily> {
-    let parameters = bound(body, 3)?;
-    Some(match text(bound(body, 2)?)? {
-        "uniform" => PackageDelayFamily::Uniform,
-        "uniform_interval" => PackageDelayFamily::UniformInterval {
-            lower: rational(bound(parameters, 0)?)?,
-            upper: rational(bound(parameters, 1)?)?,
+fn delay_family(
+    body: &CheckedTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<PackageDelayFamily>, Stop> {
+    let Some(parameters) = bound(body, 3) else {
+        return Ok(None);
+    };
+    let at = |term: &CheckedTerm, position: usize| rational(bound(term, position), bounds, storage);
+    Ok(match text(bound(body, 2), bounds, storage)? {
+        Some("uniform") => Some(PackageDelayFamily::Uniform),
+        Some("uniform_interval") => match (at(parameters, 0)?, at(parameters, 1)?) {
+            (Some(lower), Some(upper)) => Some(PackageDelayFamily::UniformInterval { lower, upper }),
+            _ => None,
         },
-        "exponential" => PackageDelayFamily::Exponential {
-            rate: rational(bound(parameters, 0)?)?,
-        },
-        "discrete" => PackageDelayFamily::Discrete(
-            members(parameters)?
-                .iter()
-                .map(|row| Some((rational(bound(row, 0)?)?, rational(bound(row, 1)?)?)))
-                .collect::<Option<Vec<_>>>()?,
-        ),
-        _ => return None,
+        Some("exponential") => {
+            at(parameters, 0)?.map(|rate| PackageDelayFamily::Exponential { rate })
+        }
+        Some("discrete") => {
+            let Some(rows) = members(parameters) else {
+                return Ok(None);
+            };
+            let mut pairs = Vec::new();
+            for row in rows {
+                let (Some(value), Some(weight)) = (at(row, 0)?, at(row, 1)?) else {
+                    return Ok(None);
+                };
+                pairs.push((value, weight));
+            }
+            Some(PackageDelayFamily::Discrete(pairs))
+        }
+        _ => None,
     })
 }
