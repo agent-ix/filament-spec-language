@@ -273,9 +273,8 @@ pub mod internal {
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-            budget_exhausted_refusal, budget_incomplete_refusal, checked_package_evidence,
-            incomplete_limit, read_checked_package_with_extensions, PackageAdmissionReaderFailure,
-            PackageAdmissionRefusal,
+            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
+            PackageAdmissionReaderFailure, PackageAdmissionRefusal,
         };
     }
     pub mod plan_candidate {
