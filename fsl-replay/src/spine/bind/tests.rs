@@ -160,7 +160,7 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -854,7 +854,7 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
     // at `work_units`, and the binding evaluates nothing.
     let occurrence = the_application(&unit, "plus", ScalarOperator::Add);
     let mut starved = call("plus", vec![arg("a", 4)]);
-    starved.accounting = default_accounting(0);
+    starved.accounting = default_accounting();
     let evaluated = run(crate::RunRequest::new(
         crate::CompileUnit {
             source: identity(),

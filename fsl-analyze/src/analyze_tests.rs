@@ -18,10 +18,7 @@ mod tests {
 
     fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         )
     }
 
@@ -2729,10 +2726,7 @@ mod tests {
             max_live_instances: None,
         };
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         let request = Cancel::new();
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(

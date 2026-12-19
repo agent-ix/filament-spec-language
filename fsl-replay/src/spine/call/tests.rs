@@ -74,7 +74,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
                 }),
                 function: "accepted".to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(1_000_000),
+                accounting: default_accounting(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -175,7 +175,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
             &Call::new(
                 function.to_owned(),
                 arguments,
-                default_accounting(1_000_000),
+                default_accounting(),
                 Default::default(),
             ),
             &objects,
@@ -238,7 +238,7 @@ fn an_unsupplied_backend_refusal_reaches_the_outcome_document() {
     let mut call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        default_accounting(),
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;

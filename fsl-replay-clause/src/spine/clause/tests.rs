@@ -199,7 +199,7 @@ fn no_cycle_completes_true_with_the_expected_reaches_charge_log() {
         node_reference(node_effective.clone(), "a"),
     );
 
-    let mut meter = Meter::new(default_accounting(1_000_000));
+    let mut meter = Meter::new(default_accounting());
     let name = QualifiedName::unqualified("NoCycle").unwrap();
     let evaluation = package
         .evaluate_clause(&name, &observations, &mut meter)
@@ -279,7 +279,7 @@ fn no_cycle_completes_false_over_a_cycle() {
         environment,
         node_reference(node_effective.clone(), "a"),
     );
-    let mut meter = Meter::new(default_accounting(1_000_000));
+    let mut meter = Meter::new(default_accounting());
     let name = QualifiedName::unqualified("NoCycle").unwrap();
     let evaluation = package
         .evaluate_clause(&name, &observations, &mut meter)
@@ -308,7 +308,7 @@ fn evaluate_clause_refuses_an_unknown_clause_name() {
         environment,
         node_reference(node_effective.clone(), "a"),
     );
-    let mut meter = Meter::new(default_accounting(1_000_000));
+    let mut meter = Meter::new(default_accounting());
     let name = QualifiedName::unqualified("NoSuchClause").unwrap();
     let failure = package
         .evaluate_clause(&name, &observations, &mut meter)
@@ -360,7 +360,7 @@ fn evaluate_clause_refuses_observations_admitted_for_another_clause() {
         environment,
         node_reference(node_effective.clone(), "a"),
     );
-    let mut meter = Meter::new(default_accounting(1_000_000));
+    let mut meter = Meter::new(default_accounting());
     let name = QualifiedName::unqualified("NoCycle").unwrap();
     let failure = package
         .evaluate_clause(&name, &observations, &mut meter)
@@ -396,7 +396,7 @@ fn evaluate_clause_is_deterministic() {
             environment,
             node_reference(node_effective.clone(), self_key),
         );
-        let mut meter = Meter::new(default_accounting(1_000_000));
+        let mut meter = Meter::new(default_accounting());
         let name = QualifiedName::unqualified("NoCycle").unwrap();
         let evaluation = package
             .evaluate_clause(&name, &observations, &mut meter)
@@ -482,7 +482,7 @@ fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();
 
-    let mut exhausted_meter = Meter::new(default_accounting(0));
+    let mut exhausted_meter = Meter::new(default_accounting());
     let exhausted = package
         .evaluate_clause(&name, &observations, &mut exhausted_meter)
         .expect("an exhausted meter is a kernel outcome, not a fault")
@@ -498,7 +498,7 @@ fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
         other => panic!("expected Incomplete, got {other:?}"),
     }
 
-    let mut default_meter = Meter::new(default_accounting(1_000_000));
+    let mut default_meter = Meter::new(default_accounting());
     let completed = package
         .evaluate_clause(&name, &observations, &mut default_meter)
         .expect("the default budget evaluates cleanly")
@@ -1139,7 +1139,7 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
     let mut call = Call::new(
         "seven".to_owned(),
         Vec::new(),
-        default_accounting(1_000_000),
+        default_accounting(),
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
     call.clocks = Default::default();
@@ -1164,7 +1164,7 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
             snapshot: reference,
             invocation: None,
             observation_limits: ObservationLimits::default(),
-            accounting: default_accounting(1_000_000),
+            accounting: default_accounting(),
             cancel: filament_exact::Cancel::new(),
         })),
     ];
@@ -1435,7 +1435,7 @@ fn run_clause_reports_incomplete_when_work_units_are_exhausted() {
             .expect("a document names itself"),
         bytes,
     );
-    request.accounting = default_accounting(0);
+    request.accounting = default_accounting();
     let report = run_clause(request).unwrap();
     assert_eq!(report.disposition.stage(), ClauseRunStage::Evaluate);
     match &report.disposition {
@@ -2374,7 +2374,7 @@ fn tc466_step3_reaches_target_true_self_a_target_c_over_the_chain() {
 #[trace("TC-466", "FR-107-AC-3")]
 #[test]
 fn tc466_step3_reaches_target_charge_log_over_the_chain() {
-    let mut meter = Meter::new(default_accounting(1_000_000));
+    let mut meter = Meter::new(default_accounting());
     let evaluation = evaluate_step3_case_a_with_meter(&mut meter);
     assert!(
         boolean_outcome(evaluation),
@@ -2540,7 +2540,7 @@ fn a_postcondition_with_only_a_pre_observation_faults() {
     .expect("changed-version admits");
     observations.post = None;
     let name = QualifiedName::unqualified("VersionUnchanged").unwrap();
-    let mut meter = Meter::new(default_accounting(1_000_000));
+    let mut meter = Meter::new(default_accounting());
     match package.evaluate_clause(&name, &observations, &mut meter) {
         Err(CallFailure::Fault(fault)) => {
             assert_eq!(fault.stage(), "S6a");
@@ -2593,11 +2593,10 @@ fn assert_step3_denial_is_incomplete(point: ChargePoint, occurrence: u64, nth: u
         "the walk's charge {nth} is {:?}, not {point:?}",
         STEP3_CASE_A_GRAPH_CHARGES[nth - 1]
     );
-    let mut meter =
-        Meter::new(default_accounting(1_000_000)).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-        });
+    let mut meter = Meter::new(default_accounting()).with_injected_denial(InjectedDenial {
+        point,
+        occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
+    });
     let evaluation = evaluate_step3_case_a_with_meter(&mut meter);
     let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
         panic!(
@@ -2671,11 +2670,10 @@ fn tc466_step3_incomplete_when_the_fifth_reaches_charge_is_denied() {
 #[trace("TC-466", "FR-107-AC-3")]
 #[test]
 fn tc466_step3_completes_true_when_the_denied_charge_is_never_made() {
-    let mut meter =
-        Meter::new(default_accounting(1_000_000)).with_injected_denial(InjectedDenial {
-            point: ChargePoint::GraphExpand,
-            occurrence: NonZeroU64::new(3).expect("nonzero occurrence"),
-        });
+    let mut meter = Meter::new(default_accounting()).with_injected_denial(InjectedDenial {
+        point: ChargePoint::GraphExpand,
+        occurrence: NonZeroU64::new(3).expect("nonzero occurrence"),
+    });
     let evaluation = evaluate_step3_case_a_with_meter(&mut meter);
     assert!(
         boolean_outcome(evaluation),
@@ -2910,7 +2908,7 @@ fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
         subject: filament_exact::ValueType::Boolean,
         samples: Vec::new(),
         limits: SpineLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
     })
     .expect("a well-formed request always reports");
     assert!(matches!(

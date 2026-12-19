@@ -918,7 +918,7 @@ mod tests {
         let limits = |grant| {
             ProbabilityDocumentLimits::for_exact(
                 &crate::exact_probabilistic::ExactProbLimits::default(),
-                fsl_replay::spine::default_accounting(grant),
+                fsl_replay::spine::default_accounting(),
             )
         };
         let cancel = Cancel::new();

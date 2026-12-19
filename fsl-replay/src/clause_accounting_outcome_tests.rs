@@ -17,7 +17,7 @@ fn state_rule_report(work_units: u64) -> crate::spine::clause::ClauseRunReport {
     let snapshot = config_version_snapshot(&label, 1, Some(2));
     let selection = config_version_current_selection("ParentOrder", label, "child");
     let mut request = config_version_request(ClauseRunSelection::Clause(selection));
-    request.accounting = default_accounting(work_units);
+    request.accounting = default_accounting();
     request.snapshots.insert(
         fsl_semantics::model::observation::document_reference(&snapshot)
             .expect("snapshot has its own identity"),

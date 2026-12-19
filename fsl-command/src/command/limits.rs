@@ -261,6 +261,7 @@ const COMMON: &[Setting] = &[
 const ANALYZE_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
+    Setting::OutputProjectedNodes,
     Setting::EmitUseLocationWorkUnits,
     Setting::EmitUseLocationStorage,
 ];
@@ -282,6 +283,7 @@ const MONITOR_ONLY: &[Setting] = &[
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
+    Setting::OutputProjectedNodes,
     Setting::EmitUseLocationWorkUnits,
     Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
@@ -515,13 +517,17 @@ impl CommandLimits {
         self.resolved().replay.input_bytes
     }
 
-    /// The caller's canonical output ceiling for replay materialization.
+    /// The per-request limits of replay's output owner: `output.projected_nodes`
+    /// and the canonical output ceiling for replay materialization
+    /// (`emit.output_bytes`), each as set or the published default.
     #[must_use]
-    pub fn emit_output_bytes(&self) -> u64 {
-        self.stage
-            .get(&Setting::EmitOutputBytes)
-            .copied()
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes)
+    pub fn output_limits(&self) -> fsl_foundation::budget::OutputAdmissionLimits {
+        let defaults = fsl_replay::spine::PackageEmissionLimits::default();
+        let stated = |setting| self.stage.get(&setting).copied();
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: stated(Setting::OutputProjectedNodes).unwrap_or(defaults.projected_nodes),
+            output_bytes: stated(Setting::EmitOutputBytes).unwrap_or(defaults.output_bytes),
+        }
     }
 
     /// The compile limits: the published defaults with each set stage
@@ -804,6 +810,7 @@ mod tests {
         let mut analyze = vec![
             "replay.input_bytes",
             "emit.output_bytes",
+            "output.projected_nodes",
             "emit.use_location_work_units",
             "emit.use_location_storage",
         ];
@@ -833,6 +840,7 @@ mod tests {
             expected(&[
                 "replay.input_bytes",
                 "emit.output_bytes",
+                "output.projected_nodes",
                 "emit.use_location_work_units",
                 "emit.use_location_storage",
                 "model_check.max_states",

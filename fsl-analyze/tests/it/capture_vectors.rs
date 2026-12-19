@@ -514,7 +514,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
                     .capture_values(
                         &subject.over,
                         &system.atom_state(&next),
-                        &mut Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                        &mut Meter::new(fsl_replay::spine::default_accounting()),
                     )
                     .expect("capture seam");
                 assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));

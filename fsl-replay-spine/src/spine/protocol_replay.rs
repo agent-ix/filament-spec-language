@@ -33,7 +33,7 @@ impl SettingLimits for RetainedCaller {
 pub fn fresh_replay_retained(bound: Option<u64>) -> Budget {
     Budget::from_settings(
         &RetainedCaller(bound),
-        crate::limits::spine_limits::default_accounting(0),
+        crate::limits::spine_limits::default_accounting(),
         &filament_exact::Cancel::new(),
     )
 }

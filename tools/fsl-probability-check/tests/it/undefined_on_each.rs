@@ -75,7 +75,7 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: simulation.limits.meter.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: simulation.limits.meter.projection_bytes,
         },
     );

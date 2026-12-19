@@ -62,7 +62,7 @@ pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> 
         .evaluate_clause(
             &QualifiedName::unqualified(clause).expect("the clause name is unqualified"),
             &observations,
-            &mut Meter::new(default_accounting(1_000_000)),
+            &mut Meter::new(default_accounting()),
         )
         .expect("the clause evaluates");
     graph

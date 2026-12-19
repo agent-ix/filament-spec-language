@@ -12,10 +12,7 @@ mod unlisted_rejection_route_tests {
     ) -> Result<SettledRun, AnalyzeDocumentError> {
         let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         let record = TerminalRecord::inconclusive(
             RequestIndex::new(0),

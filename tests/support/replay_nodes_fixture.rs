@@ -225,7 +225,7 @@ pub(crate) fn request(selection: ClauseRunSelection) -> ClauseRunRequest {
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
     }
 }
 

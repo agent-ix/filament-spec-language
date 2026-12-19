@@ -422,7 +422,7 @@ impl World {
         let nodes = translate(
             &self.extra.clauses[index],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates")
         .atoms()
@@ -945,7 +945,7 @@ impl Letters {
         let holds = translate(
             clause,
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates")
         .atoms()

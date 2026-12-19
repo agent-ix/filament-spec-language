@@ -537,7 +537,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
                     value: value.clone(),
                 })
                 .collect(),
-            default_accounting(work_units),
+            default_accounting(),
             Default::default(),
         );
         let ran = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
@@ -557,7 +557,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
         .map(|execution| execution.outcome)
         .expect("the request completes or stops incomplete");
         let execute_limits = limits();
-        let mut accounting_meter = Meter::new(default_accounting(work_units));
+        let mut accounting_meter = Meter::new(default_accounting());
         let evaluation = fsl_eval::execution::execute(
             unit.package(),
             &request(function, values, ExecutionBackendChoice::Interpreter),
@@ -1379,7 +1379,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
                 parameter: "n".to_owned(),
                 value: integer(3),
             }],
-            default_accounting(1_000_000),
+            default_accounting(),
             Default::default(),
         );
         call.backend = ExecutionBackendChoice::Jit;
@@ -1612,7 +1612,7 @@ fn the_interpreter_runs_seven_by_default() {
     let call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        default_accounting(),
         Default::default(),
     );
     assert_eq!(call.backend, ExecutionBackendChoice::Interpreter);
@@ -1670,7 +1670,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
     let mut call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        default_accounting(),
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;
@@ -1745,7 +1745,7 @@ fn the_default_backend_choice_is_the_interpreter() {
     let call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        default_accounting(),
         Default::default(),
     );
     assert_eq!(call.backend, ExecutionBackendChoice::default());
@@ -1784,7 +1784,7 @@ fn only_the_chosen_supplied_backend_prepares() {
     let mut call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        default_accounting(),
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;

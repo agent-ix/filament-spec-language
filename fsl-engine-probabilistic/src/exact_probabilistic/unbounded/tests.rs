@@ -606,7 +606,7 @@ fn fair_end_component_refinement_stops_at_its_work_limit() {
     let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
     let graph = Graph::new(&product).expect("valid one-state graph");
     let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(default_accounting(0)).with_cancel(cancel.clone());
+    let mut meter = filament_exact::Meter::new(default_accounting()).with_cancel(cancel.clone());
 
     assert!(matches!(
         maximal_end_components_from_with_meter(
@@ -641,8 +641,7 @@ fn fair_end_component_refinement_polls_cancellation_during_walk() {
         }
     });
     slot.set(cancel.clone()).expect("initialize once");
-    let mut meter =
-        filament_exact::Meter::new(default_accounting(u64::MAX)).with_cancel(cancel.clone());
+    let mut meter = filament_exact::Meter::new(default_accounting()).with_cancel(cancel.clone());
 
     assert_eq!(
         maximal_end_components_from_with_meter(
@@ -669,7 +668,7 @@ fn accounted_dense_solve_stops_at_its_unpaid_back_substitution() {
         ]
     };
     let run = |grant| {
-        let mut meter = Meter::new(default_accounting(grant));
+        let mut meter = Meter::new(default_accounting());
         for _ in 0..40 {
             charge_refinement_work(&mut meter, &cancel).expect("original caller prefix");
         }
@@ -737,7 +736,7 @@ fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
 #[test]
 fn accounted_dense_solve_retains_the_actual_scalar_accounting_denial() {
     let cancel = Cancel::new();
-    let mut accounting = default_accounting(u64::MAX);
+    let mut accounting = default_accounting();
     accounting.integer_bits = 3;
     let mut meter = Meter::new(accounting);
     let matrix = vec![
@@ -768,7 +767,7 @@ fn fraction_bias_preserves_the_caller_prefix_at_an_unpaid_solve_charge() {
     let product = graph(ProductKind::Mdp, vec![there, back]);
     let graph = Graph::new(&product).unwrap();
     let run = |grant| {
-        let mut meter = Meter::new(default_accounting(grant));
+        let mut meter = Meter::new(default_accounting());
         for _ in 0..40 {
             charge_refinement_work(&mut meter, &cancel).unwrap();
         }

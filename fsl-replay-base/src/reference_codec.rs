@@ -2519,7 +2519,7 @@ pub mod tests {
         /// Start the fixture with these storage and work allowances.
         pub fn new(storage_left: usize, work_left: u64) -> Self {
             Self {
-                meter: Meter::new(crate::limits::spine_limits::default_accounting(work_left)),
+                meter: Meter::new(crate::limits::spine_limits::default_accounting()),
                 storage_left,
                 work_left,
                 storage_used: 0,

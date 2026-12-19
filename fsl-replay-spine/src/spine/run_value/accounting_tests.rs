@@ -79,7 +79,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         },
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
     };
-    let accounting = crate::spine::default_accounting(1_000_000);
+    let accounting = crate::spine::default_accounting();
     let execution = ExecuteLimits {
         prepare: PrepareLimits::default(),
         session: filament_eval::SessionLimits::default(),

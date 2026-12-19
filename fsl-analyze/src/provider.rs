@@ -191,13 +191,7 @@ pub fn run(
                 diagnostics: outcome.diagnostics,
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
-                        fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
-                            output_bytes: fsl_package_base::internal::emit_limit_values(
-                                &limits.subject.emit,
-                            )
-                            .0,
-                        },
+                        fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
                     ),
                 ),
             }
@@ -262,13 +256,7 @@ pub fn run(
                 diagnostics: Vec::new(),
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
-                        fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
-                            output_bytes: fsl_package_base::internal::emit_limit_values(
-                                &limits.subject.emit,
-                            )
-                            .0,
-                        },
+                        fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
                     ),
                 ),
             }

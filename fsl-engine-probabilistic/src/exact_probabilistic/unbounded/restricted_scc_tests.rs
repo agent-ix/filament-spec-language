@@ -32,8 +32,8 @@ fn the_restricted_decomposition_stops_at_each_cancelled_unit() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         for paid_before in boundaries {
             let cancel = Cancel::new();
-            let mut meter = filament_exact::Meter::new(default_accounting(u64::MAX))
-                .with_cancel(cancel.clone());
+            let mut meter =
+                filament_exact::Meter::new(default_accounting()).with_cancel(cancel.clone());
             let mut paid = 0;
             let result = restricted_scc_with_work(&members, &adjacency, &mut || {
                 if paid == paid_before {

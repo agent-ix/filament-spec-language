@@ -73,8 +73,7 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: stage.model,
-        emit_output_bytes: super::super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        output_limits: super::super::overrides::output_limits(overrides),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),

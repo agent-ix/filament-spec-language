@@ -41,7 +41,7 @@ impl ValueLetters {
         let automaton = translate(
             &clause,
             64,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
@@ -172,7 +172,7 @@ fn walked_before_violation(
         translate(
             &claim.clause,
             64,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("translates"),
         64,

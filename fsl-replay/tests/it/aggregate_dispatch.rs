@@ -415,7 +415,7 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
         created: vec![],
         deleted: vec![],
     };
-    let mut meter = Meter::new(spine::default_accounting(1_000_000));
+    let mut meter = Meter::new(spine::default_accounting());
     let evaluation = package
         .evaluate_clause(
             &QualifiedName::unqualified("I").expect("qualified name"),

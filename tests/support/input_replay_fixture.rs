@@ -113,7 +113,7 @@ pub(crate) fn settle_plugin_request(
             .expect("fixture model packages admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: u64::MAX,
         },
     );

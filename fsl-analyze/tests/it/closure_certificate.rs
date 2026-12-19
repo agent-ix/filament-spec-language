@@ -447,7 +447,7 @@ impl Invariant {
             translate(
                 &evaluator_clause,
                 64,
-                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
             )
             .expect("translates"),
             64,

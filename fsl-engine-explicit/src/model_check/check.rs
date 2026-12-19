@@ -7001,7 +7001,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let meter = Meter::new(default_accounting(u64::MAX));
+    let meter = Meter::new(default_accounting());
     let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
     Ok(matches!(
         prepared,

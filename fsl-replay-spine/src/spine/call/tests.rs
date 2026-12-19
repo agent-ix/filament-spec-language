@@ -210,7 +210,7 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -421,7 +421,7 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
                         value: Value::Reference(reference),
                     },
                 ],
-                accounting: default_accounting(1_000_000),
+                accounting: default_accounting(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -477,7 +477,7 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
                     value: Value::Reference(foreign_universe),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: default_accounting(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -515,7 +515,7 @@ fn tc_792_source_driver_binding_precedence_precedes_value_admission() {
                 parameter: "p".to_owned(),
                 value: Value::Boolean(true),
             }],
-            accounting: default_accounting(1_000_000),
+            accounting: default_accounting(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -560,7 +560,7 @@ fn tc_792_source_driver_cancellation_returns_no_lookup_result() {
                     value: Value::Boolean(true),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: default_accounting(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -595,7 +595,7 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
             parameter: "w".to_owned(),
             value: Value::Boolean(true),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -1202,7 +1202,7 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         type_identity: type_identity.clone(),
         object: object.to_vec(),
     };
-    let mut present_meter = Meter::new(default_accounting(1_000_000));
+    let mut present_meter = Meter::new(default_accounting());
     let present = lookup(
         &binding,
         &object_type,
@@ -1217,7 +1217,7 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
     ));
     assert!(present_meter.consumed(LimitKind::WorkUnits) > 0);
 
-    let mut absent_meter = Meter::new(default_accounting(1_000_000));
+    let mut absent_meter = Meter::new(default_accounting());
     let absent = lookup(
         &binding,
         &object_type,
@@ -1236,7 +1236,7 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         &object_type,
         &key(&[0xff, 0xfe]),
         AbsenceMode::Refused,
-        &mut Meter::new(default_accounting(1_000_000)),
+        &mut Meter::new(default_accounting()),
     );
     assert!(matches!(
         malformed,
@@ -1249,7 +1249,7 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         &object_type,
         &key(b"present"),
         AbsenceMode::Refused,
-        &mut Meter::new(default_accounting(0)),
+        &mut Meter::new(default_accounting()),
     );
     assert!(matches!(exhausted, LookupOutcome::Incomplete(_)));
 }
@@ -1440,7 +1440,7 @@ fn tc_451_step_7_zero_work_units_is_incomplete() {
     let outcome = run_fixture(FIXTURE, &call("seven", vec![])).unwrap();
     assert!(matches!(outcome, CallOutcome::Completed(_)));
     let starved = Call {
-        accounting: default_accounting(0),
+        accounting: default_accounting(),
         ..call("seven", Vec::new())
     };
     let outcome = run_fixture(FIXTURE, &starved).unwrap();
@@ -1474,7 +1474,7 @@ fn run_fixture_call(call: &Call) -> CallOutcome {
 #[test]
 fn an_execute_accounting_limit_carries_its_kind_bound_counter_and_field() {
     let with_work = |work_units: u64| Call {
-        accounting: default_accounting(work_units),
+        accounting: default_accounting(),
         ..call("seven", Vec::new())
     };
     let needed = (0..=1_000)
@@ -2354,7 +2354,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         filament_exact::form_collection(
             q_collection_type,
             elements,
-            &mut Meter::new(default_accounting(u64::MAX)),
+            &mut Meter::new(default_accounting()),
         )
         .unwrap()
         .completed()
@@ -2366,7 +2366,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
                 &checked,
                 vec![q_value],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(default_accounting(u64::MAX)),
+                &mut Meter::new(default_accounting()),
             )
             .unwrap()
     };

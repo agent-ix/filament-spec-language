@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 fn trace_budget(work: u64, cancel: &Cancel) -> fsl_foundation::budget::Budget {
     fsl_analyze::analyze::EngineBounds::default()
-        .item_budget(fsl_replay::spine::default_accounting(work), cancel)
+        .item_budget(fsl_replay::spine::default_accounting(), cancel)
 }
 
 fn read_defect(trace: &Value) -> TraceDefect {

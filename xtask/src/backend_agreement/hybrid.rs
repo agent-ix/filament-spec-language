@@ -101,13 +101,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
         });
     let mut meter = HybridReplayMeter::new(item.limits.accounting.0.work_units);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: item.limits.accounting.0.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &item.limits.spine.package.emit(),
-            )
-            .0,
-        },
+        fsl_package_base::internal::output_admission_limits(&item.limits.spine.package.emit()),
     );
     match HybridSettlement::from_provider_certified(
         graph,

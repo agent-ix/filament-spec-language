@@ -738,7 +738,7 @@ fn refuted_source_with_region(authority: &str, identity: String) -> BackendProvi
     let replay = ReplayResult::Witness(crate::WitnessArmResult::settle_range_violation(
         None,
         vec![region],
-        crate::limits::spine_limits::default_accounting(0),
+        crate::limits::spine_limits::default_accounting(),
     ));
     source(vec![TerminalRecord::new(
         RequestIndex::new(0),
@@ -822,7 +822,7 @@ fn retained_witness_path_cannot_bypass_envelope_bound() {
         Some(crate::EvaluatedValue::Boolean(false)),
         crate::WitnessCheck::Agrees(Some(Box::new(record))),
         Vec::new(),
-        crate::limits::spine_limits::default_accounting(0),
+        crate::limits::spine_limits::default_accounting(),
     ));
     let provider = source(vec![TerminalRecord::new(
         RequestIndex::new(0),
@@ -845,7 +845,7 @@ fn retained_replay_limit_charge_cannot_bypass_envelope_bound() {
         crate::WitnessArmResult::settle_range_violation(
             None,
             Vec::new(),
-            crate::limits::spine_limits::default_accounting(0),
+            crate::limits::spine_limits::default_accounting(),
         )
         .with_limit(filament_exact::Incomplete {
             limit_kind: filament_exact::LimitKind::WorkUnits,
@@ -885,7 +885,7 @@ fn retained_replay_limit_charge_cannot_bypass_envelope_bound() {
         crate::WitnessArmResult::settle_range_violation(
             None,
             Vec::new(),
-            crate::limits::spine_limits::default_accounting(0),
+            crate::limits::spine_limits::default_accounting(),
         )
         .with_limit(huge_limit),
     );
@@ -929,7 +929,7 @@ fn retained_field_growth_increases_measured_size() {
             Some(crate::EvaluatedValue::Boolean(false)),
             crate::WitnessCheck::Agrees(Some(Box::new(record))),
             Vec::new(),
-            crate::limits::spine_limits::default_accounting(0),
+            crate::limits::spine_limits::default_accounting(),
         )))
     }
 
@@ -962,7 +962,7 @@ fn retained_field_growth_increases_measured_size() {
             crate::WitnessArmResult::settle_range_violation(
                 None,
                 Vec::new(),
-                crate::limits::spine_limits::default_accounting(0),
+                crate::limits::spine_limits::default_accounting(),
             ),
         ))
     };
@@ -1102,7 +1102,7 @@ fn retained_field_growth_increases_measured_size() {
         ReplayResult::Input(crate::InputArmResult::settle_range_violation(
             None,
             regions,
-            crate::limits::spine_limits::default_accounting(0),
+            crate::limits::spine_limits::default_accounting(),
         ))
     };
     cases.push((
@@ -1133,7 +1133,7 @@ fn retained_field_growth_increases_measured_size() {
                 Some(crate::EvaluatedValue::Boolean(false)),
                 disagreement,
                 Vec::new(),
-                crate::limits::spine_limits::default_accounting(0),
+                crate::limits::spine_limits::default_accounting(),
             ))
         } else {
             ReplayResult::Input(crate::InputArmResult::settle(
@@ -1143,7 +1143,7 @@ fn retained_field_growth_increases_measured_size() {
                 Some(crate::EvaluatedValue::Boolean(false)),
                 disagreement,
                 Vec::new(),
-                crate::limits::spine_limits::default_accounting(0),
+                crate::limits::spine_limits::default_accounting(),
             ))
         }
     };
@@ -1175,7 +1175,7 @@ fn retained_field_growth_increases_measured_size() {
                     crate::WitnessArmResult::settle_range_violation(
                         None,
                         Vec::new(),
-                        crate::limits::spine_limits::default_accounting(0),
+                        crate::limits::spine_limits::default_accounting(),
                     )
                     .with_limit(limit),
                 )
@@ -1184,7 +1184,7 @@ fn retained_field_growth_increases_measured_size() {
                     crate::InputArmResult::settle_range_violation(
                         None,
                         Vec::new(),
-                        crate::limits::spine_limits::default_accounting(0),
+                        crate::limits::spine_limits::default_accounting(),
                     )
                     .with_limit(limit),
                 )

@@ -69,10 +69,7 @@ mod threshold_tests {
         let request_limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&request_limits.subject.emit),
         );
 
         let meter = fsl_replay::AccountingLimits::default().0;
@@ -128,10 +125,7 @@ mod threshold_tests {
         let request_limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&request_limits.subject.emit),
         );
 
         let key = fsl_replay::model_state_product_key(
@@ -171,10 +165,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         request_limits.subject.emit.output_bytes = 0;
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&request_limits.subject.emit),
         );
         let key = fsl_replay::model_state_product_key(
             None,
@@ -220,10 +211,7 @@ mod threshold_tests {
         let request_limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&request_limits.subject.emit),
         );
 
         let check = ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
@@ -379,10 +367,7 @@ mod threshold_tests {
         let request_limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&request_limits.subject.emit),
         );
 
         let key = fsl_replay::model_state_product_key(

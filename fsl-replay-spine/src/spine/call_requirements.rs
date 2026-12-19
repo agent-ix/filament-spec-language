@@ -145,7 +145,7 @@ fn same_value(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Population(left), Value::Population(right)) => left == right,
         _ => matches!(
-            planned_equality(left, right, &mut Meter::new(default_accounting(u64::MAX))),
+            planned_equality(left, right, &mut Meter::new(default_accounting())),
             Outcome::Completed(true)
         ),
     }

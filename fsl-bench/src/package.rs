@@ -684,7 +684,7 @@ mod tests {
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: request.accounting_limits.work_units,
+                    work_units: u64::MAX,
                     output_bytes: u64::MAX,
                 },
             );
@@ -817,7 +817,7 @@ mod tests {
         assert!(request.observation.is_none());
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.accounting_limits.work_units,
+                work_units: u64::MAX,
                 output_bytes: u64::MAX,
             },
         );
@@ -855,7 +855,7 @@ mod tests {
         assert!(request.observation.is_none());
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.accounting_limits.work_units,
+                work_units: u64::MAX,
                 output_bytes: u64::MAX,
             },
         );

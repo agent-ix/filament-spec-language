@@ -289,7 +289,7 @@ impl CountingLetters {
         let atoms = translate(
             &clause,
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates")
         .atoms()
@@ -1416,7 +1416,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let automaton = translate(
         &evaluator_clause,
         1 << 20,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
     )
     .expect("the clause translates");
     let source_atoms: Vec<_> = automaton

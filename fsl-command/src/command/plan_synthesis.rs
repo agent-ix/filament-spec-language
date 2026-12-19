@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 use serde_json::{json, Map, Value as Json};
 
 use super::analyze::deadline::RouteDeadline;
-use super::overrides::{effective_limits, stated_emit, RequestLimits, RunRoute};
+use super::overrides::{effective_limits, projected_nodes, stated_emit, RequestLimits, RunRoute};
 use super::plan_request::{
     self, OutcomeHeader, PlanRequest, PlanRequestRefusal, RenderedPlan, RenderedStep,
     NATIVE_RUN_POINTER,
@@ -186,12 +186,6 @@ pub(super) fn run(
     } = plan;
     let request = read_request(member, checked).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
-        let work_units = overrides
-            .accounting_over(scalar_limits(
-                &request,
-                super::call_accounting(&super::wire::Accounting::default()),
-            ))
-            .work_units;
         let output_bytes = match stated_emit(overrides) {
             Some(bound) => bound,
             None => u64::try_from(intake.remaining).map_err(|_| {
@@ -202,7 +196,7 @@ pub(super) fn run(
         };
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units,
+                work_units: projected_nodes(overrides),
                 output_bytes,
             },
         );
@@ -293,10 +287,12 @@ pub(super) fn run(
             observation: effective.observation,
             expansion: ExpansionLimits { max_candidates: 0 },
             meter: limits,
-            emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-                effective.spine.package.use_location_work_units,
-                effective.spine.package.use_location_storage,
-            ),
+            emit: fsl_package_base::EmitLimits::new(emit_output_bytes)
+                .with_projected_nodes(projected_nodes(overrides))
+                .with_use_location_limits(
+                    effective.spine.package.use_location_work_units,
+                    effective.spine.package.use_location_storage,
+                ),
         },
     };
     let (mut result, rendered) = fsl_analyze::plan_adapter::execute_plan_with(
@@ -428,7 +424,7 @@ pub(super) fn run(
         rendered.as_ref(),
         Some(&mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.work_units,
+                work_units: projected_nodes(overrides),
                 output_bytes: emit_output_bytes,
             },
         )),
@@ -575,6 +571,7 @@ pub(super) fn run_package(
                 expansion: ExpansionLimits { max_candidates: 0 },
                 meter: limits,
                 emit: fsl_package_base::EmitLimits::new(emit_output_bytes)
+                    .with_projected_nodes(projected_nodes(overrides))
                     .with_use_location_limits(
                         effective.spine.package.use_location_work_units,
                         effective.spine.package.use_location_storage,
@@ -667,7 +664,7 @@ pub(super) fn run_package(
         rendered.as_ref(),
         Some(&mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.work_units,
+                work_units: projected_nodes(overrides),
                 output_bytes: emit_output_bytes,
             },
         )),

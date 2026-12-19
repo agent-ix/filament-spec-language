@@ -1017,6 +1017,19 @@ impl EngineBounds {
         Self::index(setting).and_then(|index| self.values[index])
     }
 
+    /// The step bound of a hybrid item's replay meter: the caller's
+    /// `hybrid.max_solver_steps`, else its published default.
+    #[must_use]
+    pub fn hybrid_replay_steps(&self) -> u64 {
+        self.get(Setting::HybridMaxSolverSteps).unwrap_or(
+            const {
+                Setting::HybridMaxSolverSteps
+                    .default_bound()
+                    .expect("FR-255 tabulates a default")
+            },
+        )
+    }
+
     /// Record the caller's `bound` for `setting`; `false` when `setting` is
     /// no engine setting.
     pub fn set(&mut self, setting: Setting, bound: u64) -> bool {
@@ -7827,10 +7840,9 @@ mod proof_value_tests {
                 .as_str()
                 .unwrap()
                 .as_ptr();
-            let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: declared.subject.meter.work_units,
-                output_bytes: declared.subject.emit.output_bytes,
-            });
+            let mut admitted = OutputAdmission::new(
+                fsl_package_base::internal::output_admission_limits(&declared.subject.emit),
+            );
             let (retained, value) = original
                 .into_settlement(&outcome(!checked), &mut admitted)
                 .expect("the declared finite request admits one retained stop");
@@ -7962,10 +7974,7 @@ mod proof_value_tests {
     fn an_accepted_certificate_settles_proved() {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         for closed in [true, false] {
             assert!(matches!(
@@ -7986,10 +7995,7 @@ mod proof_value_tests {
     fn a_rejection_and_a_checker_stop_settle_with_the_checkers_cause() {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         for closed in [true, false] {
             let rejected = ZoneCertificateVerdict::Rejected(CertificateRejection {
@@ -8039,10 +8045,7 @@ mod proof_value_tests {
     fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         let causes: [fn() -> IncompleteCause; 2] = [limit, || IncompleteCause::Cancelled {
             source: CancelCause::Requested,
@@ -8101,10 +8104,7 @@ mod proof_value_tests {
     fn an_uncertified_set_leaves_the_concrete_result() {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         for closed in [true, false] {
             assert!(proof_value(

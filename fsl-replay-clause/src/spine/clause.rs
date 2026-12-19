@@ -2264,10 +2264,7 @@ fn run_compiled_value_invariants(
     request: ValueInvariantsBatchRequest,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(&compiled.emit).0,
-        },
+        fsl_package_base::internal::output_admission_limits(&compiled.emit),
     );
     let package = compiled.program.checked.package();
     // The program's emission is complete (an emission that is not stops the

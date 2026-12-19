@@ -3707,7 +3707,7 @@ fn an_execute_cancelled_from_another_thread_returns_no_value() {
         interpret(
             &chain.checked,
             function,
-            default_accounting(u64::MAX),
+            default_accounting(),
             cancel,
         )
     });

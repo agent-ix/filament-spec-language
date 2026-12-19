@@ -466,7 +466,7 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 10_000,
                 },
-                meter: crate::spine::default_accounting(1_000_000),
+                meter: crate::spine::default_accounting(),
                 emit: EmitLimits::new(16_777_216),
             },
         })

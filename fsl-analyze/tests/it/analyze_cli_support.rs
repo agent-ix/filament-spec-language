@@ -22,10 +22,9 @@ use crate::counter::{clause_text, document, unit_text, CONTRACT};
 pub(crate) fn output_admission_for_limits(
     limits: &fsl_analyze::analyze::AnalyzeLimits,
 ) -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: limits.subject.meter.work_units,
-        output_bytes: limits.subject.emit.output_bytes,
-    })
+    fsl_foundation::budget::OutputAdmission::new(
+        fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
+    )
 }
 
 /// One command-adapter outcome: its exit code and its document bytes.

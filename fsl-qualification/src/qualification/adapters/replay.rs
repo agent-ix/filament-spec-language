@@ -78,13 +78,7 @@ pub(super) fn execute(
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
             .map_err(|refusal| Failure::decode("", format!("model package intake: {refusal:?}")))?;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting_limits.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &limits.spine.package.emit(),
-            )
-            .0,
-        },
+        fsl_package_base::internal::output_admission_limits(&limits.spine.package.emit()),
     );
     let result = fsl_replay::replay(
         fsl_replay::ReplayJob::new(

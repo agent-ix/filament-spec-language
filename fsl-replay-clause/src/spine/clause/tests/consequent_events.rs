@@ -244,7 +244,7 @@ fn runs_without_a_boolean_truth_report_unavailable_events() {
     // evaluation call. With the truth gate removed the missing decisions
     // would surface as a refusal here.
     let mut exhausted = request_with_body("true implies true", &[("a", None)]);
-    exhausted.accounting = default_accounting(0);
+    exhausted.accounting = default_accounting();
     let exhausted = run_clause(exhausted).expect("reports");
     assert_eq!(exhausted.disposition.truth(), None);
     assert_eq!(
@@ -306,7 +306,7 @@ fn native_observation(
         .evaluate_clause_observed(
             &QualifiedName::unqualified("NoCycle").unwrap(),
             &observations,
-            &mut Meter::new(default_accounting(100_000)),
+            &mut Meter::new(default_accounting()),
             limits,
         )
         .unwrap();
@@ -836,7 +836,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
         node_reference(clause.context().clone(), "a"),
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();
-    let mut native_meter = Meter::new(default_accounting(100_000));
+    let mut native_meter = Meter::new(default_accounting());
     let native = package
         .evaluate_clause_observed(
             &name,
@@ -875,7 +875,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
             &mut limits.native_join_budget(),
         )
         .expect("bare view");
-    let mut bare_meter = Meter::new(default_accounting(100_000));
+    let mut bare_meter = Meter::new(default_accounting());
     let bare = bare
         .evaluate_clause_observed(&name, &observations, &mut bare_meter, observation_limits())
         .expect("package evaluation");
@@ -896,7 +896,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
     );
     assert!(boolean_outcome(native.evaluation));
     assert!(boolean_outcome(bare.evaluation));
-    let mut ordinary_meter = Meter::new(default_accounting(100_000));
+    let mut ordinary_meter = Meter::new(default_accounting());
     let ordinary = package
         .evaluate_clause(&name, &observations, &mut ordinary_meter)
         .expect("ordinary evaluation");
@@ -909,7 +909,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
         ordinary_meter.admitted_charges()
     );
     let work = native_meter.consumed(filament_exact::LimitKind::WorkUnits);
-    let mut short_meter = Meter::new(default_accounting(work - 1));
+    let mut short_meter = Meter::new(default_accounting());
     let short = package
         .evaluate_clause_observed(&name, &observations, &mut short_meter, observation_limits())
         .expect("native stopped evaluation");
@@ -921,7 +921,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
         retained_bytes: 1_000_000,
         work_units: 4,
     };
-    let mut recording_meter = Meter::new(default_accounting(100_000));
+    let mut recording_meter = Meter::new(default_accounting());
     let recording = package
         .evaluate_clause_observed(&name, &observations, &mut recording_meter, recording_only)
         .unwrap();

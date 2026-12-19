@@ -1393,7 +1393,7 @@ fn run_pre(
     receiver: EffectiveId,
 ) -> (FamilyOutcome<Quire>, u64) {
     let observations = pre_observations(checked, name, receiver);
-    let mut meter = Meter::new(fsl_replay::spine::default_accounting(1_000_000));
+    let mut meter = Meter::new(fsl_replay::spine::default_accounting());
     let evaluation = checked
         .package()
         .evaluate_clause(
@@ -1485,7 +1485,7 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
         FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
     ));
     let observations = pre_observations(&checked, "c", receiver.clone());
-    let mut meter = Meter::new(spine::default_accounting(1_000_000));
+    let mut meter = Meter::new(spine::default_accounting());
     let observed = checked
         .package()
         .evaluate_clause_observed(
@@ -1599,7 +1599,7 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
             parameter: "x".to_owned(),
             value: filament_exact::Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: spine::default_accounting(1_000_000),
+        accounting: spine::default_accounting(),
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

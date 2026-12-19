@@ -144,6 +144,7 @@ fn family(setting: Setting) -> Option<Family> {
             return Some(Family::Prepare)
         }
         Setting::EmitOutputBytes
+        | Setting::OutputProjectedNodes
         | Setting::EmitUseLocationWorkUnits
         | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
@@ -373,6 +374,33 @@ pub(super) fn stated_emit(overrides: &RequestOverrides<'_>) -> Option<u64> {
     overrides.limits?.get(&Setting::EmitOutputBytes).copied()
 }
 
+/// The `output.projected_nodes` bound the caller named, else the published default.
+pub(super) fn projected_nodes(overrides: &RequestOverrides<'_>) -> u64 {
+    overrides
+        .limits
+        .and_then(|limits| limits.get(&Setting::OutputProjectedNodes))
+        .copied()
+        .unwrap_or(fsl_replay::spine::PackageEmissionLimits::default().projected_nodes)
+}
+
+/// The per-request limits of one output owner: `output.projected_nodes` and
+/// `emit.output_bytes`, each as the caller named it or the published default.
+pub(super) fn output_limits(
+    overrides: &RequestOverrides<'_>,
+) -> fsl_foundation::budget::OutputAdmissionLimits {
+    let defaults = fsl_replay::spine::PackageEmissionLimits::default();
+    let stated = |setting| {
+        overrides
+            .limits
+            .and_then(|limits| limits.get(&setting))
+            .copied()
+    };
+    fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: projected_nodes(overrides),
+        output_bytes: stated(Setting::EmitOutputBytes).unwrap_or(defaults.output_bytes),
+    }
+}
+
 /// Refuse a `clocks` request member on a route that reads none, so that the
 /// request's own selection is never ignored.
 ///
@@ -464,6 +492,7 @@ pub(super) fn analyze_limits(
         base.subject.normalization.set_bound(*setting, *bound);
         match setting {
             Setting::EmitOutputBytes
+            | Setting::OutputProjectedNodes
             | Setting::EmitUseLocationWorkUnits
             | Setting::EmitUseLocationStorage => {
                 base.subject.emit.set_bound(*setting, *bound);

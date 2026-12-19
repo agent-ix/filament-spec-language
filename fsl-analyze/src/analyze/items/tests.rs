@@ -56,7 +56,7 @@ fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
     let cancel = filament_exact::Cancel::new();
     let grant = DiagnosticGrant {
         retained_bytes: 1_000_000,
-        scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+        scalar_limits: fsl_replay::spine::default_accounting(),
         max_candidates: 1_000_000,
     };
     let diagnostic_budget = DiagnosticBudget::new(1_000_000, grant.scalar_limits, &cancel);
@@ -160,7 +160,7 @@ protocol Flow using p over (input: Boolean) on origin {
         expansion: ExpansionLimits {
             max_candidates: 100,
         },
-        meter: fsl_replay::spine::default_accounting(1_000_000),
+        meter: fsl_replay::spine::default_accounting(),
         emit: fsl_package::EmitLimits::new(1_000_000),
     };
     let subject = crate::protocol_analysis::protocol_subject(

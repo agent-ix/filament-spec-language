@@ -4281,7 +4281,7 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     let ws = Workspace::new(&format!("prove-native-diagnostic-read-{route}"));
     let grant = DiagnosticGrant {
         retained_bytes: 0,
-        scalar_limits: fsl_replay::spine::default_accounting(1_000_000_000),
+        scalar_limits: fsl_replay::spine::default_accounting(),
         max_candidates: 1_000_000,
     };
     let body = sb_unit(&sb_run("", "release", "acquire"));
@@ -4394,7 +4394,7 @@ fn source_protocol_items_read_cumulative_diagnostics_from_one_request_arena() {
     extra["memory"][0]["model"] = json!("ra");
     let grant = DiagnosticGrant {
         retained_bytes: 1_500_000,
-        scalar_limits: fsl_replay::spine::default_accounting(SOURCE_DIAGNOSTIC_WORK_LIMIT),
+        scalar_limits: fsl_replay::spine::default_accounting(),
         max_candidates: 1_000_000,
     };
     extra["diagnostics"] = json!({"load_buffering": grant});

@@ -1829,7 +1829,7 @@ fn normalize_decimals(form: &mut Json) {
 /// `ScalarLimits` with every counter at its maximum: an argument's
 /// admission is bounded by its size, which the request's byte limits bound.
 fn unbounded() -> filament_exact::ScalarLimits {
-    crate::spine::default_accounting(u64::MAX)
+    crate::spine::default_accounting()
 }
 
 /// The collection kind the form tag `tag` names.

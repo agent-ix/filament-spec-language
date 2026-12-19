@@ -30,7 +30,7 @@ fn call(
         &Call::new(
             function.to_owned(),
             arguments,
-            spine::default_accounting(work),
+            spine::default_accounting(),
             Default::default(),
         ),
         &ObjectEnvironment::default(),

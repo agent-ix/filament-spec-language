@@ -1535,7 +1535,7 @@ mod identity_halt_tests {
         });
         let snapshots =
             DocumentProvision::from([(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]);
-        let meter = spine::default_accounting(1_000_000);
+        let meter = spine::default_accounting();
         let simulation = ModelSimulationRequest {
             input: ModelCheckInput::source(checked_package),
             packages: &packages,

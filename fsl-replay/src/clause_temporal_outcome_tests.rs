@@ -254,7 +254,7 @@ fn violated_undefined_and_insufficient_data_items_carry_their_record_members() {
 #[test]
 fn incomplete_unsupported_and_declined_rows_carry_their_labels_and_causes() {
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
+    starved.accounting = default_accounting();
     let starved = item_json("Reaches", &report(starved));
     assert_eq!(starved["result"], "incomplete");
     assert_eq!(starved["category"], "incomplete");

@@ -51,7 +51,7 @@ fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: request.subject.model.simulation.limits.meter.work_units,
+        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         output_bytes: request.subject.model.simulation.limits.emit.output_bytes,
     })
 }

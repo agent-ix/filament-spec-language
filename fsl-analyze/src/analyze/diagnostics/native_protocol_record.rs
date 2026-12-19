@@ -443,7 +443,7 @@ mod tests {
         let index = RequestIndex::new(0);
         let grant = fsl_foundation::budget::DiagnosticGrant {
             retained_bytes: 0,
-            scalar_limits: fsl_replay::spine::default_accounting(0),
+            scalar_limits: fsl_replay::spine::default_accounting(),
             max_candidates: 0,
         };
         for incomplete in [false, true] {

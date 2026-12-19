@@ -844,10 +844,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         let mut settled = super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
@@ -1668,7 +1665,7 @@ fn work<'a>(
                 item.request_index,
                 &item.claim,
                 form,
-                limits.subject.meter.work_units,
+                limits.engines.hybrid_replay_steps(),
                 limits.deadline,
                 engines.options().provider_limits,
                 engines.manifest_wire(),
@@ -2517,10 +2514,7 @@ mod tests {
         let limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         for backend in [
             crate::contract_check::manifest::BACKEND_ID,

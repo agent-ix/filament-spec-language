@@ -1817,7 +1817,7 @@ impl<'c> Shared<'_, '_, 'c> {
                 formula,
                 *profile,
                 filament_exact::Meter::new(
-                    fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+                    fsl_replay_base::limits::spine_limits::default_accounting(),
                 )
                 .with_cancel(self.cancel.clone()),
             )?);
@@ -2736,7 +2736,7 @@ mod worker_pool_tests {
             results: Vec::new(),
         };
         let scope = filament_exact::WorkScope::new(
-            fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+            fsl_replay_base::limits::spine_limits::default_accounting(),
         );
         let ordered = scope.ordered_batch(2);
         let test = TestSubject {

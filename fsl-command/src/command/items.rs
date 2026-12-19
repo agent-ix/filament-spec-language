@@ -421,7 +421,7 @@ pub(super) fn run_bytes(
                 ItemExecution::ValueInvariants(value_invariant_items(
                     result,
                     Some(&package_id),
-                    Some(value_invariant_output_owner(input.accounting, overrides)?),
+                    Some(value_invariant_output_owner(overrides)),
                 ))
             } else {
                 let prepared = prepare_value_invariants(
@@ -500,14 +500,7 @@ pub(super) fn run_bytes(
                         packages: input.packages.clone(),
                         extension_catalog,
                         output_admission: fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: input.call.accounting.work_units,
-                                output_bytes: super::overrides::stated_emit(overrides)
-                                    .unwrap_or_else(|| {
-                                        fsl_replay::spine::PackageEmissionLimits::default()
-                                            .output_bytes
-                                    }),
-                            },
+                            super::overrides::output_limits(overrides),
                         ),
                     });
                     ItemExecution::Batch {
@@ -598,13 +591,9 @@ pub(super) fn run_bytes(
                 let clause_output_owner = match batch_selection.as_ref() {
                     fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
                         Some(fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: request.accounting.work_units,
-                                output_bytes: fsl_package_base::internal::emit_limit_values(
-                                    &super::overrides::item_limits(overrides).subject.emit,
-                                )
-                                .0,
-                            },
+                            fsl_package_base::internal::output_admission_limits(
+                                &super::overrides::item_limits(overrides).subject.emit,
+                            ),
                         ))
                     }
                     _ => None,
@@ -736,10 +725,7 @@ pub(super) fn run_bytes(
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
-                        Some(value_invariant_output_owner(
-                            accounting.as_ref(),
-                            overrides,
-                        )?),
+                        Some(value_invariant_output_owner(overrides)),
                     );
                     match item {
                         Err(cause) if !item_limit => return Err(cause),
@@ -1126,21 +1112,9 @@ fn value_invariant_items(
 }
 
 fn value_invariant_output_owner(
-    accounting: Option<&Value>,
     overrides: &RequestOverrides<'_>,
-) -> Result<fsl_foundation::budget::OutputAdmission> {
-    let accounting: super::wire::Accounting =
-        serde_json::from_value(accounting.cloned().unwrap_or_else(|| json!({})))
-            .map_err(RunCause::Json)?;
-    let accounting = overrides.accounting_over(super::call_accounting(&accounting));
-    let output_bytes = super::overrides::stated_emit(overrides)
-        .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes);
-    Ok(fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: accounting.work_units,
-            output_bytes,
-        },
-    ))
+) -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(super::overrides::output_limits(overrides))
 }
 
 /// A cancelled request stops with its own refusal, never an item result.

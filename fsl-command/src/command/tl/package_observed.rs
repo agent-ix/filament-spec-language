@@ -42,7 +42,7 @@ pub(in crate::command) struct PackageRun<'a> {
     /// The bytes of the `initial` snapshot file.
     pub(in crate::command) snapshot: Option<&'a [u8]>,
     /// The accounting limits each valuation runs under.
-    pub(in crate::command) accounting: filament_exact::ScalarLimits,
+    pub(in crate::command) accounting: filament_exact::ValueLimits,
     /// The limits the `initial` snapshot is admitted under.
     pub(in crate::command) observation_limits: fsl_semantics::model::observation::ObservationLimits,
 }

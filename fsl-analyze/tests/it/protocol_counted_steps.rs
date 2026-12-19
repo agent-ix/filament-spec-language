@@ -2239,7 +2239,7 @@ impl CellAtoms {
         let automaton = fsl_eval::automaton::translate(
             &clause,
             256,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
@@ -2378,7 +2378,7 @@ fn walked_before_violation(
         translate_counted(
             &evaluator_clause,
             256,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("translates"),
         256,

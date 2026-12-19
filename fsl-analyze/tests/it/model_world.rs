@@ -588,7 +588,7 @@ impl Letters {
         let holds = translate(
             &clause,
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates")
         .atoms()

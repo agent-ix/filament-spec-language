@@ -1433,10 +1433,7 @@ fn with_package_settlement<R>(
             }
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         let mut records = super::super::analyze_items_with_diagnostics_and_checkpoint(
             engines,

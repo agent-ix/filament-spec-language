@@ -235,8 +235,7 @@ mod tests {
         cancel: &Cancel,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter =
-            Meter::new(crate::spine::default_accounting(work)).with_cancel(cancel.clone());
+        let mut meter = Meter::new(crate::spine::default_accounting()).with_cancel(cancel.clone());
         let mut storage = 0;
         let result = {
             let mut budget = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, cancel);
@@ -377,7 +376,7 @@ mod tests {
         });
         let value: Value = serde_json::from_slice(key.unwrap().as_bytes()).unwrap();
         assert_eq!(value[6][3][0], digits);
-        let mut accounting = crate::spine::default_accounting(u64::MAX);
+        let mut accounting = crate::spine::default_accounting();
         accounting.integer_bits = 64;
         let mut meter = Meter::new(accounting);
         let mut used = 0;

@@ -1594,7 +1594,7 @@ impl<'c> Form<'c> {
                     claim_ref,
                     1,
                     filament_exact::Meter::new(
-                        fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+                        fsl_replay_base::limits::spine_limits::default_accounting(),
                     ),
                 )
                 .map_err(|_| shape())?;

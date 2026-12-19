@@ -2541,10 +2541,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         };
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
-            },
+            fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
         );
         let output_owner = &mut replay_owner;
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {

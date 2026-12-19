@@ -311,7 +311,7 @@ impl<'w> Atoms<'w> {
         let automaton = translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(super::units_default_accounting(u64::MAX)),
+            filament_exact::Meter::new(super::units_default_accounting()),
         )
         .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");

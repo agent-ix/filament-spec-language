@@ -299,7 +299,7 @@ mod tests {
         ReplayResult::Witness(WitnessArmResult::settle_range_violation(
             None,
             Vec::new(),
-            fsl_replay_base::limits::spine_limits::default_accounting(0),
+            fsl_replay_base::limits::spine_limits::default_accounting(),
         ))
     }
 

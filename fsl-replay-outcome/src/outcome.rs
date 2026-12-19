@@ -8440,7 +8440,7 @@ mod tests {
             snapshot: None,
             function: "seven".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(0),
+            accounting: default_accounting(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -10119,7 +10119,7 @@ mod tests {
             Some(EvaluatedValue::Boolean(true)),
             WitnessCheck::Agrees(None),
             Vec::new(),
-            default_accounting(0),
+            default_accounting(),
         );
         assert!(matches!(
             replay.disagreement(),
@@ -10193,7 +10193,7 @@ mod tests {
             .obligation_identity;
         let mut output = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: wire.accounting_limits.work_units,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: u64::MAX,
             },
         );
@@ -10559,7 +10559,7 @@ mod tests {
             snapshot: None,
             function: "seven".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(1_000_000),
+            accounting: default_accounting(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -10586,7 +10586,7 @@ mod tests {
         );
 
         let starved = Call {
-            accounting: default_accounting(0),
+            accounting: default_accounting(),
             supplied: Default::default(),
             ..call
         };
@@ -11146,7 +11146,7 @@ mod tests {
                 snapshot: None,
                 function: function.to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(1_000_000),
+                accounting: default_accounting(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,

@@ -1115,7 +1115,7 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
                         KernelValue::Rational(expected),
                     ],
                     &ObjectEnvironment::default(),
-                    &mut Meter::new(spine::default_accounting(1_000_000)),
+                    &mut Meter::new(spine::default_accounting()),
                 )
                 .expect("the admitted float call runs");
             assert!(

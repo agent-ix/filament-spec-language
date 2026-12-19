@@ -90,9 +90,7 @@ impl<'w> Letters<'w> {
         let atoms = fsl_eval::automaton::translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
-                u64::MAX,
-            )),
+            filament_exact::Meter::new(fsl_replay_base::limits::spine_limits::default_accounting()),
         )
         .expect("the clause translates")
         .atoms()

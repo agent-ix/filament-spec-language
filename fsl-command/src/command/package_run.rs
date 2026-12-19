@@ -39,8 +39,9 @@ pub struct PreparedPackageRun {
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    /// The originating request's resolved E4 output byte ceiling.
-    emit_output_bytes: u64,
+    /// The originating request's resolved output-admission limits:
+    /// `output.projected_nodes` and the E4 output byte ceiling.
+    output_limits: fsl_foundation::budget::OutputAdmissionLimits,
     work: Work,
     /// FR-1052: which of a call's item proofs settle `proved`.
     certification: CertificationPolicy,
@@ -58,7 +59,7 @@ struct LoweringWork {
     lowering: super::tl::TlLowering,
     /// The `cross_evaluate.initial` snapshot.
     snapshot: Option<Vec<u8>>,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
 }
 
@@ -96,7 +97,7 @@ struct ClauseWork {
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
     selection: fsl_replay_spine::spine::ClauseRunSelection,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
     progress_capacity: u64,
 }
 
@@ -119,7 +120,7 @@ struct StateWork {
     invocations:
         std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
 }
 
 enum StateSelection {
@@ -130,11 +131,10 @@ enum StateSelection {
     },
 }
 
-fn output_owner(work_units: u64, output_bytes: u64) -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units,
-        output_bytes,
-    })
+fn output_owner(
+    limits: fsl_foundation::budget::OutputAdmissionLimits,
+) -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(limits)
 }
 
 /// The package bytes and handoff rows admitted for a selected package. The
@@ -462,8 +462,7 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
-        emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        output_limits: super::overrides::output_limits(overrides),
         work: Work::Call(Box::new(spine_call), requirements),
         certification,
         item_limits: super::overrides::item_limits(overrides),
@@ -679,9 +678,7 @@ fn prepare_clause(
             definition_catalog: admitted.definition_catalog,
             packages: admitted.packages,
             model_limits: admitted.model_limits,
-            emit_output_bytes: super::overrides::stated_emit(overrides).unwrap_or_else(|| {
-                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
-            }),
+            output_limits: super::overrides::output_limits(overrides),
             work: Work::State(Box::new(work)),
             // A clause run settles no proof.
             certification: CertificationPolicy::AdmitAny,
@@ -735,8 +732,7 @@ fn prepare_clause(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
-        emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        output_limits: super::overrides::output_limits(overrides),
         work: Work::Clause(Box::new(work)),
         // A clause or lowering run settles no proof.
         certification: CertificationPolicy::AdmitAny,
@@ -761,7 +757,7 @@ fn execute_clause(
     inputs: ClauseInputs<'_, '_>,
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: ClauseWork,
-    emit_output_bytes: u64,
+    output_limits: fsl_foundation::budget::OutputAdmissionLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let ClauseInputs {
@@ -839,7 +835,7 @@ fn execute_clause(
             .map_err(selection_not_read)?
         }
     };
-    let mut owner = output_owner(work.accounting.work_units, emit_output_bytes);
+    let mut owner = output_owner(output_limits);
     output::clause_report(report, &work.selection, &mut owner)
 }
 
@@ -851,12 +847,12 @@ fn execute_state(
     inputs: ClauseInputs<'_, '_>,
     mut budget: filament_contract_model::NativeJoinBudget,
     work: StateWork,
-    emit_output_bytes: u64,
+    output_limits: fsl_foundation::budget::OutputAdmissionLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let StateSelection::Clause(selection) = &work.selection else {
         let result = frame::execute(bare, inputs, &mut budget, &work, cancel)?;
-        let mut owner = output_owner(work.accounting.work_units, emit_output_bytes);
+        let mut owner = output_owner(output_limits);
         return output::clause_report(result, &work.run_selection, &mut owner);
     };
     let model = fsl_eval::simulation::model::PackageModelInput::of(
@@ -887,7 +883,7 @@ fn execute_state(
         },
     )
     .map_err(selection_not_read)?;
-    let mut owner = output_owner(work.accounting.work_units, emit_output_bytes);
+    let mut owner = output_owner(output_limits);
     output::clause_report(*report, &work.run_selection, &mut owner)
 }
 
@@ -1002,8 +998,7 @@ fn prepare_lowering(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
-        emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        output_limits: super::overrides::output_limits(overrides),
         work: Work::Lowering(Box::new(LoweringWork {
             lowering,
             snapshot: admitted.snapshot,
@@ -1664,7 +1659,7 @@ fn execute_inner(
         dependencies,
         packages,
         model_limits,
-        emit_output_bytes,
+        output_limits,
         work,
         certification,
         item_limits,
@@ -1750,7 +1745,7 @@ fn execute_inner(
             if let Some(report) =
                 fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function)
             {
-                let mut owner = output_owner(work.call.accounting.work_units, emit_output_bytes);
+                let mut owner = output_owner(output_limits);
                 let mut result = output::clause_report(*report, &work.selection, &mut owner)?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -1768,7 +1763,7 @@ fn execute_inner(
                 },
                 budget,
                 *work,
-                emit_output_bytes,
+                output_limits,
                 execution_cancel,
             )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -1784,7 +1779,7 @@ fn execute_inner(
                 },
                 std::sync::Arc::new(std::sync::Mutex::new(budget)),
                 *work,
-                emit_output_bytes,
+                output_limits,
                 execution_cancel,
             )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -1827,7 +1822,7 @@ fn execute_inner(
                         bare.package(),
                         &reported.selection.clause_name(),
                     )?));
-                    let mut owner = output_owner(accounting.work_units, emit_output_bytes);
+                    let mut owner = output_owner(output_limits);
                     output::clause_report(*reported.report, &reported.selection, &mut owner)?
                 }
             };
@@ -1857,7 +1852,7 @@ fn execute_inner(
                     snapshot.observation.path.clone(),
                     bare.package(),
                 );
-                let mut owner = output_owner(call.accounting.work_units, emit_output_bytes);
+                let mut owner = output_owner(output_limits);
                 let mut result = output::clause_report(*report, claim, &mut owner)?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -1973,12 +1968,7 @@ fn execute_inner(
                     &selection,
                     &call.function,
                     outcome,
-                    Some(fsl_foundation::budget::OutputAdmission::new(
-                        fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: call.accounting.work_units,
-                            output_bytes: emit_output_bytes,
-                        },
-                    )),
+                    Some(fsl_foundation::budget::OutputAdmission::new(output_limits)),
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2003,7 +1993,7 @@ fn execute_inner(
             admission_usage,
             bare.package(),
         );
-        let mut owner = output_owner(call.accounting.work_units, emit_output_bytes);
+        let mut owner = output_owner(output_limits);
         let mut result = output::clause_report(*report, &claim, &mut owner)?;
         result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
         return Ok(result);
@@ -2040,12 +2030,7 @@ fn execute_inner(
         &call.function,
         outcome,
         settled,
-        Some(fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: call.accounting.work_units,
-                output_bytes: emit_output_bytes,
-            },
-        )),
+        Some(fsl_foundation::budget::OutputAdmission::new(output_limits)),
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)
@@ -2137,6 +2122,7 @@ pub(super) struct PreparedValueInvariants {
     budget: filament_contract_model::NativeJoinBudget,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    output_limits: fsl_foundation::budget::OutputAdmissionLimits,
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }
 
@@ -2259,6 +2245,7 @@ pub(super) fn prepare_value_invariants(
         budget: admitted.budget,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
+        output_limits: super::overrides::output_limits(overrides),
         request: fsl_replay::spine::ValueInvariantsBatchRequest {
             snapshots,
             invocations,
@@ -2299,6 +2286,7 @@ pub(super) fn execute_value_invariants(
         mut budget,
         packages,
         model_limits,
+        output_limits,
         request,
     } = prepared;
     let identities = selected_identities(&package, &packages, model_limits, identities)?;
@@ -2317,10 +2305,7 @@ pub(super) fn execute_value_invariants(
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let cancel = request.cancel.clone();
-    let mut output_owner = output_owner(
-        request.accounting.work_units,
-        request.accounting.projection_bytes,
-    );
+    let mut output_owner = output_owner(output_limits);
     let result = fsl_replay::spine::run_bare_value_invariants(
         &bare,
         &packages,
@@ -2486,7 +2471,7 @@ struct ClaimParts {
     arguments: Vec<(String, Box<serde_json::value::RawValue>)>,
     snapshot: fsl_replay::spine::SuppliedObservation,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     population_admission: fsl_semantics::model::population::PopulationAdmissionLimits,
 }
@@ -2540,8 +2525,7 @@ fn prepare_claim(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
-        emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        output_limits: super::overrides::output_limits(overrides),
         work: Work::Claim(Box::new(ClaimWork { call, selection })),
         // A clause run settles no proof.
         certification: CertificationPolicy::AdmitAny,

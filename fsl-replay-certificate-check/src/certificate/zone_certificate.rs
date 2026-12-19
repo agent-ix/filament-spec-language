@@ -1483,8 +1483,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 let mut automaton = match position_automaton(
                     evaluator_clause,
                     limits.max_automaton_states,
-                    Meter::new(crate::spine::default_accounting(u64::MAX))
-                        .with_cancel(cancel.clone()),
+                    Meter::new(crate::spine::default_accounting()).with_cancel(cancel.clone()),
                 ) {
                     Ok(automaton) => automaton,
                     Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),

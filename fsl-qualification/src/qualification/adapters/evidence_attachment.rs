@@ -62,10 +62,9 @@ pub(super) fn execute(
     let source = RawSourceRef::new("qualification", file.path.as_str())
         .map_err(|error| Failure::decode(&file.path, error))?;
     let mut graph_budget = limits.spine.imports.native_join_budget();
-    let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: limits.accounting.0.work_units,
-        output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
-    });
+    let mut output = OutputAdmission::new(fsl_package_base::internal::output_admission_limits(
+        &limits.spine.package.emit(),
+    ));
     command::with_analyze_execution(
         &path.path().join(&request.path),
         RunLimits::default(),

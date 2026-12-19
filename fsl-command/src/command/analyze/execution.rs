@@ -140,7 +140,7 @@ pub(super) mod outcome_read_tests {
         fs::write(directory.path().join("start.json"), snapshot.to_string()).unwrap();
         let grant = DiagnosticGrant {
             retained_bytes: 1_000_000,
-            scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+            scalar_limits: fsl_replay::spine::default_accounting(),
             max_candidates: 1_000_000,
         };
         let request = json!({"format":"native-prove/1","request":{

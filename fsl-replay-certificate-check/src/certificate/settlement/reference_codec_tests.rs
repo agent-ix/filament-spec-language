@@ -79,7 +79,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
             parameter: "x".to_owned(),
             value: filament_exact::Value::Reference(native.clone()),
         }],
-        crate::spine::default_accounting(1_000_000),
+        crate::spine::default_accounting(),
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
     let cancel = Cancel::new();

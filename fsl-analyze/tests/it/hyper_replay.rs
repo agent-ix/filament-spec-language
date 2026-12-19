@@ -874,7 +874,7 @@ fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
         world.extra.evaluator_clause.profile(),
         u64::MAX,
         None,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
     )
     .expect("the body translates")
     .atoms()[0];
@@ -1222,7 +1222,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         evaluator_clause.profile(),
         u64::MAX,
         None,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
     )
     .expect("the body translates")
     .atoms()[0];

@@ -47,7 +47,7 @@ fn violating_replay() -> ReplayResult {
     ReplayResult::Witness(WitnessArmResult::settle_range_violation(
         None,
         Vec::new(),
-        fsl_replay::spine::default_accounting(0),
+        fsl_replay::spine::default_accounting(),
     ))
 }
 
@@ -176,7 +176,7 @@ fn non_violating_replay_is_refused() {
         Some(EvaluatedValue::Boolean(true)),
         fsl_replay::WitnessCheck::Agrees(None),
         Vec::new(),
-        fsl_replay::spine::default_accounting(0),
+        fsl_replay::spine::default_accounting(),
     ));
 
     assert_eq!(
@@ -208,7 +208,7 @@ fn inconclusive_witness_replay_cannot_refute() {
             value,
             WitnessCheck::Agrees(None),
             Vec::new(),
-            fsl_replay::spine::default_accounting(0),
+            fsl_replay::spine::default_accounting(),
         ));
         assert_eq!(
             TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), replay)
@@ -231,7 +231,7 @@ fn violating_input_arm_cannot_refute() {
         Some(EvaluatedValue::Boolean(false)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        fsl_replay::spine::default_accounting(0),
+        fsl_replay::spine::default_accounting(),
     ));
     assert_eq!(
         TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), replay).unwrap_err(),

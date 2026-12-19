@@ -570,7 +570,7 @@ impl<'w> Versions<'w> {
         let atoms = fsl_eval::automaton::translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the clause translates")
         .atoms()

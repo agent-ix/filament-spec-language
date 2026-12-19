@@ -57,7 +57,7 @@ fn call(function: &str, arguments: Vec<CallArgument>, work_units: u64) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(work_units),
+        accounting: default_accounting(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

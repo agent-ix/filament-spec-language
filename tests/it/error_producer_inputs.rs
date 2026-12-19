@@ -1421,7 +1421,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
     let mut call = fsl_replay::spine::Call::new(
         "parcel_cost".into(),
         Vec::new(),
-        fsl_replay::spine::default_accounting(1000),
+        fsl_replay::spine::default_accounting(),
         Default::default(),
     );
     call.backend = filament_eval::ExecutionBackendChoice::Jit;
@@ -1910,7 +1910,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     // does not read the envelope's obligation member; the stale clause and
     // occurrence come from the other real checked declaration above.
     let obligation = fsl_package::ObligationIdentity::new(current_node.clone(), None, 0);
-    let accounting = fsl_replay::spine::default_accounting(100_000);
+    let accounting = fsl_replay::spine::default_accounting();
     let wire = fsl_replay::ReplayRequestWire {
         certificate: None,
         package: fsl_replay::ReplayPackage::read(

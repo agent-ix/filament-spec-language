@@ -742,7 +742,7 @@ fn an_incomplete_step_row_argument_is_undetermined() {
 fn an_exhausted_abstract_meter_stops_the_step_check() {
     let world = RingWorld::new();
     let concrete = world.concrete_system(UNLIMITED);
-    let starved = world.abstract_system(fsl_replay::spine::default_accounting(0));
+    let starved = world.abstract_system(fsl_replay::spine::default_accounting());
     let verdict = verdict_with(
         &world,
         &concrete,

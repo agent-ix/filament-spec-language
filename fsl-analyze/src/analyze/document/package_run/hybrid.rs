@@ -236,7 +236,7 @@ pub(super) fn item<'a>(
         native_budget,
         item.request_index,
         form,
-        limits.subject.meter.work_units,
+        limits.engines.hybrid_replay_steps(),
         limits.deadline,
         engines.options().provider_limits,
         engines.manifest_wire(),

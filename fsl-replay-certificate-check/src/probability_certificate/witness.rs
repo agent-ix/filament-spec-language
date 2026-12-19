@@ -276,7 +276,7 @@ mod randomized_entry_tests {
         enabled: &[ProductAction],
         max_bits: u64,
     ) -> Result<(), ProbabilityWitnessError> {
-        let mut meter = filament_exact::Meter::new(crate::spine::default_accounting(1_000_000));
+        let mut meter = filament_exact::Meter::new(crate::spine::default_accounting());
         validate_randomized_entry(distribution, enabled, max_bits, &mut meter, &Cancel::new())
     }
 

@@ -52,7 +52,7 @@ fn text_value(value: &str, profile: TextProfile) -> Value {
     let text = admit_text(
         &payload,
         &text_type,
-        &mut Meter::new(fsl_replay::spine::default_accounting(1_000_000)),
+        &mut Meter::new(fsl_replay::spine::default_accounting()),
     )
     .completed()
     .expect("the supplied fixture Text value is admitted");
@@ -71,7 +71,7 @@ fn evaluate_bool(
             &QualifiedName::unqualified(function).expect("the fixture function name is valid"),
             vec![text_value(argument, profile)],
             &ObjectEnvironment::default(),
-            &mut Meter::new(fsl_replay::spine::default_accounting(1_000_000)),
+            &mut Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the admitted function runs");
     match evaluation.outcome {
@@ -87,7 +87,7 @@ fn evaluate_text(compiled: &spine::CheckedUnit, function: &str) -> filament_exac
             &QualifiedName::unqualified(function).expect("the fixture function name is valid"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(fsl_replay::spine::default_accounting(1_000_000)),
+            &mut Meter::new(fsl_replay::spine::default_accounting()),
         )
         .expect("the admitted function runs");
     match evaluation.outcome {
