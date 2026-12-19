@@ -225,7 +225,7 @@ pub fn source<N: ProbabilityOperations>(
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &super::item::ItemExec<'_>,
     operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {

@@ -3,7 +3,8 @@
 
 use super::rows::Evaluation;
 use super::{ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind};
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, Meter, Rational, Value};
+use filament_exact::{Cancel, CancelCause, Integer, Rational, Value};
+use crate::exact_probabilistic::item::ItemExec;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
@@ -21,15 +22,6 @@ mod proper_terminal;
 #[cfg(test)]
 mod restricted_scc_tests;
 pub use proper_terminal::solve as decide_proper_terminal;
-
-/// The refinement meter of a caller that supplies none: FR-100's published
-/// default `work_units` allowance (FR-255), polling `cancel`.
-pub(super) fn default_refinement_meter(cancel: &Cancel) -> Meter {
-    Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
-        fsl_replay_base::limits::spine_limits::DEFAULT_WORK_UNITS,
-    ))
-    .with_cancel(cancel.clone())
-}
 
 type PolicySolution = (Vec<Rational>, Vec<Option<usize>>, u64);
 type RewardPolicySolution = (Vec<ExtRational>, Vec<Option<usize>>, u64);
@@ -292,12 +284,10 @@ pub enum UnboundedError {
     /// The policy improvement budget was reached.
     #[error("maximum exact policy iterations reached")]
     MaxPolicyIterations,
-    /// The caller's accounting work-unit limit was reached in MEC refinement.
-    #[error("the exact end-component refinement work limit was reached")]
-    WorkLimit,
-    /// A scalar or cumulative numerical charge denied by the caller's meter.
-    #[error("the exact numerical solve reached an accounting limit")]
-    Accounting(Box<filament_exact::Incomplete>),
+    /// The item stopped at a count, a value or storage bound, its deadline or a
+    /// cancellation. A stop is never a verdict.
+    #[error(transparent)]
+    Stopped(super::item::Stopped),
     /// An exact rational exceeded the configured bit budget.
     #[error("maximum exact rational bit length reached")]
     MaxRationalBits,
@@ -363,15 +353,15 @@ pub fn decide_proper_terminal_expectation(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<UnboundedResult, UnboundedError> {
     if terminal.len() != product.states.len() || !terminal.iter().any(Option::is_some) {
         return Err(UnboundedError::InvalidState);
     }
     let graph = Graph::with_terminals(product, terminal)?;
     let targets = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
-    let mut meter = default_refinement_meter(cancel);
     let mut policy = graph.almost_sure_policy(&targets)?;
-    if !proper_policy(&graph, &targets, &policy, &mut meter, cancel)? {
+    if !proper_policy(&graph, &targets, &policy, item, cancel)? {
         return Err(UnboundedError::MissingAction);
     }
     let mut iterations = 0_u64;
@@ -402,7 +392,7 @@ pub fn decide_proper_terminal_expectation(
                 }
                 let mut candidate_policy = policy.clone();
                 candidate_policy[index] = Some(candidate);
-                if proper_policy(&graph, &targets, &candidate_policy, &mut meter, cancel)? {
+                if proper_policy(&graph, &targets, &candidate_policy, item, cancel)? {
                     improvement = Some((index, candidate));
                     break;
                 }
@@ -430,7 +420,7 @@ fn proper_policy(
     graph: &Graph<'_>,
     targets: &[bool],
     policy: &[Option<usize>],
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<bool, UnboundedError> {
     let transient = targets
@@ -438,7 +428,7 @@ fn proper_policy(
         .enumerate()
         .filter_map(|(state, target)| (!target).then_some(state))
         .collect::<Vec<_>>();
-    Ok(policy_bottom_components(graph, &transient, policy, meter, cancel)?.is_empty())
+    Ok(policy_bottom_components(graph, &transient, policy, item, cancel)?.is_empty())
 }
 
 /// Decide `A until B`, fixing states where neither predicate holds to zero.
@@ -1339,10 +1329,10 @@ pub fn decide_long_run_mdp(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<LongRunResult, UnboundedError> {
-    let mut meter = default_refinement_meter(cancel);
     decide_long_run_mdp_with_meter(
-        product, predicate, weight, objective, limits, cancel, &mut meter,
+        product, predicate, weight, objective, limits, cancel, item,
     )
 }
 
@@ -1356,7 +1346,7 @@ pub(super) fn decide_long_run_mdp_with_meter(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<LongRunResult, UnboundedError> {
     decide_long_run_mdp_internal(
         product,
@@ -1364,7 +1354,7 @@ pub(super) fn decide_long_run_mdp_with_meter(
         weight,
         objective,
         SolveControl { limits, cancel },
-        meter,
+        item,
         None,
     )
 }
@@ -1375,7 +1365,7 @@ pub fn decide_long_run_mdp_with_budget_and_meter(
     weight: Option<&str>,
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     budget: &Budget,
 ) -> Result<LongRunResult, UnboundedError> {
     decide_long_run_mdp_internal(
@@ -1384,7 +1374,7 @@ pub fn decide_long_run_mdp_with_budget_and_meter(
         weight,
         objective,
         control,
-        meter,
+        item,
         Some(budget),
     )
 }
@@ -1395,7 +1385,7 @@ fn decide_long_run_mdp_internal(
     weight: Option<&str>,
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
 ) -> Result<LongRunResult, UnboundedError> {
     long_run_mdp(
@@ -1404,7 +1394,7 @@ fn decide_long_run_mdp_internal(
         FractionWeight::of_reward(weight),
         objective,
         control,
-        meter,
+        item,
         shared_budget,
     )
 }
@@ -1417,7 +1407,7 @@ pub fn decide_delay_long_run_mdp(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<LongRunResult, UnboundedError> {
     long_run_mdp(
         product,
@@ -1425,7 +1415,7 @@ pub fn decide_delay_long_run_mdp(
         FractionWeight::Elapsed,
         objective,
         SolveControl { limits, cancel },
-        meter,
+        item,
         None,
     )
 }
@@ -1438,7 +1428,7 @@ fn long_run_mdp(
     weight: FractionWeight<'_>,
     objective: UnboundedObjective,
     control: SolveControl<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
 ) -> Result<LongRunResult, UnboundedError> {
     let SolveControl { limits, cancel } = control;
@@ -1449,7 +1439,7 @@ fn long_run_mdp(
     let mecs = maximal_end_components_from_with_work(
         &graph,
         (0..product.states.len()).collect(),
-        &mut || charge_refinement_work(meter, cancel),
+        &mut || charge_refinement_work(item),
     )?;
     if mecs.is_empty() && product.decided.is_empty() {
         return Err(UnboundedError::InvalidState);
@@ -1476,7 +1466,7 @@ fn long_run_mdp(
             predicate,
             FractionObjective { weight, objective },
             control,
-            meter,
+            item,
             shared_budget,
         );
         let (rho, component_policy, bias, _) = match optimized {
@@ -1501,7 +1491,7 @@ fn long_run_mdp(
                 weight,
                 objective,
                 control,
-                meter,
+                item,
                 shared_budget,
             )? {
                 let zero_attains = match objective {
@@ -1520,7 +1510,7 @@ fn long_run_mdp(
                         &component,
                         &ends,
                         &mut selected_policy,
-                        &mut || charge_refinement_work(meter, cancel),
+                        &mut || charge_refinement_work(item),
                     )?;
                 } else {
                     fraction_helpers::route_positive_attainer(
@@ -1530,7 +1520,7 @@ fn long_run_mdp(
                         &mut selected_policy,
                         weight,
                         control,
-                        meter,
+                        item,
                     )?;
                 }
                 zero_weight.push(pair);
@@ -1562,7 +1552,7 @@ fn long_run_mdp(
             || PolicyBudget::new(limits, cancel),
             |budget| PolicyBudget::with_shared(limits, cancel, budget),
         ),
-        meter,
+        item,
     )?;
     Ok(LongRunResult {
         components,
@@ -1590,7 +1580,7 @@ fn solve_long_run_quotient(
     component_policy: &[Option<usize>],
     objective: UnboundedObjective,
     budget: PolicyBudget<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
     let PolicyBudget {
         max_iterations,
@@ -1618,7 +1608,7 @@ fn solve_long_run_quotient(
     for states in zero_elapsed {
         let m = members.len();
         for state in states {
-            charge_refinement_work(meter, dense.cancel)?;
+            charge_refinement_work(item)?;
             node_of[*state] = count + m;
         }
         members.push(states.clone());
@@ -1637,7 +1627,7 @@ fn solve_long_run_quotient(
     let mut actions: Vec<Vec<Vec<(usize, Rational)>>> = vec![Vec::new(); nodes];
     let mut origin: Vec<Vec<Option<(usize, usize)>>> = vec![Vec::new(); nodes];
     for state in 0..count {
-        charge_refinement_work(meter, dense.cancel)?;
+        charge_refinement_work(item)?;
         if node_of[state] != state {
             continue;
         }
@@ -1657,7 +1647,7 @@ fn solve_long_run_quotient(
         });
     }
     for (m, states) in members.iter().enumerate() {
-        charge_refinement_work(meter, dense.cancel)?;
+        charge_refinement_work(item)?;
         let node = count + m;
         if let Some(component) = components.get(m) {
             actions[node].push(vec![(count + mecs + m, one())]);
@@ -1694,7 +1684,7 @@ fn solve_long_run_quotient(
     let mut policy = vec![0_usize; nodes];
     let mut iterations = 0_u64;
     let values = loop {
-        charge_refinement_work(meter, dense.cancel)?;
+        charge_refinement_work(item)?;
         let transient = (0..nodes)
             .filter(|node| fixed[*node].is_none())
             .collect::<Vec<_>>();
@@ -2605,10 +2595,10 @@ fn solve_linear(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
 ) -> Result<Vec<Rational>, UnboundedError> {
-    solve_linear_with_work(matrix, dense, &mut |_, _| Ok(()))
+    solve_linear_with_work(matrix, dense, &mut |_| Ok(()))
 }
 
-/// Use the caller's existing meter inside the numerical solve, before each
+/// Poll the item inside the numerical solve, before each
 /// potentially growing integer or rational intermediate is formed. The same
 /// Bareiss implementation serves the older callers with their existing budget.
 #[implements("FR-203-AC-29", "FR-204-AC-45", "FR-199-AC-2", "FR-199-AC-6")]
@@ -2616,19 +2606,16 @@ fn solve_linear_accounted(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
     max_bits: u64,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<Vec<Rational>, UnboundedError> {
-    solve_linear_with_work(matrix, dense, &mut |point, bits| {
+    solve_linear_with_work(matrix, dense, &mut |bits| {
         dense.check()?;
         if bits > max_bits {
             return Err(UnboundedError::MaxRationalBits);
         }
-        meter
-            .charge(Charge::new(point).size(filament_exact::LimitKind::IntegerBits, bits))
-            .map_err(|error| match dense.cancel.tripped() {
-                Some(cause) => UnboundedError::Cancelled(cause),
-                None => UnboundedError::Accounting(Box::new(error)),
-            })
+        item.poll()
+            .map_err(|record| UnboundedError::Stopped(record.into()))?;
+        Ok(())
     })
 }
 
@@ -2636,7 +2623,7 @@ fn solve_linear_accounted(
 fn solve_linear_with_work(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
-    work: &mut impl FnMut(ChargePoint, u64) -> Result<(), UnboundedError>,
+    work: &mut impl FnMut(u64) -> Result<(), UnboundedError>,
 ) -> Result<Vec<Rational>, UnboundedError> {
     let size = matrix.len();
     if matrix.iter().any(|row| row.len() != size + 1) {
@@ -2647,29 +2634,21 @@ fn solve_linear_with_work(
         dense.check()?;
         let mut common_denominator = BigInt::from(1_u8);
         for value in &row {
-            work(
-                ChargePoint::RationalArithmeticOperands,
-                value.max_part_bits(),
+            work(value.max_part_bits(),
             )?;
             let denominator = value.denominator().as_big();
             // lcm computes a product after gcd reduction. Its unreduced product
             // is bounded here too, before num-bigint can allocate it.
-            work(
-                ChargePoint::RationalArithmeticNormalize,
-                common_denominator.bits().saturating_add(denominator.bits()),
+            work(common_denominator.bits().saturating_add(denominator.bits()),
             )?;
             common_denominator = common_denominator.lcm(denominator);
         }
         let mut integer_row = Vec::with_capacity(row.len());
         for value in &row {
-            work(
-                ChargePoint::IntegerDivisionArithmetic,
-                common_denominator.bits(),
+            work(common_denominator.bits(),
             )?;
             let multiplier = &common_denominator / value.denominator().as_big();
-            work(
-                ChargePoint::IntegerArithmeticArithmetic,
-                value
+            work(value
                     .numerator()
                     .magnitude_bits()
                     .saturating_add(multiplier.bits()),
@@ -2685,7 +2664,7 @@ fn solve_linear_with_work(
     for column in 0..size.saturating_sub(1) {
         let mut pivot_row = None;
         for (row, values) in integer_matrix.iter().enumerate().skip(column) {
-            work(ChargePoint::GraphEdge, 0)?;
+            work(0)?;
             if !values[column].eq(&BigInt::from(0_u8)) {
                 pivot_row = Some(row);
                 break;
@@ -2699,26 +2678,20 @@ fn solve_linear_with_work(
             let _poll = PivotPoll::enter();
             dense.check()?;
             for entry in column + 1..=size {
-                work(
-                    ChargePoint::IntegerArithmeticArithmetic,
-                    pivot
+                work(pivot
                         .bits()
                         .saturating_add(integer_matrix[row][entry].bits()),
                 )?;
                 let left = &pivot * &integer_matrix[row][entry];
-                work(
-                    ChargePoint::IntegerArithmeticArithmetic,
-                    integer_matrix[row][column]
+                work(integer_matrix[row][column]
                         .bits()
                         .saturating_add(integer_matrix[column][entry].bits()),
                 )?;
                 let right = &integer_matrix[row][column] * &integer_matrix[column][entry];
-                work(
-                    ChargePoint::IntegerArithmeticArithmetic,
-                    left.bits().max(right.bits()).saturating_add(1),
+                work(left.bits().max(right.bits()).saturating_add(1),
                 )?;
                 let numerator = left - right;
-                work(ChargePoint::IntegerDivisionArithmetic, numerator.bits())?;
+                work(numerator.bits())?;
                 let (quotient, remainder) = numerator.div_rem(&previous_pivot);
                 if !remainder.eq(&BigInt::from(0_u8)) {
                     return Err(UnboundedError::Singular);
@@ -2739,26 +2712,20 @@ fn solve_linear_with_work(
             let coefficient = rational_from_big_integer(integer_matrix[row][column].clone());
             let multiply =
                 filament_exact::RationalArithmetic::Multiply(&coefficient, &solution[column]);
-            work(
-                ChargePoint::RationalArithmeticArithmetic,
-                filament_exact::rational_arithmetic_bits(multiply)
+            work(filament_exact::rational_arithmetic_bits(multiply)
                     .to_u64()
                     .unwrap_or(u64::MAX),
             )?;
             let product = coefficient.mul(&solution[column]);
             let subtract = filament_exact::RationalArithmetic::Subtract(&value, &product);
-            work(
-                ChargePoint::RationalArithmeticArithmetic,
-                filament_exact::rational_arithmetic_bits(subtract)
+            work(filament_exact::rational_arithmetic_bits(subtract)
                     .to_u64()
                     .unwrap_or(u64::MAX),
             )?;
             value = value.sub(&product);
         }
         let diagonal = rational_from_big_integer(integer_matrix[row][row].clone());
-        work(
-            ChargePoint::RationalArithmeticArithmetic,
-            filament_exact::rational_arithmetic_bits(filament_exact::RationalArithmetic::Divide(
+        work(filament_exact::rational_arithmetic_bits(filament_exact::RationalArithmetic::Divide(
                 &value, &diagonal,
             ))
             .to_u64()
@@ -3027,26 +2994,18 @@ pub(super) fn maximal_end_components_from(
 pub fn maximal_end_components_from_with_meter(
     graph: &Graph<'_>,
     initial: std::collections::BTreeSet<usize>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
     maximal_end_components_from_with_work(graph, initial, &mut || {
-        charge_refinement_work(meter, cancel)
+        charge_refinement_work(item)
     })
 }
 
-pub fn charge_refinement_work(meter: &mut Meter, cancel: &Cancel) -> Result<(), UnboundedError> {
-    if cancel.poll() {
-        if let Some(cause) = cancel.tripped() {
-            return Err(UnboundedError::Cancelled(cause));
-        }
-    }
-    meter
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
-        .map_err(|_| match cancel.tripped() {
-            Some(cause) => UnboundedError::Cancelled(cause),
-            None => UnboundedError::WorkLimit,
-        })
+/// Admit one state or edge visit of a refinement pass against the item-wide count.
+pub fn charge_refinement_work(item: &ItemExec<'_>) -> Result<(), UnboundedError> {
+    item.visit()
+        .map_err(|record| UnboundedError::Stopped(record.into()))
 }
 
 #[implements("FR-1041-AC-6")]
@@ -3181,7 +3140,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
     predicate: &[bool],
     fraction: FractionObjective<'_>,
     control: SolveControl<'_>,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     shared_budget: Option<&Budget>,
 ) -> Result<MecOptimization, UnboundedError> {
     let SolveControl { limits, cancel } = control;
@@ -3219,7 +3178,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
         for (local, state) in component.iter().copied().enumerate() {
             for action in &internal[local] {
                 for edge in &graph.choices[state][*action].edges {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     positive |= !edge.probability.is_zero() && !weight.at(edge)?.is_zero();
                 }
             }
@@ -3240,7 +3199,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
         for (local, state) in component.iter().copied().enumerate() {
             for action in &internal[local] {
                 for edge in &graph.choices[state][*action].edges {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     if weight.at(edge)?.is_zero() {
                         continue;
                     }
@@ -3257,7 +3216,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
             let mut policy = vec![None; graph.product.states.len()];
             policy[owner] = Some(action);
             route_within_component_with_work(graph, component, &[owner], &mut policy, &mut || {
-                charge_refinement_work(meter, cancel)
+                charge_refinement_work(item)
             })?;
             return Ok((
                 if letter == Some(true) { one() } else { zero() },
@@ -3299,7 +3258,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
         fraction,
         limits,
         cancel,
-        meter,
+        item,
         shared_budget,
         &internal,
         unweighted_component,
@@ -3347,7 +3306,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
             FractionWeight::Elapsed,
             limits,
             cancel,
-            meter,
+            item,
         )? {
             return Ok((rho, candidate.choices.clone(), bias, examined));
         }
@@ -3360,7 +3319,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
             objective,
             limits,
             cancel,
-            meter,
+            item,
             examined,
             FractionWeight::Elapsed,
         )?;
@@ -3369,7 +3328,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
     let mut rho = candidates[0].rho.clone();
     let mut rounds = 0_u64;
     loop {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         let mut best: Option<(&FractionPolicy, Rational)> = None;
         for candidate in &candidates {
             let gain = candidate.numerator.sub(&rho.mul(&candidate.denominator));
@@ -3413,7 +3372,7 @@ pub(super) fn optimize_mec_fraction_with_budget(
                 linear_weight,
                 limits,
                 cancel,
-                meter,
+                item,
             )? {
                 let (policy, bias, rounds) = fraction_bias(
                     graph,
@@ -3424,13 +3383,13 @@ pub(super) fn optimize_mec_fraction_with_budget(
                     objective,
                     limits,
                     cancel,
-                    meter,
+                    item,
                     examined.saturating_add(rounds),
                     linear_weight,
                 )?;
                 let mut policy = policy;
                 for state in &candidate.recurrent {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     policy[*state] = candidate.choices[*state];
                 }
                 return Ok((candidate.rho.clone(), policy, bias, rounds));
@@ -3464,7 +3423,7 @@ fn fraction_bias_holds(
     weight: FractionWeight<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
 ) -> Result<bool, UnboundedError> {
     let mut local_of = vec![None; graph.product.states.len()];
     for (local, state) in component.iter().copied().enumerate() {
@@ -3472,11 +3431,11 @@ fn fraction_bias_holds(
     }
     for (local, state) in component.iter().copied().enumerate() {
         for action in &internal[local] {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             let rate = (if predicate[state] { one() } else { zero() }).sub(rho);
             let mut right = zero();
             for edge in &graph.choices[state][*action].edges {
-                charge_refinement_work(meter, cancel)?;
+                charge_refinement_work(item)?;
                 let target = local_of[edge.to.index()].ok_or(UnboundedError::InvalidState)?;
                 right = right.add(
                     &edge
@@ -3523,7 +3482,7 @@ fn tight_elapsed_policy(
     actions: &[Vec<usize>],
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     examined: &mut u64,
 ) -> Result<Option<Vec<Option<usize>>>, UnboundedError> {
     let bytes = graph
@@ -3558,23 +3517,23 @@ fn tight_elapsed_policy(
     let mut policy = vec![None; graph.product.states.len()];
     let mut indices = vec![0_usize; component.len()];
     loop {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         *examined = (*examined).saturating_add(1);
         if *examined > limits.max_policy_iterations {
             return Err(UnboundedError::MaxPolicyIterations);
         }
         for (local, state) in component.iter().copied().enumerate() {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             policy[state] = Some(actions[local][indices[local]]);
         }
-        let bottoms = policy_bottom_components(graph, component, &policy, meter, cancel)?;
+        let bottoms = policy_bottom_components(graph, component, &policy, item, cancel)?;
         let mut proper = !bottoms.is_empty();
         for bottom in bottoms {
             let mut positive = false;
             for state in bottom {
                 let action = policy[state].ok_or(UnboundedError::MissingAction)?;
                 for edge in &graph.choices[state][action].edges {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     let elapsed = FractionWeight::Elapsed.at(edge)?;
                     positive |= !edge.probability.is_zero() && !elapsed.is_zero();
                 }
@@ -3613,7 +3572,7 @@ fn fraction_bias(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     mut examined: u64,
     weight: FractionWeight<'_>,
 ) -> Result<FractionBiasSolution, UnboundedError> {
@@ -3637,7 +3596,7 @@ fn fraction_bias(
     let dense = Dense::new(limits, cancel);
     let mut active = (0..rows).collect::<Vec<_>>();
     loop {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         examined = examined.saturating_add(1);
         if examined > limits.max_policy_iterations {
             return Err(UnboundedError::MaxPolicyIterations);
@@ -3649,7 +3608,7 @@ fn fraction_bias(
             matrix[row][local] = one();
             let mut elapsed = zero();
             for edge in &graph.choices[state][action].edges {
-                charge_refinement_work(meter, cancel)?;
+                charge_refinement_work(item)?;
                 let target = local_of[edge.to.index()].ok_or(UnboundedError::InvalidState)?;
                 matrix[row][target] = matrix[row][target].sub(&edge.probability);
                 elapsed = elapsed.add(&edge.probability.mul(&weight.at(edge)?));
@@ -3659,7 +3618,7 @@ fn fraction_bias(
                 .mul(&elapsed);
         }
         matrix[count - 1][0] = one();
-        let solution = solve_linear_accounted(matrix, dense, limits.max_rational_bits, meter);
+        let solution = solve_linear_accounted(matrix, dense, limits.max_rational_bits, item);
         match solution {
             Ok(bias) => {
                 if bias
@@ -3708,12 +3667,12 @@ fn fraction_bias(
                 };
                 let mut feasible = true;
                 for (local, action) in &constraints {
-                    charge_refinement_work(meter, cancel)?;
+                    charge_refinement_work(item)?;
                     let state = component[*local];
                     let mut right = zero();
                     let rate = (if predicate[state] { one() } else { zero() }).sub(rho);
                     for edge in &graph.choices[state][*action].edges {
-                        charge_refinement_work(meter, cancel)?;
+                        charge_refinement_work(item)?;
                         let target =
                             local_of[edge.to.index()].ok_or(UnboundedError::InvalidState)?;
                         right = right.add(
@@ -3749,7 +3708,7 @@ fn fraction_bias(
                             &tight,
                             limits,
                             cancel,
-                            meter,
+                            item,
                             &mut examined,
                         )? {
                             return Ok((policy, bias, examined));
@@ -3782,7 +3741,7 @@ fn policy_bottom_components(
     graph: &Graph<'_>,
     component: &[usize],
     policy: &[Option<usize>],
-    meter: &mut Meter,
+    item: &crate::exact_probabilistic::item::ItemExec<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
     if component.is_empty() {
@@ -3794,18 +3753,18 @@ fn policy_bottom_components(
         .collect::<std::collections::BTreeSet<_>>();
     let mut adjacency = vec![Vec::new(); graph.product.states.len()];
     for state in component {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         let choice_index = policy[*state].ok_or(UnboundedError::MissingAction)?;
         let choice = graph.choices[*state]
             .get(choice_index)
             .ok_or(UnboundedError::MissingAction)?;
         for edge in &choice.edges {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             adjacency[*state].push(edge.to.index());
         }
     }
     let mut bottom = restricted_scc_with_work(&members, &adjacency, &mut || {
-        charge_refinement_work(meter, cancel)
+        charge_refinement_work(item)
     })?
     .into_iter()
     .filter(|scc| {

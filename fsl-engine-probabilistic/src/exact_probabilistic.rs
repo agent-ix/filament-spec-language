@@ -25,6 +25,7 @@
 //! probability product key") are built here. The checker re-derives keys
 //! independently from the checked claim.
 
+mod item;
 mod build;
 mod class_rows;
 pub use class_rows::target as race_class_target;
@@ -946,7 +947,7 @@ pub enum ProbBuild {
 }
 
 /// The budget or cancellation that ended a build.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ProductStop {
     /// The original native construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
@@ -959,6 +960,9 @@ pub enum ProductStop {
         /// Its value.
         value: u64,
     },
+    /// The item stopped at a count, a value or storage bound, its deadline or
+    /// a cancellation. A stop is never a verdict.
+    Record(Box<fsl_foundation::stop_record::StopRecord>),
     /// The request was cancelled.
     Cancelled(CancelCause),
 }
