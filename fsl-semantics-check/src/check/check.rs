@@ -7466,11 +7466,13 @@ impl<'a> Typer<'a> {
         source: &ValueType,
         target: &ValueType,
         location: &Location,
-    ) -> Result<Arc<EqualityOperand>, SemanticCheckRefusal> {
-        Ok(Arc::new(EqualityOperand::converted(
+    ) -> Result<StorageBox<EqualityOperand>, SemanticCheckRefusal> {
+        let operand = EqualityOperand::converted(
             self.copy_type(source, location)?,
             self.copy_type(target, location)?,
-        )))
+        );
+        StorageBox::admitted(operand, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))
     }
 
     /// The queried type `T` of `allInstances<T>(p)` or `lookup<T>(p, r)`

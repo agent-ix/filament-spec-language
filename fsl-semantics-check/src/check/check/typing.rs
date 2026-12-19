@@ -3971,12 +3971,9 @@ impl<'a> Typer<'a> {
                         target,
                     ));
                 }
-                let operand = EqualityOperand::converted(
-                    self.copy_type(&source, &location)?,
-                    self.copy_type(&target, &location)?,
-                );
+                let operand = self.converted(&source, &target, &location)?;
                 let node = node(
-                    NodeKind::ConvertScalar(Arc::new(operand), self.push(typed)),
+                    NodeKind::ConvertScalar(operand, self.push(typed)),
                     self.copy_type(&target, &location)?,
                     &location,
                 );
