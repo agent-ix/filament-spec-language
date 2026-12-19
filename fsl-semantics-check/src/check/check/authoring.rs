@@ -153,7 +153,9 @@ impl<'a> Typer<'a> {
         if let Some(CompositeShape::Record(fields)) = self
             .scope
             .types()
-            .composite(record.clone())
+            .composite(&record, self.bounds(), self.storage())
+            .ok()
+            .flatten()
             .map(|declaration| declaration.shape())
         {
             self.observe_record_field(
@@ -456,7 +458,7 @@ impl<'a> Typer<'a> {
                                 }
                                 state
                                     .copy_type(declared.value_type())
-                                    .map(ValueType::option)
+                                    .and_then(|payload| state.option_type(payload))
                             }
                             _ => state.copy_type(declared.value_type()),
                         };
@@ -790,7 +792,9 @@ impl<'a> Typer<'a> {
             let Some(CompositeShape::Tuple(positions)) = self
                 .scope
                 .types()
-                .composite(key.clone())
+                .composite(key, self.bounds(), self.storage())
+                .ok()
+                .flatten()
                 .map(|declaration| declaration.shape())
             else {
                 continue;

@@ -11,7 +11,8 @@
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{
-    admit_text, Integer, JsonObject, Outcome, TextPayload, Timestamp, Uuid, Value, ValueType,
+    admit_text, JsonObject, Outcome, Refusal, SemanticStop, Stop, TextPayload, TextType, Timestamp,
+    Uuid, Value, ValueType,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -103,19 +104,26 @@ impl Typer<'_> {
                 };
                 // A count outside `i128` is refused as the positive literal
                 // the argument writes, as FR-091's integer section states.
-                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, magnitude) {
+                let (bounds, storage) = (self.bounds(), self.storage());
+                let written = magnitude
+                    .to_integer(bounds, storage)
+                    .map_err(|stop| self.stopped(&magnitude_location, &stop))?;
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, &written) {
                     return Err(SemanticCheckRefusal {
                         location: magnitude_location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
                 }
-                let count = if negated && *magnitude != Integer::from(0_i64) {
-                    format!("-{magnitude}")
+                let count = if negated && !written.is_zero() {
+                    format!("-{}", magnitude.as_str())
                 } else {
-                    magnitude.to_string()
+                    magnitude.as_str().to_owned()
                 };
-                let timestamp =
-                    Timestamp::from_canonical_text(&count).map_err(|_| mismatch(location))?;
+                let timestamp = match Timestamp::from_canonical_text(&count, bounds, storage) {
+                    Ok(timestamp) => timestamp,
+                    Err(Stop::Semantic(_)) => return Err(mismatch(location)),
+                    Err(stop) => return Err(self.stopped(location, &stop)),
+                };
                 Ok(node(
                     NodeKind::Literal(CheckedLiteral(Value::Timestamp(timestamp))),
                     ValueType::Timestamp,
@@ -131,32 +139,40 @@ impl Typer<'_> {
                 };
                 let text = literal.text();
                 let profile = text_type.profile();
-                let retained = profile
-                    .normalization()
-                    .map_or_else(|| text.to_owned(), |form| form.apply(text).collect());
-                let retained_length = profile.length(&retained);
-                if !(text_type.min()..=text_type.max()).contains(&retained_length) {
-                    return Err(SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::TextLiteralOutsideBounds {
-                            argument: text.to_owned(),
-                            min: text_type.min(),
-                            max: text_type.max(),
-                            profile,
-                            retained_length,
-                        }),
-                    });
-                }
                 let text_type = *text_type;
-                let payload = TextPayload::from_source_literal(text, literal.spelling());
-                let exec = crate::check::stage_exec::StageExec::roomy();
-                let Outcome::Completed(text) =
-                    admit_text(&payload, &text_type, exec.bounds(), exec.storage())
-                else {
-                    return Err(mismatch(location));
+                let (bounds, storage) = (self.bounds(), self.storage());
+                let payload =
+                    TextPayload::construct(text, Some(literal.spelling()), bounds, storage)
+                        .map_err(|stop| self.stopped(location, &stop))?;
+                let admitted = match admit_text(&payload, &text_type, bounds, storage) {
+                    Outcome::Completed(admitted) => admitted,
+                    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                        Refusal::TextLengthOutOfDomain { .. },
+                    ))) => {
+                        // The refusal names the profile length the declared
+                        // bounds refused: the literal's retained sequence,
+                        // read under the profile's unbounded type.
+                        let unbounded = TextType::new(0, u64::MAX, profile)
+                            .map_err(|_| mismatch(location))?;
+                        let retained = admit_text(&payload, &unbounded, bounds, storage);
+                        let retained = self.completed(retained, location)?;
+                        let retained_length = profile.length(retained.retained());
+                        return Err(SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::TextLiteralOutsideBounds {
+                                argument: text.to_owned(),
+                                min: text_type.min(),
+                                max: text_type.max(),
+                                profile,
+                                retained_length,
+                            }),
+                        });
+                    }
+                    Outcome::Stopped(Stop::Semantic(_)) => return Err(mismatch(location)),
+                    Outcome::Stopped(stop) => return Err(self.stopped(location, &stop)),
                 };
                 Ok(node(
-                    NodeKind::Literal(CheckedLiteral(Value::Text(text))),
+                    NodeKind::Literal(CheckedLiteral(Value::Text(admitted))),
                     ValueType::Text(text_type),
                     location,
                 ))
@@ -187,8 +203,10 @@ impl Typer<'_> {
                     let octet = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
                     octets.push(octet);
                 }
+                let octets = Value::bytes(&octets, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 Ok(node(
-                    NodeKind::Literal(CheckedLiteral(Value::Bytes(octets))),
+                    NodeKind::Literal(CheckedLiteral(octets)),
                     ValueType::Bytes,
                     location,
                 ))
@@ -204,7 +222,11 @@ impl Typer<'_> {
                         argument: text.to_owned(),
                     }),
                 };
-                let value = JsonObject::from_json_text(text).map_err(|_| malformed())?;
+                let value = match JsonObject::from_json_text(text, self.bounds(), self.storage()) {
+                    Ok(value) => value,
+                    Err(Stop::Semantic(_)) => return Err(malformed()),
+                    Err(stop) => return Err(self.stopped(location, &stop)),
+                };
                 if value.canonical_text() != text {
                     return Err(malformed());
                 }

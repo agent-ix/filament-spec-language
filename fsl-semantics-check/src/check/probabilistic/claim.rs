@@ -3170,9 +3170,7 @@ fn normalized_quantity_threshold(
         },
         filament_exact::Outcome::Stopped(stop) => Err(stop_refusal(
             location,
-            &stop,
-            "threshold-conversion-stops-on-a-configured-limit",
-        )),
+            &stop)),
     }
 }
 

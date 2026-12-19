@@ -94,13 +94,15 @@ impl Typer<'_> {
                 });
             }
         };
+        let value_type = ValueType::option(identity, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
         Ok(node(
             NodeKind::StepRead {
                 field,
                 protocol: step.protocol,
                 node: filament_checked::model::protocol::ProtocolNodeId::new(step.node.index()),
             },
-            ValueType::Option(std::sync::Arc::new(identity)),
+            value_type,
             location,
         ))
     }

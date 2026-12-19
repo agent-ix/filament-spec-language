@@ -44,7 +44,6 @@ use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_checked::CheckedBody;
-use filament_exact::Cancel;
 use filament_exact::{
     compare_keys, ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType,
     IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerInterval, MapType, NodeKey,
@@ -175,13 +174,18 @@ fn population_operand(population: &super::NamedPopulation, location: &Location) 
 
 /// `Int[low, high]`.
 fn int_type(
+    typer: &Typer<'_>,
     low: Integer,
     high: Integer,
     location: &Location,
 ) -> Result<ValueType, SemanticCheckRefusal> {
-    IntegerInterval::new(low, high)
-        .map(ValueType::Int)
-        .map_err(|_| refuse(location, CheckCause::UnrepresentableBound))
+    match IntegerInterval::construct(low, high, typer.bounds(), typer.storage()) {
+        Ok(interval) => Ok(ValueType::Int(interval)),
+        Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::EmptyIntegerInterval)) => {
+            Err(refuse(location, CheckCause::UnrepresentableBound))
+        }
+        Err(stop) => Err(typer.stopped(location, &stop)),
+    }
 }
 
 /// A two-segment name whose alias also names an enum of the unit (FR-391
@@ -540,36 +544,123 @@ enum PeerForm<'e, 'r> {
     },
 }
 
-/// A typed `=` operand with the equality operand the pair is first checked
-/// with (`checked`, which names a conversion) and the one the stored equality
-/// compares (`stored`, which compares an already converted operand as typed).
+/// A typed `=` operand. The equality operand the pair is first checked with
+/// (`checked`, which names a conversion), the one the stored equality
+/// compares (`stored`, which compares an already converted operand as typed)
+/// and the one authored are each built from copies of the operand's own
+/// types when they are read.
 pub(super) struct TypedOperand {
     pub(super) node: NodeDraft,
-    /// The equality operand authored before it is rewritten for the checked
-    /// comparison. In particular, this preserves explicit conversion intent
-    /// when the checked tree has a separate conversion node.
-    pub(super) authored: EqualityOperand,
-    pub(super) checked: EqualityOperand,
-    pub(super) stored: EqualityOperand,
-    /// The operand's source type before an explicit equality conversion.
-    pub(super) source_type: ValueType,
-    /// The explicit conversion target, including an identity conversion.
-    pub(super) conversion_target: Option<ValueType>,
+    /// The operand's source type before an explicit equality conversion;
+    /// `None` when it is the node's own type.
+    converted_from: Option<ValueType>,
+    form: OperandForm,
+    /// Whether the operand is checked and stored at the builtin `Integer`
+    /// node (FR-495-AC-24) instead of its own form.
+    as_integer: bool,
+}
+
+/// How a typed equality operand's authored, checked and stored operands
+/// derive from its source type `S` and the type `T` of its node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OperandForm {
+    /// No conversion: every operand is `S` as typed.
+    Typed,
+    /// A text or IEEE source converted by its own node: authored
+    /// `convert<T>(S)`, checked and stored `T` as typed.
+    Converted,
+    /// An identity conversion: every operand is `convert<T>(S)`.
+    Identity,
+    /// An exact conversion that is its own `ConvertScalar` node: authored and
+    /// checked `convert<T>(C)` for `S`'s compared source `C`, stored `T` as
+    /// typed.
+    Scalar,
+}
+
+/// One of a typed operand's equality operands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum OperandRole {
+    Authored,
+    Checked,
+    Stored,
 }
 
 impl TypedOperand {
     /// An operand compared as it is typed.
     fn typed(node: NodeDraft) -> Self {
-        let source_type = node.value_type.clone();
-        let operand = EqualityOperand::typed(source_type.clone());
         Self {
             node,
-            authored: operand.clone(),
-            checked: operand.clone(),
-            stored: operand,
-            source_type,
-            conversion_target: None,
+            converted_from: None,
+            form: OperandForm::Typed,
+            as_integer: false,
         }
+    }
+
+    /// An operand `convert<T>(e)` for `e` of type `source`, whose node has
+    /// the type `T`.
+    fn converting(node: NodeDraft, source: ValueType, form: OperandForm) -> Self {
+        Self {
+            node,
+            converted_from: Some(source),
+            form,
+            as_integer: false,
+        }
+    }
+
+    /// The operand's source type before an explicit equality conversion.
+    pub(super) fn source_type(&self) -> &ValueType {
+        self.converted_from.as_ref().unwrap_or(&self.node.value_type)
+    }
+
+    /// Whether the operand is an explicit conversion, an identity
+    /// conversion included.
+    pub(super) fn converts(&self) -> bool {
+        self.form != OperandForm::Typed
+    }
+
+    /// Check and store this operand at the builtin `Integer` node
+    /// (FR-495-AC-24).
+    pub(super) fn compare_as_integer(&mut self) {
+        self.as_integer = true;
+    }
+
+    /// Whether the checked operand names a conversion.
+    pub(super) fn checks_a_conversion(&self) -> bool {
+        !self.as_integer && matches!(self.form, OperandForm::Identity | OperandForm::Scalar)
+    }
+
+    /// Whether the stored operand differs from the checked one.
+    pub(super) fn stores_differently(&self) -> bool {
+        !self.as_integer && self.form == OperandForm::Scalar
+    }
+
+    /// The equality operand of `role`, built from copies of this operand's
+    /// types under `typer`'s bounds.
+    pub(super) fn operand(
+        &self,
+        typer: &Typer<'_>,
+        role: OperandRole,
+    ) -> Result<EqualityOperand, SemanticCheckRefusal> {
+        let location = &self.node.location;
+        let source = || typer.copy_type(self.source_type(), location);
+        let target = || typer.copy_type(&self.node.value_type, location);
+        if self.as_integer && role != OperandRole::Authored {
+            return Ok(EqualityOperand::typed(ValueType::Integer));
+        }
+        Ok(match (self.form, role) {
+            (OperandForm::Typed, _) => EqualityOperand::typed(source()?),
+            (OperandForm::Converted, OperandRole::Authored) | (OperandForm::Identity, _) => {
+                EqualityOperand::converted(source()?, target()?)
+            }
+            (OperandForm::Converted, OperandRole::Checked | OperandRole::Stored)
+            | (OperandForm::Scalar, OperandRole::Stored) => EqualityOperand::typed(target()?),
+            (OperandForm::Scalar, OperandRole::Authored | OperandRole::Checked) => {
+                EqualityOperand::converted(
+                    typer.compared_source(self.source_type(), location)?,
+                    target()?,
+                )
+            }
+        })
     }
 }
 
@@ -648,20 +739,33 @@ enum Callee<'r> {
 
 impl<'r> Callee<'r> {
     /// The type the argument at `index` is checked against.
-    fn parameter(&self, index: usize) -> Option<ValueType> {
+    fn parameter(
+        &self,
+        index: usize,
+        typer: &Typer<'_>,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => application.parameter(index),
-            Self::Union(member) => member.parameter(index).cloned(),
+            Self::Value(application) => Ok(application.parameter(index)),
+            Self::Union(member) => member
+                .parameter(index)
+                .map(|parameter| typer.copy_type(parameter, location))
+                .transpose(),
         }
     }
 
     /// The declared parameter type at `index` of a function or imported
     /// call, or a union member's declared payload type (FR-317-AC-7), the
     /// positions whose argument type node FR-347 and FR-149-AC-30 compare.
-    fn call_parameter(&self, index: usize) -> Option<ValueType> {
+    fn call_parameter(
+        &self,
+        index: usize,
+        typer: &Typer<'_>,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => application.call_parameter(index),
-            Self::Union(member) => member.parameter(index).cloned(),
+            Self::Value(application) => Ok(application.call_parameter(index)),
+            Self::Union(_) => self.parameter(index, typer, location),
         }
     }
 
@@ -843,17 +947,21 @@ fn summand_of_family(total: &ValueType, summand: &ValueType) -> bool {
 /// given the complete summand type. Integer ranges total as `Integer`;
 /// decimal and rational domains remain the domains the summand declares.
 /// Resource limits belong to the evaluation meter, never invented domains.
-fn step_sum_total(summand: &ValueType) -> Option<ValueType> {
-    match summand {
+fn step_sum_total(
+    typer: &Typer<'_>,
+    summand: &ValueType,
+    location: &Location,
+) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+    Ok(match summand {
         ValueType::Integer | ValueType::Int(_) => Some(ValueType::Integer),
         ValueType::BoundedQuantity(bounded) => Some(ValueType::Quantity(bounded.unit().clone())),
         ValueType::Rational(_)
         | ValueType::Decimal(_)
         | ValueType::Float(_)
         | ValueType::Quantity(_)
-        | ValueType::CarriedQuantity(_) => Some(summand.clone()),
+        | ValueType::CarriedQuantity(_) => Some(typer.copy_type(summand, location)?),
         _ => None,
-    }
+    })
 }
 
 /// A counting or summing query.
@@ -983,11 +1091,12 @@ struct DispatchArgumentsFrame<'e, 'r> {
 /// shares, `Integer` when every body is `Integer` or an `Int[..]` type, and
 /// otherwise a refusal at the first body that has neither.
 fn case_result(
+    typer: &Typer<'_>,
     result: Option<ValueType>,
     body: &NodeDraft,
 ) -> Result<ValueType, SemanticCheckRefusal> {
     match result {
-        None => Ok(body.value_type.clone()),
+        None => typer.copy_type(&body.value_type, &body.location),
         Some(result) if result == body.value_type => Ok(result),
         Some(result) if is_integer(&result) && is_integer(&body.value_type) => {
             Ok(ValueType::Integer)
@@ -1016,88 +1125,164 @@ fn ordered<T>(right_first: bool, first: T, second: T) -> (T, T) {
     }
 }
 
-/// A decimal literal used as a quantity scale factor has no peer decimal
-/// type to supply its contextual domain. Give it the exact singleton domain
-/// of its written coefficient and scale; FR-142 scaling consumes only its
-/// exact value, not a widened carrier range.
-fn exact_decimal_literal_type(expression: ExprRef<'_>) -> Option<ValueType> {
-    let ExprNode::DecimalValue {
-        coefficient, scale, ..
-    } = expression.node()
-    else {
-        return None;
-    };
-    let domain = DecimalType::new(
-        coefficient.clone(),
-        coefficient.clone(),
-        u64::from(*scale),
-        u64::from(*scale),
-        RoundingMode::Exact,
-    )
-    .ok()?;
-    Some(ValueType::Decimal(domain))
-}
-
-/// A rational literal used as a quantity scale factor has no peer rational
-/// type to supply its contextual range. Give it the singleton range of its
-/// reduced exact value; FR-142 scaling consumes only that value.
-fn exact_rational_literal_type(expression: ExprRef<'_>) -> Option<ValueType> {
-    let ExprNode::Rational(numerator, denominator) = expression.node() else {
-        return None;
-    };
-    let value = Rational::new(numerator.clone(), denominator.clone()).ok()?;
-    let numerator = value.numerator().clone();
-    let denominator = value.denominator().clone();
-    let numerator = IntegerInterval::new(numerator.clone(), numerator).ok()?;
-    let denominator = IntegerInterval::new(denominator.clone(), denominator).ok()?;
-    let domain = RationalDomain::new(numerator, denominator).ok()?;
-    Some(ValueType::Rational(domain))
-}
-
-/// The value of an exact integer literal under any number of negations. The
-/// negations are counted down the chain and applied once by parity, so the
-/// native stack does not grow with their number (FR-356 Behavior 5).
-fn integer_literal(expression: ExprRef<'_>) -> Option<Integer> {
-    let mut negations = 0_usize;
-    let mut current = expression;
-    let value = loop {
-        match current.node() {
-            ExprNode::Integer(value) => break value.clone(),
-            ExprNode::Negate(operand) => {
-                negations += 1;
-                current = current.at(*operand);
-            }
-            _ => return None,
+impl Typer<'_> {
+    /// The value of a literal's kernel construction: a semantic stop is a
+    /// literal that has no such value, any other stop a refusal at
+    /// `location`.
+    fn literal_value<T>(
+        &self,
+        result: Result<T, filament_exact::Stop>,
+        location: &Location,
+    ) -> Result<Option<T>, SemanticCheckRefusal> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(filament_exact::Stop::Semantic(_)) => Ok(None),
+            Err(stop) => Err(self.stopped(location, &stop)),
         }
-    };
-    Some(if negations % 2 == 1 {
-        value.neg()
-    } else {
-        value
-    })
-}
+    }
 
-/// The exact Rational range for an integer slash whose operands are exact
-/// integer literals.
-fn integer_slash_result_type(expression: ExprRef<'_>) -> Option<ValueType> {
-    let ExprNode::Binary {
-        operator: BinaryOperator::Divide,
-        left,
-        right,
-    } = expression.node()
-    else {
-        return None;
-    };
-    let dividend = integer_literal(expression.at(*left))?;
-    let divisor = integer_literal(expression.at(*right))?;
-    let value = Rational::new(dividend, divisor).ok()?;
-    let numerator =
-        IntegerInterval::new(value.numerator().clone(), value.numerator().clone()).ok()?;
-    let denominator =
-        IntegerInterval::new(value.denominator().clone(), value.denominator().clone()).ok()?;
-    Some(ValueType::Rational(
-        RationalDomain::new(numerator, denominator).ok()?,
-    ))
+    /// The singleton `Rational[..]` type of `value`.
+    fn rational_singleton(
+        &self,
+        value: &Rational,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let singleton = |part: &Integer| {
+            IntegerInterval::construct(
+                part.checked_copy(bounds, storage)?,
+                part.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )
+        };
+        let domain = singleton(value.numerator()).and_then(|numerator| {
+            RationalDomain::construct(numerator, singleton(value.denominator())?, bounds, storage)
+        });
+        Ok(self.literal_value(domain, location)?.map(ValueType::Rational))
+    }
+
+    /// A decimal literal used as a quantity scale factor has no peer decimal
+    /// type to supply its contextual domain. Give it the exact singleton
+    /// domain of its written coefficient and scale; FR-142 scaling consumes
+    /// only its exact value, not a widened carrier range.
+    fn exact_decimal_literal_type(
+        &self,
+        expression: ExprRef<'_>,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        let ExprNode::DecimalValue {
+            coefficient, scale, ..
+        } = expression.node()
+        else {
+            return Ok(None);
+        };
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let domain = coefficient.to_integer(bounds, storage).and_then(|lower| {
+            DecimalType::from_bounds(
+                lower,
+                coefficient.to_integer(bounds, storage)?,
+                u64::from(*scale),
+                u64::from(*scale),
+                RoundingMode::Exact,
+                bounds,
+                storage,
+            )
+        });
+        Ok(self
+            .literal_value(domain, location)?
+            .and_then(Result::ok)
+            .map(ValueType::Decimal))
+    }
+
+    /// A rational literal used as a quantity scale factor has no peer
+    /// rational type to supply its contextual range. Give it the singleton
+    /// range of its reduced exact value; FR-142 scaling consumes only that
+    /// value.
+    fn exact_rational_literal_type(
+        &self,
+        expression: ExprRef<'_>,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        let ExprNode::Rational(numerator, denominator) = expression.node() else {
+            return Ok(None);
+        };
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let value = numerator.to_integer(bounds, storage).and_then(|numerator| {
+            Rational::from_parts(
+                &numerator,
+                &denominator.to_integer(bounds, storage)?,
+                bounds,
+                storage,
+            )
+        });
+        match self.literal_value(value, location)? {
+            Some(value) => self.rational_singleton(&value, location),
+            None => Ok(None),
+        }
+    }
+
+    /// The value of an exact integer literal under any number of negations.
+    /// The negations are counted down the chain and applied once by parity,
+    /// so the native stack does not grow with their number (FR-356 Behavior
+    /// 5).
+    fn integer_literal(
+        &self,
+        expression: ExprRef<'_>,
+        location: &Location,
+    ) -> Result<Option<Integer>, SemanticCheckRefusal> {
+        let mut negations = 0_usize;
+        let mut current = expression;
+        let literal = loop {
+            match current.node() {
+                ExprNode::Integer(literal) => break literal,
+                ExprNode::Negate(operand) => {
+                    negations += 1;
+                    current = current.at(*operand);
+                }
+                _ => return Ok(None),
+            }
+        };
+        let ops = super::exact_ops::ExactOps::new(self.bounds(), self.storage());
+        let value = literal
+            .to_integer(self.bounds(), self.storage())
+            .and_then(|value| {
+                if negations % 2 == 1 {
+                    ops.neg(&value)
+                } else {
+                    Ok(value)
+                }
+            });
+        self.literal_value(value, location)
+    }
+
+    /// The exact Rational range for an integer slash whose operands are
+    /// exact integer literals.
+    fn integer_slash_result_type(
+        &self,
+        expression: ExprRef<'_>,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        let ExprNode::Binary {
+            operator: BinaryOperator::Divide,
+            left,
+            right,
+        } = expression.node()
+        else {
+            return Ok(None);
+        };
+        let (Some(dividend), Some(divisor)) = (
+            self.integer_literal(expression.at(*left), location)?,
+            self.integer_literal(expression.at(*right), location)?,
+        ) else {
+            return Ok(None);
+        };
+        let value = Rational::from_parts(&dividend, &divisor, self.bounds(), self.storage());
+        match self.literal_value(value, location)? {
+            Some(value) => self.rational_singleton(&value, location),
+            None => Ok(None),
+        }
+    }
 }
 
 impl<'a> Typer<'a> {
@@ -1116,65 +1301,80 @@ impl<'a> Typer<'a> {
         owner: &NodeDraft,
         path: &[RefStep<'_>],
         selector_index: usize,
-    ) -> Option<ValueType> {
-        let mut value_type = owner.value_type.clone();
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        let location = &owner.location;
+        let mut value_type = &owner.value_type;
         let mut selection = 0;
         for step in path {
             match step {
                 RefStep::Field(name) => {
-                    value_type = match &value_type {
-                        ValueType::Reference(object) => self
-                            .scope
-                            .types
-                            .attribute(object.clone(), name)?
-                            .field()
-                            .value_type()
-                            .clone(),
+                    value_type = match value_type {
+                        ValueType::Reference(object) => {
+                            match self.scope.types.attribute(object.clone(), name) {
+                                Some(attribute) => attribute.field().value_type(),
+                                None => return Ok(None),
+                            }
+                        }
                         ValueType::Composite(declaration) => {
-                            let declaration = self.scope.types().composite(declaration.clone())?;
-                            match declaration.shape() {
+                            let declaration = self
+                                .scope
+                                .types()
+                                .composite(declaration, self.bounds(), self.storage())
+                                .map_err(|stop| self.stopped(location, &stop))?;
+                            let Some(declaration) = declaration else {
+                                return Ok(None);
+                            };
+                            let member = match declaration.shape() {
                                 filament_semantic_value::declaration::CompositeShape::Record(
                                     fields,
                                 ) => fields
                                     .iter()
-                                    .find(|field| field.name() == *name)?
-                                    .value_type()
-                                    .clone(),
+                                    .find(|field| field.name() == *name)
+                                    .map(FieldDeclaration::value_type),
                                 filament_semantic_value::declaration::CompositeShape::Tuple(
                                     positions,
-                                ) => positions.get(name.parse::<usize>().ok()?)?.clone(),
+                                ) => name
+                                    .parse::<usize>()
+                                    .ok()
+                                    .and_then(|position| positions.get(position)),
                                 filament_semantic_value::declaration::CompositeShape::Union(_) => {
-                                    return None;
+                                    None
                                 }
+                            };
+                            match member {
+                                Some(member) => member,
+                                None => return Ok(None),
                             }
                         }
-                        _ => return None,
+                        _ => return Ok(None),
                     };
                 }
                 RefStep::Select(_, _) => {
-                    let (selector_type, element_type) = match &value_type {
-                        ValueType::Collection(collection) => {
-                            (ValueType::Integer, collection.element().clone())
-                        }
-                        ValueType::Map(map) => (map.key().clone(), map.values().clone()),
-                        _ => return None,
+                    let (selector_type, element_type) = match value_type {
+                        ValueType::Collection(collection) => (&INTEGER, collection.element()),
+                        ValueType::Map(map) => (map.key(), map.values()),
+                        _ => return Ok(None),
                     };
                     if selection == selector_index {
-                        return Some(selector_type);
+                        return self.copy_type(selector_type, location).map(Some);
                     }
                     selection += 1;
                     value_type = element_type;
                 }
             }
         }
-        None
+        Ok(None)
     }
 
     /// Whether an indexed clock-collection element is read as a clock place
     /// outside a timed state clause, and how many field steps lead back to
     /// its selector. Ordinary data fields of the same element remain value
     /// reads (FR-230).
-    fn indexed_clock_place_selector_depth(&self, expression: ExprRef<'_>) -> Option<usize> {
+    fn indexed_clock_place_selector_depth(
+        &self,
+        expression: ExprRef<'_>,
+        location: &Location,
+    ) -> Result<Option<usize>, SemanticCheckRefusal> {
         let mut current = expression;
         let mut suffix = Vec::new();
         loop {
@@ -1191,45 +1391,49 @@ impl<'a> Typer<'a> {
                         ..
                     } = collection.node()
                     else {
-                        return None;
+                        return Ok(None);
                     };
                     let ExprNode::Name(name) = collection.at(*receiver).node() else {
-                        return None;
+                        return Ok(None);
                     };
                     if name.segments.len() != 1 {
-                        return None;
+                        return Ok(None);
                     }
-                    let ValueType::Reference(object) = &self.local(&name.name)?.value_type else {
-                        return None;
+                    let Some(local) = self.local(&name.name) else {
+                        return Ok(None);
+                    };
+                    let ValueType::Reference(object) = &local.value_type else {
+                        return Ok(None);
                     };
                     let suffix = suffix.iter().rev().copied().collect::<Vec<_>>();
-                    return self
-                        .scope
-                        .clock_places
-                        .iter()
-                        .any(|(owner, path, _)| {
-                            if !self.scope.types.conforms(object.clone(), owner.clone()) {
-                                return false;
-                            }
-                            let Some((ClockPlaceStep::Field(place_field), steps)) =
-                                path.split_first()
-                            else {
-                                return false;
-                            };
-                            place_field == field
-                                && matches!(steps.first(), Some(ClockPlaceStep::Slot(_)))
-                                && steps.len() == suffix.len() + 1
-                                && steps.iter().skip(1).zip(&suffix).all(|(step, field)| {
-                                    matches!(
-                                        step,
-                                        ClockPlaceStep::Field(place_field)
-                                            if place_field.as_str() == *field
-                                    )
-                                })
-                        })
-                        .then_some(suffix.len());
+                    for (owner, path, _) in &self.scope.clock_places {
+                        let Some((ClockPlaceStep::Field(place_field), steps)) = path.split_first()
+                        else {
+                            continue;
+                        };
+                        let shaped = place_field == field
+                            && matches!(steps.first(), Some(ClockPlaceStep::Slot(_)))
+                            && steps.len() == suffix.len() + 1
+                            && steps.iter().skip(1).zip(&suffix).all(|(step, field)| {
+                                matches!(
+                                    step,
+                                    ClockPlaceStep::Field(place_field)
+                                        if place_field.as_str() == *field
+                                )
+                            });
+                        if shaped
+                            && self
+                                .scope
+                                .types
+                                .conforms(object, owner, self.bounds(), self.storage())
+                                .map_err(|stop| self.stopped(location, &stop))?
+                        {
+                            return Ok(Some(suffix.len()));
+                        }
+                    }
+                    return Ok(None);
                 }
-                _ => return None,
+                _ => return Ok(None),
             }
         }
     }
@@ -1398,18 +1602,24 @@ impl<'a> Typer<'a> {
         location: &Location,
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(expression.root(), None, location.clone()))?;
-        let root = match (&root.value_type, unit_of) {
-            (ValueType::Quantity(source), ValueType::Quantity(target))
-                if source != target
-                    && self
-                        .units
-                        .get(source.clone())
-                        .zip(self.units.get(target.clone()))
-                        .is_some_and(|(source, target)| source.converts_to(target)) =>
-            {
-                self.convert(unit_of, root, location)?
+        let converts = match (&root.value_type, unit_of) {
+            (ValueType::Quantity(source), ValueType::Quantity(target)) if source != target => {
+                match (
+                    self.units.get(source.clone()),
+                    self.units.get(target.clone()),
+                ) {
+                    (Some(source), Some(target)) => source
+                        .converts_to(target, self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
+                    _ => false,
+                }
             }
-            _ => root,
+            _ => false,
+        };
+        let root = if converts {
+            self.convert(unit_of, root, location)?
+        } else {
+            root
         };
         Ok(std::mem::take(&mut self.body).finish(root, &self.scope.facts))
     }
@@ -1564,7 +1774,8 @@ impl<'a> Typer<'a> {
                 NodeKind::Record { slots, .. } => self
                     .scope
                     .types()
-                    .composite(declaration.clone())
+                    .composite(declaration, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&built.location, &stop))?
                     .and_then(|declared| match declared.shape() {
                         CompositeShape::Record(fields) => {
                             fields.iter().position(|field| field.name() == slot)
@@ -1608,16 +1819,23 @@ impl<'a> Typer<'a> {
             let Some(held) = self.body.get(id) else {
                 continue;
             };
-            if let Some(magnitude) = self.constant_magnitude(id) {
-                if !bound.admits_magnitude(&magnitude) {
+            if let Some(magnitude) = self.constant_magnitude(id, &held.location)? {
+                let stopped = |stop| self.stopped(&held.location, &stop);
+                let admitted = bound
+                    .admits_magnitude(&magnitude, self.bounds(), self.storage())
+                    .map_err(stopped)?;
+                if !admitted {
                     return Err(refuse(
                         &held.location,
                         CheckCause::UnitBound {
                             member: Box::new(bound.member.clone()),
                             constraint: Box::new(bound.constraint.clone()),
                             keyword: bound.keyword(),
-                            bound: bound.canonical_bound(),
-                            expected: self.expected_type(&held.value_type, position),
+                            bound: bound
+                                .canonical_bound(self.bounds(), self.storage())
+                                .map_err(stopped)?,
+                            expected: self.expected_type(&held.value_type, position)
+                                .map_err(stopped)?,
                         },
                     ));
                 }
@@ -1650,95 +1868,161 @@ impl<'a> Typer<'a> {
     /// the unit of `written` and the tightest bound of each keyword, `*` for an
     /// absent one (FSpec FR-154-AC-31).
     #[implements("FSpec-FR-154-AC-31")]
-    fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
+    fn expected_type(
+        &self,
+        written: &ValueType,
+        bounds: &[MemberBound],
+    ) -> Result<String, filament_exact::Stop> {
+        let (limits, storage) = (self.bounds(), self.storage());
         let types = self.scope.types();
-        let name = |key: &filament_exact::NodeKey| {
-            types.units().nominal_node(key).map_or_else(
-                || key.to_string(),
-                |node| node.declaration.qualified_declaration.join("::"),
-            )
+        let name = |key: &filament_exact::NodeKey| match types.units().nominal_node(key) {
+            Some(node) => Ok(node.declaration.qualified_declaration.join("::")),
+            None => key
+                .to_identity_text(limits, storage)
+                .map(|text| text.as_str().to_owned()),
         };
         let unit = match written {
-            ValueType::Quantity(unit) => crate::model::spelling::unit_spelling_by(unit, &name),
+            ValueType::Quantity(unit) => {
+                crate::model::spelling::unit_spelling_by(unit, &name, limits, storage)?
+            }
             _ => String::new(),
         };
-        let tightest = |upper: bool| {
-            bounds
-                .iter()
-                .filter(|bound| bound.upper == upper)
-                .reduce(|kept, bound| {
-                    if (bound.bound > kept.bound) == !upper {
-                        bound
-                    } else {
-                        kept
+        let tightest = |upper: bool| -> Result<Option<&Rational>, filament_exact::Stop> {
+            let mut kept: Option<&Rational> = None;
+            for bound in bounds.iter().filter(|bound| bound.upper == upper) {
+                let tighter = match kept {
+                    None => true,
+                    Some(current) => {
+                        let operator = if upper {
+                            OrderingOperator::Less
+                        } else {
+                            OrderingOperator::Greater
+                        };
+                        match filament_exact::order_numbers(
+                            operator,
+                            filament_exact::OrderedOperands::Rationals(&bound.bound, current),
+                            limits,
+                            storage,
+                        ) {
+                            filament_exact::Outcome::Completed(tighter) => tighter,
+                            filament_exact::Outcome::Stopped(stop) => return Err(stop),
+                        }
                     }
-                })
-                .map(|bound| &bound.bound)
+                };
+                if tighter {
+                    kept = Some(&bound.bound);
+                }
+            }
+            Ok(kept)
         };
-        crate::model::spelling::bounded_quantity_spelling(&unit, tightest(false), tightest(true))
+        crate::model::spelling::bounded_quantity_spelling(
+            &unit,
+            tightest(false)?,
+            tightest(true)?,
+            limits,
+            storage,
+        )
     }
 
     /// The magnitude of an exact constant quantity expression: literals under
     /// negation, addition, subtraction and scaling by a literal factor.
     /// `None` for any other expression. Walked on an explicit stack.
-    fn constant_magnitude(&self, root: NodeId) -> Option<Rational> {
+    fn constant_magnitude(
+        &self,
+        root: NodeId,
+        location: &Location,
+    ) -> Result<Option<Rational>, SemanticCheckRefusal> {
+        use filament_exact::{evaluate_rational_arithmetic, RationalArithmetic};
         enum Fold {
             Visit(NodeId),
             Negate,
             Combine(ArithmeticOperator),
         }
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let stopped = |stop| self.stopped(location, &stop);
         let mut pending = vec![Fold::Visit(root)];
         let mut held: Vec<Rational> = Vec::new();
         while let Some(step) = pending.pop() {
             match step {
-                Fold::Visit(id) => match &self.body.get(id)?.kind {
-                    NodeKind::Literal(CheckedLiteral(value)) => held.push(match value {
-                        Value::Quantity(quantity) => quantity.magnitude().clone(),
-                        Value::Integer(integer) => Rational::from_integer(integer.clone()),
-                        Value::Rational(rational) => rational.clone(),
-                        _ => return None,
-                    }),
-                    NodeKind::QuantityNegate(operand) => {
-                        pending.extend([Fold::Negate, Fold::Visit(*operand)]);
+                Fold::Visit(id) => {
+                    let Some(node) = self.body.get(id) else {
+                        return Ok(None);
+                    };
+                    match &node.kind {
+                        NodeKind::Literal(CheckedLiteral(value)) => held.push(match value {
+                            Value::Quantity(quantity) => quantity
+                                .magnitude()
+                                .checked_copy(bounds, storage)
+                                .map_err(stopped)?,
+                            Value::Integer(integer) => {
+                                Rational::from_parts(integer, &Integer::one(), bounds, storage)
+                                    .map_err(stopped)?
+                            }
+                            Value::Rational(rational) => {
+                                rational.checked_copy(bounds, storage).map_err(stopped)?
+                            }
+                            _ => return Ok(None),
+                        }),
+                        NodeKind::QuantityNegate(operand) => {
+                            pending.extend([Fold::Negate, Fold::Visit(*operand)]);
+                        }
+                        NodeKind::Quantity(
+                            operator @ (ArithmeticOperator::Add | ArithmeticOperator::Subtract),
+                            left,
+                            right,
+                        ) => pending.extend([
+                            Fold::Combine(*operator),
+                            Fold::Visit(*right),
+                            Fold::Visit(*left),
+                        ]),
+                        NodeKind::QuantityScale { quantity, factor } => pending.extend([
+                            Fold::Combine(ArithmeticOperator::Multiply),
+                            Fold::Visit(*factor),
+                            Fold::Visit(*quantity),
+                        ]),
+                        NodeKind::QuantityScaleDiv { quantity, factor } => pending.extend([
+                            Fold::Combine(ArithmeticOperator::Divide),
+                            Fold::Visit(*factor),
+                            Fold::Visit(*quantity),
+                        ]),
+                        _ => return Ok(None),
                     }
-                    NodeKind::Quantity(
-                        operator @ (ArithmeticOperator::Add | ArithmeticOperator::Subtract),
-                        left,
-                        right,
-                    ) => pending.extend([
-                        Fold::Combine(*operator),
-                        Fold::Visit(*right),
-                        Fold::Visit(*left),
-                    ]),
-                    NodeKind::QuantityScale { quantity, factor } => pending.extend([
-                        Fold::Combine(ArithmeticOperator::Multiply),
-                        Fold::Visit(*factor),
-                        Fold::Visit(*quantity),
-                    ]),
-                    NodeKind::QuantityScaleDiv { quantity, factor } => pending.extend([
-                        Fold::Combine(ArithmeticOperator::Divide),
-                        Fold::Visit(*factor),
-                        Fold::Visit(*quantity),
-                    ]),
-                    _ => return None,
-                },
+                }
                 Fold::Negate => {
-                    let operand = held.pop()?;
-                    held.push(operand.neg());
+                    let Some(operand) = held.pop() else {
+                        return Ok(None);
+                    };
+                    let negated = evaluate_rational_arithmetic(
+                        RationalArithmetic::Negate(&operand),
+                        None,
+                        bounds,
+                        storage,
+                    );
+                    held.push(self.completed(negated, location)?);
                 }
                 Fold::Combine(operator) => {
-                    let right = held.pop()?;
-                    let left = held.pop()?;
-                    held.push(match operator {
-                        ArithmeticOperator::Add => left.add(&right),
-                        ArithmeticOperator::Subtract => left.sub(&right),
-                        ArithmeticOperator::Multiply => left.mul(&right),
-                        ArithmeticOperator::Divide => left.div(&right)?,
-                    });
+                    let (Some(right), Some(left)) = (held.pop(), held.pop()) else {
+                        return Ok(None);
+                    };
+                    let operation = match operator {
+                        ArithmeticOperator::Add => RationalArithmetic::Add(&left, &right),
+                        ArithmeticOperator::Subtract => RationalArithmetic::Subtract(&left, &right),
+                        ArithmeticOperator::Multiply => RationalArithmetic::Multiply(&left, &right),
+                        ArithmeticOperator::Divide => RationalArithmetic::Divide(&left, &right),
+                    };
+                    match evaluate_rational_arithmetic(operation, None, bounds, storage) {
+                        filament_exact::Outcome::Completed(value) => held.push(value),
+                        // A zero divisor gives the expression no constant
+                        // magnitude.
+                        filament_exact::Outcome::Stopped(filament_exact::Stop::Semantic(_)) => {
+                            return Ok(None)
+                        }
+                        filament_exact::Outcome::Stopped(stop) => return Err(stopped(stop)),
+                    }
                 }
             }
         }
-        held.pop()
+        Ok(held.pop())
     }
 
     /// Start `goal`: a form with no operand to type is typed now; any other
@@ -1932,9 +2216,10 @@ impl<'a> Typer<'a> {
             })
             .nth(frame.selectors.len());
         if let Some((selector, at)) = next {
-            let expected = frame.owner.as_ref().and_then(|owner| {
-                self.clock_selector_type(owner, &frame.path, frame.selectors.len())
-            });
+            let expected = match frame.owner.as_ref() {
+                Some(owner) => self.clock_selector_type(owner, &frame.path, frame.selectors.len())?,
+                None => None,
+            };
             frames.push(Frame::ClockRef(frame));
             return Ok(Step::Descend(match expected {
                 Some(expected) => Goal::Expect(
@@ -2021,15 +2306,18 @@ impl<'a> Typer<'a> {
                 ValueType::Boolean,
                 &location,
             ),
-            ExprNode::Integer(value) => {
-                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, value) {
+            ExprNode::Integer(literal) => {
+                let value = literal
+                    .to_integer(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&location, &stop))?;
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, &value) {
                     return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
                 }
                 node(
-                    NodeKind::Literal(CheckedLiteral(Value::Integer(value.clone()))),
+                    NodeKind::Literal(CheckedLiteral(Value::Integer(value))),
                     // Integer literals retain their unbounded Integer type.
                     // A bounded expected type is represented by the explicit
                     // `numeric.narrow` coercion in the checked graph (FR-093),
@@ -2049,7 +2337,10 @@ impl<'a> Typer<'a> {
                 self.ieee_literal(IeeeWidth::Binary64, *bits, hint.as_deref(), &location)?
             }
             ExprNode::String(text) => node(
-                NodeKind::Literal(CheckedLiteral(Value::String(text.text().to_owned()))),
+                NodeKind::Literal(CheckedLiteral(
+                    Value::string(text.text(), self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(&location, &stop))?,
+                )),
                 ValueType::String,
                 &location,
             ),
@@ -2117,10 +2408,12 @@ impl<'a> Typer<'a> {
                     .hyper
                     .as_ref()
                     .and_then(|hyper| hyper.labels.get(&name.name))
-                    .cloned()
-                    .unwrap_or_default();
+                    .map_or("", String::as_str);
                 node(
-                    NodeKind::Literal(CheckedLiteral(Value::String(text))),
+                    NodeKind::Literal(CheckedLiteral(
+                        Value::string(text, self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(&location, &stop))?,
+                    )),
                     ValueType::String,
                     &location,
                 )
@@ -2138,9 +2431,14 @@ impl<'a> Typer<'a> {
                 &location,
             )?,
             ExprNode::Stutter if self.hyper.is_some() => node(
-                NodeKind::Literal(CheckedLiteral(Value::String(
-                    filament_checked::model::hyper::STUTTER_TEXT.to_owned(),
-                ))),
+                NodeKind::Literal(CheckedLiteral(
+                    Value::string(
+                        filament_checked::model::hyper::STUTTER_TEXT,
+                        self.bounds(),
+                        self.storage(),
+                    )
+                    .map_err(|stop| self.stopped(&location, &stop))?,
+                )),
                 ValueType::String,
                 &location,
             ),
@@ -2294,7 +2592,7 @@ impl<'a> Typer<'a> {
                 let operand = expression.at(*operand);
                 let operand_hint =
                     hint.clone()
-                        .filter(|each| match (each.as_ref(), operand.node()) {
+                        .filter(|each| match (&**each, operand.node()) {
                             (ValueType::Decimal(_), ExprNode::DecimalValue { .. }) => true,
                             (ValueType::Float(float), ExprNode::Float32(_)) => {
                                 float.width() == filament_exact::IeeeWidth::Binary32
@@ -2309,7 +2607,10 @@ impl<'a> Typer<'a> {
                 return Ok(Self::unary(Unary::Negate(hint), goal, location, frames));
             }
             ExprNode::Power { base, exponent } => {
-                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, exponent) {
+                let exponent = exponent
+                    .to_integer(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&location, &stop))?;
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, &exponent) {
                     return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
@@ -2317,7 +2618,7 @@ impl<'a> Typer<'a> {
                 }
                 let goal = Goal::Infer(expression.at(*base), None, location.child(0));
                 return Ok(Self::unary(
-                    Unary::Power(exponent.clone()),
+                    Unary::Power(exponent),
                     goal,
                     location,
                     frames,
@@ -2879,7 +3180,7 @@ impl<'a> Typer<'a> {
             return Err(ineligible(&location));
         }
         if !self.in_state_clause() {
-            if let Some(depth) = self.indexed_clock_place_selector_depth(expression) {
+            if let Some(depth) = self.indexed_clock_place_selector_depth(expression, &location)? {
                 let selector = (0..depth)
                     .fold(location.clone(), |at, _| at.child(0))
                     .child(1);
@@ -2906,7 +3207,7 @@ impl<'a> Typer<'a> {
                 self.observe_execution_field(execution, *slot, *member_span, &location);
                 return Ok(Step::Typed(node(
                     NodeKind::Local(*slot),
-                    value_type.clone(),
+                    self.copy_type(value_type, &location)?,
                     &location,
                 )));
             }
@@ -2921,7 +3222,7 @@ impl<'a> Typer<'a> {
                 self.observe_finite_field(execution, field, *member_span, &location);
                 return Ok(Step::Typed(node(
                     NodeKind::Local(*slot),
-                    value_type.clone(),
+                    self.copy_type(value_type, &location)?,
                     &location,
                 )));
             }
@@ -3494,7 +3795,8 @@ impl<'a> Typer<'a> {
                         }
                     )
                     && matches!(second.node(), ExprNode::Rational(..)))
-                .then(|| integer_slash_result_type(first))
+                .then(|| self.integer_slash_result_type(first, &first_location))
+                .transpose()?
                 .flatten()
                 .map(|value_type| Want::owned(value_type, self, &first_location))
                 .transpose()?;
@@ -3543,7 +3845,7 @@ impl<'a> Typer<'a> {
         }
         Ok(match peer {
             Some(peer)
-                if matches!(peer.as_ref(), ValueType::Float(_))
+                if matches!(&*peer, ValueType::Float(_))
                     && matches!(expression.node(), ExprNode::Integer(_)) =>
             {
                 // An exact integer literal is not a Float operand merely
@@ -3572,10 +3874,9 @@ impl<'a> Typer<'a> {
             divisor,
             dividend_range,
             divisor_range,
+            super::exact_ops::ExactOps::new(self.exec.bounds(), self.exec.storage()),
             || {
-                if self.cancel.is_some_and(Cancel::poll) {
-                    return Err(super::cancelled_refusal(location));
-                }
+                super::poll_cancel(self.cancel, location)?;
                 if let Some(context) = self.context.as_mut() {
                     if let Err(denied) = context.exec.charge_work(1) {
                         return Err(SemanticCheckRefusal {
@@ -3599,6 +3900,9 @@ impl<'a> Typer<'a> {
         match result {
             Ok(value_type) => Ok(value_type),
             Err(super::modulo_interval::ModuloRangeError::Refused(refusal)) => Err(refusal),
+            Err(super::modulo_interval::ModuloRangeError::Stopped(stop)) => {
+                Err(self.stopped(location, &stop))
+            }
             Err(super::modulo_interval::ModuloRangeError::Invariant(_)) => {
                 Err(SemanticCheckRefusal {
                     location: location.clone(),
@@ -3638,24 +3942,22 @@ impl<'a> Typer<'a> {
                     }
                 }
                 if matches!(&typed.value_type, ValueType::Text(_) | ValueType::String) {
-                    let source = typed.value_type.clone();
+                    let source = self.copy_type(&typed.value_type, &location)?;
                     let converted = self.convert(&target, typed, &location)?;
-                    let authored = EqualityOperand::converted(source.clone(), target.clone());
-                    let compared = EqualityOperand::typed(target.clone());
                     return Ok((
-                        TypedOperand {
-                            node: converted,
-                            authored,
-                            checked: compared.clone(),
-                            stored: compared,
-                            source_type: source,
-                            conversion_target: Some(target.clone()),
-                        },
+                        TypedOperand::converting(converted, source, OperandForm::Converted),
                         target,
                     ));
                 }
                 if matches!(&target, ValueType::Float(_))
-                    && !super::admits_equality_conversion(&typed.value_type, &target, &self.units)
+                    && !super::admits_equality_conversion(
+                        &typed.value_type,
+                        &target,
+                        &self.units,
+                        self.bounds(),
+                        self.storage(),
+                    )
+                    .map_err(|stop| self.stopped(&location, &stop))?
                 {
                     return Err(super::operand_mismatch(
                         &location,
@@ -3663,74 +3965,60 @@ impl<'a> Typer<'a> {
                             EqualityOperator::Equal => BinaryOperator::Equal,
                             EqualityOperator::NotEqual => BinaryOperator::NotEqual,
                         },
-                        typed.value_type.clone(),
+                        typed.value_type,
                         target,
                     ));
                 }
                 if matches!(typed.value_type, ValueType::Float(_)) {
-                    let source = typed.value_type.clone();
+                    let source = self.copy_type(&typed.value_type, &location)?;
                     let converted = self.convert(&target, typed, &location)?;
-                    let authored = EqualityOperand::converted(source.clone(), target.clone());
                     return Ok((
-                        TypedOperand {
-                            node: converted,
-                            authored,
-                            checked: EqualityOperand::typed(target.clone()),
-                            stored: EqualityOperand::typed(target.clone()),
-                            source_type: source,
-                            conversion_target: Some(target.clone()),
-                        },
+                        TypedOperand::converting(converted, source, OperandForm::Converted),
                         target,
                     ));
                 }
-                let source = typed.value_type.clone();
-                // A carried quantity is the quantity of its unit with a
-                // restricted carrier (FR-497), so the exact conversion the
-                // equality admits starts from that quantity.
-                let compared_source = match &source {
-                    ValueType::CarriedQuantity(carried) => {
-                        ValueType::Quantity(carried.unit().clone())
-                    }
-                    other => other.clone(),
-                };
-                let operand = EqualityOperand::converted(source.clone(), target.clone());
-                let compared = EqualityOperand::converted(compared_source, target.clone());
+                let source = self.copy_type(&typed.value_type, &location)?;
                 // A conversion that changes the type is its own typed node,
                 // so FR-093 lowers it as a `numeric.convert` operand and
                 // the equality compares at the converted type.
                 if source == target {
-                    let part = TypedOperand {
-                        node: typed,
-                        authored: operand.clone(),
-                        checked: operand.clone(),
-                        stored: operand,
-                        source_type: source,
-                        conversion_target: Some(target.clone()),
-                    };
-                    return Ok((part, target));
+                    return Ok((
+                        TypedOperand::converting(typed, source, OperandForm::Identity),
+                        target,
+                    ));
                 }
+                let operand = EqualityOperand::converted(
+                    self.copy_type(&source, &location)?,
+                    self.copy_type(&target, &location)?,
+                );
                 let node = node(
-                    NodeKind::ConvertScalar(operand.clone(), self.push(typed)),
-                    target.clone(),
+                    NodeKind::ConvertScalar(Arc::new(operand), self.push(typed)),
+                    self.copy_type(&target, &location)?,
                     &location,
                 );
-                let stored = EqualityOperand::typed(target.clone());
                 Ok((
-                    TypedOperand {
-                        node,
-                        authored: compared.clone(),
-                        checked: compared,
-                        stored,
-                        source_type: source,
-                        conversion_target: Some(target.clone()),
-                    },
+                    TypedOperand::converting(node, source, OperandForm::Scalar),
                     target,
                 ))
             }
             None => {
-                let value_type = typed.value_type.clone();
+                let value_type = self.copy_type(&typed.value_type, &typed.location)?;
                 Ok((TypedOperand::typed(typed), value_type))
             }
+        }
+    }
+
+    /// The source an exact equality conversion starts from: a carried
+    /// quantity is the quantity of its unit with a restricted carrier
+    /// (FR-497).
+    pub(super) fn compared_source(
+        &self,
+        source: &ValueType,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
+        match source {
+            ValueType::CarriedQuantity(carried) => Ok(ValueType::Quantity(carried.unit().clone())),
+            other => self.copy_type(other, location),
         }
     }
 
@@ -3755,7 +4043,7 @@ impl<'a> Typer<'a> {
                         location,
                     )));
                 }
-                let expected = frame.application.parameter(index);
+                let expected = frame.application.parameter(index, self, &location)?;
                 frames.push(Frame::Application(frame));
                 match expected {
                     Some(parameter) => Ok(Step::Descend(Goal::Expect(
@@ -4082,11 +4370,12 @@ impl<'a> Typer<'a> {
                         IllTypedCause::OperatorIneligible,
                     ));
                 }
-                let positions =
-                    self.scope
-                        .types()
-                        .composite(declaration.clone())
-                        .and_then(|declaration| match declaration.shape() {
+                let positions = self
+                    .scope
+                    .types()
+                    .composite(declaration, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&location, &stop))?
+                    .and_then(|declaration| match declaration.shape() {
                             filament_semantic_value::declaration::CompositeShape::Tuple(
                                 positions,
                             ) => Some(positions),
@@ -4118,7 +4407,7 @@ impl<'a> Typer<'a> {
                         IllTypedCause::OperatorIneligible,
                     ));
                 };
-                let value_type = positions[position].clone();
+                let value_type = self.copy_type(&positions[position], &location)?;
                 let declaration = declaration.clone();
                 Ok(Step::Typed(node(
                     NodeKind::TupleProject {
@@ -4157,7 +4446,7 @@ impl<'a> Typer<'a> {
                         ));
                     }
                 };
-                let value_type = collection.element().clone();
+                let value_type = self.copy_type(collection.element(), &location)?;
                 let collection_id = self.push(source);
                 frames.push(Frame::IndexPosition(
                     collection_id,
@@ -4260,7 +4549,7 @@ impl<'a> Typer<'a> {
                 let ValueType::Map(map_type) = &collection.value_type else {
                     return Err(mismatch(&location));
                 };
-                let value_type = map_type.values().clone();
+                let value_type = self.copy_type(map_type.values(), &location)?;
                 Ok(Step::Typed(node(
                     NodeKind::Index {
                         collection: self.push(collection),
@@ -4333,11 +4622,15 @@ impl<'a> Typer<'a> {
                 // parameter's is made explicit as the exact integer
                 // conversion, so the argument's type node is the
                 // parameter's.
-                let typed = match frame
-                    .order
-                    .get(frame.typed.len())
-                    .and_then(|index| frame.application.call_parameter(*index))
-                {
+                let parameter = match frame.order.get(frame.typed.len()) {
+                    Some(index) => {
+                        frame
+                            .application
+                            .call_parameter(*index, self, &typed.location)?
+                    }
+                    None => None,
+                };
+                let typed = match parameter {
                     Some(parameter)
                         if integer_widens(&typed.value_type, &parameter)
                             && !(parameter == ValueType::Integer
@@ -4348,7 +4641,9 @@ impl<'a> Typer<'a> {
                     }
                     _ => typed,
                 };
-                frame.argument_types.push(typed.value_type.clone());
+                frame
+                    .argument_types
+                    .push(self.copy_type(&typed.value_type, &typed.location)?);
                 frame.typed.push(self.push(typed));
                 self.application(frame, frames)
             }
@@ -4376,9 +4671,10 @@ impl<'a> Typer<'a> {
                             else {
                                 continue;
                             };
-                            if compare_keys(value, previous_value)
-                                == Some(std::cmp::Ordering::Equal)
-                            {
+                            let order =
+                                compare_keys(value, previous_value, self.bounds(), self.storage())
+                                    .map_err(|stop| self.stopped(&typed.location, &stop))?;
+                            if order == Some(std::cmp::Ordering::Equal) {
                                 return Err(refuse(
                                     &frame.location.child(index),
                                     CheckCause::DuplicateMapKey,
@@ -4490,10 +4786,10 @@ impl<'a> Typer<'a> {
             IfStage::Otherwise { condition, then } => {
                 let otherwise = typed;
                 let value_type = match branches {
-                    Branches::Expected(expected) => expected.into_type(),
+                    Branches::Expected(expected) => expected.into_type(self, &location)?,
                     Branches::Inferred(_) => {
                         if then.value_type == otherwise.value_type {
-                            then.value_type.clone()
+                            self.copy_type(&then.value_type, &location)?
                         } else if is_integer(&then.value_type) && is_integer(&otherwise.value_type)
                         {
                             match (self.static_range(&then), self.static_range(&otherwise)) {
@@ -4501,6 +4797,7 @@ impl<'a> Typer<'a> {
                                     Some((then_lower, then_upper)),
                                     Some((else_lower, else_upper)),
                                 ) => int_type(
+                                    self,
                                     then_lower.min(else_lower),
                                     then_upper.max(else_upper),
                                     &location,
@@ -4575,11 +4872,10 @@ impl<'a> Typer<'a> {
             None => {
                 let slot = self.bind_declared(
                     frame.name,
-                    frame
-                        .annotation
-                        .as_ref()
-                        .unwrap_or(&typed.value_type)
-                        .clone(),
+                    self.copy_type(
+                        frame.annotation.as_ref().unwrap_or(&typed.value_type),
+                        &typed.location,
+                    )?,
                     &frame.location,
                     LocalKind::Bound,
                     Some((&frame.location, 0)),
@@ -4607,8 +4903,8 @@ impl<'a> Typer<'a> {
                     self.admit_written(Some(value), bound, &bounds)?;
                 }
                 let value_type = match branches {
-                    Branches::Expected(expected) => expected.into_type(),
-                    Branches::Inferred(_) => body.value_type.clone(),
+                    Branches::Expected(expected) => expected.into_type(self, &body.location)?,
+                    Branches::Inferred(_) => self.copy_type(&body.value_type, &body.location)?,
                 };
                 Ok(Step::Typed(
                     node(
@@ -4660,7 +4956,7 @@ impl<'a> Typer<'a> {
                     .ok_or_else(|| case_fault(&frame.location, "case-arm-body-unexpected"))?;
                 self.unbind(open.binders.len());
                 if matches!(frame.branches, Branches::Inferred(_)) {
-                    arms.result = Some(case_result(arms.result.take(), &typed)?);
+                    arms.result = Some(case_result(self, arms.result.take(), &typed)?);
                 }
                 let body = self.push(typed);
                 let names = open
@@ -4699,9 +4995,10 @@ impl<'a> Typer<'a> {
             let mut binders = Vec::with_capacity(arm.binders.len());
             for (binder, value_type) in arm.binders.iter().zip(arms.builder.payload(member)) {
                 let ordinal = first_binder + binders.len();
+                let value_type = self.copy_type(value_type, &at)?;
                 binders.push(self.bind_declared(
                     &binder.name,
-                    value_type.clone(),
+                    value_type,
                     &at,
                     LocalKind::Bound,
                     Some((&frame.location, ordinal)),
@@ -4721,7 +5018,7 @@ impl<'a> Typer<'a> {
         } = *arms;
         let (scrutinee, declaration, arms) = builder.finish(&location)?;
         let value_type = match branches {
-            Branches::Expected(expected) => expected.into_type(),
+            Branches::Expected(expected) => expected.into_type(self, &location)?,
             // Only a union with no member has no arm body to infer from.
             Branches::Inferred(_) => result.ok_or_else(|| {
                 SemanticCheckRefusal::ill_typed(&location, IllTypedCause::AmbiguousLiteral)
@@ -4790,7 +5087,7 @@ impl<'a> Typer<'a> {
         match form {
             PeerForm::IntegerDivision { operator, pair } => match pair {
                 Pair::First(second, second_location) => {
-                    let peer = typed.value_type.clone();
+                    let peer = self.copy_type(&typed.value_type, &typed.location)?;
                     frames.push(Frame::Peer(Box::new(PeerFrame {
                         form: PeerForm::IntegerDivision {
                             operator,
@@ -4857,9 +5154,7 @@ impl<'a> Typer<'a> {
                                 let dividend = self.static_range(&left);
                                 let divisor = self.static_range(&right);
                                 let mut charge = || {
-                                    if self.cancel.is_some_and(filament_exact::Cancel::poll) {
-                                        return Err(super::cancelled_refusal(&location));
-                                    }
+                                    super::poll_cancel(self.cancel, &location)?;
                                     let denied = if let Some(context) = &mut self.context {
                                         context
                                             .exec
@@ -4869,9 +5164,9 @@ impl<'a> Typer<'a> {
                                     } else {
                                         self.integer_division_work =
                                             self.integer_division_work.saturating_add(1);
-                                        (self.integer_division_work > self.limits.work_budget())
+                                        (self.integer_division_work > self.exec.work_limit())
                                             .then_some((
-                                                self.limits.work_budget(),
+                                                self.exec.work_limit(),
                                                 u128::from(self.integer_division_work),
                                             ))
                                     };
@@ -4896,6 +5191,10 @@ impl<'a> Typer<'a> {
                                     selection.profile(),
                                     dividend,
                                     divisor,
+                                    super::exact_ops::ExactOps::new(
+                                        self.exec.bounds(),
+                                        self.exec.storage(),
+                                    ),
                                     &mut charge,
                                     &location,
                                 )?
@@ -4903,7 +5202,7 @@ impl<'a> Typer<'a> {
                                 None
                             };
                             match range {
-                                Some((lo, hi)) => int_type(lo, hi, &location)?,
+                                Some((lo, hi)) => int_type(self, lo, hi, &location)?,
                                 None => ValueType::Integer,
                             }
                         }
@@ -4928,7 +5227,7 @@ impl<'a> Typer<'a> {
                 pair,
             } => match pair {
                 Pair::First(second, second_location) => {
-                    let peer = typed.value_type.clone();
+                    let peer = self.copy_type(&typed.value_type, &typed.location)?;
                     // Only a literal takes its peer's domain (FR-495-AC-27): a nested
                     // Rational `+`, `-` or `*` keeps the domain its own operands give it.
                     let nested_rational = matches!(&peer, ValueType::Rational(_))
@@ -4948,8 +5247,10 @@ impl<'a> Typer<'a> {
                         ArithmeticOperator::Multiply | ArithmeticOperator::Divide
                     ) && matches!(&peer, ValueType::Quantity(_))
                     {
-                        let literal = exact_rational_literal_type(second)
-                            .or_else(|| exact_decimal_literal_type(second));
+                        let literal = match self.exact_rational_literal_type(second, &second_location)? {
+                            Some(literal) => Some(literal),
+                            None => self.exact_decimal_literal_type(second, &second_location)?,
+                        };
                         Some(Want::owned(
                             literal.unwrap_or(peer),
                             self,
@@ -4981,7 +5282,7 @@ impl<'a> Typer<'a> {
             },
             PeerForm::Ordering { operator, pair } => match pair {
                 Pair::First(second, second_location) => {
-                    let peer = typed.value_type.clone();
+                    let peer = self.copy_type(&typed.value_type, &typed.location)?;
                     frames.push(Frame::Peer(Box::new(PeerFrame {
                         form: PeerForm::Ordering {
                             operator,
@@ -5031,7 +5332,7 @@ impl<'a> Typer<'a> {
                     Pair::Second(first) => {
                         let (mut left, mut right) = ordered(right_first, first, typed);
                         (left, right) = self.admit_sum_into_peer(left, right)?;
-                        self.annotate_equality_range_context(&mut left, &mut right);
+                        self.annotate_equality_range_context(&mut left, &mut right)?;
                         self.equality(operator, left, right, &location)
                             .map(Step::Typed)
                     }
@@ -5053,57 +5354,79 @@ impl<'a> Typer<'a> {
         let is_sum = |part: &TypedOperand| {
             part.node.value_type == ValueType::Integer
                 && matches!(part.node.kind, NodeKind::Arithmetic(..))
-                && part.checked.target().is_none()
+                && !part.checks_a_conversion()
         };
-        let interval = |part: &TypedOperand| match &part.node.value_type {
-            ValueType::Int(_) if part.checked.target().is_none() => {
-                Some(part.node.value_type.clone())
-            }
-            _ => None,
+        let interval = |typer: &Self, part: &TypedOperand| match &part.node.value_type {
+            ValueType::Int(_) if !part.checks_a_conversion() => typer
+                .copy_type(&part.node.value_type, &part.node.location)
+                .map(Some),
+            _ => Ok(None),
         };
         let admit = |typer: &mut Self, sum: TypedOperand, into: &ValueType| {
             typer.coerce(sum.node, into).map(TypedOperand::typed)
         };
-        if let (true, Some(into)) = (is_sum(&right), interval(&left)) {
-            let right = admit(self, right, &into)?;
-            return Ok((left, right));
+        if is_sum(&right) {
+            if let Some(into) = interval(self, &left)? {
+                let right = admit(self, right, &into)?;
+                return Ok((left, right));
+            }
         }
-        if let (true, Some(into)) = (is_sum(&left), interval(&right)) {
-            let left = admit(self, left, &into)?;
-            return Ok((left, right));
+        if is_sum(&left) {
+            if let Some(into) = interval(self, &right)? {
+                let left = admit(self, left, &into)?;
+                return Ok((left, right));
+            }
         }
         Ok((left, right))
     }
 
-    fn annotate_equality_range_context(&self, left: &mut TypedOperand, right: &mut TypedOperand) {
-        if let Some(context) = self.equality_range_context(left, right) {
+    fn annotate_equality_range_context(
+        &self,
+        left: &mut TypedOperand,
+        right: &mut TypedOperand,
+    ) -> Result<(), SemanticCheckRefusal> {
+        if let Some(context) = self.equality_range_context(left, right)? {
             left.node.equality_range_context = Some(context);
-        } else if let Some(context) = self.equality_range_context(right, left) {
+        } else if let Some(context) = self.equality_range_context(right, left)? {
             right.node.equality_range_context = Some(context);
         }
+        Ok(())
     }
 
     fn equality_range_context(
         &self,
         arithmetic: &TypedOperand,
         peer: &TypedOperand,
-    ) -> Option<super::super::ir::EqualityRangeContext> {
+    ) -> Result<Option<super::super::ir::EqualityRangeContext>, SemanticCheckRefusal> {
         let NodeKind::Coerce(operand, _) = &arithmetic.node.kind else {
-            return None;
+            return Ok(None);
         };
-        let NodeKind::Arithmetic(..) = &self.body.get(*operand)?.kind else {
-            return None;
+        let Some(NodeKind::Arithmetic(..)) = self.body.get(*operand).map(|node| &node.kind) else {
+            return Ok(None);
         };
         let NodeKind::Local(slot) = &peer.node.kind else {
-            return None;
+            return Ok(None);
         };
         let ValueType::Int(interval) = &peer.node.value_type else {
-            return None;
+            return Ok(None);
         };
-        Some(super::super::ir::EqualityRangeContext {
-            expected: format!("Int[{}, {}]", interval.lower(), interval.upper()),
-            operand: self.slot_names.get(*slot)?.clone(),
-        })
+        let Some(operand) = self.slot_names.get(*slot) else {
+            return Ok(None);
+        };
+        let location = &peer.node.location;
+        let render = |value: &Integer| {
+            value
+                .to_decimal_text(self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))
+        };
+        Ok(Some(super::super::ir::EqualityRangeContext {
+            expected: format!(
+                "Int[{}, {}]",
+                render(interval.lower())?,
+                render(interval.upper())?
+            ),
+            operand: operand.clone(),
+        }))
     }
 
     fn accept_unary(
@@ -5134,7 +5457,7 @@ impl<'a> Typer<'a> {
                 let ValueType::Option(payload) = &operand.value_type else {
                     return Err(mismatch(&location));
                 };
-                let payload = ValueType::clone(payload);
+                let payload = self.copy_type(payload.payload(), &location)?;
                 Ok(node(
                     NodeKind::Value(self.push(operand)),
                     payload,
@@ -5143,29 +5466,30 @@ impl<'a> Typer<'a> {
             }
             Unary::OptionSome(payload_hint) => {
                 let operand = if let Some(ref expected) = payload_hint {
-                    if &operand.value_type == expected.as_ref() {
+                    if operand.value_type == **expected {
                         operand
                     } else if let (
                         NodeKind::Literal(CheckedLiteral(Value::Integer(value))),
                         ValueType::Int(interval),
-                    ) = (&operand.kind, expected.as_ref())
+                    ) = (&operand.kind, &**expected)
                     {
-                        if !interval.contains(value) {
+                        let member = super::exact_ops::ExactOps::new(self.bounds(), self.storage())
+                            .contains(interval, value)
+                            .map_err(|stop| self.stopped(&location, &stop))?;
+                        if !member {
                             return Err(mismatch(&location));
                         }
-                        self.coerce(operand, expected.as_ref())?
+                        self.coerce(operand, expected)?
                     } else {
                         return Err(mismatch(&location));
                     }
                 } else {
                     operand
                 };
-                let value_type = ValueType::Option(Arc::new(
-                    payload_hint
-                        .as_deref()
-                        .cloned()
-                        .unwrap_or_else(|| operand.value_type.clone()),
-                ));
+                let payload =
+                    self.copy_type(payload_hint.as_deref().unwrap_or(&operand.value_type), &location)?;
+                let value_type = ValueType::option(payload, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&location, &stop))?;
                 Ok(node(
                     NodeKind::OptionSome(self.push(operand)),
                     value_type,
@@ -5174,7 +5498,7 @@ impl<'a> Typer<'a> {
             }
             Unary::Deref => Err(mismatch(&location)),
             Unary::Pre => {
-                let value_type = operand.value_type.clone();
+                let value_type = self.copy_type(&operand.value_type, &location)?;
                 Ok(node(
                     NodeKind::Pre(self.push(operand)),
                     value_type,
@@ -5188,6 +5512,7 @@ impl<'a> Typer<'a> {
                 // bounded by the text type's own bounds.
                 let value_type = if let ValueType::Text(text) = &operand.value_type {
                     int_type(
+                        self,
                         Integer::from(text.min()),
                         Integer::from(text.max()),
                         &location,
@@ -5199,12 +5524,20 @@ impl<'a> Typer<'a> {
                     ValueType::Integer
                 };
                 let sized = node(NodeKind::Size(self.push(operand)), value_type, &location);
-                match target.as_ref() {
-                    Some(ValueType::Int(target)) => Ok(node(
-                        NodeKind::Coerce(self.push(sized), target.clone()),
-                        ValueType::Int(target.clone()),
-                        &location,
-                    )),
+                match target {
+                    Some(target @ ValueType::Int(_)) => {
+                        let ValueType::Int(interval) = &target else {
+                            return Err(mismatch(&location));
+                        };
+                        let coerced = interval
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(&location, &stop))?;
+                        Ok(node(
+                            NodeKind::Coerce(self.push(sized), coerced),
+                            target,
+                            &location,
+                        ))
+                    }
                     Some(ValueType::Integer) | None => Ok(sized),
                     Some(_) => Err(mismatch(&location)),
                 }
@@ -5426,7 +5759,8 @@ impl<'a> Typer<'a> {
                 let value_type = match value_type {
                     Some(value_type) => value_type,
                     None => {
-                        step_sum_total(&body.value_type).ok_or_else(|| mismatch(&body.location))?
+                        step_sum_total(self, &body.value_type, &body.location)?
+                            .ok_or_else(|| mismatch(&body.location))?
                     }
                 };
                 if matches!(value_type, ValueType::Float(_)) && self.scope.ieee_profile.is_none() {
@@ -5479,15 +5813,21 @@ impl<'a> Typer<'a> {
         let population = self
             .population_named(name)
             .ok_or_else(|| refuse(location, CheckCause::MissingName(name.to_owned())))?;
+        let value_type = ValueType::collection(
+            CollectionType::new(
+                CollectionKind::Set,
+                ValueType::Reference(population.member.clone()),
+                None,
+            ),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))?;
         Ok(node(
             NodeKind::PopulationObjects {
                 population: population.key.clone(),
             },
-            ValueType::collection(CollectionType::new(
-                CollectionKind::Set,
-                ValueType::Reference(population.member.clone()),
-                None,
-            )),
+            value_type,
             location,
         ))
     }
@@ -5777,7 +6117,7 @@ impl<'a> Typer<'a> {
             PopulationForm::Count => {
                 let value_type = match (named, maximum) {
                     (true, Some(maximum)) => {
-                        int_type(Integer::zero(), Integer::from(maximum), location)?
+                        int_type(self, Integer::zero(), Integer::from(maximum), location)?
                     }
                     _ => ValueType::Integer,
                 };
@@ -5813,7 +6153,7 @@ impl<'a> Typer<'a> {
                         (source, guarded)
                     }
                     (Some(condition), _) => {
-                        let filtered = source.value_type.clone();
+                        let filtered = self.copy_type(&source.value_type, location)?;
                         (
                             query(self, Visit::Filter, source, condition, filtered)?,
                             body,
@@ -5831,23 +6171,27 @@ impl<'a> Typer<'a> {
                     let value_type = if is_integer(&body.value_type) {
                         match (named, maximum, self.static_range(&body)) {
                             (true, Some(maximum), Some((low, high))) => {
+                                let ops = super::exact_ops::ExactOps::new(self.bounds(), self.storage());
+                                let stopped = |stop| self.stopped(location, &stop);
                                 let count = Integer::from(maximum);
-                                let product_low = count.mul(&low);
-                                let product_high = count.mul(&high);
+                                let zero = Integer::zero();
+                                let product_low = ops.mul(&count, &low).map_err(stopped)?;
+                                let product_high = ops.mul(&count, &high).map_err(stopped)?;
                                 int_type(
-                                    product_low.min(Integer::zero()),
-                                    product_high.max(Integer::zero()),
+                                    self,
+                                    ops.min(&product_low, &zero).map_err(stopped)?,
+                                    ops.max(&product_high, &zero).map_err(stopped)?,
                                     location,
                                 )?
                             }
                             _ => ValueType::Integer,
                         }
                     } else {
-                        body.value_type.clone()
+                        self.copy_type(&body.value_type, location)?
                     };
                     query(self, Visit::Sum, source, body, value_type)
                 } else {
-                    let value_type = body.value_type.clone();
+                    let value_type = self.copy_type(&body.value_type, location)?;
                     query(self, Visit::Only, source, body, value_type)
                 }
             }
@@ -5884,7 +6228,7 @@ impl<'a> Typer<'a> {
                 )?;
                 let slot = self.bind_declared(
                     frame.binder,
-                    binder_type.clone(),
+                    self.copy_type(&binder_type, &frame.location)?,
                     &frame.location,
                     LocalKind::Bound,
                     Some((&frame.location, 0)),
@@ -5913,11 +6257,16 @@ impl<'a> Typer<'a> {
                 let bound = maximum
                     .map(|maximum| super::bound(0, maximum, &location))
                     .transpose()?;
-                let value_type = ValueType::collection(CollectionType::new(
-                    CollectionKind::Sequence,
-                    typed.value_type.clone(),
-                    bound,
-                ));
+                let value_type = ValueType::collection(
+                    CollectionType::new(
+                        CollectionKind::Sequence,
+                        self.copy_type(&typed.value_type, &location)?,
+                        bound,
+                    ),
+                    self.bounds(),
+                    self.storage(),
+                )
+                .map_err(|stop| self.stopped(&location, &stop))?;
                 self.check_declared_type(&value_type, &location)?;
                 Ok(Step::Typed(
                     node(

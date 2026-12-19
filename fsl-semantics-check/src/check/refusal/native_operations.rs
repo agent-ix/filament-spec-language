@@ -119,6 +119,7 @@ CheckCause::UnsupportedFeature{loci loci_left loci_right (leaf),},
 }
 tuples {
 CheckCause::TypeCheckStorage(f0 f0_left f0_right (leaf),),
+CheckCause::Stopped(f0 f0_left f0_right (leaf),),
 CheckCause::ProfileProhibitedOperator(f0 f0_left f0_right (leaf),),
 CheckCause::StateModel(f0 f0_left f0_right (node StateModelRefusal edge),),
 CheckCause::TypeInvariant(f0 f0_left f0_right (node TypeInvariantRefusal edge),),

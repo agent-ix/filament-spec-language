@@ -2,61 +2,84 @@
 //! FR-495: exact quotient corners and metered remainder quotient runs.
 
 use filament_checked::node::IntegerDivisionOperator;
-use filament_exact::{DivisionProfile, Integer, NonZeroInteger};
+use filament_exact::{DivisionProfile, Integer, OrderingOperator, Stop};
 use filament_semantic_value::location::ExpressionLocation;
 
+use super::exact_ops::ExactOps;
 use super::{refuse, CheckCause, SemanticCheckRefusal};
 use crate::check::ir::IntegerRange;
 
 type Charge<'a> = &'a mut dyn FnMut() -> Result<(), SemanticCheckRefusal>;
 
-fn quotient(
-    a: &Integer,
-    b: &Integer,
-    law: DivisionProfile,
-    at: &ExpressionLocation,
-) -> Result<Integer, SemanticCheckRefusal> {
-    let divisor =
-        NonZeroInteger::try_from(b).map_err(|_| refuse(at, CheckCause::UnrepresentableBound))?;
-    let (q, r) = match law {
-        DivisionProfile::Truncating => a.div_rem_truncating(divisor),
-        DivisionProfile::Floor | DivisionProfile::Euclidean => a.div_mod_floor(divisor),
-    };
-    Ok(if law == DivisionProfile::Euclidean && r.is_negative() {
-        q.add(&Integer::one())
-    } else {
-        q
-    })
+/// The arithmetic of one derivation: its kernel operations and the location
+/// a stop of one is refused at.
+#[derive(Clone, Copy)]
+struct Derivation<'a> {
+    ops: ExactOps<'a>,
+    at: &'a ExpressionLocation,
 }
 
-fn hull(left: IntegerRange, right: IntegerRange) -> IntegerRange {
-    (left.0.min(right.0), left.1.max(right.1))
-}
+impl Derivation<'_> {
+    fn stopped(self, stop: Stop) -> SemanticCheckRefusal {
+        crate::check::stage_exec::stop_refusal(self.at, &stop)
+    }
 
-fn negated((lo, hi): IntegerRange) -> IntegerRange {
-    (hi.neg(), lo.neg())
-}
+    fn quotient(
+        self,
+        a: &Integer,
+        b: &Integer,
+        law: DivisionProfile,
+    ) -> Result<Integer, SemanticCheckRefusal> {
+        if b.is_zero() {
+            return Err(refuse(self.at, CheckCause::UnrepresentableBound));
+        }
+        self.ops
+            .quotient(law, a, b)
+            .map_err(|stop| self.stopped(stop))
+    }
 
-fn euclidean(
-    (a, b): &IntegerRange,
-    (lower, upper): &IntegerRange,
-    charge: Charge<'_>,
-    at: &ExpressionLocation,
-) -> Result<IntegerRange, SemanticCheckRefusal> {
-    super::modulo_interval::exact_interval(a, b, lower, upper, charge).map_err(
-        |error| match error {
-            super::modulo_interval::ModuloRangeError::Refused(refusal) => refusal,
-            super::modulo_interval::ModuloRangeError::Invariant(_) => refuse(
-                at,
-                CheckCause::InternalFault(Box::new(crate::check::refusal::KeyFault::StageFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "check.integer-division",
-                        "range-invariant",
-                    ),
-                ))),
-            ),
-        },
-    )
+    fn hull(
+        self,
+        left: IntegerRange,
+        right: IntegerRange,
+    ) -> Result<IntegerRange, SemanticCheckRefusal> {
+        Ok((
+            self.ops.min(&left.0, &right.0).map_err(|stop| self.stopped(stop))?,
+            self.ops.max(&left.1, &right.1).map_err(|stop| self.stopped(stop))?,
+        ))
+    }
+
+    fn negated(self, (lo, hi): &IntegerRange) -> Result<IntegerRange, SemanticCheckRefusal> {
+        Ok((
+            self.ops.neg(hi).map_err(|stop| self.stopped(stop))?,
+            self.ops.neg(lo).map_err(|stop| self.stopped(stop))?,
+        ))
+    }
+
+    fn euclidean(
+        self,
+        (a, b): &IntegerRange,
+        (lower, upper): &IntegerRange,
+        charge: Charge<'_>,
+    ) -> Result<IntegerRange, SemanticCheckRefusal> {
+        super::modulo_interval::exact_interval(self.ops, a, b, lower, upper, charge).map_err(
+            |error| match error {
+                super::modulo_interval::ModuloRangeError::Refused(refusal) => refusal,
+                super::modulo_interval::ModuloRangeError::Stopped(stop) => self.stopped(stop),
+                super::modulo_interval::ModuloRangeError::Invariant(_) => refuse(
+                    self.at,
+                    CheckCause::InternalFault(Box::new(
+                        crate::check::refusal::KeyFault::StageFault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "check.integer-division",
+                                "range-invariant",
+                            ),
+                        ),
+                    )),
+                ),
+            },
+        )
+    }
 }
 
 /// Exact finite `div`/`rem` result interval, or no finite interval.
@@ -65,9 +88,12 @@ pub(super) fn infer(
     law: DivisionProfile,
     dividend: Option<IntegerRange>,
     divisor: Option<IntegerRange>,
+    ops: ExactOps<'_>,
     charge: Charge<'_>,
     at: &ExpressionLocation,
 ) -> Result<Option<IntegerRange>, SemanticCheckRefusal> {
+    let derivation = Derivation { ops, at };
+    let stopped = |stop| derivation.stopped(stop);
     let zero = Integer::zero();
     let one = Integer::one();
     if dividend
@@ -76,27 +102,33 @@ pub(super) fn infer(
         && operator == IntegerDivisionOperator::Rem
     {
         charge()?;
-        return Ok(Some((zero.clone(), zero)));
+        return Ok(Some((Integer::zero(), zero)));
     }
     let Some((lo, hi)) = divisor else {
         charge()?;
         if operator == IntegerDivisionOperator::Div {
             if let Some((a, b)) = &dividend {
-                let cutoff = a.abs().max(b.abs()).add(&one);
+                let magnitude = ops
+                    .max(&ops.abs(a).map_err(stopped)?, &ops.abs(b).map_err(stopped)?)
+                    .map_err(stopped)?;
+                let cutoff = ops.add(&magnitude, &one).map_err(stopped)?;
+                let negative = ops.neg(&cutoff).map_err(stopped)?;
                 return infer(
                     operator,
                     law,
                     dividend,
-                    Some((cutoff.neg(), cutoff)),
+                    Some((negative, cutoff)),
+                    ops,
                     charge,
                     at,
                 );
             }
         }
         return Ok(match (operator, law, dividend) {
-            (IntegerDivisionOperator::Rem, DivisionProfile::Truncating, Some((a, b))) => {
-                Some((a.min(zero.clone()), b.max(zero)))
-            }
+            (IntegerDivisionOperator::Rem, DivisionProfile::Truncating, Some((a, b))) => Some((
+                ops.min(&a, &zero).map_err(stopped)?,
+                ops.max(&b, &zero).map_err(stopped)?,
+            )),
             (IntegerDivisionOperator::Rem, DivisionProfile::Euclidean, Some((a, b)))
                 if !a.is_negative() =>
             {
@@ -105,12 +137,22 @@ pub(super) fn infer(
             _ => None,
         });
     };
+    let minus_one = ops.neg(&one).map_err(stopped)?;
     let mut signs = Vec::new();
     if lo.is_negative() {
-        signs.push((lo.clone(), hi.clone().min(one.neg())));
+        signs.push((
+            ops.copy(&lo).map_err(stopped)?,
+            ops.min(&hi, &minus_one).map_err(stopped)?,
+        ));
     }
-    if hi > zero {
-        signs.push((lo.clone().max(one.clone()), hi.clone()));
+    if ops
+        .holds(&hi, OrderingOperator::Greater, &zero)
+        .map_err(stopped)?
+    {
+        signs.push((
+            ops.max(&lo, &one).map_err(stopped)?,
+            ops.copy(&hi).map_err(stopped)?,
+        ));
     }
     if signs.is_empty() {
         return Ok(None);
@@ -120,76 +162,108 @@ pub(super) fn infer(
             return Ok(None);
         }
         charge()?;
-        let magnitude = lo.abs().max(hi.abs()).sub(&one);
+        let lo_abs = ops.abs(&lo).map_err(stopped)?;
+        let hi_abs = ops.abs(&hi).map_err(stopped)?;
+        let magnitude = ops
+            .sub(&ops.max(&lo_abs, &hi_abs).map_err(stopped)?, &one)
+            .map_err(stopped)?;
         return Ok(Some(match law {
             DivisionProfile::Euclidean => (zero, magnitude),
-            DivisionProfile::Truncating => (magnitude.neg(), magnitude),
+            DivisionProfile::Truncating => (ops.neg(&magnitude).map_err(stopped)?, magnitude),
             DivisionProfile::Floor => (
                 if lo.is_negative() {
-                    lo.abs().sub(&one).neg()
+                    ops.neg(&ops.sub(&lo_abs, &one).map_err(stopped)?)
+                        .map_err(stopped)?
                 } else {
-                    zero.clone()
+                    Integer::zero()
                 },
-                if hi > zero { hi.sub(&one) } else { zero },
+                if ops
+                    .holds(&hi, OrderingOperator::Greater, &zero)
+                    .map_err(stopped)?
+                {
+                    ops.sub(&hi, &one).map_err(stopped)?
+                } else {
+                    zero
+                },
             ),
         }));
     };
-    let mut result = None;
+    let mut result: Option<IntegerRange> = None;
     for (lo, hi) in signs {
         let found = match operator {
             IntegerDivisionOperator::Div => {
                 charge()?;
-                let mut values = Vec::with_capacity(4);
+                let mut minimum: Option<Integer> = None;
+                let mut maximum: Option<Integer> = None;
                 for a in [&dividend.0, &dividend.1] {
                     for b in [&lo, &hi] {
-                        values.push(quotient(a, b, law, at)?);
+                        let value = derivation.quotient(a, b, law)?;
+                        minimum = Some(match minimum {
+                            Some(current) => ops.min(&current, &value).map_err(stopped)?,
+                            None => ops.copy(&value).map_err(stopped)?,
+                        });
+                        maximum = Some(match maximum {
+                            Some(current) => ops.max(&current, &value).map_err(stopped)?,
+                            None => value,
+                        });
                     }
                 }
-                let minimum = values
-                    .iter()
-                    .min()
-                    .cloned()
-                    .ok_or_else(|| refuse(at, CheckCause::UnrepresentableBound))?;
-                let maximum = values
-                    .into_iter()
-                    .max()
-                    .ok_or_else(|| refuse(at, CheckCause::UnrepresentableBound))?;
+                let (Some(minimum), Some(maximum)) = (minimum, maximum) else {
+                    return Err(refuse(at, CheckCause::UnrepresentableBound));
+                };
                 (minimum, maximum)
             }
             IntegerDivisionOperator::Rem => {
-                let magnitudes = (lo.abs().min(hi.abs()), lo.abs().max(hi.abs()));
+                let lo_abs = ops.abs(&lo).map_err(stopped)?;
+                let hi_abs = ops.abs(&hi).map_err(stopped)?;
+                let magnitudes = (
+                    ops.min(&lo_abs, &hi_abs).map_err(stopped)?,
+                    ops.max(&lo_abs, &hi_abs).map_err(stopped)?,
+                );
                 match law {
-                    DivisionProfile::Euclidean => euclidean(&dividend, &magnitudes, charge, at)?,
-                    DivisionProfile::Floor if lo.is_negative() => negated(euclidean(
-                        &negated(dividend.clone()),
-                        &magnitudes,
-                        charge,
-                        at,
-                    )?),
-                    DivisionProfile::Floor => euclidean(&dividend, &magnitudes, charge, at)?,
-                    DivisionProfile::Truncating if dividend.1.is_negative() => negated(euclidean(
-                        &negated(dividend.clone()),
-                        &magnitudes,
-                        charge,
-                        at,
-                    )?),
-                    DivisionProfile::Truncating if !dividend.0.is_negative() => {
-                        euclidean(&dividend, &magnitudes, charge, at)?
+                    DivisionProfile::Euclidean => {
+                        derivation.euclidean(&dividend, &magnitudes, charge)?
                     }
-                    DivisionProfile::Truncating => hull(
-                        negated(euclidean(
-                            &(zero.clone(), dividend.0.neg()),
+                    DivisionProfile::Floor if lo.is_negative() => derivation.negated(
+                        &derivation.euclidean(
+                            &derivation.negated(&dividend)?,
                             &magnitudes,
                             charge,
-                            at,
-                        )?),
-                        euclidean(&(zero.clone(), dividend.1.clone()), &magnitudes, charge, at)?,
-                    ),
+                        )?,
+                    )?,
+                    DivisionProfile::Floor => {
+                        derivation.euclidean(&dividend, &magnitudes, charge)?
+                    }
+                    DivisionProfile::Truncating if dividend.1.is_negative() => derivation
+                        .negated(&derivation.euclidean(
+                            &derivation.negated(&dividend)?,
+                            &magnitudes,
+                            charge,
+                        )?)?,
+                    DivisionProfile::Truncating if !dividend.0.is_negative() => {
+                        derivation.euclidean(&dividend, &magnitudes, charge)?
+                    }
+                    DivisionProfile::Truncating => {
+                        let negative = derivation.negated(&derivation.euclidean(
+                            &(Integer::zero(), ops.neg(&dividend.0).map_err(stopped)?),
+                            &magnitudes,
+                            charge,
+                        )?)?;
+                        let positive = derivation.euclidean(
+                            &(Integer::zero(), ops.copy(&dividend.1).map_err(stopped)?),
+                            &magnitudes,
+                            charge,
+                        )?;
+                        derivation.hull(negative, positive)?
+                    }
                 }
             }
             IntegerDivisionOperator::Mod => return Ok(None),
         };
-        result = Some(result.map_or(found.clone(), |previous| hull(previous, found)));
+        result = Some(match result {
+            Some(previous) => derivation.hull(previous, found)?,
+            None => found,
+        });
     }
     Ok(result)
 }
@@ -239,6 +313,7 @@ mod tests {
                                     law,
                                     Some((Integer::from(a), Integer::from(b))),
                                     Some((Integer::from(l), Integer::from(u))),
+                                    ExactOps::new(exec.bounds(), exec.storage()),
                                     &mut || Ok(()),
                                     &at,
                                 )
@@ -268,7 +343,12 @@ mod tests {
                                 assert_eq!(
                                     found,
                                     (
-                                        values.iter().min().unwrap().clone(),
+                                        values
+                                            .iter()
+                                            .min()
+                                            .unwrap()
+                                            .checked_copy(exec.bounds(), exec.storage())
+                                            .unwrap(),
                                         values.into_iter().max().unwrap()
                                     ),
                                     "{law:?} {operator:?}: [{a},{b}] by [{l},{u}]"

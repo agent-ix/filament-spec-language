@@ -1144,9 +1144,7 @@ impl Pass<'_, '_> {
         let ceiling = self.input.limits.rational_bits();
         let mut total = Rational::from_integer(filament_exact::Integer::zero());
         for (_, weight) in &support {
-            if self.input.cancel.poll() {
-                return Err(super::super::check::cancelled_refusal(&location));
-            }
+            super::super::check::poll_cancel(Some(&self.input.cancel), &location)?;
             total = total.add(weight);
             let bits = total.max_part_bits();
             if bits > ceiling {
@@ -1159,9 +1157,7 @@ impl Pass<'_, '_> {
         support
             .into_iter()
             .map(|(value, weight)| {
-                if self.input.cancel.poll() {
-                    return Err(super::super::check::cancelled_refusal(&location));
-                }
+                super::super::check::poll_cancel(Some(&self.input.cancel), &location)?;
                 // `total` is a sum of positive weights, so it is not zero.
                 let probability = weight.div(&total).ok_or_else(|| {
                     fault(location.clone(), "probabilistic-weight-sum-is-nonzero")
