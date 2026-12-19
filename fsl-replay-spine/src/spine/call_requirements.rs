@@ -10,7 +10,9 @@
 //! `fsl_replay` root and never names [`crate::spine`] (FR-060 T12-A).
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{planned_equality, Meter, Outcome, Value};
+use filament_exact::{planned_equality, Outcome, Stop, Value};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
@@ -20,7 +22,7 @@ use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use crate::spine::{default_accounting, Call, CallArgument, CallOutcome, RunRefusal, RunRequest};
+use crate::spine::{Call, CallArgument, CallOutcome, RunRefusal, RunRequest};
 
 /// One requirement item of the selected call: the record's occurrence key and
 /// the item's request index (FR-075), the position of the key in the
@@ -90,21 +92,30 @@ impl CallRequirements {
     /// in (FR-395 "Selected call"). Values compare by the kernel's value
     /// equality, and populations by their id, so a call is the same call as
     /// itself whatever its argument kinds.
-    pub fn same_call(&self, other: &Self) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The stop record when a cancellation, deadline or bound stopped an
+    /// equality before it decided: a stopped comparison says nothing about
+    /// whether the calls are the same.
+    pub fn same_call(&self, other: &Self, exec: &Exec) -> Result<bool, Box<StopRecord>> {
         if self.function != other.function || self.arguments.len() != other.arguments.len() {
-            return false;
+            return Ok(false);
         }
-        self.arguments.iter().all(|argument| {
+        for argument in &self.arguments {
             let mut named = other
                 .arguments
                 .iter()
                 .filter(|candidate| candidate.parameter == argument.parameter);
-            matches!(
-                (named.next(), named.next()),
-                (Some(candidate), None)
-                    if same_value(&argument.value, &candidate.value)
-            )
-        })
+            let same = match (named.next(), named.next()) {
+                (Some(candidate), None) => same_value(&argument.value, &candidate.value, exec)?,
+                _ => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -140,14 +151,18 @@ impl CallRequirementsExt for CallRequirements {
 
 /// Whether two argument values are equal: a population by its id (the
 /// kernel's equality refuses a population pair), any other value by the
-/// kernel's planned equality under unlimited accounting.
-fn same_value(left: &Value, right: &Value) -> bool {
+/// kernel's planned equality under the route's bounds.
+fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Box<StopRecord>> {
     match (left, right) {
-        (Value::Population(left), Value::Population(right)) => left == right,
-        _ => matches!(
-            planned_equality(left, right, &mut Meter::new(default_accounting(u64::MAX))),
-            Outcome::Completed(true)
-        ),
+        (Value::Population(left), Value::Population(right)) => Ok(left == right),
+        _ => match planned_equality(left, right, exec.bounds(), exec.storage().budget()) {
+            Outcome::Completed(equal) => Ok(equal),
+            Outcome::Stopped(Stop::Semantic(_)) => Ok(false),
+            Outcome::Stopped(stop) => match exec.stop_record(stop) {
+                Ok(record) => Err(record),
+                Err(_) => Ok(false),
+            },
+        },
     }
 }
 

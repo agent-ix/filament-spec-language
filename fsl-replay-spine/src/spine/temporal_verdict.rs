@@ -79,9 +79,10 @@ pub enum TemporalVerdict {
         /// The first constraint of the checked fairness set.
         constraint: filament_semantic_value::fairness::FairnessConstraint,
     },
-    /// The work budget ran out; no truth value (ADR-014 TR-5).
-    Incomplete(filament_exact::Incomplete),
-    /// A family semantic-incomplete cause, distinct from meter exhaustion.
+    /// A bound, the deadline or a cancellation stopped the evaluation; no
+    /// truth value (ADR-014 TR-5).
+    Incomplete(Box<fsl_foundation::stop_record::StopRecord>),
+    /// A family semantic-incomplete cause, distinct from a bound stop.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained by a carried stream.
     SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),

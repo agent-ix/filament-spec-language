@@ -266,7 +266,7 @@ pub fn classify_outcome(outcome: &CallOutcome) -> Classification {
 
 fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
     ReachedLimit {
-        name: incomplete.setting_name(),
-        bound: incomplete.record.limit,
+        name: incomplete.record.setting.unwrap_or(incomplete.record.cause.as_str()),
+        bound: incomplete.record.bound.unwrap_or(0),
     }
 }

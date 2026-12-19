@@ -22,8 +22,8 @@
 //! one place the chain is written.
 
 pub use crate::limits::spine_limits::{
-    default_accounting, DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits,
-    ProgressLimits, SpineLimits, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
+    DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits, ProgressLimits,
+    SpineLimits, EMIT_OUTPUT_BYTES_DEFAULT,
     I2_NATIVE_JOIN_STORAGE_DEFAULT,
 };
 pub(crate) use crate::outcome::front_end_refusal::LocatedAssemblyRefusal;
@@ -340,7 +340,7 @@ pub use request::{
     canonical_function_arguments, read_canonical_clause_run_request, read_clause_run_request,
     read_clause_selection, read_cover, read_lower_boundary, read_progress_assertion,
     read_sample_text, read_trace_binding, AnchorWire, BindingWire, ClauseArgumentWire,
-    ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
+    ClauseReadError, ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
     ClauseSelectionWire, CoverWire, FrameSelectionWire, FunctionSelectionWire, LowerBoundaryWire,
     ObjectReferenceWire, ObservationLimitsWire, OrderKeyWire, ProgressWire, RelationWire,
     SuppliedObservation, TemporalTraceParts, TimestampedParts,

@@ -26,8 +26,10 @@ use crate::outcome::label::kernel_undefined_reason;
 use crate::spine::compile::CompileUnit;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, Integer, Meter, Outcome, Refusal, ScalarLimits, Value, ValueType,
+    Cancel, CancelCause, Integer, Outcome, Refusal, SemanticStop, Stop, Value, ValueLimits,
+    ValueType,
 };
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -133,8 +135,8 @@ pub struct Call {
     /// Reference or Population argument resolves against; `None` for a call
     /// with an empty object world.
     pub snapshot: Option<CallSnapshot>,
-    /// The S6a `filament.value.accounting/v1` limits the call charges under.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the call fits.
+    pub accounting: ValueLimits,
     /// FR-277: the caller's supplied-value helper ceilings. An omitted
     /// ceiling is its published default.
     pub supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
@@ -158,7 +160,7 @@ impl Call {
     pub fn new(
         function: String,
         arguments: Vec<CallArgument>,
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     ) -> Self {
         Self {
@@ -426,6 +428,10 @@ pub enum RunRefusal {
     /// S6a (ADR-029 LC-3): category incomplete, exit 22, no call outcome.
     #[error("the run was cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// A value, storage or search bound stopped the run before it decided
+    /// anything: category incomplete, no call outcome, never a verdict.
+    #[error("the run stopped at a bound: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// FR-277: the supplied-value admission phase stopped before the call, at
     /// a helper ceiling, on invalid input, on the original cancellation, on
     /// a failed reservation or on an unrepresentable size, with the phase
@@ -514,7 +520,7 @@ impl RunRefusal {
                 | filament_eval::UnsupportedCause::EnvironmentRefused(_) => "call",
             },
             Self::RelationshipRequest { .. } => "request",
-            Self::Cancelled(_) => return None,
+            Self::Cancelled(_) | Self::Stopped(_) => return None,
         })
     }
 
@@ -526,6 +532,7 @@ impl RunRefusal {
             Self::ReferenceCatalog(_) | Self::SourceEnum(_) => None,
             Self::Reference(error) => super::run_value::reference_cancel_cause(error),
             Self::Cancelled(cause) => Some(*cause),
+            Self::Stopped(_) => None,
             Self::Supplied(stop) => match stop.cause {
                 filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(cause) => {
                     Some(cause)
@@ -619,6 +626,7 @@ impl RunRefusal {
             Self::SourceNotSupplied { .. } => Code::InvalidRuntimeInput,
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::Cancelled(_) => Code::Cancelled,
+            Self::Stopped(_) => Code::ResourceExhausted,
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(entry) => match entry.cause {
@@ -998,6 +1006,8 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     backends
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
+    let bounds = crate::route::route_bounds(call.accounting, cancel);
+    let exec = crate::route::route_exec(&bounds);
     let refusal = |failure| match failure {
         StageFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         other => match front_end::refusal_or_fault(other) {
@@ -1080,15 +1090,15 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         }
     };
     let outcome = run_compiled_with_emission(
-        &checked, &models, call, artifact, objects, backends, prepare, cancel,
+        &checked, &models, call, artifact, objects, backends, prepare, &exec,
     )?;
     let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
 }
 
-/// Run a call against one already compiled program. The call gets fresh
-/// argument admission and evaluation accounting while reusing the checked
-/// package, emitted package and admitted model set.
+/// Run a call against one already compiled program, under the caller's
+/// route context. The call gets fresh argument admission while reusing the
+/// checked package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-640-AC-2", "FR-100-AC-27")]
 #[doc(hidden)]
@@ -1100,7 +1110,7 @@ pub fn run_compiled(
     objects: &ObjectEnvironment,
     backends: &crate::spine_eval_api::SpineBackends<'_>,
     prepare: &crate::spine_eval_api::SpinePrepareLimits,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Result<CallExecution, Box<RunRefusal>> {
     run_compiled_with_emission(
         checked,
@@ -1110,7 +1120,7 @@ pub fn run_compiled(
         objects,
         backends,
         prepare,
-        cancel,
+        exec,
     )
 }
 
@@ -1125,15 +1135,16 @@ fn run_compiled_with_emission(
     objects: &ObjectEnvironment,
     backends: &SuppliedBackends<'_>,
     prepare: &PrepareLimits,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Result<CallExecution, Box<RunRefusal>> {
+    let cancel = exec.bounds().cancel();
     backends
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
     let package = checked.package();
     let packages = models.packages();
     let model_limits = models.limits;
-    let selected = select(package, &call.function)?;
+    let selected = select(package, &call.function, exec)?;
     let admitted_world;
     let objects = match &call.snapshot {
         Some(snapshot) => {
@@ -1218,9 +1229,8 @@ fn run_compiled_with_emission(
         call,
         &selected,
         objects,
-        cancel,
+        exec,
         |forms, arguments, objects, supplied_run| {
-            let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
             let executed: fsl_eval::execution::Executed = execute(
                 package,
                 &ExecuteRequest {
@@ -1239,7 +1249,7 @@ fn run_compiled_with_emission(
                         held: 0,
                     },
                 },
-                &mut meter,
+                exec,
                 &mut supplied_run
                     .lock()
                     .expect("conversion and execution do not unwind"),
@@ -1289,7 +1299,7 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::Refusal(refusal)) => return Err(refusal),
                     }
                 }
-                _ => convert_outcome(evaluation, package.checker_record(), &sources)?,
+                _ => convert_outcome(evaluation, package.checker_record(), &sources, exec)?,
             };
             Ok(CallExecution {
                 backend: Some(backend),
@@ -1299,8 +1309,9 @@ fn run_compiled_with_emission(
     )
 }
 
-/// Run the snapshot clause's checked call. The admitted arguments and their
-/// meter remain within the same operation through evaluation and conversion.
+/// Run the snapshot clause's checked call. The admitted arguments and the
+/// route context remain within the same operation through evaluation and
+/// conversion.
 #[doc(hidden)]
 pub fn evaluate_snapshot_call(
     package: &CheckedPackage,
@@ -1308,19 +1319,18 @@ pub fn evaluate_snapshot_call(
     call: &Call,
     objects: &ObjectEnvironment,
     sources: &[Source],
-    meter: &mut Meter,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     use fsl_eval::value::CheckedPackageEvaluation;
 
-    let selected = select(package, &call.function)?;
+    let selected = select(package, &call.function, exec)?;
     with_admitted_call(
         package,
         models,
         call,
         &selected,
         objects,
-        cancel,
+        exec,
         |_, bound, objects, supplied| {
             let mut supplied = supplied.lock().map_err(|_| {
                 Box::new(RunRefusal::Fault(InternalFault::new(
@@ -1329,9 +1339,9 @@ pub fn evaluate_snapshot_call(
                 )))
             })?;
             let evaluation = package
-                .call_supplied(&selected.name, bound, objects, meter, &mut supplied)
+                .call_supplied(&selected.name, bound, objects, exec, &mut supplied)
                 .map_err(convert_call_failure)?;
-            convert_outcome(evaluation, package.checker_record(), sources)
+            convert_outcome(evaluation, package.checker_record(), sources, exec)
         },
     )
 }
@@ -1345,7 +1355,7 @@ fn with_admitted_call<T>(
     call: &Call,
     selected: &Selected<'_>,
     objects: &ObjectEnvironment,
-    cancel: &Cancel,
+    exec: &Exec,
     complete: impl FnOnce(
         &Forms<'_>,
         Vec<Value>,
@@ -1353,6 +1363,7 @@ fn with_admitted_call<T>(
         &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<T, Box<RunRefusal>> {
+    let cancel = exec.bounds().cancel();
     let own_package = package.checked().package_name();
     let packages = models.packages();
     let model_limits = models.limits;
@@ -1467,6 +1478,7 @@ fn with_admitted_call<T>(
     let forms = Forms::new(
         package.checked().scope().types(),
         package.checked().scope().enums(),
+        exec,
     )
     .with_canonical_writer(&encode_value)
     .in_world(own_package, world.as_ref());
@@ -1995,6 +2007,7 @@ pub struct Selected<'a> {
 pub fn select<'a>(
     package: &'a CheckedPackage,
     function: &str,
+    exec: &Exec,
 ) -> Result<Selected<'a>, Box<RunRefusal>> {
     let missing = || {
         Box::new(RunRefusal::MissingDeclaration {
@@ -2018,7 +2031,7 @@ pub fn select<'a>(
         .ok_or_else(missing)?;
     let graph_scope = package.checked().scope();
     let result_has_form =
-        Forms::new(graph_scope.types(), graph_scope.enums()).has_form(callable.result());
+        Forms::new(graph_scope.types(), graph_scope.enums(), exec).has_form(callable.result());
     if !result_has_form {
         return Err(Box::new(RunRefusal::UnsupportedResult {
             function: function.to_owned(),
@@ -2661,8 +2674,9 @@ pub fn convert_outcome(
     evaluation: filament_eval::Evaluation,
     graph: &SourceCheckedGraph,
     sources: &[Source],
+    exec: &Exec,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
-    convert_outcome_resolving(evaluation, |location| graph.region(location), sources)
+    convert_outcome_resolving(evaluation, |location| graph.region(location), sources, exec)
 }
 
 /// [`convert_outcome`] with `resolve` mapping a location to its source region:
@@ -2673,6 +2687,7 @@ pub fn convert_outcome_resolving(
     evaluation: filament_eval::Evaluation,
     resolve: impl Fn(&Location) -> Option<fsl_foundation::source::provenance::SourceRegion>,
     sources: &[Source],
+    exec: &Exec,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let record = fsl_eval::value::refusal_record(&evaluation, resolve);
     let filament_eval::Evaluation {
@@ -2693,25 +2708,8 @@ pub fn convert_outcome_resolving(
         FamilyOutcome::Evaluated(Outcome::Completed(_)) => Err(Box::new(RunRefusal::Fault(
             InternalFault::new("call", "boolean-or-integer-function-completes-that-kind"),
         ))),
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::CheckedInvariant { cause })) => {
-            Err(Box::new(RunRefusal::Fault(InternalFault::from_kernel(
-                "S6a",
-                "checked-program-invariant",
-                cause,
-            ))))
-        }
-        FamilyOutcome::Evaluated(Outcome::Refused(_)) => Ok(CallOutcome::Refused(convert_refusal(
-            record, None, location, sources,
-        )?)),
-        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => Ok(CallOutcome::Undefined {
-            reason: kernel_undefined_reason(reason),
-            location,
-        }),
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            Ok(CallOutcome::Incomplete(CallIncomplete {
-                record: incomplete,
-                location,
-            }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+            convert_stop(stop, record, location, sources, exec)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
             let fallback = cause.catalog_code();
@@ -2738,6 +2736,39 @@ pub fn convert_outcome_resolving(
         FamilyOutcome::__SeamProbe => {
             unreachable!("never constructed outside the probe build")
         }
+    }
+}
+
+/// FR-100's mapping of the kernel's stop: a refusal or an undefined result is
+/// its own outcome; a cancellation, deadline, value, storage or search bound is
+/// the incomplete outcome and never a verdict (R8: the observed cause is kept).
+fn convert_stop(
+    stop: Stop,
+    record: Option<RefusalRecord>,
+    location: Option<Location>,
+    sources: &[Source],
+    exec: &Exec,
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    match stop {
+        Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant { cause })) => {
+            Err(Box::new(RunRefusal::Fault(InternalFault::from_kernel(
+                "S6a",
+                "checked-program-invariant",
+                cause,
+            ))))
+        }
+        Stop::Semantic(SemanticStop::Refused(_)) => Ok(CallOutcome::Refused(convert_refusal(
+            record, None, location, sources,
+        )?)),
+        Stop::Semantic(SemanticStop::Undefined(reason)) => Ok(CallOutcome::Undefined {
+            reason: kernel_undefined_reason(reason),
+            location,
+        }),
+        Stop::Semantic(_) => Err(run_fault("call", "kernel-construction-refusal-at-call")),
+        other => match exec.stop_record(other) {
+            Ok(record) => Ok(CallOutcome::Incomplete(CallIncomplete { record, location })),
+            Err(_) => Err(run_fault("call", "physical-storage-failure")),
+        },
     }
 }
 

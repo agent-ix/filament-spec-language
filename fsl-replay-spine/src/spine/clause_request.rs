@@ -2,7 +2,7 @@
 //! FR-109 Inputs: one clause-run request, its source and its selection, as
 //! the request reader builds them and the clause runner reads them.
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::observation::{ClauseSelection, DocumentRef, ObservationLimits};
 
@@ -65,7 +65,7 @@ pub enum ClauseRunSelection {
         snapshot_path: Option<String>,
     },
     /// A public-command function claim with canonical arguments and the
-    /// caller's supplied-value limits and cancellation handle.
+    /// caller's supplied-value limits.
     CanonicalFunction {
         /// The selected predicate's name.
         name: String,
@@ -75,8 +75,6 @@ pub enum ClauseRunSelection {
         snapshot: super::SuppliedObservation,
         /// The caller's cumulative supplied-value ceilings.
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
-        /// The handle shared by compilation, conversion and execution.
-        cancel: Cancel,
     },
     /// FR-115: an operation's frame, checked over one invocation. The
     /// request carries no frame and no permission: the frame comes only from
@@ -252,8 +250,12 @@ pub struct ClauseRunRequest {
     pub limits: SpineLimits,
     /// FR-106's observation limits.
     pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits (FR-100's `accounting` object).
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the run fits (FR-100).
+    pub accounting: ValueLimits,
+    /// The handle every stage of the request polls, shared by compilation,
+    /// conversion and execution. The caller arms its deadline before the
+    /// request runs; no stage runs without one.
+    pub cancel: Cancel,
     /// FR-640: the clock configurations of the unit's clock-bearing
     /// declarations, by clock name; empty when the request supplied none.
     pub clocks: RequestClocks,

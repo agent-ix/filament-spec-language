@@ -14,12 +14,13 @@ use super::identity_form;
 use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{
     CollectionKind, CollectionType, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue,
-    IeeeWidth, Integer, JsonObject, MapType, Meter, NodeKey, ObjectId, ObjectReference,
+    IeeeWidth, Integer, JsonObject, MapType, NodeKey, Outcome, Stop, ObjectId, ObjectReference,
     OptionValue, Presence, Quantity, Rational, TextPayload, UnitId, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::SourceEnumCatalogError;
 use fsl_package_read::source_enum_catalog::{EnumScope, SourceEnumCatalog};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -98,8 +99,9 @@ pub fn admit_canonical_value_form(
     types: &TypeEnvironment,
     enums: &[CheckedEnumBinding],
     run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
+    exec: &Exec,
 ) -> Result<Json, CanonicalValueReadError> {
-    let forms = Forms::new(types, enums);
+    let forms = Forms::new(types, enums, exec);
     forms
         .read_canonical_with_form(form, declared, 0, run)
         .map(|(_, normalized)| normalized)
@@ -157,6 +159,9 @@ pub struct Forms<'a> {
     /// The call's object world, when the call names a snapshot.
     world: Option<&'a World<'a>>,
     canonical_writer: Option<&'a CanonicalValueWriter<'a>>,
+    /// The route's context: every value the forms build is admitted under its
+    /// bounds and storage, and its cancellation is polled.
+    exec: &'a Exec<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -604,15 +609,31 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                 }
                 match collection.kind() {
                     CollectionKind::Sequence | CollectionKind::OrderedSet => {
-                        filament_exact::from_admitted(collection.clone(), values)
+                        match filament_exact::form_collection(
+                            collection,
+                            values,
+                            self.forms.exec.bounds(),
+                            self.forms.exec.storage().budget(),
+                        ) {
+                            Outcome::Completed(value) => value,
+                            Outcome::Stopped(stop) => {
+                                return Err(self.forms.read_stop(stop, self.path))
+                            }
+                        }
                     }
-                    CollectionKind::Set | CollectionKind::Bag => filament_exact::form_grouped(
-                        collection,
-                        values,
-                        &mut Meter::new(unbounded()),
-                    )
-                    .completed()
-                    .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+                    CollectionKind::Set | CollectionKind::Bag => {
+                        match filament_exact::form_grouped(
+                            collection,
+                            values,
+                            self.forms.exec.bounds(),
+                            self.forms.exec.storage().budget(),
+                        ) {
+                            Outcome::Completed(value) => value,
+                            Outcome::Stopped(stop) => {
+                                return Err(self.forms.read_stop(stop, self.path))
+                            }
+                        }
+                    }
                 }
             }
             ReadBuild::Map(map) => {
@@ -623,20 +644,29 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                         _ => unreachable!("map entry"),
                     })
                     .collect();
-                filament_exact::from_admitted_map(map.clone(), entries).map_err(
-                    |refusal| match (refusal.component, refusal.cause) {
-                        (
-                            filament_exact::Component::Element(index),
-                            filament_exact::ConstructionCause::DuplicateMember,
-                        ) => defect_below(
-                            Code::InvalidRuntimeInput,
-                            "duplicate-member",
-                            self.path,
-                            &[&index.to_string(), "key"],
-                        ),
-                        _ => defect(Code::InvalidRuntimeInput, "invalid-value", self.path),
-                    },
-                )?
+                filament_exact::from_admitted_map(
+                    map.clone(),
+                    entries,
+                    self.forms.exec.bounds(),
+                    self.forms.exec.storage().budget(),
+                )
+                .map_err(|stop| match stop {
+                    Stop::Semantic(filament_exact::SemanticStop::Construction(refusal)) => {
+                        match (refusal.component, refusal.cause) {
+                            (
+                                filament_exact::Component::Element(index),
+                                filament_exact::ConstructionCause::DuplicateMember,
+                            ) => defect_below(
+                                Code::InvalidRuntimeInput,
+                                "duplicate-member",
+                                self.path,
+                                &[&index.to_string(), "key"],
+                            ),
+                            _ => defect(Code::InvalidRuntimeInput, "invalid-value", self.path),
+                        }
+                    }
+                    other => self.forms.read_stop(other, self.path),
+                })?
             }
             ReadBuild::Record(own, fields) => {
                 let slots = fields
@@ -691,20 +721,33 @@ impl<'a> Forms<'a> {
         )
     }
     #[doc(hidden)]
-    pub fn new(types: &'a TypeEnvironment, enums: &'a [CheckedEnumBinding]) -> Self {
+    pub fn new(
+        types: &'a TypeEnvironment,
+        enums: &'a [CheckedEnumBinding],
+        exec: &'a Exec<'a>,
+    ) -> Self {
         Self {
             types,
             enums: EnumBacking::Checked(enums),
             own_package: "",
             world: None,
             canonical_writer: None,
+            exec,
         }
+    }
+
+    /// A kernel stop met while reading the value at `path`: a semantic refusal
+    /// is the argument's own defect; a cancellation, deadline, bound or
+    /// storage stop stops the read and is never a defect of the argument.
+    pub(crate) fn read_stop(&self, stop: Stop, path: &Path) -> ReadStop {
+        read_stop(self.exec, stop, path)
     }
 
     pub(crate) fn from_admitted(
         types: &'a TypeEnvironment,
         catalog: &'a SourceEnumCatalog,
         budget: &'a std::cell::RefCell<Option<&'a mut filament_contract_model::NativeJoinBudget>>,
+        exec: &'a Exec<'a>,
     ) -> Self {
         Self {
             types,
@@ -712,6 +755,7 @@ impl<'a> Forms<'a> {
             own_package: "",
             world: None,
             canonical_writer: None,
+            exec,
         }
     }
 
@@ -892,15 +936,15 @@ impl<'a> Forms<'a> {
             }
             ValueType::Integer | ValueType::Int(_) => {
                 let payload = tagged(object, "integer", path)?;
-                let integer = integer_text(payload, path, "integer")?;
+                let integer = integer_text(payload, path, "integer", self.exec)?;
                 self.leaf(Value::Integer(integer), value_type, path)
             }
             ValueType::Rational(_) => {
-                let rational = rational_object(object, path)?;
+                let rational = rational_object(object, path, self.exec)?;
                 self.leaf(Value::Rational(rational), value_type, path)
             }
             ValueType::Decimal(_) => {
-                let decimal = decimal_object(object, path)?;
+                let decimal = decimal_object(object, path, self.exec)?;
                 self.leaf(Value::Decimal(decimal), value_type, path)
             }
             ValueType::Float(float) => {
@@ -951,16 +995,16 @@ impl<'a> Forms<'a> {
             ValueType::Text(declared) => {
                 native(object, "text", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
-                let mut meter = Meter::new(unbounded());
-                filament_exact::admit_text(
+                match filament_exact::admit_text(
                     &TextPayload::from_utf8(text.as_bytes())
                         .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))?,
                     declared,
-                    &mut meter,
-                )
-                .completed()
-                .map(Value::Text)
-                .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                ) {
+                    Outcome::Completed(text) => Ok(Value::Text(text)),
+                    Outcome::Stopped(stop) => Err(self.read_stop(stop, path)),
+                }
             }
             ValueType::Option(_) => Err(ReadStop::Fault("compound-read-has-frame")),
             ValueType::Collection(_) => Err(ReadStop::Fault("compound-read-has-frame")),
@@ -1049,9 +1093,9 @@ impl<'a> Forms<'a> {
             return Err(wrong_kind(path));
         };
         match object.get("kind").and_then(Json::as_str) {
-            Some("rational") => rational_object(object, path),
+            Some("rational") => rational_object(object, path, self.exec),
             Some("decimal") if !rational_only => {
-                decimal_object(object, path).map(|decimal| decimal.representation().to_rational())
+                decimal_object(object, path, self.exec).map(|decimal| decimal.representation().to_rational())
             }
             _ => Err(wrong_kind(path)),
         }
@@ -1826,10 +1870,19 @@ fn normalize_decimals(form: &mut Json) {
     }
 }
 
-/// `ScalarLimits` with every counter at its maximum: an argument's
-/// admission is bounded by its size, which the request's byte limits bound.
-fn unbounded() -> filament_exact::ScalarLimits {
-    crate::spine::default_accounting(u64::MAX)
+/// A kernel stop met while reading the value at `path`; see
+/// [`Forms::read_stop`].
+fn read_stop(exec: &Exec, stop: Stop, path: &Path) -> ReadStop {
+    match stop {
+        Stop::Semantic(_) => defect(Code::InvalidRuntimeInput, "invalid-value", path),
+        Stop::Cancelled { cause } => {
+            ReadStop::Refusal(Box::new(super::RunRefusal::Cancelled(cause)))
+        }
+        other => match exec.stop_record(other) {
+            Ok(record) => ReadStop::Refusal(Box::new(super::RunRefusal::Stopped(record))),
+            Err(_) => ReadStop::Fault("physical-storage-failure"),
+        },
+    }
 }
 
 /// The collection kind the form tag `tag` names.
@@ -1921,10 +1974,14 @@ pub fn unit_bound_defect(
     let reads = |item: &Json, value_type: &ValueType, element: &Value| {
         supplied.is_some_and(|(forms, _, _)| {
             forms.read(item, value_type).is_ok_and(|read| {
-                let mut meter = Meter::new(unbounded());
                 matches!(
-                    filament_exact::member_equal(&read, element, &mut meter),
-                    filament_exact::Outcome::Completed(true)
+                    filament_exact::member_equal(
+                        &read,
+                        element,
+                        forms.exec.bounds(),
+                        forms.exec.storage().budget(),
+                    ),
+                    Outcome::Completed(true)
                 )
             })
         })
@@ -2228,31 +2285,53 @@ fn no_snapshot() -> ReadStop {
 }
 
 /// A Rational object `{"kind": "rational", "numerator", "denominator"}`.
-fn rational_object(object: &Map<String, Json>, path: &Path) -> Result<Rational, ReadStop> {
+fn rational_object(
+    object: &Map<String, Json>,
+    path: &Path,
+    exec: &Exec,
+) -> Result<Rational, ReadStop> {
     native(object, "rational", &["numerator", "denominator"], path)?;
-    let numerator = integer_text(&object["numerator"], path, "numerator")?;
-    let denominator = integer_text(&object["denominator"], path, "denominator")?;
-    Rational::new(numerator, denominator)
-        .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+    let numerator = integer_text(&object["numerator"], path, "numerator", exec)?;
+    let denominator = integer_text(&object["denominator"], path, "denominator", exec)?;
+    if denominator.is_zero() {
+        return Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
+    }
+    Rational::from_parts(
+        &numerator,
+        &denominator,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|stop| read_stop(exec, stop, path))
 }
 
 /// A Decimal object `{"kind": "decimal", "coefficient", "scale"}`.
-fn decimal_object(object: &Map<String, Json>, path: &Path) -> Result<Decimal, ReadStop> {
+fn decimal_object(
+    object: &Map<String, Json>,
+    path: &Path,
+    exec: &Exec,
+) -> Result<Decimal, ReadStop> {
     native(object, "decimal", &["coefficient", "scale"], path)?;
-    let coefficient = integer_text(&object["coefficient"], path, "coefficient")?;
-    let scale = integer_text(&object["scale"], path, "scale")?
+    let coefficient = integer_text(&object["coefficient"], path, "coefficient", exec)?;
+    let scale = integer_text(&object["scale"], path, "scale", exec)?
         .to_u64()
         .and_then(|scale| u32::try_from(scale).ok())
         .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
     Ok(Decimal::new(coefficient, scale))
 }
 
-fn integer_text(payload: &Json, path: &Path, member: &str) -> Result<Integer, ReadStop> {
+fn integer_text(
+    payload: &Json,
+    path: &Path,
+    member: &str,
+    exec: &Exec,
+) -> Result<Integer, ReadStop> {
     let Json::String(text) = payload else {
         return Err(wrong_kind_at(path, member));
     };
     let invalid = || defect(Code::InvalidRuntimeInput, "invalid-value", path);
-    let parsed = text.parse::<Integer>().map_err(|_| invalid())?;
+    let parsed = Integer::parse_canonical(text, exec.bounds(), exec.storage().budget())
+        .map_err(|stop| read_stop(exec, stop, path))?;
     if parsed.to_string() != *text {
         return Err(invalid());
     }

@@ -27,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use super::NativeRunReadError;
-use crate::limits::AccountingLimits;
 use crate::proof_result::SettlementBasis;
 use crate::result::wire::witness_record::RecordWire;
 
@@ -141,15 +140,6 @@ impl Category {
     }
 }
 
-/// One evaluation counter and the amount it consumed.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[doc(hidden)]
-pub struct CounterUsage {
-    pub kind: String,
-    pub consumed: u64,
-}
-
 /// The admission bytes, objects and values consumed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -160,14 +150,12 @@ pub struct AdmissionUsage {
     pub values: u64,
 }
 
-/// FSpec FR-352's closed accounting object.
+/// FSpec FR-352's closed usage object: what admission consumed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[doc(hidden)]
 pub struct Usage {
     pub admission: AdmissionUsage,
-    pub evaluation_admissions: u64,
-    pub evaluation_consumed: Vec<CounterUsage>,
 }
 
 /// The tagged value of a completed outcome.
@@ -258,6 +246,17 @@ pub enum Outcome {
     },
 }
 
+/// The limit an `incomplete` outcome names for `record`: the last segment of
+/// its setting, or its cause when it has none.
+#[doc(hidden)]
+#[must_use]
+pub fn stop_limit_name(record: &fsl_foundation::stop_record::StopRecord) -> &'static str {
+    record.setting.map_or_else(
+        || record.cause.as_str(),
+        |setting| setting.rsplit('.').next().unwrap_or(setting),
+    )
+}
+
 impl Outcome {
     #[doc(hidden)]
     pub fn undefined(reason: &str) -> Self {
@@ -286,12 +285,18 @@ impl Outcome {
         }
     }
 
-    /// The stop of an evaluation meter or session charge.
+    /// The stop of an execution: its limit is the last segment of the setting
+    /// that raises its bound, or its cause when no setting does. The bound
+    /// and the setting are carried when the stop has them, so a deadline or
+    /// cancellation, which has no bound, names none.
     #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
     #[doc(hidden)]
-    pub fn metered(record: &filament_exact::Incomplete) -> Self {
-        let (limit, value, setting) = AccountingLimits::reached(record);
-        Self::reached(limit, value, setting)
+    pub fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Incomplete {
+            limit: stop_limit_name(record).to_owned(),
+            value: record.bound.map(|bound| bound.to_string()),
+            setting: record.setting.map(str::to_owned),
+        }
     }
 
     /// A refusal with no locus or location.

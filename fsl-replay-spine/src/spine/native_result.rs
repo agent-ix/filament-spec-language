@@ -15,8 +15,6 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 
-use crate::limits::AccountingLimits;
-use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
@@ -595,20 +593,6 @@ impl ClauseRunRecord {
         let usage = &self.0.usage.admission;
         (usage.document_bytes, usage.objects, usage.values)
     }
-
-    /// The number of evaluation meter charges admitted.
-    pub fn evaluation_admissions(&self) -> u64 {
-        self.0.usage.evaluation_admissions
-    }
-
-    /// Evaluation counter names and consumed amounts, in catalog order.
-    pub fn evaluation_consumed(&self) -> impl Iterator<Item = (&str, u64)> {
-        self.0
-            .usage
-            .evaluation_consumed
-            .iter()
-            .map(|counter| (counter.kind.as_str(), counter.consumed))
-    }
 }
 
 /// The typed S6a outcome retained by a clause-run document.
@@ -857,22 +841,9 @@ fn catalog_category(code: &str) -> Option<&'static str> {
     )
 }
 
-/// The setting that raises the limit an `incomplete` outcome names (FSpec
-/// FR-352 "Members"), or `None` for a limit no setting raises.
-fn raising_setting(limit: &str) -> Option<&'static str> {
-    let expansion = ModelCheckLimit::MaxCandidates;
-    if limit == expansion.as_str() {
-        return Some(expansion.setting());
-    }
-    filament_exact::LimitKind::ALL
-        .into_iter()
-        .chain([filament_exact::LimitKind::LiveOccurrences])
-        .find(|counter| AccountingLimits::limit_field(*counter) == limit)
-        .map(AccountingLimits::setting_name)
-}
-
-/// An `incomplete` outcome carries `value` and `setting` exactly when its
-/// limit is one a setting raises.
+/// An `incomplete` outcome names its limit as the last segment of the setting
+/// that raises it, carries `value` only with that setting, and names no
+/// setting for a stop that has none (a deadline or a cancellation).
 #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
     let Some(Outcome::Incomplete {
@@ -884,19 +855,20 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
         return Ok(());
     };
     let invalid = |member, reason| Err(NativeRunReadError::invalid(member, reason));
-    let expected = raising_setting(limit);
-    if setting.as_deref() != expected {
-        return invalid(
-            "disposition.outcome.setting",
-            "setting is the one that raises the limit, absent when none does",
-        );
+    if let Some(setting) = setting.as_deref() {
+        if setting.rsplit('.').next() != Some(limit.as_str()) {
+            return invalid(
+                "disposition.outcome.setting",
+                "setting is the one that raises the limit, absent when none does",
+            );
+        }
     }
     let canonical = value.as_ref().is_some_and(|value| {
         value
             .parse::<u64>()
             .is_ok_and(|bound| bound.to_string() == *value)
     });
-    if value.is_some() != expected.is_some() || (value.is_some() && !canonical) {
+    if (value.is_some() && setting.is_none()) || (value.is_some() && !canonical) {
         return invalid(
             "disposition.outcome.value",
             "value is the bound as a decimal string, present with setting",
@@ -1327,9 +1299,7 @@ mod refusal_locus_tests {
             "format": "native-run-result/2",
             "basis": "unavailable",
             "usage": {
-                "admission": {"document_bytes": 0, "objects": 0, "values": 0},
-                "evaluation_admissions": 0,
-                "evaluation_consumed": []
+                "admission": {"document_bytes": 0, "objects": 0, "values": 0}
             },
             "axes": {
                 "activation": "unavailable",
@@ -2808,8 +2778,6 @@ pub fn item_run_result_value(
                 objects: usage.objects,
                 values: usage.values,
             },
-            evaluation_admissions: 0,
-            evaluation_consumed: Vec::new(),
         },
         basis,
         package_id: package_id.cloned(),

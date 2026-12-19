@@ -503,7 +503,7 @@ pub fn verdict_wire(
             )),
         ),
         TemporalVerdict::Incomplete(incomplete) => {
-            (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
+            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete)))
         }
         TemporalVerdict::FamilyIncomplete(cause) => (
             TemporalWire::FamilyIncomplete {

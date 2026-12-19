@@ -13,7 +13,8 @@
 
 use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Meter, Outcome, Value, ValueType};
+use filament_exact::{Cancel, Outcome, Value, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
@@ -95,18 +96,6 @@ pub struct PackageCallResult {
     pub outcome: Result<CallOutcome, Box<RunRefusal>>,
     /// An admitted location whose occurrence attribution was unavailable.
     pub attribution: Option<PackageSourceAttributionFailure>,
-    /// What the evaluation meter charged, when the call reached evaluation.
-    pub evaluation: Option<EvaluationUsage>,
-}
-
-/// What a call's evaluation meter charged: the admissions and each limit's
-/// consumed total.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EvaluationUsage {
-    /// How many charges the meter admitted in total.
-    pub admissions: u64,
-    /// The consumed total of each `LimitKind::ALL`.
-    pub consumed: Vec<(filament_exact::LimitKind, u64)>,
 }
 
 /// A source-attribution failure retained beside the original evaluated result.
@@ -139,12 +128,10 @@ pub struct PackageSourceAttributionFailure {
 /// returns them.
 pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
     let attribution = std::cell::RefCell::new(None);
-    let usage = std::cell::RefCell::new(None);
-    let outcome = run_package_resolving(request, &attribution, &usage);
+    let outcome = run_package_resolving(request, &attribution);
     PackageCallResult {
         outcome,
         attribution: attribution.into_inner(),
-        evaluation: usage.into_inner(),
     }
 }
 
@@ -152,7 +139,6 @@ pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
 fn run_package_resolving(
     request: PackageRun<'_, '_>,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
-    usage: &std::cell::RefCell<Option<EvaluationUsage>>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let PackageRun {
         package,
@@ -174,6 +160,8 @@ fn run_package_resolving(
     if let Some(cause) = cancel.cause() {
         return Err(Box::new(RunRefusal::Cancelled(cause)));
     }
+    let bounds = crate::route::route_bounds(call.accounting, cancel);
+    let exec = crate::route::route_exec(&bounds);
     let missing = || {
         Box::new(RunRefusal::MissingDeclaration {
             function: call.function.clone(),
@@ -213,7 +201,7 @@ fn run_package_resolving(
         }
         // Any other projection failure is the call's own refusal, as the
         // bare package's evaluation entry reports it.
-        Err(_) => return Err(call_failure(package, &name, objects, call, cancel)),
+        Err(_) => return Err(call_failure(package, &name, objects, &exec)),
     };
     let selected = projection.selected_function().ok_or_else(|| {
         Box::new(RunRefusal::Fault(InternalFault::new(
@@ -228,7 +216,7 @@ fn run_package_resolving(
         .collect();
     let world = match package.world() {
         Ok(world) => world,
-        Err(_) => return Err(call_failure(package, &name, objects, call, cancel)),
+        Err(_) => return Err(call_failure(package, &name, objects, &exec)),
     };
     let bound_objects;
     let objects = match (call.snapshot.as_ref(), views) {
@@ -321,7 +309,7 @@ fn run_package_resolving(
         }),
     });
     let enum_budget = std::cell::RefCell::new(joins);
-    let forms = Forms::from_admitted(world.types(), world.source_enums(), &enum_budget)
+    let forms = Forms::from_admitted(world.types(), world.source_enums(), &enum_budget, &exec)
         .with_canonical_writer(&encode)
         .in_world(package.package().name(), object_world.as_ref());
     // Enum scope is admitted before arguments. Existing form and argument
@@ -357,14 +345,13 @@ fn run_package_resolving(
             }),
         )?;
     }
-    let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
     // One run for the whole invocation: both helper budgets and the caller's
     // original handle (FR-277).
     let evaluation = package.call_supplied(
         &name,
         arguments,
         objects,
-        &mut meter,
+        &exec,
         &mut supplied_run
             .lock()
             .expect("conversion and execution do not unwind"),
@@ -414,15 +401,9 @@ fn run_package_resolving(
                 }
             },
             sources,
+            &exec,
         ),
     };
-    *usage.borrow_mut() = Some(EvaluationUsage {
-        admissions: meter.admission_count(),
-        consumed: filament_exact::LimitKind::ALL
-            .iter()
-            .map(|kind| (*kind, meter.consumed(*kind)))
-            .collect(),
-    });
     outcome
 }
 
@@ -432,11 +413,9 @@ fn call_failure(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     objects: &ObjectEnvironment,
-    call: &Call,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Box<RunRefusal> {
-    let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
-    match package.call(name, Vec::new(), objects, &mut meter) {
+    match package.call(name, Vec::new(), objects, exec) {
         Err(filament_eval::CallFailure::Cancelled(cause)) => Box::new(RunRefusal::Cancelled(cause)),
         Err(failure) => convert_call_failure(failure),
         Ok(_) => Box::new(RunRefusal::Fault(InternalFault::new(

@@ -180,7 +180,7 @@ fn counterexample(identity: Value, in_binding: bool, undefined: bool) -> Value {
 fn envelope(temporal: Value, model: bool, undefined: bool) -> Value {
     let mut value = json!({
         "format": "native-run-result/2", "basis": if model { "closed-scope" } else { "unavailable" },
-        "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}, "evaluation_admissions": 0, "evaluation_consumed": []},
+        "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}},
         "axes": {"activation": "unavailable", "execution": null, "truth": null, "settlement": "unavailable"},
         "disposition": {"stage": "evaluate", "category": if model { "violation" } else { "unsupported" }, "temporal": temporal},
     });

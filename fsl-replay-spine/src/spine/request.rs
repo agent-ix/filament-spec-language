@@ -8,7 +8,9 @@ const MAX_COUNT: u64 = 9_007_199_254_740_991;
 
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity, WireDefectKind};
 use filament_canonical::{Node, NodeRef};
-use filament_exact::{CollectionKind, Identifier, Integer, Rational, ScalarLimits};
+use filament_exact::{Cancel, CollectionKind, Identifier, Integer, Rational, Stop, ValueLimits};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_eval::temporal::{LateCutoff, StampInterval};
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
 use fsl_semantics::model::key::PopulationKey;
@@ -1285,8 +1287,10 @@ pub struct ClauseRequestParts {
     pub limits: SpineLimits,
     /// Observation admission limits.
     pub observation_limits: ObservationLimits,
-    /// Evaluation meter limits.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the run fits.
+    pub accounting: ValueLimits,
+    /// The handle the request's stages poll; its deadline is armed.
+    pub cancel: Cancel,
     /// FR-640: the request's clock configurations by clock name.
     pub clocks: super::RequestClocks,
     /// FR-641: the progress ledger the `temporal` selection's `ledger` file
@@ -1298,30 +1302,77 @@ fn invalid(member: impl Into<String>, reason: impl Into<String>) -> LocatedReaso
     LocatedReason::new(member, reason)
 }
 
-fn exact_rational(text: &str, member: &str) -> Result<Rational, LocatedReason> {
-    let integer = |part: &str| -> Result<Integer, LocatedReason> {
-        let value = part
-            .parse::<Integer>()
-            .map_err(|_| invalid(member, "expected a canonical rational"))?;
+fn refused(member: impl Into<String>, reason: impl Into<String>) -> ClauseReadError {
+    ClauseReadError::Invalid(invalid(member, reason))
+}
+
+/// Why reading a clause selection or request produced no request: the
+/// document is refused at a member, or the read stopped on the route's bounds.
+/// A stop is never a refusal of the document.
+#[derive(Debug, thiserror::Error)]
+pub enum ClauseReadError {
+    /// The document is refused at a member.
+    #[error(transparent)]
+    Invalid(#[from] LocatedReason),
+    /// Cancellation, the deadline or a bound stopped the read before it
+    /// decided the document.
+    #[error("the read stopped: {0:?}")]
+    Stopped(Box<StopRecord>),
+}
+
+/// A kernel stop met while reading `member`: a value past a bound is the
+/// document's refusal, anything else is the read's stop.
+fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
+    match exec.stop_record(stop) {
+        Ok(record) if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit => {
+            invalid(member, "a value exceeds a value limit").into()
+        }
+        Ok(record) => ClauseReadError::Stopped(record),
+        Err(not_a_stop) => invalid(member, format!("{:?}", not_a_stop.0)).into(),
+    }
+}
+
+fn exact_rational(text: &str, member: &str, exec: &Exec) -> Result<Rational, ClauseReadError> {
+    let integer = |part: &str| -> Result<Integer, ClauseReadError> {
+        let value = Integer::parse_canonical(part, exec.bounds(), exec.storage().budget())
+            .map_err(|stop| match stop {
+                Stop::Semantic(_) => invalid(member, "expected a canonical rational").into(),
+                other => read_stop(exec, member, other),
+            })?;
         if value.to_string() != part {
-            return Err(invalid(member, "expected a canonical rational"));
+            return Err(invalid(member, "expected a canonical rational").into());
         }
         Ok(value)
     };
     if let Some((numerator, denominator)) = text.split_once('/') {
         if denominator.contains('/') {
-            return Err(invalid(member, "expected a canonical rational"));
+            return Err(invalid(member, "expected a canonical rational").into());
         }
         let numerator = integer(numerator)?;
         let denominator = integer(denominator)?;
-        let value = Rational::new(numerator.clone(), denominator.clone())
-            .map_err(|_| invalid(member, "expected a canonical rational"))?;
+        if denominator.is_zero() {
+            return Err(invalid(member, "expected a canonical rational").into());
+        }
+        let value = Rational::from_parts(
+            &numerator,
+            &denominator,
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(|stop| read_stop(exec, member, stop))?;
         if value.numerator() != &numerator || value.denominator() != &denominator {
-            return Err(invalid(member, "expected a reduced rational"));
+            return Err(invalid(member, "expected a reduced rational").into());
         }
         Ok(value)
     } else {
-        Ok(Rational::from_integer(integer(text)?))
+        let value = integer(text)?;
+        Rational::from_parts(
+            &value,
+            &Integer::one(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(|stop| read_stop(exec, member, stop))
     }
 }
 
@@ -1493,14 +1544,15 @@ fn selection(
     selected: ClauseSelectionPartsKind,
     observations: &BTreeMap<String, SuppliedObservation>,
     ledger: Option<ProgressLedger>,
-) -> Result<ClauseRunSelection, LocatedReason> {
+    exec: &Exec,
+) -> Result<ClauseRunSelection, ClauseReadError> {
     match selected {
         ClauseSelectionPartsKind::Clause(clause) => {
             let document = named(observations, &clause.observation)?;
             let input = match (document.format.as_str(), document.role.as_deref()) {
                 ("filament.state.snapshot/v1", Some("current")) => {
                     if clause.parameters.is_some() {
-                        return Err(invalid("parameters", "forbidden for current snapshot"));
+                        return Err(refused("parameters", "forbidden for current snapshot"));
                     }
                     ClauseSelectionInput::Current {
                         snapshot: document.reference.clone(),
@@ -1512,15 +1564,24 @@ fn selection(
                 }
                 ("filament.state.snapshot/v1", Some("pre")) => {
                     if clause.anchor.is_some() {
-                        return Err(invalid("anchor", "forbidden for pre snapshot"));
+                        return Err(refused("anchor", "forbidden for pre snapshot"));
                     }
                     let parameters = clause
                         .parameters
                         .ok_or_else(|| invalid("parameters", "required for pre snapshot"))?
                         .iter()
-                        .map(|(name, value)| {
-                            let name = Identifier::new(name)
-                                .map_err(|error| invalid("parameters", error.to_string()))?;
+                        .map(|(name, value)| -> Result<_, ClauseReadError> {
+                            let name = Identifier::construct(
+                                name.to_owned(),
+                                exec.bounds(),
+                                exec.storage().budget(),
+                            )
+                            .map_err(|stop| match stop {
+                                Stop::Semantic(error) => {
+                                    invalid("parameters", format!("{error:?}")).into()
+                                }
+                                other => read_stop(exec, "parameters", other),
+                            })?;
                             let document =
                                 filament_canonical::read(value.get().as_bytes(), u64::MAX)
                                     .map_err(|error| invalid("parameters", error.to_string()))?;
@@ -1535,19 +1596,19 @@ fn selection(
                 }
                 ("filament.state.invocation/v1", _) => {
                     if clause.self_object.is_some() {
-                        return Err(invalid("self", "forbidden for invocation"));
+                        return Err(refused("self", "forbidden for invocation"));
                     }
                     if clause.anchor.is_some() {
-                        return Err(invalid("anchor", "forbidden for invocation"));
+                        return Err(refused("anchor", "forbidden for invocation"));
                     }
                     if clause.parameters.is_some() {
-                        return Err(invalid("parameters", "forbidden for invocation"));
+                        return Err(refused("parameters", "forbidden for invocation"));
                     }
                     ClauseSelectionInput::Invocation {
                         invocation: document.reference.clone(),
                     }
                 }
-                _ => return Err(invalid("observation", "unsupported observation role")),
+                _ => return Err(refused("observation", "unsupported observation role")),
             };
             let selection = ClauseSelection {
                 name: clause.name,
@@ -1571,7 +1632,7 @@ fn selection(
         } => {
             let document = named(observations, &invocation)?;
             if document.format != "filament.state.invocation/v1" {
-                return Err(invalid("invocation", "context requires an invocation"));
+                return Err(refused("invocation", "context requires an invocation"));
             }
             Ok(ClauseRunSelection::Clause(ClauseSelection {
                 name,
@@ -1587,14 +1648,22 @@ fn selection(
         } => {
             let document = named(observations, &invocation)?;
             if document.format != "filament.state.invocation/v1" {
-                return Err(invalid("invocation", "frame requires an invocation"));
+                return Err(refused("invocation", "frame requires an invocation"));
             }
             let segments = operation.split("::").collect::<Vec<_>>();
             let [model, object, operation] = segments.as_slice() else {
-                return Err(invalid("operation", "expected M::T::op"));
+                return Err(refused("operation", "expected M::T::op"));
             };
             let name = |segment: &str| {
-                Identifier::new(segment).map_err(|error| invalid("operation", error.to_string()))
+                Identifier::construct(
+                    segment.to_owned(),
+                    exec.bounds(),
+                    exec.storage().budget(),
+                )
+                .map_err(|stop| match stop {
+                    Stop::Semantic(error) => invalid("operation", format!("{error:?}")).into(),
+                    other => read_stop(exec, "operation", other),
+                })
             };
             Ok(ClauseRunSelection::Frame {
                 operation: OperationName {
@@ -1614,7 +1683,7 @@ fn selection(
             if document.format != "filament.state.snapshot/v1"
                 || document.role.as_deref() != Some("current")
             {
-                return Err(invalid("snapshot", "function requires a current snapshot"));
+                return Err(refused("snapshot", "function requires a current snapshot"));
             }
             let arguments = arguments
                 .into_iter()
@@ -1676,7 +1745,7 @@ fn selection(
             })
         }
         ClauseSelectionPartsKind::Temporal { name, trace, over } => {
-            temporal_selection(name, trace, over, observations, ledger)
+            temporal_selection(name, trace, over, observations, ledger, exec)
         }
     }
 }
@@ -1688,7 +1757,8 @@ fn temporal_selection(
     over: Option<(String, String)>,
     observations: &BTreeMap<String, SuppliedObservation>,
     ledger: Option<ProgressLedger>,
-) -> Result<ClauseRunSelection, LocatedReason> {
+    exec: &Exec,
+) -> Result<ClauseRunSelection, ClauseReadError> {
     let document = |key: &str| -> Result<DocumentRef, LocatedReason> {
         let observation = named(observations, key)?;
         if observation.format != "filament.state.snapshot/v1"
@@ -1741,10 +1811,10 @@ fn temporal_selection(
                     .map(|(index, (part, stamp))| {
                         Ok(TimedObservation {
                             document: position(part)?,
-                            stamp: exact_rational(stamp, &format!("{member}[{index}].stamp"))?,
+                            stamp: exact_rational(stamp, &format!("{member}[{index}].stamp"), exec)?,
                         })
                     })
-                    .collect::<Result<Vec<_>, LocatedReason>>()
+                    .collect::<Result<Vec<_>, ClauseReadError>>()
             };
             TraceInput::Timed {
                 prefix: timed_positions(&parts.prefix, "trace.timed.prefix")?,
@@ -1752,12 +1822,12 @@ fn temporal_selection(
                 period: parts
                     .period
                     .as_deref()
-                    .map(|period| exact_rational(period, "trace.timed.period"))
+                    .map(|period| exact_rational(period, "trace.timed.period", exec))
                     .transpose()?,
                 through: parts
                     .through
                     .as_deref()
-                    .map(|through| exact_rational(through, "trace.timed.through"))
+                    .map(|through| exact_rational(through, "trace.timed.through", exec))
                     .transpose()?,
                 binding: None,
             }
@@ -1837,8 +1907,9 @@ pub fn read_clause_selection(
     selected: ClauseSelectionPartsKind,
     observations: &BTreeMap<String, SuppliedObservation>,
     ledger: Option<ProgressLedger>,
-) -> Result<ClauseRunSelection, LocatedReason> {
-    selection(selected, observations, ledger)
+    exec: &Exec,
+) -> Result<ClauseRunSelection, ClauseReadError> {
+    selection(selected, observations, ledger, exec)
 }
 
 /// FR-641 `G` as the progress assertion the spine reads.
@@ -1893,8 +1964,8 @@ fn trace_binding(wire: BindingWire) -> TraceBinding {
 pub fn read_canonical_clause_run_request(
     parts: ClauseRequestParts,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
-    cancel: filament_exact::Cancel,
-) -> Result<ClauseRunRequest, LocatedReason> {
+    exec: &Exec,
+) -> Result<ClauseRunRequest, ClauseReadError> {
     let canonical = match &parts.selection {
         ClauseSelectionPartsKind::Function {
             name,
@@ -1905,7 +1976,7 @@ pub fn read_canonical_clause_run_request(
             if observation.format != "filament.state.snapshot/v1"
                 || observation.role.as_deref() != Some("current")
             {
-                return Err(invalid("snapshot", "function requires a current snapshot"));
+                return Err(refused("snapshot", "function requires a current snapshot"));
             }
             let wire_arguments = canonical_function_arguments(arguments)?;
             Some(ClauseRunSelection::CanonicalFunction {
@@ -1913,7 +1984,6 @@ pub fn read_canonical_clause_run_request(
                 arguments: wire_arguments,
                 snapshot: observation.clone(),
                 supplied,
-                cancel,
             })
         }
         ClauseSelectionPartsKind::Clause(_)
@@ -1921,7 +1991,7 @@ pub fn read_canonical_clause_run_request(
         | ClauseSelectionPartsKind::Temporal { .. }
         | ClauseSelectionPartsKind::Context { .. } => None,
     };
-    let mut request = read_clause_run_request(parts)?;
+    let mut request = read_clause_run_request(parts, exec)?;
     if let Some(selection) = canonical {
         request.selection = selection;
     }
@@ -1934,8 +2004,9 @@ pub fn read_canonical_clause_run_request(
 #[ix_trace_rs::string_edge]
 pub fn read_clause_run_request(
     parts: ClauseRequestParts,
-) -> Result<ClauseRunRequest, LocatedReason> {
-    let selection = selection(parts.selection, &parts.observations, parts.ledger)?;
+    exec: &Exec,
+) -> Result<ClauseRunRequest, ClauseReadError> {
+    let selection = selection(parts.selection, &parts.observations, parts.ledger, exec)?;
     let mut snapshots = BTreeMap::new();
     let mut invocations = BTreeMap::new();
     for observation in parts.observations.into_values() {
@@ -1946,7 +2017,7 @@ pub fn read_clause_run_request(
             "filament.state.invocation/v1" => {
                 invocations.insert(observation.reference, observation.bytes);
             }
-            _ => return Err(invalid("observation", "unsupported document format")),
+            _ => return Err(refused("observation", "unsupported document format")),
         }
     }
     Ok(ClauseRunRequest {
@@ -1960,6 +2031,7 @@ pub fn read_clause_run_request(
         limits: parts.limits,
         observation_limits: parts.observation_limits,
         accounting: parts.accounting,
+        cancel: parts.cancel,
         clocks: parts.clocks,
     })
 }
