@@ -91,7 +91,10 @@ impl<'m, 'c> Scope<'m, 'c> {
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), CheckerResourceRefusal> {
         let bytes = u64::try_from(bytes).map_err(|_| CheckerResourceRefusal::SizeOverflow)?;
-        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))
+        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))?;
+        #[cfg(feature = "test-support")]
+        crate::measurement_support::record_retained_bytes(bytes);
+        Ok(())
     }
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
@@ -459,6 +462,38 @@ mod tests {
             result_units: 1000,
             projection_bytes: 1000,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[trace("FR-163-AC-14", "FR-183-AC-14")]
+    #[test]
+    fn retained_measurement_tracks_only_successful_owner_charges() {
+        let _ = crate::measurement_support::take_retained_bytes_measurement();
+        let cancel = Cancel::new();
+        let mut scalar_limits = limits(5);
+        scalar_limits.result_units = 56;
+        let mut meter = Meter::new(scalar_limits).with_cancel(cancel.clone());
+        let mut resources = CheckerResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+        };
+        let scope = Scope::borrow(&mut resources).expect("checker resource scope");
+        assert_eq!(scope.retain(37), Ok(()));
+        assert_eq!(scope.retain(19), Ok(()));
+        assert!(matches!(
+            scope.retain(1),
+            Err(CheckerResourceRefusal::Accounting(_))
+        ));
+        drop(scope);
+        assert_eq!(meter.consumed(LimitKind::ResultUnits), 56);
+        assert_eq!(
+            crate::measurement_support::take_retained_bytes_measurement(),
+            crate::measurement_support::RetainedBytesMeasurement {
+                total: 56,
+                peak: 56,
+            }
+        );
     }
 
     // Resource component control; full product/trace acceptance is exercised

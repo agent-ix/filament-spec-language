@@ -15,7 +15,7 @@
 
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_exact::{
-    admit_text, form_collection, AdmittedCharge, CardinalityBound, Charge, ChargePoint,
+    admit_text, form_collection, AdmittedCharge, Cancel, CardinalityBound, Charge, ChargePoint,
     CollectionKind, CollectionType, Decimal, Incomplete, InjectedDenial, Integer, IntegerInterval,
     LimitKind, Meter, Outcome, ScalarLimits, Text, TextPayload, TextProfile, TextType, Value,
     ValueType,
@@ -29,9 +29,52 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// FR-255: the published default of `accounting.work_units`.
 const DEFAULT_WORK_UNITS: u64 = 1_000_000;
+
+/// The measurement pass runs ordinary successes with deliberately finite
+/// ceilings, far above the admitted fixture values. This keeps the baseline
+/// independent of `u64::MAX` while leaving room for future fixture growth.
+const HIGH_FINITE: u64 = 1 << 40;
+
+#[derive(Default)]
+struct PollStats {
+    count: AtomicU64,
+    max_gap_ns: AtomicU64,
+    last_poll: Mutex<Option<Instant>>,
+}
+
+impl PollStats {
+    fn observe(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        let mut last_poll = self.last_poll.lock().expect("cancel poll timestamp lock");
+        if let Some(previous) = *last_poll {
+            let gap = u64::try_from(now.saturating_duration_since(previous).as_nanos())
+                .unwrap_or(u64::MAX);
+            self.max_gap_ns.fetch_max(gap, Ordering::Relaxed);
+        }
+        *last_poll = Some(now);
+    }
+}
+
+const HIGH_FINITE_LIMITS: ScalarLimits = ScalarLimits {
+    integer_bits: HIGH_FINITE,
+    decimal_digits: HIGH_FINITE,
+    scale_expansion: HIGH_FINITE,
+    text_input_bytes: HIGH_FINITE,
+    text_scalars: HIGH_FINITE,
+    normalized_scalars: HIGH_FINITE,
+    unit_edges: HIGH_FINITE,
+    value_occurrences: HIGH_FINITE,
+    work_units: HIGH_FINITE,
+    result_units: HIGH_FINITE,
+    projection_bytes: HIGH_FINITE,
+};
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
@@ -534,8 +577,26 @@ fn cases() -> Vec<Case> {
 fn exercise(package: &CheckedPackage, case: &Case) {
     let kind = case.counter;
     let arguments = (case.arguments)();
+    let mut measured_arguments = arguments.clone();
     let rendered_arguments = format!("{arguments:?}");
-    let full = call(package, case.function, arguments.clone(), UNLIMITED);
+    // Count allocations on the route call itself. This is process-allocation
+    // evidence, not a replacement for the storage owner's reservation count:
+    // the package and arguments are prepared before the measured closure.
+    let poll_stats = Arc::new(PollStats::default());
+    let observed_polls = Arc::clone(&poll_stats);
+    let cancel = Cancel::observing(move || observed_polls.observe());
+    let mut measured = None;
+    let allocations = allocation_counter::measure(|| {
+        measured = Some(call_on(
+            package,
+            case.function,
+            std::mem::take(&mut measured_arguments),
+            Meter::new(HIGH_FINITE_LIMITS).with_cancel(cancel),
+        ));
+    });
+    let full = measured.expect("the route call ran while measuring allocations");
+    let cancel_polls = poll_stats.count.load(Ordering::Relaxed);
+    let max_poll_gap_ns = poll_stats.max_gap_ns.load(Ordering::Relaxed);
     assert!(
         matches!(full.outcome, Outcome::Completed(_)),
         "{kind:?}: a sufficient meter completes: {:?}",
@@ -543,6 +604,32 @@ fn exercise(package: &CheckedPackage, case: &Case) {
     );
     let log = full.log();
     let used = case.expected_usage;
+    let route_peaks = case
+        .expected_sizes
+        .iter()
+        .map(|(point, _)| {
+            let peak = log
+                .iter()
+                .filter(|charge| charge.point == *point)
+                .filter_map(|charge| requested(charge, kind))
+                .max();
+            format!("{point:?}={peak:?}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    eprintln!(
+        "QSL4938 value-measure route=fsl-eval function={} setting={} peak={} charge_points=[{}] allocated_bytes={} peak_live_bytes={} live_bytes_after_call={} cancel_polls={} max_poll_gap_ns={} location=fsl-eval/tests/it/accounting_boundaries.rs::{}",
+        case.function,
+        kind.as_str(),
+        full.meter.consumed(kind),
+        route_peaks,
+        allocations.bytes_total,
+        allocations.bytes_max,
+        allocations.bytes_current,
+        cancel_polls,
+        max_poll_gap_ns,
+        case.function,
+    );
     assert_eq!(
         full.meter.consumed(kind),
         used,
@@ -935,6 +1022,36 @@ fn a_work_units_overflow_is_the_meters_incomplete_record() {
             retry.meter.consumed(kind),
             "{kind:?}: fresh retry usage"
         );
+    }
+}
+
+/// A size request beyond `u64::MAX` is incomplete for every value dimension;
+/// the exact needed amount is preserved instead of wrapping or saturating.
+#[trace("TC-137", "NFR-009-AC-3")]
+#[test]
+fn value_size_overflow_is_exact_for_every_size_dimension() {
+    let size_dimensions = [
+        LimitKind::IntegerBits,
+        LimitKind::DecimalDigits,
+        LimitKind::ScaleExpansion,
+        LimitKind::TextInputBytes,
+        LimitKind::TextScalars,
+        LimitKind::NormalizedScalars,
+        LimitKind::UnitEdges,
+        LimitKind::ValueOccurrences,
+    ];
+    let needed = Integer::from(u64::MAX).add(&Integer::from(1_u64));
+    for kind in size_dimensions {
+        let mut meter = Meter::new(UNLIMITED);
+        let stop = meter
+            .charge(Charge::new(ChargePoint::FunctionCall).exact_size(kind, needed.clone()))
+            .expect_err("the exact size is above the representable bound");
+        assert_eq!(stop.limit_kind, kind);
+        assert_eq!(stop.limit, u64::MAX);
+        assert_eq!(stop.consumed, 0);
+        assert_eq!(stop.next_charge, needed);
+        assert_eq!(stop.charge_point, ChargePoint::FunctionCall);
+        assert_eq!(meter.consumed(kind), 0, "{kind:?}: denied before admission");
     }
 }
 

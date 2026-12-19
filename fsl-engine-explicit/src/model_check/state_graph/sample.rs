@@ -853,6 +853,14 @@ mod tests {
         memo.retain(&zero, 0, &PredicateReading::False);
         memo.retain(&zero, 1, &PredicateReading::True);
         memo.retain(&one, 0, &PredicateReading::True);
+        let retained_bytes = memo.storage.consumed(LimitKind::ResultUnits);
+        assert!(
+            retained_bytes > 0,
+            "truth cache retains admitted owner bytes"
+        );
+        eprintln!(
+            "QSL4938 storage-measure route=fsl-engine-explicit owner=TruthMemo result_units_retained_bytes={retained_bytes} retained_entries=3 location=fsl-engine-explicit/src/model_check/state_graph/sample.rs::truth_memo_separates_states_and_target_instances"
+        );
         assert_eq!(memo.get(&zero, 0), Ok(Some(false)));
         assert_eq!(memo.get(&zero, 1), Ok(Some(true)));
         assert_eq!(memo.get(&one, 0), Ok(Some(true)));

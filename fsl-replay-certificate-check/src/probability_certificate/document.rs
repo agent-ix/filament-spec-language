@@ -4202,6 +4202,11 @@ mod tests {
                 Err(error) => panic!("the valid flat-key control must admit: {error:?}"),
             }
         }
+        eprintln!(
+            "QSL4938 storage-measure route=certificate-document-reader owner=canonical_reader decoded_input_bytes={} minimum_working_storage_bytes={} location=fsl-replay-certificate-check/src/probability_certificate/document.rs::storage_and_rational_text_are_admitted_before_rows_or_large_integers",
+            valid.len(),
+            admission.storage_bytes,
+        );
         let inner = serde_json::to_vec(&vec![Value::Null; 100_000]).unwrap();
         let offered = mutate(|value| {
             value["values"][0]["state"] = json!(URL_SAFE_NO_PAD.encode(inner));

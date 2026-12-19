@@ -634,6 +634,8 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
         if cancelled {
             cancel.cancel(CancelCause::Deadline);
         }
+        let _ =
+            fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement();
         let result = fsl_replay::replay_task_product_counterexample(
             &subject,
             &claim,
@@ -675,6 +677,18 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
                 "{result:?}"
             );
             assert!(meter.consumed(LimitKind::WorkUnits) > 0);
+            let retained =
+                fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement(
+                );
+            assert!(
+                retained.total > 0,
+                "successful replay should retain checker-owned bytes"
+            );
+            eprintln!(
+                "QSL4938 storage-measure route=fsl-analyze owner=CheckerResources public_task_replay retained_bytes={} peak_bytes={} location=fsl-analyze/tests/it/task_product/replay_admission.rs::public_task_replay_uses_zero_precharged_and_original_cancel_resources",
+                retained.total,
+                retained.peak,
+            );
         }
     }
 }
