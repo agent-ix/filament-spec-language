@@ -127,7 +127,11 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .model_object_fields(field_declaration)
                     .is_ok() =>
             {
-                Some(print_effective_id(&self.index.key(field_declaration)?))
+                Some(print_effective_id(
+                    &self.index.key(field_declaration)?,
+                    self.index.bounds,
+                    self.index.storage,
+                )?)
             }
             _ => None,
         };

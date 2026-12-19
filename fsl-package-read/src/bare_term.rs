@@ -1939,7 +1939,7 @@ impl<'p> BarePackage<'p> {
             &mut filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage),
         )?;
         let caller = PreparationCaller::borrowing(bounds, storage);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let result = self
             .project_state_clause_using(
                 clause,
@@ -1992,13 +1992,13 @@ impl<'p> BarePackage<'p> {
         let mut found = None;
         for node in &package.resolved_graph().nodes {
             admission.work(1)?;
-            let key = match admission.0 {
+            let key = match admission.provision() {
                 Some(caller) => caller.key(graph, &node.node_id)?,
                 None => graph.key(&node.node_id, bounds, storage).map_err(
                     BareSelectionFailure::wire("bare-package-has-structural-keys"),
                 )?,
             };
-            let equal = match admission.0 {
+            let equal = match admission.provision() {
                 Some(caller) => caller.compare_keys(&key, clause)?.is_eq(),
                 None => key == *clause,
             };
@@ -2027,7 +2027,7 @@ impl<'p> BarePackage<'p> {
                     .map_projection_result(make_walker())?
                     .with_populations(self);
                 Ok(
-                    move |root: &NodeKey, keys: &[NodeKey], owner| match admission.0 {
+                    move |root: &NodeKey, keys: &[NodeKey], owner| match admission.provision() {
                         Some(caller) => admission.map_projection_result(
                             walker.project_term_with(root, keys, 0, owner, caller),
                         ),
@@ -2109,7 +2109,7 @@ impl<'p> BarePackage<'p> {
             };
             let copied = admission.text(parameter_name)?;
             admission.push(&mut names, copied)?;
-            let key = match admission.0 {
+            let key = match admission.provision() {
                 Some(caller) => caller.key(graph, target)?,
                 None => graph
                     .key(target, bounds, storage)
@@ -2119,7 +2119,7 @@ impl<'p> BarePackage<'p> {
             };
             admission.push(&mut keys, key)?;
         }
-        let index = match (selected_claim, admission.0) {
+        let index = match (selected_claim, admission.provision()) {
             (Some((_, index)), _) => Some(index),
             (None, Some(caller)) => caller.declaration_index(
                 package,
@@ -2135,7 +2135,7 @@ impl<'p> BarePackage<'p> {
         }
         .ok_or_else(malformed)?;
         let project = prepare_project()?;
-        let root = match admission.0 {
+        let root = match admission.provision() {
             Some(caller) => caller.key(graph, body)?,
             None => graph
                 .key(body, bounds, storage)
@@ -2164,7 +2164,7 @@ impl<'p> BarePackage<'p> {
             };
             for claim in claims {
                 admission.work(1)?;
-                let same = match admission.0 {
+                let same = match admission.provision() {
                     Some(caller) => caller
                         .compare_ids(&claim.declaration, &node.node_id)?
                         .is_eq(),
@@ -2204,14 +2204,14 @@ impl<'p> BarePackage<'p> {
                 admission.push(&mut population_bounds, (declaration, bound.maximum))?;
             }
         }
-        if let Some(caller) = admission.0 {
+        if let Some(caller) = admission.provision() {
             caller.work(1)?;
             caller.storage(8)?;
             projection.bind_prepared_owner(self.owner());
         }
         let mut parameters = Vec::new();
         for (name, key) in names.into_iter().zip(&keys) {
-            let slot = match admission.0 {
+            let slot = match admission.provision() {
                 Some(caller) => projection.local_slot_with(key, caller)?,
                 None => projection.local_slot(key),
             }
@@ -2274,7 +2274,7 @@ impl<'p> BarePackage<'p> {
         let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
             "bare-package-has-structural-keys",
         ))?;
-        let admission = SlotAdmission(None);
+        let admission = SlotAdmission::Plain(bounds, storage);
         let result = self.project_state_clause_using(
             clause,
             name,

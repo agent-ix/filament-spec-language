@@ -137,7 +137,7 @@ impl<'a> RefinementProjector<'a> {
         &self,
         name: std::fmt::Arguments<'_>,
     ) -> Result<ExpressionOwner, RefinementRowRefusal> {
-        let admission = crate::bare_slot::SlotAdmission(Some(self.caller));
+        let admission = crate::bare_slot::SlotAdmission::Provision(self.caller);
         admission
             .format(name)
             .map(|name| ExpressionOwner::TypeDeclaration { name })

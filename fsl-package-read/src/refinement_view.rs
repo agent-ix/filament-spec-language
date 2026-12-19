@@ -457,12 +457,13 @@ impl crate::BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(|fault| {
-            RefinementRowRefusal::Projection(
-                crate::protocol_selection::SlotSelectionFailure::Fault(fault).into(),
-            )
-        })?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))
+        .map_err(RefinementRowRefusal::Projection)?;
         let projection = walker
             .project_term(&root, &binders, owner)
             .map_err(crate::bare_term::walk_failure)
@@ -471,7 +472,8 @@ impl crate::BarePackage<'_> {
             .has_unrepresented_types(world.types(), bounds, storage)
             .map_err(crate::BareSelectionFailure::stopped(
                 "bare-type-representation",
-            ))?
+            ))
+            .map_err(RefinementRowRefusal::Projection)?
         {
             return Err(unsupported(Code::Expression, "mapping type representation").into());
         }

@@ -57,7 +57,7 @@ impl BarePackage<'_> {
         .with_populations_prepared(self)?
         .with_process_model(model);
         let result = with_input(&context, locus, |caller| {
-            let admission = SlotAdmission(Some(caller));
+            let admission = SlotAdmission::Provision(caller);
             for (&(node, row), index) in rows.iter().zip(ranks) {
                 caller.work(1).map_err(|_| caller.stopped())?;
                 let key = caller

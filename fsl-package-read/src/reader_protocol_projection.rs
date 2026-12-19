@@ -1596,14 +1596,14 @@ fn fingerprint_projection_lookup<'a, E>(
 #[cfg(not(feature = "test-support"))]
 pub(crate) type EqualityDecisions = BTreeMap<
     CheckedNodeId,
-    Result<filament_semantic_value::declaration::AdmittedEqualityDecision, EqualityWitnessRefusal>,
+    Result<filament_contract_model::LeasedEqualityDecision, EqualityWitnessRefusal>,
 >;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub type EqualityDecisions = BTreeMap<
     CheckedNodeId,
-    Result<filament_semantic_value::declaration::AdmittedEqualityDecision, EqualityWitnessRefusal>,
+    Result<filament_contract_model::LeasedEqualityDecision, EqualityWitnessRefusal>,
 >;
 
 fn admit_equality_decisions_impl(
@@ -1920,7 +1920,7 @@ impl<'wire> WireIndex<'wire> {
             }
         };
         match decision {
-            Some(Ok(decision)) => Ok(decision),
+            Some(Ok(decision)) => Ok(&**decision),
             Some(Err(original)) => Err(BuildError::Equality(*original)),
             None => Err(BuildError::Equality(EqualityWitnessRefusal::Unknown)),
         }
@@ -8194,18 +8194,21 @@ fn literal_value_using(
         }
         Literal::Float32Bits(bits) => Value::Float(filament_exact::IeeeValue::binary32(bits)),
         Literal::Float64Bits(bits) => Value::Float(filament_exact::IeeeValue::binary64(bits)),
-        Literal::String(value) => Value::String(match preparation {
-            Some(caller) => caller.text(value).ok()?,
-            None => match index.native {
-                Some(native) => MapFunding::Native(native).text(value).ok()?,
-                None => value.into(),
-            },
-        }),
-        Literal::Bytes(value) => Value::Bytes(value),
+        Literal::String(value) => match Value::string(value, bounds, storage) {
+            Ok(value) => value,
+            Err(stop) => return Some(Err(stop)),
+        },
+        Literal::Bytes(value) => match Value::bytes(&value, bounds, storage) {
+            Ok(value) => value,
+            Err(stop) => return Some(Err(stop)),
+        },
         Literal::JsonObject(value) if preparation.is_none() => {
             Value::JsonObject(match index.native {
                 Some(native) => native.json_object_literal(value).ok()??,
-                None => filament_exact::JsonObject::from_json_text(value).ok()?,
+                None => match filament_exact::JsonObject::from_json_text(value, bounds, storage) {
+                    Ok(object) => object,
+                    Err(stop) => return Some(Err(stop)),
+                },
             })
         }
         Literal::Text(value) => {
@@ -8217,13 +8220,7 @@ fn literal_value_using(
                 checked_type,
                 CheckedNodeKind::ScalarType(ScalarTypeForm::Text),
             ) {
-                return Some(Ok(Value::String(match preparation {
-                    Some(caller) => caller.text(value).ok()?,
-                    None => match index.native {
-                        Some(native) => MapFunding::Native(native).text(value).ok()?,
-                        None => value.into(),
-                    },
-                })));
+                return Some(Value::string(value, bounds, storage));
             }
             let literal_type = project_literal_type_using(type_id, &types)?;
             let ValueType::Text(text_type) = &literal_type else {
@@ -8292,7 +8289,14 @@ fn literal_value_using(
                     spelling
                 }
             };
-            Value::Timestamp(Timestamp::from_canonical_text(&spelling).ok()?)
+            match crate::exact::unless_refused(
+                Timestamp::from_canonical_text(&spelling, bounds, storage),
+                |stop| matches!(stop, filament_exact::SemanticStop::Construction(_)),
+            ) {
+                Ok(Some(timestamp)) => Value::Timestamp(timestamp),
+                Ok(None) => return None,
+                Err(stop) => return Some(Err(stop)),
+            }
         }
         Literal::Enum(case) => {
             let mut types = index.types();

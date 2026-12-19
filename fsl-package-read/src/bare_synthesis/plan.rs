@@ -89,7 +89,7 @@ impl BarePackage<'_> {
         let input = RefCell::new(input);
         let lookup = LookupPreparation::new(&input);
         let caller = NativeExpressionCaller::new(&input, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let projected = (|| {
             let selected = caller.key(graph, declaration)?;
             let bad = || malformed(&admission, &selected);
@@ -226,7 +226,7 @@ impl BarePackage<'_> {
         let input = RefCell::new(input);
         let lookup = LookupPreparation::new(&input);
         let caller = NativeExpressionCaller::new(&input, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let projected = self.project_state_clause_using(
             clause,
             name,
@@ -304,7 +304,7 @@ impl BarePackage<'_> {
         )
         .map_err(PlanSynthesisReadFailure::Input)?;
         let caller = NativeExpressionCaller::new(&input, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let result = (|| {
             let selected = caller.key(graph, declaration)?;
             let malformed = || malformed(&admission, &selected);
