@@ -853,16 +853,14 @@ mod stack_safe_history_tests {
         (accepted, refused)
     }
 
-    /// A 16,000-deep `Option` row literal on 512 KiB. The depth is below
+    /// A 20,000-deep `Option` row literal on 512 KiB. The depth is below
     /// 100,000 because `OptionValue::present` compares the remaining chain at
-    /// each layer (quadratic, in `filament-exact`, outside this walk), and the
-    /// kernel holds each layer's payload copy under the fixture's 256 MiB
-    /// builder bound: 20,000 layers ask for 268,767,680 bytes, 332,224 past it.
+    /// each layer (quadratic, in `filament-exact`, outside this walk).
     #[trace("TC-902", "FR-356-AC-11")]
     #[test]
     fn stack_safe_history_literal_deep() {
         on_small_stack(|| {
-            let declared = options(ValueType::Boolean, 16_000);
+            let declared = options(ValueType::Boolean, 20_000);
             let value = Checker::literal(
                 &HistoryLiteralForm::Boolean(true),
                 &declared,
@@ -882,7 +880,7 @@ mod stack_safe_history_tests {
                 };
                 cursor = inner;
             }
-            assert_eq!(nodes, 16_001);
+            assert_eq!(nodes, 20_001);
         });
     }
 
