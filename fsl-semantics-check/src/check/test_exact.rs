@@ -134,24 +134,6 @@ pub(crate) fn effective_id(
         .expect("an admissible fixture effective id")
 }
 
-/// The type environment admitting `composites` and `object_types` under the
-/// default limits and the roomy context.
-pub(crate) fn type_environment(
-    composites: impl IntoIterator<Item = filament_semantic_value::declaration::CompositeDeclaration>,
-    object_types: impl IntoIterator<
-        Item = filament_semantic_value::declaration::ObjectTypeDeclaration,
-    >,
-) -> filament_semantic_value::declaration::TypeEnvironment {
-    filament_semantic_value::declaration::TypeEnvironment::bounded(
-        composites,
-        object_types,
-        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
-        bounds(),
-        storage(),
-    )
-    .expect("the fixture declarations are admitted")
-}
-
 /// A scope over `types` with no operations, enums, aliases or dispatch,
 /// admitted under the roomy context.
 pub(crate) fn scope_over(
@@ -169,4 +151,20 @@ pub(crate) fn scope_over(
         storage(),
     )
     .expect("the fixture scope fits the roomy context")
+}
+
+/// The closed type environment of `composites` and `object_types`, admitted
+/// under the roomy context.
+pub(crate) fn type_environment(
+    composites: impl IntoIterator<Item = filament_semantic_value::declaration::CompositeDeclaration>,
+    object_types: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
+) -> filament_semantic_value::declaration::TypeEnvironment {
+    filament_semantic_value::declaration::TypeEnvironment::bounded(
+        composites,
+        object_types,
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        bounds(),
+        storage(),
+    )
+    .expect("an admissible fixture type environment")
 }
