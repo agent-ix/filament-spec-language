@@ -882,6 +882,12 @@ mod tests {
     use crate::small_stack::on_small_stack;
     use ix_trace_rs::trace;
 
+    /// `left` then `right`, in one list.
+    fn joined<T>(mut left: Vec<T>, right: Vec<T>) -> Vec<T> {
+        left.extend(right);
+        left
+    }
+
     /// How deep the deep test nests: a native frame per level overflows the
     /// 512 KiB stack long before it.
     const DEEP: usize = 100_000;
@@ -1002,7 +1008,7 @@ mod tests {
                 let side = |side: &Side, tree: &mut Tree| match side {
                     Side::Clock => tree.name("e"),
                     Side::Constant => {
-                        tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)))
+                        tree.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(5_i64)))
                     }
                     Side::Other => tree.push(ExprNode::Boolean(true)),
                 };
@@ -1108,7 +1114,7 @@ mod tests {
                 let (positive, negative) =
                     slot_recursive(located, *right, quantifier, binding, clocks, budget)?;
                 return Ok((
-                    [absent, budget.product(&present, &positive)?].concat(),
+                    joined(absent, budget.product(&present, &positive)?),
                     budget.product(&present, &negative)?,
                 ));
             }
@@ -1136,9 +1142,9 @@ mod tests {
                 let (rp, rn) =
                     slot_recursive(located, *right, quantifier, binding, clocks, budget)?;
                 Ok(match operator {
-                    BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
-                    BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
-                    _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                    BinaryOperator::And => (budget.product(&lp, &rp)?, joined(ln, rn)),
+                    BinaryOperator::Or => (joined(lp, rp), budget.product(&ln, &rn)?),
+                    _ => (joined(ln, rp), budget.product(&lp, &rn)?),
                 })
             }
             Some(ExprNode::Binary {
@@ -1181,7 +1187,9 @@ mod tests {
                         vec![binding.slot()],
                         Some(binding.clone()),
                         op,
-                        bound.clone(),
+                        crate::check::test_exact::exact()
+                            .copy_rational(&bound)
+                            .expect("within the fixture limits"),
                         span,
                         None,
                     )

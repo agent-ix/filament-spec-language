@@ -169,7 +169,56 @@ pub(crate) fn type_environment(
     .expect("an admissible fixture type environment")
 }
 
+/// An execution context whose cancellation was already requested: its first
+/// poll stops.
+pub(crate) fn cancelled_exec() -> StageExec {
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    StageExec::observing(cancel)
+}
+
+/// An exact copy of `term`.
+pub(crate) fn copy_hybrid_term(
+    term: &crate::check::HybridTerm,
+) -> crate::check::HybridTerm {
+    term.checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
+}
+
+/// An exact copy of `formula`.
+pub(crate) fn copy_hybrid_formula(
+    formula: &crate::check::HybridFormula,
+) -> crate::check::HybridFormula {
+    formula
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
+}
+
+/// An exact copy of the optional interval `interval`.
+pub(crate) fn copy_hybrid_interval(
+    interval: &Option<crate::check::HybridInterval>,
+) -> Option<crate::check::HybridInterval> {
+    interval.as_ref().map(|interval| {
+        interval
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits")
+    })
+}
+
+/// The rational `numerator / denominator`, built under the roomy context.
+pub(crate) fn rational_of(numerator: i64, denominator: i64) -> Rational {
+    let exact = exact();
+    exact
+        .ratio(&Integer::from(numerator), &Integer::from(denominator))
+        .expect("a nonzero fixture denominator")
+}
+
 /// The canonical text of `key`, under the roomy context.
 pub(crate) fn key_text(key: &NodeKey) -> String {
     exact().key_text(key).expect("within the fixture limits")
+}
+
+/// The bounded quantity type `quantity`, formed under the roomy context.
+pub(crate) fn bounded_quantity_of(quantity: filament_exact::BoundedQuantityType) -> ValueType {
+    ValueType::bounded_quantity(quantity, bounds(), storage()).expect("within the fixture limits")
 }

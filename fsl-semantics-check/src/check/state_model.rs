@@ -922,7 +922,7 @@ mod tests {
     fn a_dispatch_argument_admits_a_conforming_record_only() {
         use filament_exact::{CollectionKind, CollectionType, NodeKey, Presence};
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+            CompositeDeclaration, CompositeShape, FieldDeclaration,
         };
         let [money, taxed, fee] = [1, 2, 3].map(|byte| {
             node_key_of(

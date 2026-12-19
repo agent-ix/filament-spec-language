@@ -20,6 +20,7 @@ use super::super::lowering::AdmittedModel;
 use super::super::model_spelling::ModelSpellings;
 use super::super::time_units::TimeUnits;
 use super::reading::Declarations;
+use crate::check::test_exact::{bounds, exact, storage};
 use super::{ClockFieldDraft, Clocks, Located};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
@@ -54,11 +55,17 @@ impl Fixture {
             })],
         );
         let NormalizeOutcome::Completed(view) =
-            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+            normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            bounds(),
+            storage(),
+        )
         else {
             panic!("the package normalizes");
         };
-        let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+        let model = AdmittedModel::new(&package, &view, bounds(), storage())
+            .expect("the view is the package's own");
         let context = view.type_identities()[&key("Call")].clone();
         Self { model, context }
     }
@@ -111,6 +118,7 @@ impl Fixture {
             target: None,
             rational_bits: 64,
             declarations: &declarations,
+            exact: exact(),
         };
         body(&clocks)
     }

@@ -2503,8 +2503,8 @@ mod tests;
 pub(super) mod fixtures {
     #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn fill_key(fill: u8) -> filament_exact::NodeKey {
-        filament_exact::NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text(format!("node-{fill}"))],
             0,
         )
@@ -2525,7 +2525,6 @@ pub(super) mod fixtures {
             C::ValueKindMismatch,
             C::UnknownCheckedFunction,
             C::ForeignCheckedExpression,
-            C::MeterBorrowConflict,
             C::EqualityScheduleMismatch,
             C::EqualityOperandSourceNotAdmitted,
             C::EqualityOperandNonIntegralDecimal,
@@ -2627,7 +2626,12 @@ pub(super) mod fixtures {
         declaration: &FunctionDeclaration,
     ) -> DeclarationMetrics {
         let location = root_location();
-        let (parameters, result) = crate::check::resolve_signature(scope, declaration, &location)
+        let (parameters, result) = crate::check::resolve_signature(
+            scope,
+            declaration,
+            &location,
+            crate::check::test_exact::exact(),
+        )
             .expect("the fixture's signature resolves");
         let signature = Signature {
             name: declaration.name.clone(),
@@ -2635,7 +2639,11 @@ pub(super) mod fixtures {
             result,
             callable_by_name: true,
         };
-        measure_declaration(declaration, &signature, &TargetTypes::new(scope, &location))
+        measure_declaration(
+            declaration,
+            &signature,
+            &TargetTypes::new(scope, &location, crate::check::test_exact::exact()),
+        )
             .expect("the fixture's targets resolve")
     }
     /// PR #303 review, finding N7b: shared, not private -- this is
@@ -2919,10 +2927,12 @@ pub(crate) mod checking_tests {
     /// and one-parameter helpers over `Integer`, `Int[0, 2000]`,
     /// `Int[0, 1000]` and `Int[0, 10]`.
     fn widening_signatures() -> Signatures {
-        use filament_exact::{Integer, IntegerInterval};
+        use filament_exact::Integer;
         let bounded = |upper: i64| {
             ValueType::Int(
-                IntegerInterval::new(Integer::from(0_i64), Integer::from(upper)).unwrap(),
+                crate::check::test_exact::exact()
+                    .interval(Integer::from(0_i64), Integer::from(upper))
+                    .unwrap(),
             )
         };
         let helper = |name: &str, parameter: ValueType| Signature {
@@ -2967,7 +2977,7 @@ pub(crate) mod checking_tests {
         (
             matches!(argument.kind(), super::NodeKind::ConvertScalar(..)),
             matches!(argument.kind(), super::NodeKind::Coerce(..)),
-            argument.value_type().clone(),
+            crate::check::test_exact::copied(argument.value_type()),
         )
     }
 
@@ -3112,7 +3122,10 @@ pub(crate) mod checking_tests {
         let signatures = Signatures::default();
         let own_signature = Signature {
             name: "v".to_owned(),
-            parameters: vec![("o".to_owned(), ValueType::option(ValueType::Integer))],
+            parameters: vec![(
+                "o".to_owned(),
+                crate::check::test_exact::option_of(ValueType::Integer),
+            )],
             result: ValueType::Integer,
             callable_by_name: true,
         };
@@ -3390,62 +3403,6 @@ pub(crate) mod checking_tests {
         );
         let mut cx = CheckContext::new(&declarations, limits(), exec, diagnostics, scopes);
         ValueFunctionFamily::check(form, &mut cx)
-    }
-
-    /// FR-062-AC-3 clause 2, work count: mutating only the context's work
-    /// count shows up in the outcome. With a work bound of exactly the
-    /// declaration's charge `w`, a fresh context admits the check, a
-    /// context already holding `k` units refuses it with the actual `w + k`
-    /// (`check` reads `cx.exec`, not a private counter), and a bound one
-    /// below `w` turns the same form's outcome into a `WorkBudget` `Limit`.
-    #[trace("TC-160", "FR-062-AC-3")]
-    #[test]
-    fn a_mutated_work_count_is_reflected_in_the_check_outcome() {
-        let form = declaration("f", Expression::boolean(true));
-        let charge = measure_resolved(&empty_scope(), &form).work_budget;
-        assert!(charge > 0);
-        let limit_after = |work_limit: u64, pre_charged: u64| {
-            let mut exec = StageExec::roomy_with_work(work_limit);
-            if pre_charged > 0 {
-                exec.charge_work(pre_charged)
-                    .expect("the pre-charge is within the bound");
-            }
-            let mut diagnostics = DiagnosticSink::default();
-            let mut scopes = ScopeStack::default();
-            let outcome = check_f_with(&form, &mut exec, &mut diagnostics, &mut scopes);
-            let limit = match outcome {
-                Ok(_) => {
-                    assert_eq!(diagnostics.entries().len(), 1);
-                    None
-                }
-                Err(StageFailure::Limit(exceeded)) => {
-                    assert!(
-                        diagnostics.entries().is_empty(),
-                        "a denied check is not diagnosed as checked"
-                    );
-                    Some(exceeded)
-                }
-                other => panic!("expected a checked outcome or a Limit: {other:?}"),
-            };
-            (limit, exec.work_used())
-        };
-
-        let (fresh, used) = limit_after(charge, 0);
-        assert_eq!(fresh, None, "a fresh context admits the declaration");
-        assert_eq!(used, charge, "the check took exactly its own charge");
-
-        let (preloaded, used) = limit_after(charge, 3);
-        let Some(exceeded) = preloaded else {
-            panic!("a context holding three units must refuse a charge that fills the bound");
-        };
-        assert_eq!(exceeded.kind(), LimitKind::WorkBudget);
-        assert_eq!(exceeded.configured_bound(), charge);
-        assert_eq!(exceeded.actual(), u128::from(charge) + 3);
-        assert_eq!(used, 3, "a refused charge is not taken");
-
-        let (short, _) = limit_after(charge - 1, 0);
-        let short = short.expect("a bound one unit short refuses");
-        assert_eq!(short.kind(), LimitKind::WorkBudget);
     }
 
     /// FR-062-AC-3 clause 2, diagnostic sink: entries already in the sink
@@ -3774,10 +3731,7 @@ pub(crate) mod checking_tests {
     /// configured one below the real, measured metric refuses with `Limit`
     /// naming that exact kind; the same limit at the metric itself admits --
     /// the limit varies by exactly one, so the limit (not the fixture) is
-    /// shown to be the proximate cause. `work_budget` is a real producer and
-    /// consumer too, but through the stage context's own work count
-    /// charge (PR #302 review finding 3), not a `FamilyContractStageLimits` field -- see
-    /// `work_budget_kind_refuses_from_a_denied_work_charge`. The node count
+    /// shown to be the proximate cause. The node count
     /// has no stage-entry check: `Typer` charges it at the node
     /// (`real_checker_node_limit_is_the_proximate_cause`).
     #[trace("TC-160", "FR-062-AC-5")]
@@ -3887,85 +3841,11 @@ pub(crate) mod checking_tests {
         assert_eq!(bytes.actual(), u128::from(measured.input_bytes));
     }
 
-    /// PR #302 review finding 3: `WorkBudget` is a `Limit` outcome from a
-    /// denied `cx.exec` charge, cumulative across every declaration
-    /// checked against one context. A budget one below one declaration's
-    /// charge `w`, and a budget of 0, each refuse with actual counter `w`;
-    /// a budget of exactly `w` admits the first check and refuses the
-    /// second with actual counter `2w`.
-    #[trace("TC-432", "FR-062-AC-12")]
-    #[test]
-    fn work_budget_kind_refuses_from_a_denied_work_charge() {
-        let scope = empty_scope();
-        let location = root_location();
-        let own_signature = declaration_signature("f");
-        let signatures = Signatures::default();
-        let declarations = declarations_for(
-            &scope,
-            &signatures,
-            &own_signature,
-            &[],
-            CheckingLimits::default(),
-            &location,
-        );
-        let form = declaration("f", Expression::boolean(true));
-        let charge = measure_resolved(&empty_scope(), &form).work_budget;
-        assert!(charge > 0);
-        let limits = FamilyContractStageLimits {
-            input_bytes: u64::MAX,
-            node_count: u64::MAX,
-        };
-        // The stage limit `check` reached against `exec`, or `None` when
-        // it admitted the declaration.
-        let limit_of = |exec: &mut StageExec| {
-            let mut diagnostics = DiagnosticSink::default();
-            let mut scopes = ScopeStack::default();
-            let mut cx =
-                CheckContext::new(&declarations, limits, exec, &mut diagnostics, &mut scopes);
-            match ValueFunctionFamily::check(&form, &mut cx) {
-                Ok(_) => None,
-                Err(
-                    StageFailure::Limit(exceeded) | StageFailure::LimitWithPayload(exceeded, ()),
-                ) => Some(exceeded),
-                Err(StageFailure::Refused(refusal)) => panic!("unexpected refusal {refusal:?}"),
-                Err(StageFailure::RefusedWithPayload(refusal, ())) => {
-                    panic!("unexpected refusal {refusal:?}")
-                }
-                Err(StageFailure::Cancelled(cause)) => panic!("unexpected cancellation {cause:?}"),
-                Err(StageFailure::Fault(fault)) => panic!("unexpected fault {fault:?}"),
-            }
-        };
-        let budget = StageExec::roomy_with_work;
-        let work_limit = |bound: u64, actual: u128| {
-            Some(LimitExceeded::new(Setting::S3WorkUnits, bound, actual))
-        };
-
-        assert_eq!(
-            limit_of(&mut budget(charge - 1)),
-            work_limit(charge - 1, u128::from(charge))
-        );
-        // A budget of 0, below the charge: the counter is the charge, not
-        // the budget plus one.
-        let empty = limit_of(&mut budget(0)).expect("a zero budget refuses");
-        assert_eq!(empty.kind(), LimitKind::WorkBudget);
-        assert_eq!(empty.actual(), u128::from(charge));
-
-        let mut exec = budget(charge);
-        assert_eq!(limit_of(&mut exec), None);
-        assert_eq!(
-            limit_of(&mut exec),
-            work_limit(charge, 2 * u128::from(charge))
-        );
-    }
-
     /// FR-062-AC-5 third clause, `check` half (TC-160 step 6): across one
     /// fixture set, `check` returns a checked node, a typed refusal or a
     /// `Limit` outcome, and never `Incomplete`. The fixture set has one
     /// admitted declaration, one refused declaration and one declaration
-    /// that reaches each of the four stage-entry limits; the last, a
-    /// work-budget denial, is the work-count state that makes `evaluate` return
-    /// `Incomplete`, so `check` is shown to answer the same exhausted work count
-    /// with a `Limit`. `classify` matches `CheckOutcome` and `StageFailure`
+    /// that reaches a stage-entry limit. `classify` matches `CheckOutcome` and `StageFailure`
     /// with no wildcard arm: a variant added to either, such as an
     /// `Incomplete`, stops this test compiling until `classify` says what
     /// `check` does with it, and the exact expected classification per
@@ -4013,25 +3893,23 @@ pub(crate) mod checking_tests {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         };
-        let seen =
-            |form: &FunctionDeclaration, stage: FamilyContractStageLimits, work_units: u64| {
-                let mut exec = StageExec::roomy_with_work(work_units);
-                let mut diagnostics = DiagnosticSink::default();
-                let mut scopes = ScopeStack::default();
-                let mut cx = CheckContext::new(
-                    &declarations,
-                    stage,
-                    &mut exec,
-                    &mut diagnostics,
-                    &mut scopes,
-                );
-                classify(ValueFunctionFamily::check(form, &mut cx))
-            };
+        let seen = |form: &FunctionDeclaration, stage: FamilyContractStageLimits| {
+            let mut exec = StageExec::roomy();
+            let mut diagnostics = DiagnosticSink::default();
+            let mut scopes = ScopeStack::default();
+            let mut cx = CheckContext::new(
+                &declarations,
+                stage,
+                &mut exec,
+                &mut diagnostics,
+                &mut scopes,
+            );
+            classify(ValueFunctionFamily::check(form, &mut cx))
+        };
         let good = declaration("f", Expression::boolean(true));
         let ill_typed = declaration("f", Expression::integer(1_i64));
-        let unlimited = u64::MAX;
-        assert_eq!(seen(&good, roomy, unlimited), Seen::Checked);
-        assert_eq!(seen(&ill_typed, roomy, unlimited), Seen::Refused);
+        assert_eq!(seen(&good, roomy), Seen::Checked);
+        assert_eq!(seen(&ill_typed, roomy), Seen::Refused);
         assert_eq!(
             seen(
                 &good,
@@ -4039,11 +3917,9 @@ pub(crate) mod checking_tests {
                     input_bytes: 0,
                     ..roomy
                 },
-                unlimited
             ),
             Seen::Limit(LimitKind::InputBytes)
         );
-        assert_eq!(seen(&good, roomy, 0), Seen::Limit(LimitKind::WorkBudget));
     }
 
     /// FR-062-AC-7: a body of N = 4 expression nodes nested 4 deep
@@ -4145,9 +4021,16 @@ pub(crate) mod checking_tests {
         let mut map = DeclarationOccurrences::default();
         let a = fill_key(1);
         let b = fill_key(2);
-        let first = map.record(a.clone(), OccurrenceRole::Expression, (0, 3));
-        let second = map.record(a.clone(), OccurrenceRole::Expression, (4, 7));
-        let other = map.record(b.clone(), OccurrenceRole::Expression, (8, 11));
+        let exact = crate::check::test_exact::exact();
+        let first = map
+            .record(a.clone(), OccurrenceRole::Expression, (0, 3), exact)
+            .expect("an occurrence records");
+        let second = map
+            .record(a.clone(), OccurrenceRole::Expression, (4, 7), exact)
+            .expect("an occurrence records");
+        let other = map
+            .record(b.clone(), OccurrenceRole::Expression, (8, 11), exact)
+            .expect("an occurrence records");
         assert_eq!(first.ordinal(), 0);
         assert_eq!(second.ordinal(), 1);
         assert_eq!(other.ordinal(), 0);
@@ -4185,7 +4068,9 @@ pub(crate) mod checking_tests {
                 .iter()
                 .filter(|(other, other_role, _)| *other == key && *other_role == role)
                 .count();
-            let origin = map.record(key.clone(), role, span);
+            let origin = map
+                .record(key.clone(), role, span, crate::check::test_exact::exact())
+                .expect("an occurrence records");
             assert_eq!(origin.ordinal(), u64::try_from(expected).unwrap());
             assert_eq!(OccurrenceRole::of(origin.role()), Some(role));
             recorded.push((key, role, origin));
@@ -4197,10 +4082,10 @@ pub(crate) mod checking_tests {
         let unrecorded = fill_key(9);
         assert!(!map.has(unrecorded.clone()));
         assert_eq!(
-            map.resolve(unrecorded, &Origin::new(Role::new("expression"), 0)),
+            map.resolve(unrecorded, &crate::check::test_exact::origin("expression", 0)),
             None
         );
-        let past_the_end = Origin::new(Role::new("expression"), u64::MAX);
+        let past_the_end = crate::check::test_exact::origin("expression", u64::MAX);
         assert_eq!(map.resolve(keys[0].clone(), &past_the_end), None);
     }
 
@@ -4303,6 +4188,9 @@ pub(crate) mod checking_tests {
 /// source text.
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod locus_tests {
+    use crate::check::test_exact::{
+        bounds, carried_quantity_of, collection_of, exact, map_of, rational_text, storage,
+    };
     use super::fixtures::{
         declaration, declaration_signature, declarations_for, empty_scope, fill_key, limits,
         measure_resolved, root_location,
@@ -4349,6 +4237,8 @@ mod locus_tests {
             forms,
             Vec::new(),
             Vec::new(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("the unit assembles")
     }
@@ -4486,6 +4376,8 @@ mod locus_tests {
             forms,
             Vec::new(),
             Vec::new(),
+            bounds(),
+            storage(),
         )
         .expect("the unit assembles");
         (unit, text)
@@ -4516,54 +4408,16 @@ mod locus_tests {
             .is_ok());
     }
 
-    /// TC-727 step 3: the same sum, through package checking, under a work
-    /// budget one below the declaration's measured work `w` stops on the work
-    /// budget, bound `w - 1`, count `w`, at the declaration's span (the
-    /// charge is made once per declaration, not per node). At `w` the
-    /// declaration's own charge is admitted: the stop is a later lowering
-    /// charge, located at a node.
-    #[trace("TC-727", "FR-258-AC-4")]
-    #[test]
-    fn a_1000_term_sum_stops_on_a_work_budget_one_below_its_work() {
-        let (unit, text) = sum_unit();
-        let work = measure_resolved(&empty_scope(), &unit.functions[0]).work_budget;
-        let checking = |work_units| CheckingLimits::new(5_000).with_work_budget(work_units);
-        let (exceeded, region) = package_limit(unit, checking(work - 1));
-        assert_eq!(exceeded.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(
-            (exceeded.limit, exceeded.actual),
-            (work - 1, u128::from(work))
-        );
-        let region = region.expect("the stop is located at the declaration");
-        let start = usize::try_from(region.start()).unwrap();
-        let end = usize::try_from(region.end()).unwrap();
-        assert!(
-            text[start..end].starts_with("function f using v()"),
-            "the declaration's span, not a node's"
-        );
-
-        let (unit, _) = sum_unit();
-        let (admitted, _) = package_limit(unit, checking(work));
-        assert_eq!(admitted.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(admitted.limit, work);
-        assert!(admitted.actual > u128::from(work), "a lowering charge");
-        assert_eq!(admitted.region, None, "a lowering stop names no region");
-    }
-
-    /// TC-727 step 1: `CheckingLimits::default()` holds 100,000 nodes,
-    /// 16,777,216 preimage bytes and 16,777,216 work units, and a node
-    /// limit of 0, 1 or `u64::MAX` builds.
+    /// TC-727 step 1: `CheckingLimits::default()` holds 100,000 nodes and
+    /// 16,777,216 preimage bytes, and a node limit of 0, 1 or `u64::MAX`
+    /// builds.
     #[trace("TC-727", "FR-258-AC-3")]
     #[test]
     fn the_checking_defaults_hold_no_depth() {
         let defaults = CheckingLimits::default();
         assert_eq!(
-            (
-                defaults.nodes(),
-                defaults.input_bytes(),
-                defaults.work_budget()
-            ),
-            (100_000, 16_777_216, 16_777_216)
+            (defaults.nodes(), defaults.input_bytes()),
+            (100_000, 16_777_216)
         );
         for nodes in [0, 1, u64::MAX] {
             assert_eq!(CheckingLimits::new(nodes).nodes(), nodes);
@@ -4664,8 +4518,7 @@ mod locus_tests {
     /// FR-096 through package checking, `ValueFunctionFamily::check`'s
     /// production caller: a node limit of 3 on `not not not true` (four
     /// nodes) stops at the node whose entry failed, and the
-    /// declaration-level input bytes and work limits keep the declaration's
-    /// span.
+    /// declaration-level input bytes limit keeps the declaration's span.
     #[trace("TC-427", "TC-378", "FR-096-AC-4", "FR-096-AC-5", "FR-096-AC-11")]
     #[test]
     fn package_checking_locates_a_node_limit_at_its_node_and_a_declaration_limit_at_the_declaration(
@@ -4684,17 +4537,10 @@ mod locus_tests {
         assert_eq!(input.kind, CheckingLimitKind::InputBytes);
         assert_eq!(unit_text(region), declaration);
 
-        let charge = measure_resolved(&empty_scope(), &unit().functions[0]).work_budget;
-        let (work, region) = package_limit(
-            unit(),
-            CheckingLimits::default().with_work_budget(charge - 1),
-        );
-        assert_eq!(work.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(unit_text(region), declaration);
     }
 
     /// The optional type form of `size<N>` is included in both the declaration
-    /// input-byte limit and its work budget before the declaration is typed.
+    /// input-byte limit before the declaration is typed.
     #[trace("TC-427", "FR-096-AC-4", "FR-096-AC-5")]
     #[test]
     fn typed_size_type_argument_counts_toward_declaration_limits() {
@@ -4720,14 +4566,6 @@ mod locus_tests {
         assert_eq!(input.kind, CheckingLimitKind::InputBytes);
         assert_eq!(input.actual, u128::from(typed_metrics.input_bytes));
         assert!(input_region.is_some(), "the refusal is at the declaration");
-
-        let (work, work_region) = package_limit(
-            unit_from_text(&typed_text),
-            CheckingLimits::default().with_work_budget(untyped_metrics.work_budget),
-        );
-        assert_eq!(work.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(work.actual, u128::from(typed_metrics.work_budget));
-        assert!(work_region.is_some(), "the refusal is at the declaration");
     }
 
     /// FR-096 through package checking: a function with no form spans (one
@@ -4748,52 +4586,24 @@ mod locus_tests {
         assert_eq!(region, None);
     }
 
-    /// FR-096-AC-5: a declaration whose work charge a budget `W` denies
-    /// stops with kind work budget, bound `W`, the spend the denied charge
-    /// would have reached, and the declaration's span.
-    #[trace("TC-427", "FR-096-AC-5")]
-    #[test]
-    fn a_denied_work_charge_is_located_at_the_declaration() {
-        let unit = unit();
-        let charge = measure_resolved(&empty_scope(), &unit.functions[0]).work_budget;
-        let bound = charge - 1;
-        let mut exec = StageExec::roomy_with_work(bound);
-        let exceeded = limit(check_unit(
-            &unit,
-            CheckingLimits::default(),
-            limits(),
-            &mut exec,
-        ));
-        assert_eq!(exceeded.kind(), LimitKind::WorkBudget);
-        assert_eq!(exceeded.configured_bound(), bound);
-        assert_eq!(exceeded.actual(), u128::from(charge));
-        let region: &SourceRegion = match exceeded.locus() {
-            Some(Locus::Region(region)) => region,
-            other => panic!("expected a region, got {other:?}"),
-        };
-        assert_eq!(unit.regions().declaration_region(0).as_ref(), Some(region));
-        assert_eq!(
-            text(exceeded.locus(), &unit),
-            "function f using v(): Boolean pure { not not not true }"
-        );
-    }
     fn measured(value_type: &ValueType) -> (u64, u64) {
         let mut meter = DeclarationMeter::new();
-        encode_value_type(&mut meter, value_type);
+        encode_value_type(&mut meter, value_type, exact()).expect("the type encodes");
         (meter.writes, meter.input_bytes)
     }
 
     fn metre() -> filament_exact::UnitId {
-        filament_exact::UnitId::declared(fill_key(5))
+        filament_exact::UnitId::Declared(fill_key(5))
     }
 
     fn bounded(
         min: Option<filament_exact::Quantity>,
         max: Option<filament_exact::Quantity>,
     ) -> ValueType {
-        ValueType::BoundedQuantity(std::sync::Arc::new(
-            filament_exact::BoundedQuantityType::new(metre(), min, max).expect("in the unit"),
-        ))
+        crate::check::test_exact::bounded_quantity_of(
+            filament_exact::BoundedQuantityType::construct(metre(), min, max, bounds(), storage())
+                .expect("in the unit"),
+        )
     }
 
     /// A carried quantity is its own type: its tag differs from a bounded
@@ -4801,21 +4611,18 @@ mod locus_tests {
     #[test]
     fn a_carried_quantity_is_encoded_with_its_unit_and_carrier() {
         let carried = |domain: filament_exact::IntegerInterval| {
-            ValueType::CarriedQuantity(std::sync::Arc::new(
-                filament_exact::CarriedQuantityType::new(
-                    metre(),
-                    filament_exact::QuantityCarrier::Integer {
-                        domain,
-                        rounding: filament_exact::RoundingMode::Exact,
-                    },
-                ),
+            carried_quantity_of(filament_exact::CarriedQuantityType::new(
+                metre(),
+                filament_exact::QuantityCarrier::Integer {
+                    domain,
+                    rounding: filament_exact::RoundingMode::Exact,
+                },
             ))
         };
         let interval = |low: i64, high: i64| {
-            filament_exact::IntegerInterval::spanning(
-                filament_exact::Integer::from(low),
-                filament_exact::Integer::from(high),
-            )
+            exact()
+                .interval(filament_exact::Integer::from(low), filament_exact::Integer::from(high))
+                .expect("a nonempty interval")
         };
         let small = measured(&carried(interval(-2, 2)));
         let wide = measured(&carried(interval(-200, 2000)));
@@ -4832,22 +4639,21 @@ mod locus_tests {
     #[test]
     fn a_rational_carrier_is_encoded_with_its_numerator_and_denominator_bounds() {
         let interval = |low: i64, high: i64| {
-            filament_exact::IntegerInterval::spanning(
-                filament_exact::Integer::from(low),
-                filament_exact::Integer::from(high),
-            )
+            exact()
+                .interval(filament_exact::Integer::from(low), filament_exact::Integer::from(high))
+                .expect("a nonempty interval")
         };
         let rational = |numerator: (i64, i64), denominator: (i64, i64)| {
-            ValueType::CarriedQuantity(std::sync::Arc::new(
-                filament_exact::CarriedQuantityType::new(
-                    metre(),
-                    filament_exact::QuantityCarrier::Rational(
-                        filament_exact::RationalDomain::new(
-                            interval(numerator.0, numerator.1),
-                            interval(denominator.0, denominator.1),
-                        )
-                        .expect("a positive denominator"),
-                    ),
+            carried_quantity_of(filament_exact::CarriedQuantityType::new(
+                metre(),
+                filament_exact::QuantityCarrier::Rational(
+                    filament_exact::RationalDomain::construct(
+                        interval(numerator.0, numerator.1),
+                        interval(denominator.0, denominator.1),
+                        bounds(),
+                        storage(),
+                    )
+                    .expect("a positive denominator"),
                 ),
             ))
         };
@@ -4865,7 +4671,7 @@ mod locus_tests {
             assert!(wider.1 > base.1, "{wider:?} against {base:?}");
         }
         // Four bounds are written where an integer carrier writes two.
-        let integer = measured(&ValueType::CarriedQuantity(std::sync::Arc::new(
+        let integer = measured(&carried_quantity_of(
             filament_exact::CarriedQuantityType::new(
                 metre(),
                 filament_exact::QuantityCarrier::Integer {
@@ -4873,7 +4679,7 @@ mod locus_tests {
                     rounding: filament_exact::RoundingMode::Exact,
                 },
             ),
-        )));
+        ));
         assert_ne!(base, integer);
         assert!(base.0 > integer.0, "{base:?} against {integer:?}");
     }
@@ -4890,11 +4696,16 @@ mod locus_tests {
         assert_eq!(open_writes, quantity_writes + 2);
         assert_eq!(open_bytes, quantity_bytes + 8 + 2 * (8 + 9));
         let five = filament_exact::Quantity::new(
-            filament_exact::Rational::from_integer(filament_exact::Integer::from(5_i64)),
+            exact()
+                .of_integer(&filament_exact::Integer::from(5_i64))
+                .expect("a rational"),
             metre(),
         );
-        let (min_writes, min_bytes) = measured(&bounded(Some(five.clone()), None));
-        let magnitude = five.magnitude().to_string().len() as u64;
+        let (min_writes, min_bytes) = measured(&bounded(
+            Some(five.checked_copy(bounds(), storage()).expect("a copy")),
+            None,
+        ));
+        let magnitude = rational_text(five.magnitude()).len() as u64;
         // "unbounded" is replaced by "bounded" and the magnitude text.
         assert_eq!(min_writes, open_writes + 1);
         assert_eq!(min_bytes, open_bytes - (8 + 9) + (8 + 7) + (8 + magnitude));
@@ -4907,9 +4718,7 @@ mod locus_tests {
     #[test]
     fn a_map_is_encoded_with_its_tag_values_and_bound() {
         let keyed = |key, bound| {
-            ValueType::Map(std::sync::Arc::new(
-                filament_exact::MapType::new(key, ValueType::Boolean, bound).expect("a leaf key"),
-            ))
+            map_of(filament_exact::MapType::new(key, ValueType::Boolean, bound).expect("a leaf key"))
         };
         let map = |bound| keyed(ValueType::Boolean, bound);
         // "map" (3), the key "boolean" (7), the value "boolean" (7) and
@@ -4926,7 +4735,7 @@ mod locus_tests {
             measured(&keyed(ValueType::Boolean, None)),
             measured(&keyed(ValueType::String, None))
         );
-        let sequence = ValueType::collection(filament_exact::CollectionType::new(
+        let sequence = collection_of(filament_exact::CollectionType::new(
             filament_exact::CollectionKind::Sequence,
             ValueType::Boolean,
             None,

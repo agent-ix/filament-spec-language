@@ -5937,9 +5937,10 @@ mod tests {
     #[trace("FR-940-AC-39")]
     #[test]
     fn source_guard_constructor_rejects_empty_alternatives() {
-        let context = filament_exact::EffectiveId::new(
+        let context = crate::check::test_exact::effective_id(
             None,
-            filament_exact::OriginalDeclarationKey::new("source/test", "ix://source/test/Call"),
+            "source/test",
+            "ix://source/test/Call",
         );
         let operation = filament_checked::construct::clause_operation(
             context.clone(),
@@ -5951,7 +5952,7 @@ mod tests {
             ),
         );
 
-        let origin = filament_exact::NodeKey::new(
+        let origin = crate::check::test_exact::node_key_of(
             "source/test",
             vec![filament_exact::PathSegment::Text("node".to_owned())],
             0,
@@ -6163,7 +6164,7 @@ mod tests {
                 let parts = template
                     .iter()
                     .map(|(literals, clocks)| {
-                        draft_part_recursive(located, literals.clone(), clocks.clone())
+                        draft_part_recursive(located, literals.clone(), copy_clocks(clocks))
                     })
                     .collect::<Result<Vec<_>, CheckCause>>()?;
                 Ok((family.path.clone(), family.forall == positive, parts))
@@ -6205,7 +6206,26 @@ mod tests {
     }
 
     fn bound(value: u64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+        crate::check::test_exact::exact()
+            .of_integer(&Integer::from(value))
+            .expect("within the fixture limits")
+    }
+
+    /// An exact copy of the clock constraints `clocks`.
+    fn copy_clocks(clocks: &[ClockConstraintDraft]) -> Vec<ClockConstraintDraft> {
+        clocks
+            .iter()
+            .map(|clock| {
+                clock
+                    .copy(crate::check::test_exact::exact())
+                    .expect("within the fixture limits")
+            })
+            .collect()
+    }
+
+    /// An exact copy of `template`; its families are shared.
+    fn copy_template(template: &Template) -> Template {
+        (template.0.clone(), copy_clocks(&template.1))
     }
 
     /// A constraint of the clock `clock` at `at`.
@@ -6261,7 +6281,7 @@ mod tests {
             (Vec::new(), vec![constraint(2, 15)]),
         ];
         for _ in 0..depth {
-            let below = all.clone();
+            let below: Vec<Template> = all.iter().map(copy_template).collect();
             for first in &below {
                 for second in &below {
                     for polarity in [true, false] {
@@ -6271,8 +6291,8 @@ mod tests {
                                     family(
                                         true,
                                         "g",
-                                        vec![first.clone(), second.clone()],
-                                        vec![second.clone()],
+                                        vec![copy_template(first), copy_template(second)],
+                                        vec![copy_template(second)],
                                     ),
                                     polarity,
                                 ),
@@ -6280,8 +6300,8 @@ mod tests {
                                     family(
                                         false,
                                         "h",
-                                        vec![second.clone()],
-                                        vec![first.clone(), first.clone()],
+                                        vec![copy_template(second)],
+                                        vec![copy_template(first), copy_template(first)],
                                     ),
                                     !polarity,
                                 ),
@@ -6318,8 +6338,13 @@ mod tests {
         let (mut accepted, mut refused) = (0, 0);
         with_located(|located| {
             for (literals, clocks) in &all {
-                let old = draft_part_recursive(located, literals.clone(), clocks.clone());
-                let new = draft_part(located, literals.clone(), clocks.clone());
+                let old = draft_part_recursive(located, literals.clone(), copy_clocks(clocks));
+                let new = draft_part(
+                    located,
+                    literals.clone(),
+                    copy_clocks(clocks),
+                    crate::check::test_exact::exact(),
+                );
                 match (old, new) {
                     (Ok(old), Ok(new)) => {
                         assert_eq!(described(&old), described(&new));
@@ -6355,8 +6380,15 @@ mod tests {
             // Dropping the input would walk its families one native frame
             // each, and the input is not what this test is about: keep a
             // reference to every level, so none is dropped.
-            std::mem::forget(part.clone());
-            let drafted = with_located(|located| draft_part(located, part.0, part.1))
+            std::mem::forget(copy_template(&part));
+            let drafted = with_located(|located| {
+                draft_part(
+                    located,
+                    part.0,
+                    part.1,
+                    crate::check::test_exact::exact(),
+                )
+            })
                 .expect("a part of presences");
             let mut levels = 0;
             let mut at = &drafted;
@@ -6392,7 +6424,13 @@ mod tests {
             .elements
             .iter()
             .map(|(binding, span)| {
-                let element = element_type(checking, &clause.context, binding.path(), *span)?;
+                let element = element_type(
+                    checking,
+                    &clause.context,
+                    binding.path(),
+                    *span,
+                    crate::check::test_exact::exact(),
+                )?;
                 Ok((binding.name().to_owned(), element))
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
@@ -6570,8 +6608,8 @@ mod tests {
                 tree.name("unknown_name");
             }
             Data::Equal => {
-                let one = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
-                let two = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                let one = tree.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_i64)));
+                let two = tree.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_i64)));
                 tree.push(ExprNode::Binary {
                     operator: BinaryOperator::Equal,
                     left: one,
@@ -6579,7 +6617,7 @@ mod tests {
                 });
             }
             Data::Integer => {
-                tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)));
+                tree.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(5_i64)));
             }
         }
         tree.form()
@@ -6606,7 +6644,7 @@ mod tests {
             element_presences: part.element_presences.clone(),
             elements: part.elements.clone(),
             empty_collection_branch: part.empty_collection_branch,
-            clocks: part.clocks.clone(),
+            clocks: copy_clocks(&part.clocks),
             family_names: part.family_names.clone(),
             families: part
                 .families
@@ -6868,8 +6906,8 @@ mod tests {
                 "a field left out",
                 true,
                 Box::new(move |t| {
-                    let one = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let one = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
+                    let c = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     let inner = record(t, vec![("c", Some(c))]);
                     record(t, vec![("a", Some(inner)), ("z", Some(one))]);
                     (vec![], true)
@@ -6879,7 +6917,7 @@ mod tests {
                 "an inner field left out",
                 true,
                 Box::new(move |t| {
-                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let b = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     let inner = record(t, vec![]);
                     record(t, vec![("a", Some(inner)), ("b", Some(b))]);
                     (vec![], true)
@@ -6889,7 +6927,7 @@ mod tests {
                 "a null clock component",
                 true,
                 Box::new(move |t| {
-                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let b = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     record(t, vec![("a", None), ("b", Some(b))]);
                     (vec![], true)
                 }),
@@ -6898,8 +6936,8 @@ mod tests {
                 "a clock-bearing component that is no record",
                 true,
                 Box::new(move |t| {
-                    let a = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let a = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
+                    let b = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     record(t, vec![("a", Some(a)), ("b", Some(b))]);
                     (vec![], true)
                 }),
@@ -6908,9 +6946,9 @@ mod tests {
                 "a clock component that reads a clock",
                 true,
                 Box::new(move |t| {
-                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let c = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     let inner = record(t, vec![("c", Some(c))]);
-                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    let b = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(2_u64)));
                     record(t, vec![("a", Some(inner)), ("b", Some(b))]);
                     (vec![b], true)
                 }),
@@ -6919,9 +6957,9 @@ mod tests {
                 "a clock component that is no constant, nested",
                 true,
                 Box::new(move |t| {
-                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let c = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     let inner = record(t, vec![("c", Some(c))]);
-                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    let b = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(2_u64)));
                     record(t, vec![("a", Some(inner)), ("b", Some(b))]);
                     (vec![], true)
                 }),
@@ -6930,8 +6968,8 @@ mod tests {
                 "no clock component, data only",
                 false,
                 Box::new(move |t| {
-                    let x = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                    let y = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    let x = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
+                    let y = t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(2_u64)));
                     let inner = record(t, vec![("y", Some(y))]);
                     record(
                         t,
@@ -6944,7 +6982,7 @@ mod tests {
                 "not a record",
                 true,
                 Box::new(move |t| {
-                    t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    t.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(1_u64)));
                     (vec![], true)
                 }),
             ),

@@ -251,7 +251,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use crate::check::test_exact::{bounds, exact, node_key_of, origin, storage};
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::{PathSegment};
 
     use super::*;
     use crate::family::{ClaimExtent, Requirements};
