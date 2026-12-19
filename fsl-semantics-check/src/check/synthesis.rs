@@ -718,7 +718,8 @@ pub(crate) fn first_unbounded_component(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::first_unbounded_component;
-    use filament_exact::{Identifier, NodeKey, PathSegment, Presence, ValueType};
+    use crate::check::test_exact::{exact, identifier, node_key_of, option_of, type_environment};
+    use filament_exact::{NodeKey, PathSegment, Presence, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
@@ -729,9 +730,12 @@ mod tests {
     #[trace("TC-2104", "FR-754-AC-2")]
     fn bounded_scalar_domains_are_finite_and_integer_is_not() {
         let types = TypeEnvironment::default();
-        assert_eq!(first_unbounded_component(&types, &ValueType::Boolean), None);
+        assert_eq!(first_unbounded_component(&types, &ValueType::Boolean, exact())
+                .expect("within the fixture limits"),
+            None);
         assert_eq!(
-            first_unbounded_component(&types, &ValueType::Integer),
+            first_unbounded_component(&types, &ValueType::Integer, exact())
+                .expect("within the fixture limits"),
             Some("domain.Integer".to_owned())
         );
     }
@@ -741,7 +745,7 @@ mod tests {
     fn reports_unbounded_record_component_and_recursive_union() {
         let record_key = key("Record");
         let recursive_key = key("Recursive");
-        let types = TypeEnvironment::new(
+        let types = type_environment(
             [
                 CompositeDeclaration::new(
                     record_key.clone(),
@@ -756,29 +760,30 @@ mod tests {
                     recursive_key.clone(),
                     "Recursive",
                     CompositeShape::Union(vec![UnionMemberDeclaration::resolved(
-                        Identifier::new("Next").expect("a member identifier"),
-                        vec![ValueType::option(ValueType::Composite(
+                        identifier("Next"),
+                        vec![option_of(ValueType::Composite(
                             recursive_key.clone(),
                         ))],
                     )]),
                 ),
             ],
             [],
-        )
-        .expect("the fixture composites are valid");
+        );
 
         assert_eq!(
-            first_unbounded_component(&types, &ValueType::Composite(record_key)),
+            first_unbounded_component(&types, &ValueType::Composite(record_key), exact())
+                .expect("within the fixture limits"),
             Some("domain.payload.String".to_owned())
         );
         assert_eq!(
-            first_unbounded_component(&types, &ValueType::Composite(recursive_key)),
+            first_unbounded_component(&types, &ValueType::Composite(recursive_key), exact())
+                .expect("within the fixture limits"),
             Some("domain.Next[0].some.recursive composite".to_owned())
         );
     }
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new(
+        node_key_of(
             "synthesis-tests",
             vec![PathSegment::Text(name.to_owned())],
             0,

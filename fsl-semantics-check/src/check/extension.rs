@@ -1018,6 +1018,7 @@ fn check_form(
 #[cfg(test)]
 mod stack_safe_extension_spelling_tests {
     use super::*;
+    use crate::check::test_exact::{copied, exact, option_of};
     use crate::small_stack::on_small_stack;
     use filament_exact::Integer;
     use ix_trace_rs::trace;
@@ -1028,7 +1029,7 @@ mod stack_safe_extension_spelling_tests {
         match value_type {
             ValueType::Boolean => "Boolean".to_owned(),
             ValueType::Integer => "Integer".to_owned(),
-            ValueType::Int(interval) => integer_spelling(interval),
+            ValueType::Int(interval) => integer_spelling(interval, exact()).expect("within the fixture limits"),
             ValueType::Rational(_) => "Rational".to_owned(),
             ValueType::Decimal(_) => "Decimal".to_owned(),
             ValueType::Float(_) => "Float".to_owned(),
@@ -1052,14 +1053,15 @@ mod stack_safe_extension_spelling_tests {
     }
 
     fn options(leaf: ValueType, layers: usize) -> ValueType {
-        (0..layers).fold(leaf, |inner, _| ValueType::option(inner))
+        (0..layers).fold(leaf, |inner, _| option_of(inner))
     }
 
     #[trace("TC-902", "FR-356-AC-11")]
     #[test]
     fn stack_safe_extension_spelling_matches_recursive() {
-        let interval =
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("ordered");
+        let interval = exact()
+            .interval(Integer::from(0_i64), Integer::from(9_i64))
+            .expect("ordered");
         let mut seen = BTreeSet::new();
         for leaf in [
             ValueType::Boolean,
@@ -1073,8 +1075,8 @@ mod stack_safe_extension_spelling_tests {
             ValueType::ClockReference,
         ] {
             for layers in 0..8 {
-                let value_type = options(leaf.clone(), layers);
-                let new = spelling(&value_type);
+                let value_type = options(copied(&leaf), layers);
+                let new = spelling(&value_type, exact()).expect("within the fixture limits");
                 assert_eq!(new, spelling_recursive(&value_type), "{value_type:?}");
                 seen.insert(new);
             }
@@ -1087,7 +1089,8 @@ mod stack_safe_extension_spelling_tests {
     fn stack_safe_extension_spelling_deep() {
         on_small_stack(|| {
             const DEPTH: usize = 100_000;
-            let text = spelling(&options(ValueType::Boolean, DEPTH));
+            let text = spelling(&options(ValueType::Boolean, DEPTH), exact())
+                .expect("within the fixture limits");
             assert_eq!(text.len(), DEPTH * "Option<>".len() + "Boolean".len());
             assert!(
                 text.starts_with("Option<Option<")
