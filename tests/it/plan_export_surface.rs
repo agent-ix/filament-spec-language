@@ -1936,7 +1936,7 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
-    let (exit, value) = run_with_providers(
+    let (_, value) = run_with_providers(
         &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
         tank_member(grid()),
         reference_hybrid_providers(),
@@ -2040,7 +2040,7 @@ fn hybrid_plan_reports_grid_exhaustion_after_unproved_candidates() {
 fn hybrid_plan_observes_the_request_deadline_before_search() {
     let mut member = tank_member(Some(rational("1", "1")));
     member["deadline_ms"] = json!(0);
-    let (_, value) = run_with_providers(
+    let (exit, value) = run_with_providers(
         &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
         member,
         reference_hybrid_providers(),

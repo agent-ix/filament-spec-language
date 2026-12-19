@@ -305,18 +305,27 @@ mod tests {
         }
     }
 
-    fn assert_intake_stop(error: Box<crate::command::RunError>) {
+    fn assert_intake_stop(error: Box<crate::command::RunError>, path: &Path, operation: &str) {
         let value = error.value().unwrap();
         assert_eq!(error.category().exit_code(), 22, "{value}");
         assert_eq!(value["code"], "cancelled", "{value}");
-        assert!(value.to_string().contains("deadline"), "{value}");
+        assert_eq!(value["cause"], "deadline", "{value}");
         let outcome =
             crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+        assert_eq!(outcome["operation"], operation, "{outcome}");
+        assert_eq!(outcome["category"], "incomplete", "{outcome}");
         assert!(outcome["last_stage"].is_null(), "{outcome}");
-        assert!(
-            outcome.get("result").is_none_or(serde_json::Value::is_null),
+        assert_eq!(outcome["diagnostics"][0]["cause"], "deadline", "{outcome}");
+        assert_eq!(
+            outcome["diagnostics"][0]["locus"],
+            serde_json::json!({
+                "kind":"input", "operand":path.to_string_lossy(),
+                "member":null, "pointer":null
+            }),
             "{outcome}"
         );
+        assert!(outcome["result"].is_null(), "{outcome}");
+        assert_eq!(outcome["items"], serde_json::json!([]), "{outcome}");
     }
 
     #[test]
@@ -324,10 +333,19 @@ mod tests {
     fn fake_clock_stops_native_call_plan_and_export_at_intake() {
         use crate::command::{self, RunRequest};
         let directory = tempfile::tempdir().unwrap();
-        for member in [
-            serde_json::json!({"call":{"function":"add","arguments":[]}}),
-            serde_json::json!({"verification_plan":{"plan":"P","emit":true}}),
-            serde_json::json!({"export":{"profile":"filament.output.tla2/v1","obligations":["Bounded"],"output":{"file":"stopped.tla"}}}),
+        for (member, operation) in [
+            (
+                serde_json::json!({"call":{"function":"add","arguments":[]}}),
+                "execute",
+            ),
+            (
+                serde_json::json!({"verification_plan":{"plan":"P","emit":true}}),
+                "execute",
+            ),
+            (
+                serde_json::json!({"export":{"profile":"filament.output.tla2/v1","obligations":["Bounded"],"output":{"file":"stopped.tla"}}}),
+                "export",
+            ),
         ] {
             let mut request = serde_json::json!({"format":"native-run/1","request":{
                 "models":[], "program":{"source":{"file":"missing.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
@@ -343,14 +361,14 @@ mod tests {
                 command::run(&RunRequest::new(&path, &NoNegotiation))
             })
             .expect_err("the authored deadline is measured from intake");
-            assert_intake_stop(error);
+            assert_intake_stop(error, &path, operation);
             assert!(!directory.path().join("stopped.tla").exists());
         }
     }
 
     #[test]
     #[trace("FR-276-AC-7", "FR-620-AC-6")]
-    fn fake_clock_stops_analyze_replay_and_monitor_before_admission() {
+    fn fake_clock_stops_analyze_prove_replay_and_monitor_before_admission() {
         use crate::command::{
             self, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
         };
@@ -374,7 +392,19 @@ mod tests {
             )
         })
         .expect_err("analyze must stop before file intake");
-        assert_intake_stop(error);
+        assert_intake_stop(error, &path, "analyze");
+        let cancel = Cancel::new();
+        let error = super::with_fake_elapsed(Duration::from_millis(2), || {
+            command::prove_with_limits(
+                &path,
+                RunLimits::default(),
+                &expire(CommandLimits::prove()),
+                &NoNegotiation,
+                &cancel,
+            )
+        })
+        .expect_err("prove must stop before file intake");
+        assert_intake_stop(error, &path, "replay");
         let cancel = Cancel::new();
         let error = super::with_fake_elapsed(Duration::from_millis(2), || {
             command::replay_with_limits_and_cancel(
@@ -385,7 +415,7 @@ mod tests {
             )
         })
         .expect_err("replay must stop before file intake");
-        assert_intake_stop(error);
+        assert_intake_stop(error, &path, "monitor");
         let cancel = Cancel::new();
         let error = super::with_fake_elapsed(Duration::from_millis(2), || {
             command::monitor(
@@ -407,6 +437,99 @@ mod tests {
         })
         .expect_err("monitor must stop before opening a session");
         assert_intake_stop(error);
+    }
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-620-AC-6")]
+    fn fake_clock_stops_compile_and_check_before_admission() {
+        use crate::command::{self, CheckInputs, CompileRequest, RunLimits};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("unread.json");
+        let cancel = Cancel::new();
+        let error = super::with_fake_elapsed(Duration::from_millis(2), || {
+            command::compile_with_cancel(
+                &CompileRequest {
+                    limits: Some(RunLimits {
+                        deadline_ms: Some(1),
+                        ..RunLimits::default()
+                    }),
+                    ..CompileRequest::new(&path)
+                },
+                &cancel,
+            )
+        })
+        .err()
+        .expect("compile must stop before file intake");
+        assert_intake_stop(error);
+        let cancel = Cancel::new();
+        let outcome = super::with_fake_elapsed(Duration::from_millis(2), || {
+            command::check_outcome_with_source(
+                &path,
+                &CheckInputs {
+                    deadline_ms: 1,
+                    ..CheckInputs::default()
+                },
+                None,
+                &std::collections::BTreeMap::new(),
+                &cancel,
+            )
+        });
+        let document = outcome.document();
+        assert_eq!(document.category().exit_code(), 22);
+        assert_eq!(document.diagnostics()[0].code(), "cancelled");
+        assert_eq!(document.diagnostics()[0].cause(), Some("deadline"));
+    }
+
+    #[test]
+    #[trace("FR-644-AC-37", "FR-853-AC-1")]
+    fn fake_clock_stops_the_next_monitor_record_and_retains_the_prefix() {
+        use crate::command::{
+            self, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             profile i = \"filament.temporal.infinite-trace/v1\";\n\
+             record Reading { level: Int[0, 9]; }\n\
+             temporal Reaches using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 2) }\n"
+        ).unwrap();
+        let path = directory.path().join("monitor.json");
+        std::fs::write(&path, serde_json::json!({"format":"native-monitor/1","request": {
+            "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "clauses":[{"name":"Reaches"}], "trace":{"kind":"finite"}, "deadline_ms": 1
+        }}).to_string()).unwrap();
+        let cancel = Cancel::new();
+        let records = [0, 2].into_iter().map(|level| {
+            if level == 2 {
+                super::FAKE_ELAPSED.set(Some(Duration::from_millis(2)));
+            }
+            Ok(serde_json::json!({"observation":{"sample":{"level":{"integer":level.to_string()}}}}).to_string().into_bytes())
+        });
+        let summary = super::with_fake_elapsed(Duration::ZERO, || {
+            command::monitor(
+                &path,
+                records,
+                &mut |_| {},
+                MonitorProviders {
+                    negotiate: &NoNegotiation,
+                    providers: Vec::new(),
+                    options: &fsl_analyze::provider::ProviderOptions::default(),
+                },
+                RunLimits::default(),
+                &CommandLimits::monitor(MonitorPreparationLimits {
+                    work: 16_777_216,
+                    storage: 268_435_456,
+                }),
+                &cancel,
+            )
+        })
+        .expect("a stopped record preserves the earlier monitor session");
+        let value = summary.as_value();
+        assert_eq!(summary.exit_code, 22, "{value}");
+        assert_eq!(value["records"], 1, "{value}");
+        assert_eq!(value["cancelled"], "deadline", "{value}");
+        assert_eq!(value["clauses"][0]["settled"], false, "{value}");
     }
 
     /// What one function body does that makes it a deadline timer.
