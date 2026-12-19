@@ -701,8 +701,17 @@ impl<'p> BarePackage<'p> {
         &self,
         anchor: &CheckedNodeId,
         clause: SourceOperationClause,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        owner: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ReaderProtocolProjection, BareSourceOperationFailure> {
+        let stopped = |failure| {
+            BareSourceOperationFailure::NativeJoin(
+                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(owner),
+            )
+        };
+        let mut ledger = crate::native_row::NativeLedger::of(&*owner)
+            .map_err(crate::row_ledger::stopped("source-operation-clause"))
+            .map_err(stopped)?;
+        let budget = &mut ledger;
         let package = self.package();
         let (supply, _) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| {
@@ -721,18 +730,12 @@ impl<'p> BarePackage<'p> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "source-operation-clause",
         };
-        // IR exposes failed selected-row work but not the successful count.
-        // Charge the finite worst-case number of row/effect comparisons before
-        // giving it the same cap. This can refuse earlier than exact counting,
-        // but cannot bypass the caller's native work budget.
+        // IR bounds the selected-row comparisons by this finite worst case; the
+        // caller observes cancellation before handing it over.
         let selected_work_bound = supply
             .identities
             .source_operation_validation_work_bound(package);
-        crate::native_row::work(budget, locus, selected_work_bound).map_err(|failure| {
-            BareSourceOperationFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(budget),
-            )
-        })?;
+        crate::native_row::work(budget, locus, selected_work_bound).map_err(stopped)?;
         let selected_work_limit = u64::try_from(selected_work_bound)
             .expect("a budget-admitted source-operation bound fits u64");
         let selected = supply
@@ -743,25 +746,16 @@ impl<'p> BarePackage<'p> {
                     SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
                 )
             })?;
-        let remaining = budget.work_limit().saturating_sub(budget.consumed().work);
+        // The callable read is a finite walk of the admitted package; the caller
+        // holds no work counter to cap it with (S1).
         let read = package
-            .source_operation_callable(&selected, anchor, remaining)
-            .map_err(|error| {
-                if error.code == filament_contract_model::CheckedCallableReadErrorCode::WorkLimit {
-                    crate::native_row::work(budget, locus, u128::from(error.work))
-                        .expect_err("IR's work-limit refusal exceeds the shared remaining budget")
-                        .into()
-                } else {
-                    BareSourceOperationFailure::Selection(
-                        SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
-                    )
-                }
+            .source_operation_callable(&selected, anchor, u64::MAX)
+            .map_err(|_| {
+                BareSourceOperationFailure::Selection(
+                    SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
+                )
             })?;
-        crate::native_row::work(budget, locus, u128::from(read.work())).map_err(|failure| {
-            BareSourceOperationFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(budget),
-            )
-        })?;
+        crate::native_row::work(budget, locus, u128::from(read.work())).map_err(stopped)?;
         let Some(callable) = read.callable() else {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key.clone()).into());
         };

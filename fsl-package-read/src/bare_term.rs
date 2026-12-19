@@ -39,7 +39,7 @@ use crate::bare_slot::{
     BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
 };
 use crate::checked_views::{temporal_subject, ActivationArgument, FormulaOperation};
-use crate::native_row::{self, NativeRowError};
+use crate::native_row::{self, NativeLedger, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::read::{wire_graph, wire_graph_with};
@@ -351,12 +351,12 @@ impl FairnessWork for UnmeteredFairness {
     }
 }
 
-struct MeteredFairness<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct MeteredFairness<'a, 'l> {
+    budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
 
-impl FairnessWork for MeteredFairness<'_> {
+impl FairnessWork for MeteredFairness<'_, '_> {
     type Error = BareFairnessRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)
@@ -384,11 +384,11 @@ impl FormWork for UnmeteredFairness {
         Ok(())
     }
 }
-struct MeteredForm<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct MeteredForm<'a, 'l> {
+    budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
-impl FairnessWork for MeteredForm<'_> {
+impl FairnessWork for MeteredForm<'_, '_> {
     type Error = BareClauseFormRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)
@@ -403,7 +403,7 @@ impl FairnessWork for MeteredForm<'_> {
         Ok(native_row::node(self.budget, self.locus, node)?)
     }
 }
-impl FormWork for MeteredForm<'_> {
+impl FormWork for MeteredForm<'_, '_> {
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(native_row::value_type(self.budget, self.locus, value)?)
     }
@@ -427,8 +427,11 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_fairness_with_budget(
         &self,
         declaration: &CheckedNodeId,
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<Vec<FairnessConstraint>, BareFairnessRefusal> {
+        let mut ledger =
+            NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("temporal_fairness"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_fairness")?;
         let mut work = MeteredFairness { budget, locus };
         work.visit()?;
@@ -451,9 +454,13 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_constraints_with_budget<'a>(
         &'a self,
         declaration: &CheckedNodeId,
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<BareClauseConstraints<'a>, BareFairnessRefusal> {
         use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
+        let owner: &NativeJoinBudget = owner;
+        let mut ledger = NativeLedger::of(owner)
+            .map_err(crate::row_ledger::stopped("temporal_clause_constraints"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_constraints")?;
         let mut work = MeteredFairness { budget, locus };
         work.visit()?;
@@ -483,14 +490,14 @@ impl<'p> BarePackage<'p> {
             &mut work,
             false,
             |context, name, identity, constraint, work| {
-                let node = match keys.try_key(context, work.budget, work.locus) {
+                let node = match keys.try_key(context, owner, work.locus) {
                     Ok(node) => node,
                     Err(StructuralKeyMaterializationError::Wire(error)) => return Err(error.into()),
                     Err(StructuralKeyMaterializationError::Allocation(error)) => {
                         return Err(error.into());
                     }
-                    Err(StructuralKeyMaterializationError::Budget { denied, .. }) => {
-                        return Err(NativeRowError::exhausted(denied, work.budget).into());
+                    Err(StructuralKeyMaterializationError::Stopped { stop, locus }) => {
+                        return Err(NativeRowError::stopped(stop, locus).into());
                     }
                 };
                 // Identifier owns a separate copy from FairnessOperation.
@@ -1036,7 +1043,7 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         slot: filament_contract_model::CheckedUseLocationSlot,
-        budget: &mut NativeJoinBudget,
+        owner: &NativeJoinBudget,
     ) -> Result<
         filament_contract_model::CheckedUseLocationRoot,
         crate::occurrence_source::UseSourceRefusal,
@@ -1045,6 +1052,9 @@ impl<'p> BarePackage<'p> {
         if claim.origin().role().as_str() != "claim" {
             return Err(OccurrenceSourceRefusal::UnknownOccurrence.into());
         }
+        let mut ledger =
+            NativeLedger::of(owner).map_err(crate::row_ledger::stopped("temporal_use_root"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_use_root")?;
         let declaration = self
             .temporal_clause_node(claim.node())
@@ -2327,8 +2337,13 @@ impl<'p> BarePackage<'p> {
     fn temporal_clause_forms_for_use(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
+        // The ledger stays open while the owner is lent to the interval cursor.
+        let (bounds, storage) = (owner.bounds().clone(), owner.storage().clone());
+        let mut ledger = NativeLedger::new(&bounds, &storage)
+            .map_err(crate::row_ledger::stopped("temporal_clause_forms"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_forms")?;
         native_row::work(budget, locus, 1)?;
         self.witness().map_err(BareClauseRefusal::from)?;
@@ -2378,7 +2393,7 @@ impl<'p> BarePackage<'p> {
                     atom_span:
                         &mut |position: usize,
                               atom: &crate::checked_views::FormulaNodeUse<'_>,
-                              work: &mut MeteredForm<'_>| {
+                              work: &mut MeteredForm<'_, '_>| {
                             work.visit()?;
                             let visit = u64::try_from(position).map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
                             let selected = formula_rows.rows().get(position)
@@ -2409,39 +2424,33 @@ impl<'p> BarePackage<'p> {
                 let copied = {
                     let cursor = self
                         .package()
-                        .use_locations_with_budget(&interval_root, work.budget);
+                        .use_locations_with_budget(&interval_root, owner);
                     match cursor {
-                        Err(error)
-                            if error.error
-                                == filament_contract_model::CheckedUseLocationReadError::MissingRoot
-                                && entry.interval.is_none() =>
+                        Err(filament_contract_model::CheckedUseLocationReadError::MissingRoot)
+                            if entry.interval.is_none() =>
                         {
                             None
                         }
+                        Err(filament_contract_model::CheckedUseLocationReadError::Stopped(stop)) => {
+                            return Err(NativeRowError::stopped(stop, work.locus).into());
+                        }
                         Err(error) => {
-                            // The original native owner's denial stays its own typed
-                            // refusal, with its first unpaid charge and locus.
-                            if matches!(
-                                error.error,
-                                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied { .. }
-                            ) {
-                                if let Some(denied) = work.budget.first_unpaid() {
-                                    return Err(crate::native_row::NativeRowError::exhausted(
-                                        denied,
-                                        work.budget,
-                                    )
-                                    .into());
-                                }
-                            }
                             return Err(crate::occurrence_source::UseSourceRefusal::Source(
-                                crate::occurrence_source::OccurrenceSourceRefusal::Use(error.error),
+                                crate::occurrence_source::OccurrenceSourceRefusal::Use(error),
                             )
                             .into());
                         }
                         Ok(mut cursor) => {
-                            let selected = cursor.next_location().map_err(|error|
-                                crate::occurrence_source::UseSourceRefusal::Source(
-                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(error)))?
+                            let selected = cursor.next_location().map_err(|error| match error {
+                                filament_contract_model::CheckedUseLocationReadError::Stopped(stop) => {
+                                    BareClauseFormRefusal::from(NativeRowError::stopped(stop, locus))
+                                }
+                                error => BareClauseFormRefusal::from(
+                                    crate::occurrence_source::UseSourceRefusal::Source(
+                                        crate::occurrence_source::OccurrenceSourceRefusal::Use(error),
+                                    ),
+                                ),
+                            })?
                                 .ok_or(crate::occurrence_source::UseSourceRefusal::Source(
                                     crate::occurrence_source::OccurrenceSourceRefusal::Use(
                                         filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;

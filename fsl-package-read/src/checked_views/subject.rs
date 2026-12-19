@@ -17,10 +17,10 @@ use ix_trace_rs::implements;
 
 use super::graph::Graph;
 use super::ViewRefusal;
-use crate::native_row::{self, NativeRowError};
-use crate::source_read::{resolve_clause_root_base as resolve_clause_root};
+use crate::native_row::{self, NativeLedger, NativeRowError};
 use crate::read::wire_graph;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
+use crate::source_read::resolve_clause_root_base as resolve_clause_root;
+use filament_contract_model::NativeJoinLocus;
 
 /// The most formula applications one view expands: the pinned Contract IR
 /// reader's own 1,000,000-visit bound, independent of `i2.work_units` and other
@@ -977,7 +977,7 @@ fn select_capture_parameters<'p>(
     formula: &[FormulaNodeUse<'p>],
     names: &[String],
     activation: &ActivationArgument,
-    mut native: Option<(&mut NativeJoinBudget, NativeJoinLocus)>,
+    mut native: Option<(&mut NativeLedger<'_>, NativeJoinLocus)>,
 ) -> Result<Vec<Option<&'p CheckedNodeId>>, ClauseBodyRefusal> {
     if names.is_empty() {
         return Ok(Vec::new());
@@ -1043,9 +1043,6 @@ fn select_capture_parameters<'p>(
                     budget,
                     *locus,
                 );
-                if let Some(denied) = budget.first_unpaid() {
-                    return Err(NativeRowError::exhausted(denied, budget).into());
-                }
                 result?;
             }
             None => {
@@ -1082,7 +1079,7 @@ fn record_capture_parameter<'p>(
     names: &[String],
     first: usize,
     parameters: &mut [Option<&'p CheckedNodeId>],
-    mut native: Option<(&mut NativeJoinBudget, NativeJoinLocus)>,
+    mut native: Option<(&mut NativeLedger<'_>, NativeJoinLocus)>,
 ) -> Result<(), ClauseBodyRefusal> {
     let CheckedTerm::Aggregate { members, .. } = &parameter.body else {
         return Err(ViewRefusal::UnresolvedClause.into());
@@ -1127,7 +1124,7 @@ fn record_capture_parameter<'p>(
 impl<'p> ClauseBodies<'p> {
     pub fn new(
         package: &'p CheckedPackageV2,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<Self, NativeRowError> {
         let locus = native_row::start(budget, "temporal_clause_bodies")?;
         Ok(Self {
@@ -1140,7 +1137,7 @@ impl<'p> ClauseBodies<'p> {
     pub fn body(
         &self,
         declaration: &CheckedNodeId,
-        budget: &mut NativeJoinBudget,
+        budget: &mut NativeLedger<'_>,
     ) -> Result<ClauseBody<'p>, ClauseBodyRefusal> {
         let graph = &self.graph;
         let mut work = MeteredFormula {
@@ -1252,11 +1249,11 @@ impl FormulaWork for UnmeteredFormula {
     }
 }
 
-struct MeteredFormula<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct MeteredFormula<'a, 'l> {
+    budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
-impl FormulaWork for MeteredFormula<'_> {
+impl FormulaWork for MeteredFormula<'_, '_> {
     type Error = ClauseBodyRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)

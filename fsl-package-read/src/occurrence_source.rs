@@ -18,10 +18,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 
-use crate::native_row::{self, NativeRowError};
+use crate::native_row::{self, NativeLedger, NativeRowError};
 
 mod visits;
-pub(crate) use visits::{VisitFunding, VisitKeys};
+pub(crate) use visits::{NativeKeys, VisitFunding, VisitKeys};
 
 /// One exact admitted occurrence and its selected source region.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -183,9 +183,7 @@ impl UseSourceRefusal {
                     Code::StageLimitExceeded,
                     match denied.kind {
                         crate::native_row::NativeChargeKind::Work => "exhausted_work",
-                        crate::native_row::NativeChargeKind::Storage => {
-                            "exhausted_storage"
-                        }
+                        crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
                     },
                 ),
                 None => (Code::InvalidPackage, "invalid-value"),
@@ -258,7 +256,10 @@ pub(crate) fn admitted_use_rows_native<'p>(
 fn admitted_use_rows_using<'p, B: VisitFunding>(
     package: &'p CheckedPackageV2,
     budget: &mut B,
-    mut same_root: impl FnMut(&filament_contract_model::CheckedUseLocationRoot, &mut B) -> Result<bool, B::Failure>,
+    mut same_root: impl FnMut(
+        &filament_contract_model::CheckedUseLocationRoot,
+        &mut B,
+    ) -> Result<bool, B::Failure>,
 ) -> Result<AdmittedUseRows<'p>, B::Failure> {
     use filament_contract_model::CheckedUseLocationReadError as ReadError;
     let locus = budget.begin("admitted_use_rows")?;
@@ -315,8 +316,10 @@ pub(crate) fn source_from_use_row<B: VisitFunding>(
 pub fn use_source(
     package: &CheckedPackageV2,
     coordinate: UseSourceCoordinate<'_>,
-    budget: &mut NativeJoinBudget,
+    owner: &mut NativeJoinBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
+    let mut ledger = NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("use_source"))?;
+    let budget = &mut ledger;
     let selected = admitted_use_rows(package, coordinate.root, budget)?;
     let index = usize::try_from(coordinate.visit).map_err(|_| {
         OccurrenceSourceRefusal::Use(
@@ -330,12 +333,7 @@ pub fn use_source(
         .ok_or(OccurrenceSourceRefusal::Use(
             filament_contract_model::CheckedUseLocationReadError::MissingRow,
         ))?;
-    source_from_use_row(
-        package,
-        row,
-        &mut crate::wire_id::StructuralKeys::default(),
-        budget,
-    )
+    source_from_use_row(package, row, &mut NativeKeys::new(owner), budget)
 }
 
 /// Incrementally decode the admitted source-relative path. The caller supplies
@@ -377,9 +375,11 @@ impl UsePathState {
     pub fn advance(
         &mut self,
         delta: &filament_contract_model::CheckedUseLocation,
-        budget: &mut NativeJoinBudget,
+        owner: &mut NativeJoinBudget,
     ) -> Result<filament_semantic_value::location::ExpressionLocation, UseSourceRefusal> {
-        self.advance_with(delta, budget)
+        let mut ledger =
+            NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("consuming_use_path"))?;
+        self.advance_with(delta, &mut ledger)
     }
 
     #[implements("FR-531-AC-66", "FR-531-AC-69", "FR-940-AC-85")]
@@ -480,12 +480,12 @@ impl SourceWork for Unmetered {
     }
 }
 
-struct Metered<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct Metered<'a, 'l> {
+    budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
 
-impl SourceWork for Metered<'_> {
+impl SourceWork for Metered<'_, '_> {
     type Error = MeteredOccurrenceSourceRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)
@@ -505,7 +505,7 @@ pub(crate) fn composition_occurrence_source(
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     node: &NodeKey,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
 ) -> Result<OccurrenceSource, MeteredOccurrenceSourceRefusal> {
     let locus = native_row::start(budget, "component_composition")?;
     let mut work = Metered { budget, locus };
@@ -637,4 +637,3 @@ pub fn body_source(
     )?;
     Ok((source, cursor.work_consumed()))
 }
-
