@@ -23,17 +23,19 @@
 //! the entry back to it per obligation (acceptance sets, then `whole`
 //! constraints, then each `each` identity in identity order).
 //!
-//! Every tree edge, word, generator and permutation application charges
-//! the run's meter and polls its cancellation (AQ-8, FR-153 "Limits"). No
+//! Every tree edge, word, generator and permutation application admits one
+//! visit against `max_transitions` and polls its cancellation (AQ-8, FR-153 "Limits"). No
 //! count of generators, identities or refinement rounds is capped.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, Charge, ChargePoint, Meter};
+use crate::model_check::exec;
 use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, Vertex};
 use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::fair_walk::LoopEdge;
@@ -167,8 +169,8 @@ struct Classified {
 /// Why the analysis stopped.
 #[derive(Debug)]
 pub(crate) enum QuotientStop {
-    /// The run's meter is spent.
-    Meter(filament_exact::LimitKind),
+    /// A cancellation, the deadline or the exhausted visit count.
+    Stopped(Box<StopRecord>),
     /// The run was cancelled.
     Cancelled,
     /// A permutation could not be applied to an identity.
@@ -185,8 +187,8 @@ pub(crate) struct Analyzer<'q, I> {
     quotient: &'q Quotient<I>,
     constraints: &'q [QuotientConstraint<I>],
     rename: Rename<'q, I>,
-    meter: &'q mut Meter,
-    cancel: &'q Cancel,
+    exec: &'q Exec<'q>,
+    max_visits: u64,
     /// The quotient as the SCC kernel reads it.
     graph: Graph,
     /// The kernel's vertex of each quotient state.
@@ -194,8 +196,8 @@ pub(crate) struct Analyzer<'q, I> {
 }
 
 impl<'q, I: Clone + Ord> Analyzer<'q, I> {
-    /// The filter over `quotient` for `constraints`, charging `meter` (the
-    /// run's) and polling `cancel`.
+    /// The filter over `quotient` for `constraints`, admitting visits against `max_visits` and
+    /// polling cancellation through `exec`.
     ///
     /// # Errors
     ///
@@ -205,8 +207,8 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
         quotient: &'q Quotient<I>,
         constraints: &'q [QuotientConstraint<I>],
         rename: Rename<'q, I>,
-        meter: &'q mut Meter,
-        cancel: &'q Cancel,
+        exec: &'q Exec<'q>,
+        max_visits: u64,
     ) -> Result<Self, QuotientStop> {
         let mut graph = Graph::new();
         let vertices: Vec<Vertex> = quotient
@@ -230,20 +232,15 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
             quotient,
             constraints,
             rename,
-            meter,
-            cancel,
+            exec,
+            max_visits,
             graph,
             vertices,
         })
     }
 
     fn charge(&mut self) -> Result<(), QuotientStop> {
-        if self.cancel.poll() && self.cancel.cause().is_some() {
-            return Err(QuotientStop::Cancelled);
-        }
-        self.meter
-            .charge(Charge::new(ChargePoint::GraphExpand))
-            .map_err(|incomplete| QuotientStop::Meter(incomplete.limit_kind))
+        exec::visit(self.exec, self.max_visits).map_err(QuotientStop::Stopped)
     }
 
     #[implements("FR-259-AC-7")]
@@ -269,11 +266,11 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     /// first (a refined component, then its refinement's components, then
     /// its next sibling), each naming the component it refines. A worklist
     /// replaces recursion, so a refinement that peels one state per round
-    /// deepens no stack; each component charges the meter.
+    /// deepens no stack; each component admits a visit.
     ///
     /// # Errors
     ///
-    /// [`QuotientStop`] when the meter is spent, the run is cancelled, or a
+    /// [`QuotientStop`] when the visit count is spent, the run is cancelled, or a
     /// permutation cannot be applied.
     pub(crate) fn analyze(
         &mut self,
@@ -322,10 +319,12 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
             .collect::<Option<_>>()
             .ok_or(QuotientStop::Fault("a-state-is-a-quotient-state"))?;
         let found =
-            components(&self.graph, &vertices, self.cancel).map_err(|error| match error {
-                FairnessError::Cancelled => QuotientStop::Cancelled,
-                FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop => {
-                    QuotientStop::Fault("a-component-is-built-from-quotient-states")
+            components(&self.graph, &vertices, self.exec.bounds().cancel()).map_err(|error| {
+                match error {
+                    FairnessError::Cancelled => QuotientStop::Cancelled,
+                    FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop => {
+                        QuotientStop::Fault("a-component-is-built-from-quotient-states")
+                    }
                 }
             })?;
         for component in found.into_iter().rev() {
@@ -516,7 +515,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     ///
     /// # Errors
     ///
-    /// [`QuotientStop`] when the meter is spent or the run is cancelled.
+    /// [`QuotientStop`] when the visit count is spent or the run is cancelled.
     pub(crate) fn spanning(
         &mut self,
         members: &BTreeSet<ProductStateId>,
@@ -575,7 +574,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     ///
     /// # Errors
     ///
-    /// [`QuotientStop`] when the meter is spent, the run is cancelled, or a
+    /// [`QuotientStop`] when the visit count is spent, the run is cancelled, or a
     /// permutation cannot be applied.
     pub(crate) fn witnesses(
         &mut self,
@@ -620,7 +619,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     ///
     /// # Errors
     ///
-    /// [`QuotientStop`] when the meter is spent, the run is cancelled, or a
+    /// [`QuotientStop`] when the visit count is spent, the run is cancelled, or a
     /// permutation cannot be applied.
     pub(crate) fn close(
         &mut self,
@@ -653,7 +652,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     ///
     /// # Errors
     ///
-    /// [`QuotientStop`] when the meter is spent, the run is cancelled, a
+    /// [`QuotientStop`] when the visit count is spent, the run is cancelled, a
     /// permutation cannot be applied, or `fair` is no fair component.
     pub(crate) fn fair_loop(
         &mut self,
@@ -1235,34 +1234,18 @@ mod tests {
         }
     }
 
-    fn limits(work_units: u64) -> filament_exact::ScalarLimits {
-        filament_exact::ScalarLimits {
-            integer_bits: 1 << 20,
-            decimal_digits: 1 << 20,
-            scale_expansion: 1 << 20,
-            text_input_bytes: 1 << 20,
-            text_scalars: 1 << 20,
-            normalized_scalars: 1 << 20,
-            unit_edges: 1 << 20,
-            value_occurrences: 1 << 20,
-            work_units,
-            result_units: 1 << 30,
-            projection_bytes: 1 << 30,
-        }
-    }
-
     fn filter<'q>(
         quotient: &'q Quotient<String>,
         constraints: &'q [QuotientConstraint<String>],
-        meter: &'q mut Meter,
-        cancel: &'q Cancel,
+        exec: &'q Exec<'q>,
+        max_visits: u64,
     ) -> Analyzer<'q, String> {
         Analyzer::new(
             quotient,
             constraints,
             &|identity: &String, permutation: &Permutation| rename(identity, permutation),
-            meter,
-            cancel,
+            exec,
+            max_visits,
         )
         .expect("the quotient is well formed")
     }
@@ -1281,9 +1264,10 @@ mod tests {
             limit.clone(),
         )));
         let rename = |_: &String, _: &Permutation| Err(refusal.clone());
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(10));
-        let mut analyzer = Analyzer::new(&quotient, &constraints, &rename, &mut meter, &cancel)
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 10;
+        let mut analyzer = Analyzer::new(&quotient, &constraints, &rename, &route, max_visits)
             .expect("the empty quotient is well formed");
 
         let actual = analyzer
@@ -1331,9 +1315,10 @@ mod tests {
             .collect();
         quotient.acceptance = vec![waiting.clone()];
         let constraints = [weak_each(ids(&["upd(a)", "upd(b)", "upd(c)"]))];
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(1 << 30));
-        let mut analyzer = filter(&quotient, &constraints, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
+        let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         let analyses = analyzer.analyze(&waiting).expect("the analysis completes");
         let accepting = analyses
             .iter()
@@ -1434,9 +1419,10 @@ mod tests {
             .collect();
         assert_eq!(labels, ids(&["upd(a)", "upd(b)", "upd(c)"]));
         let constraints = [weak_each(labels)];
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(1 << 30));
-        let mut analyzer = filter(&quotient, &constraints, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
+        let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
         assert_eq!(analyses.len(), 1, "one SCC");
         let fair = Analysis::first_fair_in(&analyses).expect("the SCC passes");
@@ -1462,8 +1448,10 @@ mod tests {
             quotient.edges[last.index()][*position].target,
             spanning.group.entry
         );
-        let mut meter = Meter::new(limits(1 << 30));
-        let mut again = filter(&quotient, &constraints, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
+        let mut again = filter(&quotient, &constraints, &route, max_visits);
         let repeated = again.analyze(&all).expect("the analysis completes");
         assert_eq!(groups(&repeated), groups(&analyses));
     }
@@ -1516,9 +1504,10 @@ mod tests {
                 identities: fires.clone(),
             },
         ];
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(1 << 30));
-        let mut analyzer = filter(&quotient, &constraints, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
+        let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
         let (index, looping) = analyses
             .iter()
@@ -1550,8 +1539,10 @@ mod tests {
         assert!(!removed.is_empty());
         assert_eq!(removed, enabling);
         assert!(Analysis::first_fair_in(&analyses).is_none());
-        let mut meter = Meter::new(limits(1 << 30));
-        let mut again = filter(&quotient, &constraints, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
+        let mut again = filter(&quotient, &constraints, &route, max_visits);
         let repeated = again.analyze(&all).expect("the analysis completes");
         assert!(
             groups(&repeated).iter().any(|(_, group)| group.is_some()),
@@ -1561,8 +1552,10 @@ mod tests {
         // Without the strong constraint the loop that only flips is fair:
         // each `fire` is disabled somewhere in it.
         let weak = [weak_each(ids(&["flip(a)", "flip(b)"])), weak_each(fires)];
-        let mut meter = Meter::new(limits(1 << 30));
-        let mut analyzer = filter(&quotient, &weak, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
+        let mut analyzer = filter(&quotient, &weak, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
         let fair = Analysis::first_fair_in(&analyses).expect("a fair component");
         assert!(fair.states.contains(&ProductStateId(0)));
@@ -1572,14 +1565,15 @@ mod tests {
     #[test]
     fn identity_byte_refusal_survives_quotient_renaming() {
         let (_, quotient) = configs();
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(1 << 30));
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 1 << 30;
         let rename = |_: &String, _: &Permutation| {
             Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
                 EncodingRefusal::Limit(LimitExceeded::new(Setting::IdentityInputBytes, 7, 11)),
             )))
         };
-        let mut analyzer = Analyzer::new(&quotient, &[], &rename, &mut meter, &cancel)
+        let mut analyzer = Analyzer::new(&quotient, &[], &rename, &route, max_visits)
             .expect("the quotient is well formed");
         let identity = "upd(a)".to_owned();
         let permutation = swap("a", "b");
@@ -1594,21 +1588,22 @@ mod tests {
         }
     }
 
-    /// FR-153 "Limits": a meter too small for the spanning tree stops the
-    /// analysis with `Meter` (the meter clause of FR-153-AC-4).
+    /// FR-153 "Limits": a visit bound too small for the spanning tree stops the
+    /// analysis with `Stopped` (the visit-count clause of FR-153-AC-4).
     #[trace("TC-571")]
     #[test]
-    fn the_analysis_charges_the_meter() {
+    fn the_analysis_admits_visits() {
         let (states, mut quotient) = configs();
         let all: BTreeSet<ProductStateId> = (0..states.len()).map(ProductStateId).collect();
         quotient.acceptance = vec![all.clone()];
         let constraints = [weak_each(ids(&["upd(a)", "upd(b)", "upd(c)"]))];
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(10));
-        let mut analyzer = filter(&quotient, &constraints, &mut meter, &cancel);
+        let bounds = exec::unlimited();
+        let route = exec::route(&bounds);
+        let max_visits: u64 = 10;
+        let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         assert!(matches!(
             analyzer.analyze(&all),
-            Err(QuotientStop::Meter(_))
+            Err(QuotientStop::Stopped(_))
         ));
     }
 }

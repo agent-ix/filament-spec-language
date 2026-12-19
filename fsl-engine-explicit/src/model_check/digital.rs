@@ -53,7 +53,7 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
     position_automaton, translate_position_clause, Atom, AutomatonError, ClockedEdge, Letter,
@@ -91,6 +91,7 @@ use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
+use crate::model_check::exec;
 use ix_trace_rs::implements;
 
 /// The budgets of one digital-clock run (FR-625's limits).
@@ -270,14 +271,15 @@ pub fn run_digital<L: ModelLetters>(
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
     let evaluator_clause = request.clause;
-    let meter = request.subject.system().meter_limits();
-    let budget = Budget::from_settings(&request.limits, meter, cancel);
+    let value = request.subject.system().value_limits();
+    let budget = Budget::from_settings(&request.limits, value, cancel);
+    let bounds = exec::bounds(value, cancel);
     let mut automaton = match position_automaton(
         evaluator_clause,
         budget.held_bound(fsl_foundation::held_setting!(
             Setting::ModelCheckMaxAutomatonStates
         )),
-        Meter::new(meter).with_cancel(cancel.clone()),
+        &bounds,
     ) {
         Ok(automaton) => automaton,
         // The run has no state yet, so its stop carries no counts.
@@ -291,12 +293,12 @@ pub fn run_digital<L: ModelLetters>(
                 non_zeno: None,
             })
         }
-        Err(AutomatonError::Work { limit_kind, limit }) => {
+        Err(AutomatonError::ValueLimit { limit_kind, limit }) => {
             return Ok(DigitalCheckOutcome {
                 outcome: ModelCheckOutcome::Stopped {
                     cause: IncompleteCause::ResourceExhausted,
                     limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::EvaluationMeter {
+                        limit: ModelCheckLimit::ValueLimit {
                             counter: limit_kind,
                         },
                         value: limit,
@@ -661,8 +663,8 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 self.limit(ModelCheckLimit::MaxAutomatonStates, limit)
             }
             AutomatonError::Cancelled(_) => self.cancelled(),
-            AutomatonError::Work { limit_kind, limit } => self.limit(
-                ModelCheckLimit::EvaluationMeter {
+            AutomatonError::ValueLimit { limit_kind, limit } => self.limit(
+                ModelCheckLimit::ValueLimit {
                     counter: limit_kind,
                 },
                 limit,
@@ -793,13 +795,13 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             return Ok(Reading::Defined(Letter::default()));
         }
         let letters = self.request.letters;
-        let limits = self.timed().system().meter_limits();
+        let bounds = exec::bounds(self.timed().system().value_limits(), self.cancel);
+        let mut eval = letters.exec(&bounds);
         let atom_stop = |stop| DigitalRefusal::Atom(format!("{stop:?}"));
         let mut letter = Letter::default();
         if let Some(when) = when {
-            let mut meter = Meter::new(limits);
             match letters
-                .activation(instance, state, &mut meter)
+                .activation(instance, state, &mut eval)
                 .map_err(atom_stop)?
             {
                 AtomReading::True => letter = letter.with(when),
@@ -815,18 +817,16 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
         };
         if capturing {
-            let mut meter = Meter::new(limits);
             if let CaptureReading::Undefined { capture, cause } = letters
-                .captures(instance, state, &mut meter)
+                .captures(instance, state, &mut eval)
                 .map_err(atom_stop)?
             {
                 return Ok(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
             }
         }
         for (index, atom) in atoms.iter().enumerate() {
-            let mut meter = Meter::new(limits);
             match letters
-                .atom(*atom, instance, state, &mut meter)
+                .atom(*atom, instance, state, &mut eval)
                 .map_err(atom_stop)?
             {
                 AtomReading::True => {
@@ -1407,10 +1407,11 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         instance: &ModelInstance,
     ) -> Result<Option<TemporalCounterexample>, Halt> {
         let evaluator_clause = self.request.clause;
+        let bounds = exec::bounds(self.timed().system().value_limits(), self.cancel);
         let property = match translate_position_clause(
             evaluator_clause,
             self.request.limits.max_automaton_states,
-            Meter::new(self.timed().system().meter_limits()).with_cancel(self.cancel.clone()),
+            &bounds,
         ) {
             Ok(property) => property,
             Err(AutomatonError::ProfileNotTranslated { .. }) => return Ok(None),
@@ -1533,13 +1534,14 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
         let evaluator_clause = self.request.clause;
+        let bounds = exec::bounds(self.timed().system().value_limits(), self.cancel);
         let mut automaton = match position_automaton(
             evaluator_clause,
             self.request.limits.max_automaton_states,
-            Meter::new(self.timed().system().meter_limits()).with_cancel(self.cancel.clone()),
+            &bounds,
         ) {
             Ok(automaton) => automaton,
-            Err(error @ (AutomatonError::Cancelled(_) | AutomatonError::Work { .. })) => {
+            Err(error @ (AutomatonError::Cancelled(_) | AutomatonError::ValueLimit { .. })) => {
                 return Err(self.automaton_stop::<()>(Err(error)).unwrap_err())
             }
             Err(AutomatonError::StateLimit { .. }) => {

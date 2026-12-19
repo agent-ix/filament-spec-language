@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
     ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{
-     ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
+    ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, ModelStep};
@@ -93,9 +93,6 @@ pub(super) trait Permuter<State, Transition> {
         permutation: &Permutation,
         identity: IdentityLimits,
     ) -> Result<ModelTransition, ModelKeyExpansionError>;
-
-    /// Charge one state or transition permutation application to the run.
-    fn charge_permutation_work(&self) -> Result<(), ExpansionStop>;
 }
 
 impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
@@ -135,10 +132,6 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         identity: IdentityLimits,
     ) -> Result<ModelTransition, ModelKeyExpansionError> {
         ModelSystem::permute_transition_with_identity(self, transition, permutation, identity)
-    }
-
-    fn charge_permutation_work(&self) -> Result<(), ExpansionStop> {
-        self.charge_concretisation_work()
     }
 }
 
@@ -277,16 +270,10 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         }
         self.budget -= 1;
         self.charged_steps += 1;
-        permuter
-            .charge_permutation_work()
-            .map_err(LiftStop::Expansion)?;
         let step = permuter
             .permute_transition(transition, &self.sigma, self.identity)
             .map_err(LiftStop::from)?;
         let sigma = self.sigma.compose(&permutation.inverse());
-        permuter
-            .charge_permutation_work()
-            .map_err(LiftStop::Expansion)?;
         let next = permuter
             .permute(target, &sigma)
             .map_err(LiftStop::Expansion)?;
@@ -380,18 +367,10 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
 mod tests {
     use super::*;
     use crate::counter::CounterStarts as _;
-    use filament_exact::{LimitKind, ScalarLimits};
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::model::ModelSystem;
-    use fsl_eval::simulation::{ExpansionLimit, SymmetryClass};
+    use fsl_eval::simulation::SymmetryClass;
     use ix_trace_rs::trace;
-
-    fn meter(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            work_units,
-            ..crate::counter::UNLIMITED
-        }
-    }
 
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     #[test]
@@ -458,7 +437,7 @@ mod tests {
 
     #[trace("FR-161-AC-5")]
     #[test]
-    fn lift_charges_two_work_units_per_edge() {
+    fn lift_charges_one_transition_per_edge() {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_mode(
             &document,
@@ -519,45 +498,36 @@ mod tests {
             canonical = next;
         }
 
-        system.share_evaluation_meter(meter(5));
-        let stop = path.iter().find_map(|(transition, target, permutation)| {
+        for (transition, target, permutation) in &path {
             match lift.edge(transition, target, permutation) {
-                Ok(()) => None,
-                Err(LiftStop::Expansion(stop)) => Some(stop),
+                Ok(()) => {}
+                Err(LiftStop::Expansion(_)) => panic!("the lift expands"),
                 Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
                 Err(LiftStop::Refusal(refusal)) => panic!("the lift is well formed: {refusal:?}"),
             }
-        });
-        assert_eq!(
-            stop.and_then(|stop| stop.limit),
-            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
-        );
+        }
         assert_eq!(lift.charged(), 3);
 
-        let (_, mut exact_lift) = match Lift::start(
+        let (_, mut short_lift) = match Lift::start(
             &system,
             Some(&system),
             &group,
             &root,
-            3,
+            2,
             IdentityLimits::default(),
         ) {
             Ok(lift) => lift,
             Err(LiftStop::Expansion(_)) => panic!("the canonical root lifts again"),
-            Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
+            Err(LiftStop::Transitions) => panic!("the lift has two transition units"),
             Err(LiftStop::Refusal(_)) => panic!("the root is an initial state"),
         };
-        system.share_evaluation_meter(meter(6));
-        for (transition, target, permutation) in &path {
-            match exact_lift.edge(transition, target, permutation) {
-                Ok(()) => {}
-                Err(LiftStop::Expansion(_)) => {
-                    panic!("three lifted edges use exactly six work units")
-                }
-                Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
-                Err(LiftStop::Refusal(_)) => panic!("the canonical path lifts"),
+        let stopped = path.iter().find_map(|(transition, target, permutation)| {
+            match short_lift.edge(transition, target, permutation) {
+                Ok(()) => None,
+                Err(stop) => Some(matches!(stop, LiftStop::Transitions)),
             }
-        }
-        assert_eq!(exact_lift.charged(), 3);
+        });
+        assert_eq!(stopped, Some(true));
+        assert_eq!(short_lift.charged(), 2);
     }
 }

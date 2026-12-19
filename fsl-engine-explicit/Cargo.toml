@@ -12,6 +12,7 @@ description = "ADR-040 layer A2: explicit-state model checking."
 filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }

@@ -5,19 +5,19 @@
 //! has: the skipped and visible moves, the search horizon, the counterexample
 //! of kind `Projected` and the three-valued confirmation of a rejecting state.
 
-use filament_exact::Meter;
 use fsl_eval::hyper::{ComponentStep, HyperTransition, ParameterBinding};
 use fsl_eval::temporal::{evaluate_projected_prefix, TemporalOutcome};
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, StepMark,
 };
 use fsl_replay_base::model_check::hyper_outcome::{BoundCovers, HyperOutcome};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use super::{
-    exhausted, fault, tree_path, widen, InstanceRun, Positions, ProductStateId, RetainedEdge, Run,
+    fault, stopped, tree_path, widen, InstanceRun, Positions, ProductStateId, RetainedEdge, Run,
     Totals,
 };
+use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 impl<'a> Run<'_, 'a> {
@@ -124,8 +124,8 @@ impl<'a> Run<'_, 'a> {
 
     /// The monitor's rejection at `at` read back through the layer-5 evaluator
     /// (ADR-014 A-4): the joint projected prefix of the path to `at` is a bad
-    /// prefix of the body. `Err(outcome)` is an evaluator that ran out of its
-    /// meter.
+    /// prefix of the body. `Err(outcome)` is an evaluator that ran out of a
+    /// value limit.
     pub(super) fn confirmed_rejection(
         &self,
         run: &super::Explored<'_, '_>,
@@ -152,24 +152,18 @@ impl<'a> Run<'_, 'a> {
             instance: run.instance,
             sequence,
         };
-        let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let bounds = exec::bounds(self.request.value, self.cancel);
+        let mut eval = self.request.evaluator_clause.exec(&bounds);
         let outcome =
-            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, &mut meter)
+            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, &mut eval)
                 .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
         match outcome {
             TemporalOutcome::Violated { .. } => Ok(Ok(())),
-            TemporalOutcome::Incomplete(incomplete) => Ok(Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                incomplete.limit,
-                totals,
-            ))),
-            TemporalOutcome::WindowLimitReached(_) => Ok(Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                self.request.meter.work_units,
+            TemporalOutcome::Incomplete(record) => Ok(Err(self.record_stop(&record, totals)?)),
+            TemporalOutcome::WindowLimitReached(_) => Ok(Err(stopped(
+                IncompleteCause::ResourceExhausted,
+                None,
+                None,
                 totals,
             ))),
             _ => Err(fault("the-evaluator-confirms-the-monitor")),

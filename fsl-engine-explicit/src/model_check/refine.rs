@@ -83,7 +83,7 @@ use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, ModelStep, RefinementFailure, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats, UndecidedCause};
 use fsl_replay_base::proof_result::assumption_witness::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
@@ -396,7 +396,7 @@ fn check_with_world(
             let simulation = &request.concrete.simulation;
             let safety = match expansion_end(
                 stop,
-                &simulation.limits.meter,
+                &simulation.limits.value,
                 simulation.limits.expansion.max_candidates,
             ) {
                 End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
@@ -475,13 +475,13 @@ fn check_opened(
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         fingerprint_key_inputs: 0,
-        meter: simulation.limits.meter,
+        value_limits: simulation.limits.value,
         max_candidates: simulation.limits.expansion.max_candidates,
         cancel,
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(simulation.limits.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(simulation.limits.value, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
         resident: Resident::new(request.spill_memory_ceiling_bytes),
@@ -631,7 +631,7 @@ fn check_opened(
 /// invariant is a fault, any other stop settles V-7 with no limit.
 fn expansion_end(
     stop: ExpansionStop,
-    meter: &filament_exact::ScalarLimits,
+    value_limits: &filament_exact::ValueLimits,
     max_candidates: u64,
 ) -> End {
     if let Some(requested) = stop.allocation_requested {
@@ -640,9 +640,9 @@ fn expansion_end(
         ));
     }
     match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => Run::stopped(
-            ModelCheckLimit::EvaluationMeter { counter },
-            meter_bound(meter, counter),
+        Some(ExpansionLimit::ValueLimit(counter)) => Run::stopped(
+            ModelCheckLimit::ValueLimit { counter },
+            value_bound(value_limits, counter),
         ),
         Some(ExpansionLimit::MaxCandidates) => {
             Run::stopped(ModelCheckLimit::MaxCandidates, max_candidates)
@@ -729,7 +729,7 @@ struct Run<'r, 'a> {
     abstract_protocol: Option<&'r AbstractProtocolSystem<'a>>,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
-    meter: filament_exact::ScalarLimits,
+    value_limits: filament_exact::ValueLimits,
     max_candidates: u64,
     cancel: &'r Cancel,
     /// The item's `analysis.retained_bytes` allowance.
@@ -2386,7 +2386,7 @@ impl Run<'_, '_> {
     /// An expansion stop: a named budget settles V-7 naming it, a broken
     /// invariant is a fault, any other stop settles V-7 with no limit.
     fn expansion_stop(&self, stop: ExpansionStop) -> End {
-        expansion_end(stop, &self.meter, self.max_candidates)
+        expansion_end(stop, &self.value_limits, self.max_candidates)
     }
 
     fn encoding<T>(
@@ -2436,7 +2436,7 @@ impl Run<'_, '_> {
                 End::Refusal(ModelCheckRefusal::Encoding(refusal))
             }
             Refused::Construction(InitialStateRefusal::Expansion(stop)) => {
-                expansion_end(stop, &self.meter, self.max_candidates)
+                expansion_end(stop, &self.value_limits, self.max_candidates)
             }
             Refused::Construction(InitialStateRefusal::Construction(refusal)) => {
                 End::Refusal(ModelCheckRefusal::Protocol(refusal))

@@ -49,7 +49,7 @@ use fsl_foundation::budget::OutputAdmission;
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
@@ -72,7 +72,7 @@ use fsl_replay_base::model_check::counterexample::{
 use fsl_replay_base::model_check::existential_outcome::{
     ExistentialInstanceOutcome, ExistentialOutcome,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
+use fsl_replay_base::model_check::limits::{value_bound, DEFAULT_WITNESS_SEED};
 use fsl_replay_base::model_check::outcome::{ProductStateKey, RunStats};
 use fsl_replay_base::model_check::state_graph::{
     LassoWitness, ModelLasso, ModelPath, OpenCause, WitnessSource,
@@ -89,12 +89,13 @@ use super::{
     ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
 };
 use crate::model_check::check::not_simulated;
+use crate::model_check::exec;
 use crate::model_check::fair_walk::fairness_constraints;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::state_graph::{
-    budget_is_ceiling, cancelled, expansion_stop, retained_end, sampler, step_ceiling, stopped,
-    trace_index, trace_indices_fit, Budgets, Halt,
+    budget_is_ceiling, cancelled, expansion_stop, halt_of, retained_end, sampler, step_ceiling,
+    stopped, trace_index, trace_indices_fit, Budgets, Halt,
 };
 
 /// One EN-1 run over an HP-5 item (FR-181 Inputs).
@@ -119,8 +120,8 @@ pub struct SingleExistentialRequest<'a> {
     pub max_depth: Option<usize>,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
-    /// The evaluation meter budget of each atom and each candidate's body.
-    pub meter: ScalarLimits,
+    /// The value limits of each atom and each candidate's body.
+    pub value: ValueLimits,
 }
 
 /// What one HP-5 run returns.
@@ -172,7 +173,7 @@ pub fn check_single_existential_capturing(
     }
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
-        meter: request.subject.simulation.limits.meter,
+        value: request.subject.simulation.limits.value,
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -683,7 +684,8 @@ impl<'a> Run<'_, 'a, '_> {
             instance,
             sequence: hyper.iter().collect(),
         };
-        let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let bounds = exec::bounds(self.request.value, self.cancel);
+        let mut eval = self.request.evaluator_clause.exec(&bounds);
         let component = ComponentTrace::Lasso {
             prefix: widen(entry),
             loop_len: widen(length - entry),
@@ -692,7 +694,7 @@ impl<'a> Run<'_, 'a, '_> {
             self.request.evaluator_clause,
             &[component],
             &mut letters,
-            &mut meter,
+            &mut eval,
         )
         .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
@@ -700,24 +702,11 @@ impl<'a> Run<'_, 'a, '_> {
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
                 return Ok(Ok(None))
             }
-            TemporalOutcome::Incomplete(incomplete) => {
-                return Ok(Err(cancelled(self.cancel).unwrap_or_else(|| {
-                    stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                })));
-            }
+            TemporalOutcome::Incomplete(record) => return Ok(Err(halt_of(&record))),
             TemporalOutcome::WindowLimitReached(_) => {
-                return Ok(Err(cancelled(self.cancel).unwrap_or_else(|| {
-                    stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: filament_exact::LimitKind::WorkUnits,
-                        },
-                        self.request.meter.work_units,
-                    )
+                return Ok(Err(cancelled(self.cancel).unwrap_or(Halt {
+                    cause: IncompleteCause::ResourceExhausted,
+                    limit: None,
                 })));
             }
             _ => return Err(fault("the-evaluator-reads-the-candidate-on-a-lasso")),
@@ -812,7 +801,7 @@ impl<'a> Run<'_, 'a, '_> {
             letters: self.request.letters,
             matcher: None,
             max_automaton_states: limits.max_automaton_states,
-            meter: self.request.meter,
+            value: self.request.value,
             cancel: self.cancel,
             copy_swap: None,
             key_generators: Vec::new(),
@@ -826,10 +815,10 @@ impl<'a> Run<'_, 'a, '_> {
                         .into_end(&mut self.output_owner.borrow_mut())?,
                 ))
             }
-            Err(fsl_eval::automaton::AutomatonError::Work { limit_kind, limit }) => {
+            Err(fsl_eval::automaton::AutomatonError::ValueLimit { limit_kind, limit }) => {
                 return Ok(Explored::Halted(
                     stopped(
-                        ModelCheckLimit::EvaluationMeter {
+                        ModelCheckLimit::ValueLimit {
                             counter: limit_kind,
                         },
                         limit,
@@ -970,9 +959,9 @@ impl<'a> Run<'_, 'a, '_> {
             .ok_or_else(|| fault("a-stopped-expansion-recorded-its-halt"))?;
         let halt = match halt {
             ProductHalt::Expansion { stop, .. } => expansion_stop(&stop, self.budgets)?,
-            ProductHalt::Meter(counter) => stopped(
-                ModelCheckLimit::EvaluationMeter { counter },
-                meter_bound(&self.request.meter, counter),
+            ProductHalt::ValueLimit(counter) => stopped(
+                ModelCheckLimit::ValueLimit { counter },
+                value_bound(&self.request.value, counter),
             ),
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
@@ -1587,7 +1576,7 @@ impl fsl_eval::hyper::StepMatch for Unmatched {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[fsl_eval::hyper::StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(fsl_eval::hyper::MatchReading::Holds)
     }
@@ -1596,7 +1585,7 @@ impl fsl_eval::hyper::StepMatch for Unmatched {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[fsl_eval::hyper::StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(fsl_eval::hyper::MatchReading::Holds)
     }
@@ -1764,7 +1753,7 @@ fn decide_closed(
             instance: binding,
             letters: request.letters,
             matcher: &matcher,
-            meter: request.meter,
+            value: request.value,
             cancel,
         };
         let mut paths = Vec::with_capacity(initials);
@@ -1856,8 +1845,8 @@ fn decide_closed(
                             None => RunEnd::Stopped {
                                 cause: IncompleteCause::ResourceExhausted,
                                 limit: Some(ReachedLimit {
-                                    limit: ModelCheckLimit::EvaluationMeter { counter },
-                                    value: meter_bound(&request.meter, counter),
+                                    limit: ModelCheckLimit::ValueLimit { counter },
+                                    value: value_bound(&request.value, counter),
                                 }),
                             },
                         });

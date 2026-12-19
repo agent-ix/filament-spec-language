@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use filament_exact::Meter;
 use fsl_eval::hyper::{
     judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedStep, ClosedVerdict,
 };
 use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::exec::Exec;
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind,
 };
@@ -20,7 +20,7 @@ use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::super::{fault, widen, Run, Totals};
-use super::reduction::{charge, Admission, ClosedOrderMember, Order, Scope, Stop};
+use super::reduction::{Admission, ClosedOrderMember, Order, Scope, Stop};
 use super::{ConstraintReading, Reading};
 
 struct Open {
@@ -60,11 +60,11 @@ impl Run<'_, '_> {
         inputs: &ClosedInputs<'_>,
         horizon: u64,
         totals: &mut Totals,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
         matched: &mut bool,
     ) -> Result<Scope, Stop> {
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
-        let members = self.closed_order_members(inputs.instance, selected, meter)?;
+        let members = self.closed_order_members(inputs.instance, selected, exec)?;
         let mut initial = Vec::with_capacity(self.slots.len());
         for subject in &self.slots {
             let system = self
@@ -78,7 +78,7 @@ impl Run<'_, '_> {
                 .into_iter()
                 .enumerate()
             {
-                charge(meter, self.cancel)?;
+                self.charge(exec)?;
                 paths.push(ClosedExecution {
                     initial: index,
                     states: vec![state],
@@ -105,11 +105,11 @@ impl Run<'_, '_> {
             selected,
             &mut frontier,
             &mut serial,
-            meter,
+            exec,
         )?;
         let mut scope = Scope::default();
         while let Some(((order, _, _), work)) = frontier.pop_first() {
-            charge(meter, self.cancel)?;
+            self.charge(exec)?;
             match work {
                 Work::Choices(choices) => {
                     if let Some(component) = choices.ranges.iter().position(|range| range.len() > 1)
@@ -126,7 +126,7 @@ impl Run<'_, '_> {
                             selected,
                             &mut frontier,
                             &mut serial,
-                            meter,
+                            exec,
                         )?;
                         self.queue_closed_choices(
                             right,
@@ -134,7 +134,7 @@ impl Run<'_, '_> {
                             selected,
                             &mut frontier,
                             &mut serial,
-                            meter,
+                            exec,
                         )?;
                         continue;
                     }
@@ -158,7 +158,7 @@ impl Run<'_, '_> {
                         },
                         &mut scope,
                         totals,
-                        meter,
+                        exec,
                     )? {
                         continue;
                     }
@@ -231,7 +231,7 @@ impl Run<'_, '_> {
                         }
                         let mut options = Vec::with_capacity(expanded.successors.len());
                         for (transition, state) in expanded.successors {
-                            charge(meter, self.cancel)?;
+                            self.charge(exec)?;
                             let (_, post_state) = system
                                 .state_key(&state, filament_semantic_value::identity_limits::IdentityLimits::default())
                                 .map_err(crate::model_check::refusal::ModelCheckRefusal::Encoding)?;
@@ -256,7 +256,7 @@ impl Run<'_, '_> {
                             &node.paths,
                             &mut scope,
                             totals,
-                            meter,
+                            exec,
                             matched,
                         )?;
                         continue;
@@ -279,7 +279,7 @@ impl Run<'_, '_> {
                         selected,
                         &mut frontier,
                         &mut serial,
-                        meter,
+                        exec,
                     )?;
                 }
             }
@@ -294,11 +294,11 @@ impl Run<'_, '_> {
         selected: bool,
         frontier: &mut Frontier,
         serial: &mut usize,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), Stop> {
-        charge(meter, self.cancel)?;
+        self.charge(exec)?;
         let order =
-            self.closed_choice_order(&choices.paths, &choices.ranges, members, selected, meter)?;
+            self.closed_choice_order(&choices.paths, &choices.ranges, members, selected, exec)?;
         frontier.insert((order, 1, *serial), Work::Choices(choices));
         *serial += 1;
         Ok(())
@@ -310,7 +310,7 @@ impl Run<'_, '_> {
         paths: &[ClosedExecution],
         scope: &mut Scope,
         totals: &mut Totals,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
         matched: &mut bool,
     ) -> Result<(), Stop> {
         let canonical = self.retain_closed(
@@ -319,7 +319,7 @@ impl Run<'_, '_> {
             Admission::Complete,
             scope,
             totals,
-            meter,
+            exec,
         )?;
         let representative = scope
             .complete
@@ -353,13 +353,11 @@ impl Run<'_, '_> {
         prefix: Prefix<'_>,
         scope: &mut Scope,
         totals: &mut Totals,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<bool, Stop> {
         let paths = prefix.paths.iter().collect::<Vec<_>>();
         let reading = self.closed_admission(inputs, &paths, prefix.position, totals)?;
-        if self.cancel.cause().is_some() {
-            return Err(Stop::Cancelled);
-        }
+        exec.poll().map_err(Stop::Stopped)?;
         match reading {
             ConstraintReading::Allowed => Ok(true),
             ConstraintReading::Unmatched => Ok(false),
@@ -370,7 +368,7 @@ impl Run<'_, '_> {
                     Admission::Boundary,
                     scope,
                     totals,
-                    meter,
+                    exec,
                 )?;
                 Ok(false)
             }

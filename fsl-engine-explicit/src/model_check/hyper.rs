@@ -113,7 +113,7 @@ use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -152,7 +152,7 @@ use fsl_replay_base::model_check::hyper_counterexample::{
 use fsl_replay_base::model_check::hyper_outcome::{
     BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{
     AppliedReduction, ProductStateKey, ReductionCause, RunStats, UndecidedCause,
 };
@@ -171,6 +171,7 @@ use super::graph::{
     StateRebuildError,
 };
 use super::reduce;
+use crate::model_check::exec;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
@@ -193,10 +194,10 @@ pub use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
 /// The refusal that an atom's recorded stop settles, as the temporal check
-/// maps a letter stop (FR-487): the product records an exhausted meter as its
+/// maps a letter stop (FR-487): the product records an exhausted value limit as its
 /// own halt, so a stop here is never one.
 pub(super) fn atom_halt(stop: fsl_eval::model_subject::AtomStop) -> ModelCheckRefusal {
-    atom_refusal(stop).unwrap_or_else(|_| fault("an-exhausted-atom-meter-is-a-meter-halt"))
+    atom_refusal(stop).unwrap_or_else(|_| fault("an-exhausted-atom-limit-is-a-value-limit-halt"))
 }
 
 /// The cause a refused `analysis.retained_bytes` charge gives the exploration
@@ -233,9 +234,9 @@ pub struct HyperCheckRequest<'a> {
     /// (ADR-023 HV-3): a lasso of more joint steps for an HP-2 or HP-3 item,
     /// more moves for an HP-6 item.
     pub max_depth: Option<usize>,
-    /// The evaluation meter budget of each atom and each `μ_U` evaluation,
+    /// The value limits of each atom and each `μ_U` evaluation,
     /// and of the finite graph pass's traversal/canonicalization work.
-    pub meter: ScalarLimits,
+    pub value: ValueLimits,
     /// The reductions the request selects. Copy-swap is not among them: the
     /// compiler applies it when the clause has the symmetry (FR-174).
     pub reductions: Reductions,
@@ -427,7 +428,7 @@ fn check_hyper_inner(
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(request.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(request.value, cancel)),
         retain_stop: std::cell::RefCell::new(None),
     };
     run.decide(&instances)
@@ -467,7 +468,7 @@ fn admit_reductions(
             Err(reduce::ClosureRefusal::Stopped(stop)) => {
                 let (cause, limit) = super::check::expansion_stopped(
                     stop,
-                    &system.meter(),
+                    &system.value_limits(),
                     system.max_candidates(),
                 )?
                 .ok_or_else(|| fault("model-expansion-invariant"))?;
@@ -956,7 +957,7 @@ enum Candidate {
 enum FirstHit {
     Violated(Box<HyperCounterexample>),
     Undecided(UndecidedCause),
-    /// The evaluator that confirms a counterexample ran out of its meter: the
+    /// The evaluator that confirms a counterexample ran out of a value limit: the
     /// item is stopped, not decided.
     Stopped(HyperOutcome),
     /// An undefined evaluation whose counterexample FR-177 cannot state: an
@@ -1701,9 +1702,9 @@ impl<'a> Run<'_, 'a> {
             )
         };
         Ok(match stop.limit {
-            Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
-                ModelCheckLimit::EvaluationMeter { counter },
-                meter_bound(&self.request.meter, counter),
+            Some(ExpansionLimit::ValueLimit(counter)) => reached(
+                ModelCheckLimit::ValueLimit { counter },
+                value_bound(&self.request.value, counter),
             ),
             Some(ExpansionLimit::MaxCandidates) => {
                 let subject = component
@@ -1727,11 +1728,11 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::Expansion { component, stop } => {
                 self.expansion_ending(Some(component), stop)?
             }
-            HyperProductHalt::Meter(counter) => Ending::Stopped(
+            HyperProductHalt::ValueLimit(counter) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: meter_bound(&self.request.meter, counter),
+                    limit: ModelCheckLimit::ValueLimit { counter },
+                    value: value_bound(&self.request.value, counter),
                 }),
                 None,
             ),
@@ -1793,7 +1794,7 @@ impl<'a> Run<'_, 'a> {
                 matcher: fsl_semantics::source::has_universal_match(clause)
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
-                meter: self.request.meter,
+                value: self.request.value,
                 cancel: self.cancel,
             })
             .map(Built::Projected)
@@ -1811,7 +1812,7 @@ impl<'a> Run<'_, 'a> {
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
-                meter: self.request.meter,
+                value: self.request.value,
                 cancel: self.cancel,
             })
             .map(Built::Witness)
@@ -1826,7 +1827,7 @@ impl<'a> Run<'_, 'a> {
                 matcher: fsl_semantics::source::has_universal_match(clause)
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
-                meter: self.request.meter,
+                value: self.request.value,
                 cancel: self.cancel,
                 key_generators: reduce::generators(&self.stabiliser_of(instance))
                     .into_iter()
@@ -1853,9 +1854,9 @@ impl<'a> Run<'_, 'a> {
                     totals,
                 )));
             }
-            Err(AutomatonError::Work { limit_kind, limit }) => {
+            Err(AutomatonError::ValueLimit { limit_kind, limit }) => {
                 return Ok(Err(exhausted(
-                    ModelCheckLimit::EvaluationMeter {
+                    ModelCheckLimit::ValueLimit {
                         counter: limit_kind,
                     },
                     limit,
@@ -2970,27 +2971,20 @@ impl<'a> Run<'_, 'a> {
             instance: run.instance,
             sequence: sequence.to_vec(),
         };
-        let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let bounds = exec::bounds(self.request.value, self.cancel);
         let evaluator_clause = self.request.clause;
-        let outcome = evaluate_tuple(evaluator_clause, &components, &mut letters, &mut meter)
+        let mut eval = evaluator_clause.exec(&bounds);
+        let outcome = evaluate_tuple(evaluator_clause, &components, &mut letters, &mut eval)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),
-            TemporalOutcome::Incomplete(incomplete) => Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                incomplete.limit,
+            TemporalOutcome::Incomplete(record) => Err(self.record_stop(&record, totals)?),
+            TemporalOutcome::WindowLimitReached(_) => Err(stopped(
+                IncompleteCause::ResourceExhausted,
+                None,
+                None,
                 totals,
             )),
-            TemporalOutcome::WindowLimitReached(_) => Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                self.request.meter.work_units,
-                totals,
-            )),
-            _ => return Err(fault("the-evaluator-confirms-the-automaton")),
         })
     }
 }
@@ -3031,7 +3025,7 @@ impl TupleLetters for Positions<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        exec: &mut filament_eval::Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -3052,7 +3046,7 @@ impl TupleLetters for Positions<'_> {
                 EvaluatorFormulaNodeId::from_arena_index(atom.index()),
                 self.instance,
                 &states,
-                meter,
+                exec,
             )
             .map_err(LetterStop::from)
     }

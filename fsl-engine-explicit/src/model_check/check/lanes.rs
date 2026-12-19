@@ -433,14 +433,17 @@ where
         }
         if reads_position {
             self.poll()?;
-            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| self.lane_stop(stop))?;
+            letters
+                .begin_position(&self.system.atom_state(state))
+                .map_err(|stop| self.lane_stop(stop))?;
         }
         let mut guard = None;
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = letters.exec(&bounds);
             let reading = letters
-                .activation(binding, &self.system.atom_state(state), &mut meter)
+                .activation(binding, &self.system.atom_state(state), &mut eval)
                 .map_err(|stop| self.lane_stop(stop))?;
             match reading {
                 AtomReading::True => guard = Some(when),
@@ -605,9 +608,10 @@ where
             return Err(fault("only-a-clause-reads-letters").into());
         };
         self.poll()?;
-        let mut meter = Meter::new(self.meter);
+        let bounds = exec::bounds(self.value_limits, self.cancel);
+        let mut eval = letters.exec(&bounds);
         let (reading, values) = letters
-            .capture_values(binding, &self.system.atom_state(state), &mut meter)
+            .capture_values(binding, &self.system.atom_state(state), &mut eval)
             .map_err(|stop| self.lane_stop(stop))?;
         if let CaptureReading::Undefined { capture, cause } = reading {
             let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
@@ -680,14 +684,15 @@ where
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = letters.exec(&bounds);
             let reading = letters
                 .atom_under(
                     EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
                     binding,
                     &self.system.atom_state(state),
                     &lane.values,
-                    &mut meter,
+                    &mut eval,
                 )
                 .map_err(|stop| self.lane_stop(stop))?;
             match reading {
@@ -729,13 +734,7 @@ where
     fn lane_stop(&self, stop: AtomStop) -> Halt {
         match atom_refusal(stop) {
             Ok(refusal) => Halt::Refusal(refusal),
-            Err(incomplete) => Self::stopped(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                incomplete.limit,
-            )
-            .into(),
+            Err(record) => Self::stopped_by(&record).into(),
         }
     }
 }

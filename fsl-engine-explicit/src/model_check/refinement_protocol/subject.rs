@@ -12,9 +12,9 @@ use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::Capacities;
-use fsl_eval::simulation::{ExpansionStop, SubjectSystem};
 #[cfg(test)]
 use fsl_eval::simulation::protocol::ResolvedMemory;
+use fsl_eval::simulation::{ExpansionStop, SubjectSystem};
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, ProtocolBindingData, ProtocolSystemsRefusal, SubjectRefusal,
@@ -205,8 +205,8 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
     } else {
         model
     };
-    let protocol_system = AbstractProtocolSystem::new(model, &subject)
-        .map_err(ProtocolSystemsRefusal::Protocol)?;
+    let protocol_system =
+        AbstractProtocolSystem::new(model, &subject).map_err(ProtocolSystemsRefusal::Protocol)?;
     systems.abstract_protocol = Some(protocol_system);
     Ok(systems)
 }

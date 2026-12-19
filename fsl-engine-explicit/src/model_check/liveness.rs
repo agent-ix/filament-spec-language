@@ -29,7 +29,7 @@
 //! the loop; a binding that ends undecided, at a horizon, at a bound, at a
 //! state constraint or on a per-binding limit (`max_candidates`,
 //! `max_automaton_states`) is not proved and the next binding is decided; a
-//! run-level end (`max_states`, `max_transitions`, the meter,
+//! run-level end (`max_states`, `max_transitions`, the value limits,
 //! `analysis.retained_bytes`, cancellation: `instance_end`) ends the loop and
 //! reports the first not-proved binding, or itself when none or when it is a
 //! cancellation (FR-126 "TP-4 items", FSpec FR-361). A proof needs every
@@ -110,7 +110,11 @@ use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
+
+use crate::model_check::exec;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -152,7 +156,7 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{
     AppliedReduction, MemoryCause, ModelCheckOutcome, Proviso, ReductionCause, RunStats,
     UndecidedCause,
@@ -237,7 +241,7 @@ pub(super) fn check<'a>(
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
     };
-    let meter = request.subject.simulation.limits.meter;
+    let value_limits = request.subject.simulation.limits.value;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let system = ModelSystem::new(request.subject.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
@@ -328,7 +332,7 @@ pub(super) fn check<'a>(
                 partial_order: request.reductions.partial_order,
                 stutter_closure,
                 limits: request.limits,
-                meter,
+                value_limits,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe,
@@ -504,7 +508,7 @@ where
             partial_order: options.partial_order,
             stutter_closure: false,
             limits: options.limits,
-            meter: simulation.limits.meter,
+            value_limits: simulation.limits.value,
             max_candidates: simulation.limits.expansion.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
@@ -595,7 +599,7 @@ fn decide_bindings<S: LiveSubject>(
             stats: totals.stats(system),
         });
     }
-    let meter = request.meter;
+    let bounds = exec::bounds(request.value, cancel);
     let max_transitions = request.limits.limits.max_transitions;
     let spill = match super::graph::admit_spill(
         request.spill_memory_ceiling_bytes,
@@ -628,7 +632,7 @@ fn decide_bindings<S: LiveSubject>(
         expansions: Rc::new(RefCell::new(BTreeMap::new())),
         dead_constrained: RefCell::new(StateKeySet::default()),
         cancel,
-        meter: RefCell::new(Meter::new(meter)),
+        route: exec::route(&bounds),
         transitions_left: Cell::new(max_transitions),
         lifted: Cell::new(0),
         dead_limited: RefCell::new(StateKeySet::default()),
@@ -1470,7 +1474,7 @@ struct RunRequest<'p> {
     /// Add an unfair self-loop at every model state (FR-380).
     stutter_closure: bool,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
+    value_limits: ValueLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'p super::probe::ModelCheckProbe>,
@@ -1614,10 +1618,12 @@ enum Finding<T> {
 enum Halt {
     /// A model expansion stopped.
     Expansion(ExpansionStop),
-    /// A semantic family stopped independently of the meter.
+    /// A semantic family stopped independently of the value limits.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// An atom's evaluation exhausted the meter.
-    Meter(filament_exact::LimitKind),
+    /// The automaton's construction reached a value limit.
+    ValueLimit(filament_exact::LimitKind),
+    /// An atom's evaluation reached a bound, or the run was interrupted.
+    Stopped(Box<StopRecord>),
     /// The caller cancelled the run.
     Cancelled(CancelCause),
     /// The automaton reached `max_automaton_states`.
@@ -1973,7 +1979,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     captured: CaptureSite,
     initial: Vec<LState<S::State>>,
     dead: RefCell<Vec<DeadRoot<S::State, Tr<S>>>>,
-    meter: ScalarLimits,
+    value_limits: ValueLimits,
     cancel: &'r Cancel,
     max_depth: Option<usize>,
     /// Whether each expansion holds its steps to their footprints
@@ -2331,13 +2337,14 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let when = self.automaton.borrow().when();
         if let Some(when) = when {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = self.letters.exec(&bounds);
             let value = self
                 .letters
-                .activation(self.binding, state, &mut meter)
+                .activation(self.binding, state, &mut eval)
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => self.record(Halt::Refusal(refusal)),
-                    Err(incomplete) => self.record(Halt::Meter(incomplete.limit_kind)),
+                    Err(record) => self.record(Halt::Stopped(record)),
                 })?;
             match value {
                 AtomReading::True => letter = letter.with(when),
@@ -2358,13 +2365,14 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         };
         if capturing && reading.is_none() {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = self.letters.exec(&bounds);
             let value = self
                 .letters
-                .captures(self.binding, state, &mut meter)
+                .captures(self.binding, state, &mut eval)
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => self.record(Halt::Refusal(refusal)),
-                    Err(incomplete) => self.record(Halt::Meter(incomplete.limit_kind)),
+                    Err(record) => self.record(Halt::Stopped(record)),
                 })?;
             if let CaptureReading::Undefined { capture, cause } = value {
                 reading = Some(Reading::Undefined {
@@ -2378,17 +2386,18 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 break;
             }
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            let bounds = exec::bounds(self.value_limits, self.cancel);
+            let mut eval = self.letters.exec(&bounds);
             #[cfg(feature = "engine-probe")]
             if let Some(probe) = self.probe {
                 probe.liveness_atom();
             }
             let value = self
                 .letters
-                .atom(*atom, self.binding, state, &mut meter)
+                .atom(*atom, self.binding, state, &mut eval)
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => self.record(Halt::Refusal(refusal)),
-                    Err(incomplete) => self.record(Halt::Meter(incomplete.limit_kind)),
+                    Err(record) => self.record(Halt::Stopped(record)),
                 })?;
             match value {
                 AtomReading::True => {
@@ -2443,7 +2452,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .map_err(|error| match error {
                 AutomatonError::StateLimit { limit } => self.record(Halt::Automaton(limit)),
                 AutomatonError::Cancelled(cause) => self.record(Halt::Cancelled(cause)),
-                AutomatonError::Work { limit_kind, .. } => self.record(Halt::Meter(limit_kind)),
+                AutomatonError::ValueLimit { limit_kind, .. } => {
+                    self.record(Halt::ValueLimit(limit_kind))
+                }
                 other => self.record(Halt::Refusal(LivenessRefusal::Automaton(other).into())),
             })?;
         Ok(targets.into_iter().map(Property::After).collect())
@@ -3343,9 +3354,9 @@ struct Run<'r, S: LiveSubject> {
     instance_bound: Option<InstanceBound>,
     request: RunRequest<'r>,
     cancel: &'r Cancel,
-    /// The run's meter, which the annotated quotient's work of every
-    /// product charges (FR-153 "Limits").
-    meter: RefCell<Meter>,
+    /// The run's route context, whose visit count the annotated quotient's
+    /// steps of every product draw on (FR-153 "Limits").
+    route: Exec<'r>,
     /// What was left of the run's `max_transitions` when the products'
     /// exploration and the lifted steps were last charged to the totals.
     /// Every binding's concretisation draws on this one budget (FR-161
@@ -3377,7 +3388,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         run: &Explored<'_, S>,
     ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
-        let mut meter = self.meter.borrow_mut();
         let (quotient, constraints) = match self.protocol_quotient(run)? {
             Ok(built) => built,
             Err(stop) => return self.quotient_stop(stop),
@@ -3389,11 +3399,16 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
             None => Ok(transition.clone()),
         };
-        let mut analyzer =
-            match Analyzer::new(&quotient, &constraints, &rename, &mut meter, self.cancel) {
-                Ok(analyzer) => analyzer,
-                Err(stop) => return self.quotient_stop(stop),
-            };
+        let mut analyzer = match Analyzer::new(
+            &quotient,
+            &constraints,
+            &rename,
+            &self.route,
+            self.visit_bound(),
+        ) {
+            Ok(analyzer) => analyzer,
+            Err(stop) => return self.quotient_stop(stop),
+        };
         let all: BTreeSet<ProductStateId> =
             (0..quotient.enabled.len()).map(ProductStateId).collect();
         let analyses = match analyzer.analyze(&all) {
@@ -3936,8 +3951,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 limit,
                 stats,
             ))),
-            AutomatonError::Work { limit_kind, limit } => Ok(Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
+            AutomatonError::ValueLimit { limit_kind, limit } => Ok(Err(exhausted(
+                ModelCheckLimit::ValueLimit {
                     counter: limit_kind,
                 },
                 limit,
@@ -3965,11 +3980,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause;
         let max_automaton_states = self.request.limits.max_automaton_states;
-        let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let bounds = exec::bounds(self.request.value, self.cancel);
         let translated = if S::COUNTED_STEPS {
-            translate_counted(evaluator_clause, max_automaton_states, meter)
+            translate_counted(evaluator_clause, max_automaton_states, &bounds)
         } else {
-            translate(evaluator_clause, max_automaton_states, meter)
+            translate(evaluator_clause, max_automaton_states, &bounds)
         };
         let mut automaton = match translated {
             Ok(automaton) => automaton,
@@ -4014,7 +4029,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             captured: self.clause.capture_site(),
             initial: Vec::new(),
             dead: RefCell::new(Vec::new()),
-            meter: self.request.meter,
+            value_limits: self.request.value,
             cancel: self.cancel,
             max_depth: self.request.max_depth,
             constraint: self.constraint,
@@ -4148,10 +4163,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             )
         };
         Ok(match halt {
-            Halt::Meter(counter) => reached(
-                ModelCheckLimit::EvaluationMeter { counter },
-                meter_bound(&self.request.meter, counter),
+            Halt::ValueLimit(counter) => reached(
+                ModelCheckLimit::ValueLimit { counter },
+                value_bound(&self.request.value, counter),
             ),
+            Halt::Stopped(record) => match exec::reached(&record) {
+                exec::Reached::Interrupted(source) => {
+                    Ending::Stopped(IncompleteCause::Cancelled { source }, None)
+                }
+                exec::Reached::Limit(limit, value) => reached(limit, value),
+                exec::Reached::Unnamed => Ending::Stopped(IncompleteCause::ResourceExhausted, None),
+            },
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
             Halt::FamilyIncomplete(cause) => Ending::Stopped(
                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
@@ -4173,9 +4195,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 );
             }
             Halt::Expansion(stop) => match stop.limit {
-                Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
-                    ModelCheckLimit::EvaluationMeter { counter },
-                    meter_bound(&self.request.meter, counter),
+                Some(ExpansionLimit::ValueLimit(counter)) => reached(
+                    ModelCheckLimit::ValueLimit { counter },
+                    value_bound(&self.request.value, counter),
                 ),
                 Some(ExpansionLimit::MaxCandidates) => {
                     reached(ModelCheckLimit::MaxCandidates, self.request.max_candidates)
@@ -4848,6 +4870,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         self.lasso(run, entry, |_| Ok(loop_edges))
     }
 
+    /// The visit count the annotated quotient's steps draw on.
+    fn visit_bound(&self) -> u64 {
+        widen(self.request.limits.limits.max_transitions)
+    }
+
     fn cancelled(&self) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match self.cancel.cause() {
             Some(source) => Ok(Second::Cancelled(source)),
@@ -4855,18 +4882,21 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         }
     }
 
-    /// The outcome of an analysis that stopped: the meter settles V-7
+    /// The outcome of an analysis that stopped: the stop settles V-7
     /// naming it (FR-153 "Limits").
     #[implements("FR-259-AC-7", "FR-259-AC-8")]
     fn quotient_stop(&self, stop: QuotientStop) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match stop {
-            QuotientStop::Meter(counter) => Ok(Second::Stopped(
-                IncompleteCause::ResourceExhausted,
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: meter_bound(&self.request.meter, counter),
-                }),
-            )),
+            QuotientStop::Stopped(record) => Ok(match exec::reached(&record) {
+                exec::Reached::Interrupted(source) => {
+                    Second::Stopped(IncompleteCause::Cancelled { source }, None)
+                }
+                exec::Reached::Limit(limit, value) => Second::Stopped(
+                    IncompleteCause::ResourceExhausted,
+                    Some(ReachedLimit { limit, value }),
+                ),
+                exec::Reached::Unnamed => Second::Stopped(IncompleteCause::ResourceExhausted, None),
+            }),
             QuotientStop::Cancelled => self.cancelled(),
             QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => {
                 match self.ending(Halt::Expansion(stop))? {
@@ -4999,8 +5029,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
-        let mut meter = self.meter.borrow_mut();
-        let (quotient, constraints) = match self.quotient(run, &mut meter)? {
+        let (quotient, constraints) = match self.quotient(run)? {
             Ok(built) => built,
             Err(stop) => return self.quotient_stop(stop),
         };
@@ -5011,11 +5040,16 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 run.product.identity,
             )
         };
-        let mut analyzer =
-            match Analyzer::new(&quotient, &constraints, &rename, &mut meter, self.cancel) {
-                Ok(analyzer) => analyzer,
-                Err(stop) => return self.quotient_stop(stop),
-            };
+        let mut analyzer = match Analyzer::new(
+            &quotient,
+            &constraints,
+            &rename,
+            &self.route,
+            self.visit_bound(),
+        ) {
+            Ok(analyzer) => analyzer,
+            Err(stop) => return self.quotient_stop(stop),
+        };
         let all: BTreeSet<ProductStateId> =
             (0..quotient.enabled.len()).map(ProductStateId).collect();
         let analyses = match analyzer.analyze(&all) {
@@ -5058,14 +5092,13 @@ impl<'a> Run<'_, ModelSystem<'a>> {
 
     /// The annotated quotient of a reduced graph (FR-153 "Inputs") and its
     /// constraints: each operation's identities are those the product names,
-    /// closed under the binding's group, which charges `meter`. An identity
+    /// closed under the binding's group, whose steps are visits. An identity
     /// of the operation that no reachable state enables is disabled at every
     /// state, so it passes every test and leaves no verdict changed.
     #[implements("FR-153-AC-1", "FR-259-AC-6", "FR-259-AC-7")]
     fn quotient(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
-        meter: &mut Meter,
     ) -> Result<Result<Annotated, QuotientStop>, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut enabled = Vec::with_capacity(graph.states().len());
@@ -5139,8 +5172,8 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             let mut queue: VecDeque<ModelTransition> = identities.iter().cloned().collect();
             while let Some(identity) = queue.pop_front() {
                 for (_, generator) in &generators {
-                    if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
-                        return Ok(Err(QuotientStop::Meter(incomplete.limit_kind)));
+                    if let Err(record) = exec::visit(&self.route, self.visit_bound()) {
+                        return Ok(Err(QuotientStop::Stopped(record)));
                     }
                     let image = match self.system.permute_transition_with_identity(
                         &identity,

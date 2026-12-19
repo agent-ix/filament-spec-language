@@ -4,7 +4,7 @@
 use fsl_engine_kernel::model_check::scripted::{Script, Scripted};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Value};
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -90,9 +90,7 @@ impl<'w> Letters<'w> {
         let atoms = fsl_eval::automaton::translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
-                u64::MAX,
-            )),
+            &crate::model_check::exec::unlimited(),
         )
         .expect("the clause translates")
         .atoms()
@@ -120,7 +118,7 @@ impl ModelLetters for Letters<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         assert_eq!(atom, self.atom);
         if instance.key == "b" {
