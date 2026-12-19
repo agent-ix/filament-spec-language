@@ -5645,6 +5645,19 @@ impl<'a> Typer<'a> {
         ))
     }
 
+    /// Whether `object` conforms to `owner` under the pass's bounds.
+    fn conforms_to(
+        &self,
+        object: &EffectiveId,
+        owner: &EffectiveId,
+        location: &Location,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        self.scope
+            .types
+            .conforms(object, owner, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))
+    }
+
     /// The unit `-q` (no `exponent`) or `q ^ exponent` yields for a quantity
     /// `q` of `unit`, typed against a probe quantity of magnitude one under
     /// the pass's bounds (FSpec FR-142): an affine unit is ineligible, a unit
@@ -5968,19 +5981,17 @@ impl<'a> Typer<'a> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Err(mismatch(location));
         };
-        let place = self
-            .clock_presence_places()
-            .iter()
-            .find(|place| {
-                place.slot
-                    && place.field == field
-                    && self
-                        .scope
-                        .types
-                        .conforms(object.clone(), place.owner.clone())
-            })
-            .cloned()
-            .ok_or_else(|| mismatch(location))?;
+        let mut found = None;
+        for place in self.clock_presence_places() {
+            if place.slot
+                && place.field == field
+                && self.conforms_to(&object, &place.owner, location)?
+            {
+                found = Some(place.clone());
+                break;
+            }
+        }
+        let place = found.ok_or_else(|| mismatch(location))?;
         Ok(node(
             NodeKind::SlotPresence {
                 reference: self.push(owner),
@@ -6007,19 +6018,20 @@ impl<'a> Typer<'a> {
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let place = match &owner.value_type {
-            ValueType::Reference(object) => self
-                .clock_presence_places()
-                .iter()
-                .find(|place| {
-                    !place.slot
+            ValueType::Reference(object) => {
+                let mut found = None;
+                for place in self.clock_presence_places() {
+                    if !place.slot
                         && place.field == field
                         && place.case.as_deref() == case
-                        && self
-                            .scope
-                            .types
-                            .conforms(object.clone(), place.owner.clone())
-                })
-                .cloned(),
+                        && self.conforms_to(object, &place.owner, location)?
+                    {
+                        found = Some(place.clone());
+                        break;
+                    }
+                }
+                found
+            }
             _ => None,
         };
         let Some(place) = place else {
