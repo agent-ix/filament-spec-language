@@ -1,44 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Shared test fixtures for kernel values built through the kernel's public
-//! bounded constructors, under a context whose limits no fixture reaches.
-//!
-//! Append-only: tests across the checker share these.
+//! Shared test fixtures: one roomy execution context per test thread, and the
+//! kernel values tests build under it through the kernel's public bounded
+//! constructors. Append-only; add a helper here only when no module already
+//! has it.
 
-use super::stage_exec::StageExec;
-use filament_exact::{Identifier, NodeKey, PathSegment};
+use filament_exact::{Bounds, Identifier, NodeKey, PathSegment, Stop, StorageBudget};
 
-/// A context whose limits no fixture reaches.
-pub(crate) fn exec() -> StageExec {
-    StageExec::roomy()
+use crate::check::exact_ops::Exact;
+use crate::check::stage_exec::StageExec;
+
+thread_local! {
+    static EXEC: &'static StageExec = Box::leak(Box::new(StageExec::roomy()));
 }
 
-/// The structural key `package/<segments>#ordinal` of text segments.
-pub(crate) fn key(package: &str, segments: &[&str], ordinal: u64) -> NodeKey {
-    let exec = exec();
-    NodeKey::construct(
-        package.to_owned(),
-        segments
-            .iter()
-            .map(|segment| PathSegment::Text((*segment).to_owned()))
-            .collect(),
-        ordinal,
-        exec.bounds(),
-        exec.storage(),
-    )
-    .expect("a structural fixture key")
+/// The test thread's roomy execution context.
+pub(crate) fn exec() -> &'static StageExec {
+    EXEC.with(|exec| *exec)
 }
 
-/// The identifier spelled `text`.
-pub(crate) fn identifier(text: &str) -> Identifier {
+/// Bounded arithmetic under the test thread's roomy context.
+pub(crate) fn exact() -> Exact<'static> {
     let exec = exec();
-    Identifier::construct(text.to_owned(), exec.bounds(), exec.storage())
-        .expect("a lexical identifier")
+    Exact::new(exec.bounds(), exec.storage())
 }
 
-/// The canonical structural spelling of `key`.
-pub(crate) fn key_text(key: &NodeKey) -> String {
-    let exec = exec();
-    super::exact_ops::Exact::new(exec.bounds(), exec.storage())
-        .key_text(key)
-        .expect("key text within the fixture limits")
+/// Bounds of the test thread's roomy context.
+pub(crate) fn bounds() -> &'static Bounds {
+    exec().bounds()
+}
+
+/// Storage of the test thread's roomy context.
+pub(crate) fn storage() -> &'static StorageBudget {
+    exec().storage()
+}
+
+/// The identifier `name`, admitted under the roomy context.
+pub(crate) fn identifier(name: &str) -> Identifier {
+    Identifier::construct(name.to_owned(), bounds(), storage()).expect("an admissible fixture identifier")
+}
+
+/// The node key `(package, path, ordinal)`, admitted under the roomy context.
+pub(crate) fn node_key_of(
+    package: &str,
+    path: Vec<PathSegment>,
+    ordinal: u64,
+) -> Result<NodeKey, Stop> {
+    NodeKey::construct(package.to_owned(), path, ordinal, bounds(), storage())
 }
