@@ -71,7 +71,17 @@ pub(in crate::check) fn assemble(
     let tables = environment.model_tables;
     let roots = environment.model_roots;
     let time_sources = time_sources.into_time_sources();
-    let checked_syntheses = bind_plan_time_sources(environment.checked_syntheses, &time_sources);
+    let checked_syntheses = bind_plan_time_sources(
+        environment.checked_syntheses,
+        &time_sources,
+        &budget.contract_exec,
+    )
+    .map_err(|stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let task_sets = task_sets.into_task_sets();
     let checked_functions = checked_functions(
         functions.drafts,
@@ -207,7 +217,9 @@ pub(in crate::check) fn assemble(
         filament_checked::construct::graph_identity(),
         filament_checked::construct::CheckedGraphParts {
             package_name: environment.package_name,
-            scope: scope.scope_view(),
+            scope: scope
+                .scope_view(contract_exact.bounds(), contract_exact.storage())
+                .map_err(at_root)?,
             functions: published_functions,
             dispatch_tables: environment.dispatch_tables,
             occurrences: filament_checked::construct::occurrence_map(Vec::new()),
@@ -282,8 +294,9 @@ pub(in crate::check) fn assemble(
             declaration_keys: tables.declaration_keys,
             time_sources: time_sources
                 .iter()
-                .map(ModelTimeSource::checked_ref)
-                .collect(),
+                .map(|source| source.checked_ref(contract_exact.bounds(), contract_exact.storage()))
+                .collect::<Result<_, _>>()
+                .map_err(at_root)?,
             time_units: claims.time_units.publish(contract_exact).map_err(at_root)?,
             model_packages: tables
                 .model_names
@@ -461,20 +474,25 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph, exec: &StageExec) -> Sour
 }
 
 /// Project each original time source only after its operation anchor is keyed.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of copying a source under `exec`.
 #[implements("FR-400-AC-74")]
 fn bind_plan_time_sources(
     mut syntheses: Vec<CheckedSynthesis>,
     sources: &[ModelTimeSource],
-) -> Vec<CheckedSynthesis> {
+    exec: &StageExec,
+) -> Result<Vec<CheckedSynthesis>, Stop> {
     for synthesis in &mut syntheses {
         let Some(facts) = synthesis.plan_facts.as_mut() else {
             continue;
         };
         if let Some(index) = facts.pending_time_source.take() {
-            facts.time_source = Some(sources[index].checked_ref());
+            facts.time_source = Some(sources[index].checked_ref(exec.bounds(), exec.storage())?);
         }
     }
-    syntheses
+    Ok(syntheses)
 }
 
 #[implements("FR-850-AC-9", "FR-850-AC-18")]

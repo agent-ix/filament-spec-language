@@ -67,13 +67,13 @@ use super::super::temporal_clause::{
 };
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{identifier, literal, site_location, Pass, Site};
-use crate::check::exact_ops::Exact;
-use crate::check::refusal::TimeUnitCause;
-use crate::check::type_form::{TypeFormError, TypeFormFault};
 use super::{
     exact, exact_refusal, refusal, ExactFault, ProbabilisticCause, TimeTypeMismatchReason,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::observations_of;
+use crate::check::refusal::TimeUnitCause;
+use crate::check::type_form::{TypeFormError, TypeFormFault};
 use crate::family::CheckContext;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_graph::StatePredicate;
@@ -1316,17 +1316,18 @@ impl Pass<'_, '_> {
         let Some(activation) = activation else {
             return Ok(None);
         };
-        let time_unit = match self
-            .input
-            .time_source(&subject.alias, &subject.package.identity, exact)?
-        {
-            None => None,
-            Some(source) => match self.input.time_units.target(&source.unit, exact) {
-                Ok(target) => target.map(|target| target.unit()),
-                Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
-                Err(_) => None,
-            },
-        };
+        let time_unit =
+            match self
+                .input
+                .time_source(&subject.alias, &subject.package.identity, exact)?
+            {
+                None => None,
+                Some(source) => match self.input.time_units.target(&source.unit, exact) {
+                    Ok(target) => target.map(|target| target.unit()),
+                    Err(TimeUnitCause::Stopped(stop)) => return Err(stop),
+                    Err(_) => None,
+                },
+            };
         Ok(Some(ClaimDraft {
             name: form.name.name.clone(),
             span: form.span,
@@ -1581,11 +1582,9 @@ impl Pass<'_, '_> {
         });
         let body = typer.infer(&guard.expression, Some(&ValueType::Boolean), &location)?;
         if body.root().value_type() != &ValueType::Boolean {
-            return Err(SemanticCheckRefusal::ill_typed(
-                &location,
-                IllTypedCause::TypeMismatch,
-            )
-            .into());
+            return Err(
+                SemanticCheckRefusal::ill_typed(&location, IllTypedCause::TypeMismatch).into(),
+            );
         }
         let slots = typer.slots();
         let guard_slot_names = typer.slot_names().to_vec();
@@ -1751,7 +1750,10 @@ impl Pass<'_, '_> {
             return Ok(None);
         };
         let value_type = super::super::type_form::resolve_form(
-            &self.input.scope.for_declaration(&form.name.name, self.exact()),
+            &self
+                .input
+                .scope
+                .for_declaration(&form.name.name, self.exact()),
             &parameter.value_type,
         )
         .map_err(|error| {
@@ -1863,11 +1865,12 @@ impl Pass<'_, '_> {
                     self.threshold(claim, threshold, measured, cx, nodes),
                 )?
                 .map(|value| bound_of(*op, value));
-                q.zip(threshold).map(|(q, threshold)| ProbFormDraft::Quantile {
-                    q,
-                    measure,
-                    threshold,
-                })
+                q.zip(threshold)
+                    .map(|(q, threshold)| ProbFormDraft::Quantile {
+                        q,
+                        measure,
+                        threshold,
+                    })
             }
             ProbabilisticBody::MeanOfFraction {
                 fraction,
@@ -1945,8 +1948,7 @@ impl Pass<'_, '_> {
                         .map(|(bound, until)| ProbFormDraft::MeanTime { bound, until })
                 }
                 ExpectedQuantity::Accumulate(name) => {
-                    let measured =
-                        keep(refusals, self.reward_named(claim, &name.name, name.span))?;
+                    let measured = keep(refusals, self.reward_named(claim, &name.name, name.span))?;
                     let until = keep(refusals, self.predicate(claim, target, cx, nodes))?;
                     let Some((reward, value)) = measured else {
                         return Ok(None);
@@ -2069,6 +2071,7 @@ impl Pass<'_, '_> {
                         }
                     };
                     Some(super::super::temporal_clause::timed::TimedReader {
+                        exact: self.exact(),
                         declarations: None,
                         units: self.input.time_units,
                         rational_bits: self.input.limits.rational_bits(),
@@ -2276,12 +2279,15 @@ impl Pass<'_, '_> {
         if refusals.len() > before || !bounded {
             return Ok(None);
         }
-        let intervals = operators
-            .into_iter()
-            .map(|operator| (operator.node, operator.interval))
-            .collect();
-        let checked = match build_formula(formula, &intervals) {
+        let checked = match build_formula(formula, &operators, self.exact()) {
             Ok(checked) => checked,
+            Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) => {
+                if let CheckCause::Stopped(stop) = *refusal.cause {
+                    return Err(stop);
+                }
+                refusals.push(broken("event-formula-built"));
+                return Ok(None);
+            }
             Err(_) => {
                 refusals.push(broken("event-formula-built"));
                 return Ok(None);
@@ -2508,7 +2514,11 @@ impl Pass<'_, '_> {
         let from = self.predicate(claim, &window.from, cx, nodes);
         let until = self.predicate(claim, &window.until, cx, nodes);
         let within = self.steps(claim, &window.within);
-        if let Some(stop) = first_stop(&[from.as_ref().err(), until.as_ref().err(), within.as_ref().err()]) {
+        if let Some(stop) = first_stop(&[
+            from.as_ref().err(),
+            until.as_ref().err(),
+            within.as_ref().err(),
+        ]) {
             return Err(Unchecked::Stopped(stop));
         }
         let (within, timed_within) = within?;
@@ -2966,9 +2976,9 @@ impl Pass<'_, '_> {
                     })
                 }
                 Value::Integer(integer) => Ok(exact.of_integer(&integer)?),
-                Value::Quantity(quantity) => {
-                    Err(self.unit_mismatch(claim, quantity.unit().clone(), None, span).into())
-                }
+                Value::Quantity(quantity) => Err(self
+                    .unit_mismatch(claim, quantity.unit().clone(), None, span)
+                    .into()),
                 _ => Err(mismatch()),
             },
             (
@@ -2979,9 +2989,9 @@ impl Pass<'_, '_> {
             (Measured::Elapsed(unit), Value::Quantity(quantity)) => {
                 self.convert(claim, &quantity, unit, span, cx, &location)
             }
-            (Measured::Reward(RewardValue::Integer), Value::Quantity(quantity)) => {
-                Err(self.unit_mismatch(claim, quantity.unit().clone(), None, span).into())
-            }
+            (Measured::Reward(RewardValue::Integer), Value::Quantity(quantity)) => Err(self
+                .unit_mismatch(claim, quantity.unit().clone(), None, span)
+                .into()),
             _ => Err(mismatch()),
         }
     }
@@ -3236,7 +3246,11 @@ impl Pass<'_, '_> {
         subject: &ModelSubjectRef,
         fraction: &FractionDraft,
     ) -> Result<Vec<u8>, Unchecked> {
-        let window = window_bytes(fraction.window, fraction.timed_window.as_ref(), self.exact())?;
+        let window = window_bytes(
+            fraction.window,
+            fraction.timed_window.as_ref(),
+            self.exact(),
+        )?;
         Ok(node_bytes(
             b"fraction",
             &[
@@ -3322,7 +3336,10 @@ impl Pass<'_, '_> {
                     ),
                     EventDraft::Compare { measure, bound } => node_bytes(
                         b"compare",
-                        &[self.measure_bytes(subject, measure)?, bound_bytes(bound, exact)?],
+                        &[
+                            self.measure_bytes(subject, measure)?,
+                            bound_bytes(bound, exact)?,
+                        ],
                     ),
                 };
                 node_bytes(b"probability", &[bound_bytes(bound, exact)?, event])
@@ -3341,7 +3358,10 @@ impl Pass<'_, '_> {
             ),
             ProbFormDraft::MeanOfFraction { bound, fraction } => node_bytes(
                 b"mean-of-fraction",
-                &[bound_bytes(bound, exact)?, self.fraction_bytes(subject, fraction)?],
+                &[
+                    bound_bytes(bound, exact)?,
+                    self.fraction_bytes(subject, fraction)?,
+                ],
             ),
             ProbFormDraft::LongRunFraction {
                 bound,
