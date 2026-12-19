@@ -168,3 +168,8 @@ pub(crate) fn type_environment(
     )
     .expect("an admissible fixture type environment")
 }
+
+/// The canonical text of `key`, under the roomy context.
+pub(crate) fn key_text(key: &NodeKey) -> String {
+    exact().key_text(key).expect("within the fixture limits")
+}
