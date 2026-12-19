@@ -10,9 +10,9 @@ use crate::exact_probabilistic::route::{
 };
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, Rational};
-use fsl_foundation::budget::Budget;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
+use fsl_foundation::budget::Budget;
 
 #[cfg(feature = "test-support")]
 pub(super) fn run_private_scenario<
@@ -290,10 +290,10 @@ fn project_admitted<'fund>(
         return Err(fault("elapsed-model-clocks"));
     };
     admission.poll().map_err(|_| {
-            super::source_admission_refusal(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
+        super::source_admission_refusal(
+            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+        )
+    })?;
     admission
         .encode_identity(
             &SourceProjection {
