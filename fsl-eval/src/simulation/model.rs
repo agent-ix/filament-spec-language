@@ -1610,11 +1610,9 @@ enum MemberDomainView {
     Classified,
 }
 
-#[derive(Default)]
-struct TransitionKeys {
-    entries: BTreeMap<ModelTransition, std::sync::Arc<[u8]>>,
-    retained: Option<filament_exact::Meter>,
-}
+/// Canonical transition-order bytes shared across occurrences of one
+/// transition, an optional cache on the run's cache owner.
+type TransitionKeys = fsl_foundation::cache::BoundedCache<ModelTransition, std::sync::Arc<[u8]>>;
 
 /// The exact original model owner of this native execution. The package arm
 /// retains the Bare factory's observation authority with its admitted model.
@@ -1746,6 +1744,9 @@ pub struct ModelSystem<'a> {
     /// The canonical writer of this system's keys, with the identities it
     /// has already encoded.
     canonical: encode::Canonicalizer,
+    /// The run's cache owner (`storage.cache_bytes`): every optional cache
+    /// of this system and of the engine runs over it reserves here.
+    cache: filament_exact::StorageBudget,
     transition_keys: std::sync::Mutex<TransitionKeys>,
     symmetry_populations: symmetry::PreparedPopulations,
     #[cfg(feature = "test-support")]
@@ -1913,9 +1914,9 @@ impl ModelSystem<'_> {
         self.probability_work = None;
         self.probability_cancel = None;
         self.probability_admission = std::sync::Mutex::new(None);
-        // Optional key storage and its local meter belong to the old phase.
-        // Diagnostic key users recompute instead of inheriting that allowance.
-        self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
+        // Optional key storage belongs to the old phase: dropping it releases
+        // its cache bytes. Diagnostic key users recompute instead of caching.
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::new(self.cache.clone()));
         let shared_budget = budget.clone();
         before_holder()?;
         self.diagnostic_budget = Some(DiagnosticAccounting {
@@ -2753,6 +2754,24 @@ impl<'a> ModelSystem<'a> {
     /// The canonical identity allowance selected for this owned operation.
     pub fn identity_limits(&self) -> IdentityLimits {
         self.identity
+    }
+
+    /// Reserve this system's optional caches, and those of the engine runs
+    /// over it, against `owner`: the route's `storage.cache_bytes` owner,
+    /// shared with the route's other systems and workers. Set it before the
+    /// first expansion; entries cached under an earlier owner are dropped.
+    #[must_use]
+    #[implements("FR-255-AC-75")]
+    pub fn with_cache_owner(mut self, owner: filament_exact::StorageBudget) -> Self {
+        self.applied = application::AppliedMemo::new(owner.clone());
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::new(owner.clone()));
+        self.cache = owner;
+        self
+    }
+
+    /// The run's cache owner (`storage.cache_bytes`).
+    pub fn cache_owner(&self) -> &filament_exact::StorageBudget {
+        &self.cache
     }
 
     /// Admit the complete initial-state domain over supplied universes when
@@ -3699,6 +3718,7 @@ impl<'a> ModelSystem<'a> {
             input.source_probabilistic,
             input.read_rewards,
         )?;
+        let cache = fsl_foundation::cache::default_cache_owner();
         let system = Self {
             identity: input.operation_identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
@@ -3752,7 +3772,7 @@ impl<'a> ModelSystem<'a> {
             request_cancel: std::sync::Mutex::new(replay.and(cancel.cloned())),
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
-            applied: application::AppliedMemo::default(),
+            applied: application::AppliedMemo::new(cache.clone()),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             tester_quantities: std::sync::atomic::AtomicBool::new(false),
@@ -3760,7 +3780,8 @@ impl<'a> ModelSystem<'a> {
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
-            transition_keys: std::sync::Mutex::default(),
+            transition_keys: std::sync::Mutex::new(TransitionKeys::new(cache.clone())),
+            cache,
             symmetry_populations: symmetry::PreparedPopulations::default(),
             #[cfg(feature = "test-support")]
             canonical_encodes: std::sync::atomic::AtomicU64::new(0),
@@ -4490,19 +4511,6 @@ impl<'a> ModelSystem<'a> {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Result units admitted by this run's optional model-result retention.
-    #[cfg(feature = "test-support")]
-    pub fn optional_result_retention_units(&self) -> u64 {
-        self.transition_keys
-            .lock()
-            .expect("transition key cache lock")
-            .retained
-            .as_ref()
-            .map_or(0, |meter| {
-                meter.consumed(filament_exact::LimitKind::ResultUnits)
-            })
-    }
-
     #[cfg(feature = "engine-probe")]
     fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
         if let Some(observer) = &self.input.work_observer {
@@ -4547,12 +4555,13 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Canonical transition-order bytes, shared across occurrences of the
-    /// same transition while the memo's storage allowance admits retention.
+    /// same transition while the run's cache owner admits retention.
     ///
     /// # Errors
     /// The same identity refusal as [`Self::transition_key`].
     #[implements("FR-101-AC-1")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-255-AC-75")]
     pub fn shared_transition_key(
         &self,
         transition: &ModelTransition,
@@ -4563,7 +4572,9 @@ impl<'a> ModelSystem<'a> {
             .transition_keys
             .lock()
             .expect("transition key cache lock");
-        if let Some(key) = keys.entries.get(transition) {
+        // A key hit replaces one encoding inside an expansion, and the
+        // expansion polls cancellation for its own candidates.
+        if let Ok(Some(key)) = keys.get(transition, None) {
             let actual = u128::try_from(key.len()).unwrap_or(u128::MAX);
             if actual > u128::from(self.identity_limits().input_bytes) {
                 return crate::simulation::key::canonical_bytes(transition, self.identity_limits())
@@ -4575,86 +4586,46 @@ impl<'a> ModelSystem<'a> {
         self.record_work(probe::ModelWorkEvent::TransitionEncode, 1);
         let bytes: std::sync::Arc<[u8]> =
             crate::simulation::key::canonical_bytes(transition, self.identity_limits())?.into();
-        let units = length_amount(bytes.len())
-            .saturating_add(length_amount(transition.operation().len()))
-            .saturating_add(length_amount(transition.receiver().map_or(0, str::len)))
-            .saturating_add(
-                transition
-                    .arguments()
-                    .iter()
-                    .fold(0_u64, |total, argument| {
-                        total.saturating_add(length_amount(argument.len()))
-                    }),
-            )
-            .saturating_add(
-                length_amount(transition.arguments().len())
-                    .saturating_mul(length_amount(size_of::<String>())),
-            )
-            .saturating_add(
-                length_amount(size_of::<(ModelTransition, std::sync::Arc<[u8]>)>())
-                    .saturating_mul(3),
-            );
-        // Memo admission has its own meter: exhausting it recomputes a key
-        // rather than stopping the caller. It retains no more than one
-        // default-sized identity, and respects a smaller result allowance.
-        if self.retain_model_result(&mut keys, units) {
-            keys.entries.insert(transition.clone(), bytes.clone());
+        // A diagnostic evaluator recomputes rather than inherit the run's
+        // cache; otherwise a key that does not fit is recomputed next time.
+        if self.diagnostic_budget.is_none() {
+            let transition_bytes = length_amount(transition.operation().len())
+                .saturating_add(length_amount(transition.receiver().map_or(0, str::len)))
+                .saturating_add(
+                    transition
+                        .arguments()
+                        .iter()
+                        .fold(0_u64, |total, argument| {
+                            total.saturating_add(length_amount(argument.len()))
+                        }),
+                )
+                .saturating_add(
+                    length_amount(transition.arguments().len())
+                        .saturating_mul(length_amount(size_of::<String>())),
+                );
+            let payload =
+                length_amount(bytes.len()).saturating_add(transition_bytes.saturating_mul(2));
+            keys.insert(transition.clone(), bytes.clone(), payload);
         }
         Ok(bytes)
     }
 
+    /// Publish an optional source key only after the run's cache owner admits
+    /// its shared storage; the reservation lives with the state's key memo and
+    /// is released with the last state sharing it. Encoding/refusal never
+    /// escapes the memo.
     #[implements("FR-277-AC-1")]
     #[implements("FR-226-AC-13")]
-    fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
-        use filament_exact::{Charge, ChargePoint, Meter};
-        if self.diagnostic_budget.is_some() {
-            return false;
-        }
-        let retained = keys.retained.get_or_insert_with(|| {
-            let mut limits = self.meter;
-            limits.result_units = limits.result_units.min(identity_limits().input_bytes);
-            Meter::new(limits)
-        });
-        retained
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
-            .is_ok()
-    }
-
-    fn try_retain_model_result(&self, units: u64) -> bool {
-        self.retain_model_result(
-            &mut self
-                .transition_keys
-                .lock()
-                .expect("transition key cache lock"),
-            units,
-        )
-    }
-
-    fn model_result_room(&self) -> u64 {
-        let keys = self
-            .transition_keys
-            .lock()
-            .expect("transition key cache lock");
-        let cap = self.meter.result_units.min(identity_limits().input_bytes);
-        cap.saturating_sub(keys.retained.as_ref().map_or(0, |meter| {
-            meter.consumed(filament_exact::LimitKind::ResultUnits)
-        }))
-    }
-
-    /// Publish an optional source key only after the owning retention ledger
-    /// admits its new shared storage. Encoding/refusal never escapes the memo.
-    #[implements("FR-277-AC-1")]
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-255-AC-75")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
-    ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+    ) -> Option<&'s crate::simulation::StateKey> {
         if self.diagnostic_budget.is_some() {
             return None;
         }
-        let admitted = std::cell::Cell::new(0_u64);
-        let key = state
-            .memoized_key(|state| {
+        state
+            .memoized_key_leased(|state| {
                 let overhead = u64::try_from(
                     size_of::<crate::simulation::StateKey>()
                         + 4 * size_of::<usize>()
@@ -4664,22 +4635,23 @@ impl<'a> ModelSystem<'a> {
                         - 1,
                 )
                 .map_err(|_| ())?;
-                let room = self.model_result_room().checked_sub(overhead).ok_or(())?;
+                let room = self
+                    .cache
+                    .bound()
+                    .saturating_sub(self.cache.live())
+                    .checked_sub(overhead)
+                    .ok_or(())?;
                 let key = self
                     .encode_state_key(state, identity_limits().with_input_bytes(room))
                     .map_err(|_| ())?;
-                let units = u64::try_from(key.as_bytes().len())
+                let bytes = u64::try_from(key.as_bytes().len())
                     .map_err(|_| ())?
                     .checked_add(overhead)
                     .ok_or(())?;
-                if !self.try_retain_model_result(units) {
-                    return Err(());
-                }
-                admitted.set(units);
-                Ok(key)
+                let lease = self.cache.reserve(bytes).map_err(|_| ())?;
+                Ok((key, lease))
             })
-            .ok()?;
-        Some((key, admitted.get()))
+            .ok()
     }
 
     /// Expand an HP-1 subject with every satisfying operation result retained.
@@ -7622,41 +7594,112 @@ pub fn sample_model_runs(
 /// The expansions of one run's sampled walks, kept so that a state the walks
 /// reach again is expanded once. An expansion is a function of the state's
 /// key and anchor alone (each expansion draws a fresh budget), so a hit is
-/// the expansion the system would return. The run that makes the memo owns
-/// it; it holds every state its walks reached and is dropped with the run.
-#[derive(Default)]
+/// the expansion the system would return. The memo is an optional cache on
+/// the run's cache owner (`storage.cache_bytes`): an expansion that does not
+/// fit evicts older ones or is not kept, and is expanded again when reached.
 pub struct WalkMemo {
     expansions: std::cell::RefCell<
-        BTreeMap<crate::simulation::StateKey, AnchoredExpansions<SharedModelExpansion>>,
+        fsl_foundation::cache::BoundedCache<
+            crate::simulation::StateKey,
+            AnchoredExpansions<SharedModelExpansion>,
+        >,
     >,
     ordered: std::cell::RefCell<
-        std::collections::BTreeMap<
+        fsl_foundation::cache::BoundedCache<
             crate::simulation::StateKey,
             AnchoredExpansions<OrderedModelExpansion>,
         >,
     >,
-    retained: std::cell::RefCell<Option<filament_exact::Meter>>,
 }
 
-type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
+/// One state key's expansions by anchor, with the payload bytes they reserve
+/// together.
+type AnchoredExpansions<E> = (Vec<(Option<SelectedAnchor>, E)>, u64);
 
 type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 type SharedModelExpansion = std::sync::Arc<ModelExpansion>;
 type OrderedModelExpansion = std::sync::Arc<Expanded<ModelTransition, ModelSimState, ModelFinding>>;
 
+/// The payload bytes of one cached expansion: its anchor, each successor's
+/// transition, post state (shared state storage counted at every occurrence)
+/// and key, and its findings. `None` when a size does not fit.
+#[implements("FR-255-AC-75")]
+fn expansion_row_bytes<'e>(
+    anchor: Option<&SelectedAnchor>,
+    successors: impl Iterator<
+        Item = (
+            &'e ModelTransition,
+            &'e ModelSimState,
+            Option<&'e crate::simulation::StateKey>,
+        ),
+    >,
+    findings: &[ModelFinding],
+) -> Option<u64> {
+    let mut bytes = size_of::<(Option<SelectedAnchor>, std::sync::Arc<()>)>()
+        .saturating_add(anchor.map_or(0, |anchor| anchor.name.capacity()));
+    for (transition, state, key) in successors {
+        bytes = bytes
+            .saturating_add(retained::transition(transition))
+            .saturating_add(state.retained_bytes()?)
+            .saturating_add(key.map_or(0, |key| {
+                size_of::<crate::simulation::StateKey>().saturating_add(key.as_bytes().len())
+            }));
+    }
+    for finding in findings {
+        bytes = bytes.saturating_add(size_of::<ModelFinding>());
+        if let ModelFinding::InvariantViolated { clause, anchor, .. } = finding {
+            bytes = bytes
+                .saturating_add(clause.len())
+                .saturating_add(anchor.name.len());
+        }
+    }
+    u64::try_from(bytes).ok().filter(|bytes| *bytes != u64::MAX)
+}
+
+/// Keep `expanded` as `key`'s expansion under `anchor`, after the ones the
+/// cache already holds for other anchors.
+fn remember_expansion<E>(
+    cache: &mut fsl_foundation::cache::BoundedCache<
+        crate::simulation::StateKey,
+        AnchoredExpansions<E>,
+    >,
+    key: &crate::simulation::StateKey,
+    anchor: Option<&SelectedAnchor>,
+    expanded: E,
+    bytes: u64,
+) {
+    let (mut rows, held) = cache.remove(key).unwrap_or_else(|| {
+        let key_bytes = u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX);
+        (Vec::new(), key_bytes.saturating_mul(2))
+    });
+    if rows.try_reserve_exact(1).is_err() {
+        return;
+    }
+    rows.push((anchor.cloned(), expanded));
+    let payload = held.saturating_add(bytes);
+    cache.insert(key.clone(), (rows, payload), payload);
+}
+
 impl WalkMemo {
-    /// An empty memo.
-    pub fn new() -> Self {
-        Self::default()
+    /// An empty memo reserving against `owner`, the run's cache owner.
+    pub fn new(owner: filament_exact::StorageBudget) -> Self {
+        Self {
+            expansions: std::cell::RefCell::new(fsl_foundation::cache::BoundedCache::new(
+                owner.clone(),
+            )),
+            ordered: std::cell::RefCell::new(fsl_foundation::cache::BoundedCache::new(owner)),
+        }
     }
 
     /// `system`'s expansion of `state`, computed once per state key and
-    /// anchor.
+    /// anchor while the cache owner admits it. The caller polls cancellation
+    /// before each call, hit or miss.
     ///
     /// # Errors
     ///
     /// [`ExpansionStop`] as `system` returns it; a stop is not kept.
     #[implements("FR-101-AC-2")]
+    #[implements("FR-255-AC-75")]
     pub fn successors(
         &self,
         system: &ModelSystem<'_>,
@@ -7668,7 +7711,7 @@ impl WalkMemo {
         let Ok(key) = system.canonical_state_key_ref(state) else {
             return system.successors(state).map(std::sync::Arc::new);
         };
-        if let Some(anchors) = self.expansions.borrow().get(key) {
+        if let Ok(Some((anchors, _))) = self.expansions.borrow().get(key, None) {
             if let Some((_, found)) = anchors
                 .iter()
                 .find(|(anchor, _)| anchor.as_ref() == state.anchor())
@@ -7677,11 +7720,22 @@ impl WalkMemo {
             }
         }
         let expanded = std::sync::Arc::new(system.successors(state)?);
-        self.expansions
-            .borrow_mut()
-            .entry(key.clone())
-            .or_default()
-            .push((state.anchor().cloned(), expanded.clone()));
+        if let Some(bytes) = expansion_row_bytes(
+            state.anchor(),
+            expanded
+                .successors
+                .iter()
+                .map(|(transition, state)| (transition, state, None)),
+            &expanded.findings,
+        ) {
+            remember_expansion(
+                &mut self.expansions.borrow_mut(),
+                key,
+                state.anchor(),
+                expanded.clone(),
+                bytes,
+            );
+        }
         Ok(expanded)
     }
 
@@ -7703,27 +7757,23 @@ impl WalkMemo {
                 crate::simulation::ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
             ))));
         }
-        self.cached_ordered_expansion(system, state, key, cancel)
+        self.cached_ordered_expansion(system, state, key)
     }
 
     #[implements("FR-166-AC-1")]
+    #[implements("FR-255-AC-75")]
     fn cached_ordered_expansion(
         &self,
         system: &ModelSystem<'_>,
         state: &ModelSimState,
         key: &crate::simulation::StateKey,
-        cancel: Option<&filament_exact::Cancel>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
-
         let anchor = state.anchor();
-        if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
-            anchors
-                .iter()
-                .find(|(held, _)| held.as_ref() == anchor)
-                .map(|(_, expanded)| expanded)
-        }) {
-            return Ok(found.clone());
+        // `ordered_expansion` polls cancellation before every lookup.
+        if let Ok(Some((anchors, _))) = self.ordered.borrow().get(key, None) {
+            if let Some((_, found)) = anchors.iter().find(|(held, _)| held.as_ref() == anchor) {
+                return Ok(found.clone());
+            }
         }
         let expanded = expand(system, state, identity_limits())?;
         let Expanded::Successors {
@@ -7741,46 +7791,26 @@ impl WalkMemo {
         {
             return Ok(std::sync::Arc::new(expanded));
         }
-        let mut units = length_amount(key.as_bytes().len())
-            .saturating_add(length_amount(format!("{:?}", anchor).len()))
-            .saturating_add(256);
-        for successor in successors {
-            units = units
-                .saturating_add(length_amount(successor.key.as_bytes().len()).saturating_mul(2))
-                .saturating_add(length_amount(
-                    system.transition_key(&successor.transition)?.len(),
-                ))
-                .saturating_add(1024);
-        }
-        for finding in findings {
-            if let ModelFinding::InvariantViolated { clause, anchor, .. } = finding {
-                units = units
-                    .saturating_add(length_amount(clause.len()))
-                    .saturating_add(length_amount(anchor.name.len()))
-                    .saturating_add(length_amount(key.as_bytes().len()))
-                    .saturating_add(1024);
-            }
-        }
-        let mut retained = self.retained.borrow_mut();
-        let meter = retained.get_or_insert_with(|| {
-            let meter = Meter::new(system.meter);
-            if let Some(cancel) = cancel {
-                meter.with_cancel(cancel.clone())
-            } else {
-                meter
-            }
-        });
-        let admitted = meter
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
-            .is_ok();
+        let bytes = expansion_row_bytes(
+            anchor,
+            successors.iter().map(|successor| {
+                (
+                    &successor.transition,
+                    &successor.state,
+                    Some(&successor.key),
+                )
+            }),
+            findings,
+        );
         let expanded = std::sync::Arc::new(expanded);
-        if admitted {
-            let mut ordered = self.ordered.borrow_mut();
-            if let Some(anchors) = ordered.get_mut(key) {
-                anchors.push((anchor.cloned(), expanded.clone()));
-            } else {
-                ordered.insert(key.clone(), vec![(anchor.cloned(), expanded.clone())]);
-            }
+        if let Some(bytes) = bytes {
+            remember_expansion(
+                &mut self.ordered.borrow_mut(),
+                key,
+                anchor,
+                expanded.clone(),
+                bytes,
+            );
         }
         Ok(expanded)
     }

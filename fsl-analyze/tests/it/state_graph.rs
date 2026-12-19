@@ -657,7 +657,7 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
         "filament.simulation.sampler/v1",
     )
     .expect("sampler");
-    let memo = WalkMemo::new();
+    let memo = WalkMemo::new(system.cache_owner().clone());
     let cancel = Cancel::new();
     for (seed, trace) in [(0, 0), (7, 3)] {
         let ordinary = sample_model_walk(
@@ -699,6 +699,7 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
 /// Storage saturation falls back to ordinary expansion; cancellation on
 /// both misses and hits stops before a transition is selected.
 #[trace("FR-166-AC-1", "FR-166-AC-4")]
+#[trace("TC-3312", "FR-255-AC-75")]
 #[test]
 fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
     use fsl_eval::simulation::model::{
@@ -710,20 +711,15 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
         "filament.simulation.sampler/v1",
     )
     .expect("sampler");
-    for result_units in [512, UNLIMITED.result_units] {
-        let system = ModelSystem::new(
-            world
-                .subject(
-                    AB,
-                    filament_exact::ScalarLimits {
-                        result_units,
-                        ..UNLIMITED
-                    },
-                )
-                .simulation,
-        )
-        .expect("admits");
-        let memo = WalkMemo::new();
+    for owner in [
+        fsl_foundation::cache::cache_owner(0),
+        fsl_foundation::cache::cache_owner(512),
+        fsl_foundation::cache::default_cache_owner(),
+    ] {
+        let system = ModelSystem::new(world.subject(AB, UNLIMITED).simulation)
+            .expect("admits")
+            .with_cache_owner(owner);
+        let memo = WalkMemo::new(system.cache_owner().clone());
         let cancel = Cancel::new();
         let settings = || ModelWalkSettings {
             position_limit: fsl_eval::simulation::BOUND_POSITIONS,

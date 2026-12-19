@@ -19,6 +19,8 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+use fsl_foundation::cache::BoundedCache;
+
 use super::walk::{
     diagnostic_walk_with_observation, rows_of, sorted_contract_findings_at, stop, walk_of, Applied,
     CandidateCount, Row, Walk,
@@ -944,22 +946,84 @@ fn restricted(
 }
 
 /// The memoized applications of one run, by observed state identity, then by
-/// attempt.
-type AppliedByObservation = BTreeMap<(Vec<u8>, String), BTreeMap<AppliedAt, (AppliedKind, u64)>>;
+/// attempt, with the payload bytes each identity's applications reserve.
+type AppliedByObservation =
+    BoundedCache<(Vec<u8>, String), (BTreeMap<AppliedAt, (AppliedKind, u64)>, u64)>;
 
 /// The applications of one run's attempts. An application is a function of
 /// the observed state, the attempt and the checked identities (each call
 /// draws its own budget), so a state seen again gives the same result, and
 /// the candidates it charged are charged again. So is a state's synthesized
 /// observation. The system owns the memo, so it lives and dies with the run.
-#[derive(Default)]
+/// Both maps are optional caches on the run's cache owner
+/// (`storage.cache_bytes`): what does not fit is computed again.
 pub(crate) struct AppliedMemo {
     applied: Mutex<AppliedByObservation>,
     observations: Mutex<ObservationsByIdentity>,
 }
 
 /// The synthesized observations of one run, by observed state identity.
-type ObservationsByIdentity = BTreeMap<(Vec<u8>, String), Arc<Observation>>;
+type ObservationsByIdentity = BoundedCache<(Vec<u8>, String), Arc<Observation>>;
+
+impl AppliedMemo {
+    /// An empty memo reserving against `owner`.
+    pub(crate) fn new(owner: filament_exact::StorageBudget) -> Self {
+        Self {
+            applied: Mutex::new(BoundedCache::new(owner.clone())),
+            observations: Mutex::new(BoundedCache::new(owner)),
+        }
+    }
+}
+
+/// The payload bytes of one remembered application: its attempt and
+/// selection, and the applications or enabled transitions it holds, each
+/// post state's storage counted at every occurrence. `None` when a size does
+/// not fit.
+#[implements("FR-255-AC-75")]
+fn applied_bytes(at: &AppliedAt, kind: &AppliedKind) -> Option<u64> {
+    let (attempt, selected, _) = at;
+    let mut bytes =
+        std::mem::size_of::<(AppliedAt, (AppliedKind, u64))>().saturating_add(attempt.capacity());
+    for transition in selected.iter().flatten() {
+        bytes = bytes.saturating_add(super::retained::transition(transition));
+    }
+    match kind {
+        AppliedKind::Applications(applications, by_transition) => {
+            for applied in &applications.successors {
+                bytes = bytes
+                    .saturating_add(std::mem::size_of_val(applied))
+                    .saturating_add(super::retained::transition(&applied.transition))
+                    .saturating_add(applied.state.retained_bytes()?)
+                    .saturating_add(super::retained::reference(&applied.receiver))
+                    .saturating_add(super::retained::vector(&applied.arguments));
+                for value in applied.arguments.iter().chain(&applied.result) {
+                    bytes = bytes.saturating_add(value.retained_bytes());
+                }
+            }
+            bytes = bytes.saturating_add(super::retained::vector(&applications.findings));
+            for (transition, _) in by_transition.iter() {
+                bytes = bytes
+                    .saturating_add(std::mem::size_of::<(ModelTransition, u64)>())
+                    .saturating_add(super::retained::transition(transition));
+            }
+        }
+        AppliedKind::Enabled(transitions) => {
+            bytes = bytes.saturating_add(super::retained::vector(transitions));
+            for transition in transitions {
+                bytes = bytes.saturating_add(super::retained::transition(transition));
+            }
+        }
+    }
+    u64::try_from(bytes).ok().filter(|bytes| *bytes != u64::MAX)
+}
+
+/// The payload bytes of a memo identity: its key bytes and anchor spelling,
+/// held by the cache's lookup and order maps.
+fn identity_bytes(identity: &(Vec<u8>, String)) -> u64 {
+    u64::try_from(identity.0.capacity().saturating_add(identity.1.capacity()))
+        .unwrap_or(u64::MAX)
+        .saturating_mul(2)
+}
 
 impl<'a> ModelSystem<'a> {
     /// `state` as an observation the application memo identifies by its
@@ -1041,7 +1105,14 @@ impl<'a> ModelSystem<'a> {
             return Some(observation);
         }
         let identity = observed.identity.as_ref()?;
-        let remembered = self.lock_observations().get(identity).cloned()?;
+        // A remembered observation only starts a walk, which polls
+        // cancellation for its own candidates.
+        let remembered = self
+            .lock_observations()
+            .get(identity, None)
+            .ok()
+            .flatten()
+            .cloned()?;
         Some(observed.observation.get_or_init(|| remembered))
     }
 
@@ -1055,8 +1126,19 @@ impl<'a> ModelSystem<'a> {
         observed.observation.get_or_init(|| {
             let observation = Arc::new(observation);
             if let Some(identity) = &observed.identity {
-                self.lock_observations()
-                    .insert(identity.clone(), Arc::clone(&observation));
+                // The observation is an image of the observed state, so the
+                // state's storage stands for its own.
+                if let Some(state) = observed.state().retained_bytes() {
+                    let payload =
+                        u64::try_from(std::mem::size_of::<Observation>().saturating_add(state))
+                            .unwrap_or(u64::MAX)
+                            .saturating_add(identity_bytes(identity));
+                    self.lock_observations().insert(
+                        identity.clone(),
+                        Arc::clone(&observation),
+                        payload,
+                    );
+                }
             }
             observation
         })
@@ -1240,7 +1322,10 @@ impl<'a> ModelSystem<'a> {
     ) -> Option<(AppliedKind, u64)> {
         let identity = identity.as_ref()?;
         let applied = self.lock_applied();
-        let (kind, charged) = applied.get(identity)?.get(at)?;
+        // Every hit is charged to the caller's candidate count, which polls
+        // cancellation first.
+        let (entries, _) = applied.get(identity, None).ok().flatten()?;
+        let (kind, charged) = entries.get(at)?;
         Some((kind.clone(), *charged))
     }
 
@@ -1255,12 +1340,20 @@ impl<'a> ModelSystem<'a> {
         let Some(identity) = identity else {
             return;
         };
+        let Some(bytes) = applied_bytes(&at, &kind) else {
+            return;
+        };
         let mut applied = self.lock_applied();
-        if let Some(entries) = applied.get_mut(identity) {
-            entries.insert(at, (kind, charged));
-        } else {
-            applied.insert(identity.clone(), BTreeMap::from([(at, (kind, charged))]));
-        }
+        let (mut entries, held) = applied
+            .remove(identity)
+            .unwrap_or_else(|| (BTreeMap::new(), identity_bytes(identity)));
+        let replaced = entries
+            .remove(&at)
+            .and_then(|(old, _)| applied_bytes(&at, &old))
+            .unwrap_or(0);
+        entries.insert(at, (kind, charged));
+        let payload = held.saturating_sub(replaced).saturating_add(bytes);
+        applied.insert(identity.clone(), (entries, payload), payload);
     }
 }
 

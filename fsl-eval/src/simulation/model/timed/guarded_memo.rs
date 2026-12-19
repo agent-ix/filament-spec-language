@@ -2,8 +2,9 @@
 //! Optional successful source expansions owned by one task product.
 
 use ix_trace_rs::implements;
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+use fsl_foundation::cache::BoundedCache;
 
 use fsl_semantics::model::observation::SelectedAnchor;
 
@@ -43,14 +44,29 @@ pub(super) struct Cached {
     pub(super) candidates: u64,
 }
 
-#[derive(Default)]
+/// One state key's rows, with the payload bytes they reserve together.
+type Rows = (Vec<Anchored>, u64);
+
+/// Successful guarded expansions by state key, an optional cache on the run's
+/// cache owner (`storage.cache_bytes`).
 pub(super) struct GuardedMemo {
-    entries: Mutex<BTreeMap<StateKey, Vec<Anchored>>>,
+    entries: Mutex<BoundedCache<StateKey, Rows>>,
     #[cfg(feature = "test-support")]
     pub(super) computed: std::sync::atomic::AtomicU64,
 }
 
 impl GuardedMemo {
+    /// An empty memo reserving against `owner`.
+    pub(super) fn new(owner: filament_exact::StorageBudget) -> Self {
+        Self {
+            entries: Mutex::new(BoundedCache::new(owner)),
+            #[cfg(feature = "test-support")]
+            computed: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// The remembered expansion of `state`. The caller polls cancellation
+    /// before the lookup and before each candidate a hit charges.
     #[implements("FR-226-AC-9", "FR-249-AC-8")]
     pub(super) fn find(
         &self,
@@ -58,19 +74,21 @@ impl GuardedMemo {
         anchor: Option<&SelectedAnchor>,
         state: &ModelSimState,
     ) -> Option<Arc<Cached>> {
-        self.entries
-            .lock()
-            .expect("task-source memo lock")
-            .get(key)?
-            .iter()
+        let entries = self.entries.lock().expect("task-source memo lock");
+        let (rows, _) = entries.get(key, None).ok().flatten()?;
+        rows.iter()
             .find(|(held, custody, _)| {
                 held.as_ref() == anchor && same_custody(custody.as_ref(), state)
             })
             .map(|(_, _, value)| Arc::clone(value))
     }
 
+    /// Remember `steps` as the expansion of `state` when the run's cache
+    /// owner admits it with its post states' keys; otherwise the next read
+    /// expands again.
     #[implements("FR-277-AC-1")]
     #[implements("FR-226-AC-9")]
+    #[implements("FR-255-AC-75")]
     pub(super) fn retain(
         &self,
         system: &ModelSystem<'_>,
@@ -80,64 +98,35 @@ impl GuardedMemo {
         steps: &GuardedSteps,
         candidates: u64,
     ) {
-        let base = {
-            let entries = self.entries.lock().expect("task-source memo lock");
-            if entries.get(key).is_some_and(|rows| {
-                rows.iter().any(|(held, custody, _)| {
-                    held.as_ref() == anchor && same_custody(custody.as_ref(), state)
-                })
-            }) {
-                return;
-            }
-            entry_units(
-                entries.get(key).map_or(0, Vec::capacity),
-                key,
-                anchor,
-                state,
-                steps,
-            )
-        };
-        let Some(mut admitted) = base else {
-            return;
-        };
-        if !system.try_retain_model_result(admitted) {
-            return;
-        }
-        // A prepared key is also reachable through application-state clones.
-        // Admit its storage before publishing it into the shared OnceLock,
-        // even when subsequent memo insertion is declined.
-        for step in &steps.steps {
-            let Some((_, units)) = system.optional_source_key(&step.post) else {
-                return;
-            };
-            let Some(total) = admitted.checked_add(units) else {
-                return;
-            };
-            admitted = total;
-        }
-        let mut entries = self.entries.lock().expect("task-source memo lock");
-        if entries.get(key).is_some_and(|rows| {
+        let held = |rows: &Vec<Anchored>| {
             rows.iter().any(|(held, custody, _)| {
                 held.as_ref() == anchor && same_custody(custody.as_ref(), state)
             })
-        }) {
+        };
+        if self.find(key, anchor, state).is_some() {
             return;
         }
-        // Other callers can have populated shared keys or inserted anchor
-        // rows during preparation. Recount and admit the current delta.
-        let Some(required) = entry_units(
-            entries.get(key).map_or(0, Vec::capacity),
-            key,
-            anchor,
-            state,
-            steps,
-        ) else {
+        // A prepared key is also reachable through application-state clones,
+        // so each post key is published with its own reservation before the
+        // entry that names it.
+        for step in &steps.steps {
+            if system.optional_source_key(&step.post).is_none() {
+                return;
+            }
+        }
+        let Some(bytes) = row_bytes(key, anchor, state, steps) else {
             return;
         };
-        if !system.try_retain_model_result(required.saturating_sub(admitted)) {
+        let mut entries = self.entries.lock().expect("task-source memo lock");
+        // A new key's bytes are held a second time by the cache's order map.
+        let (mut rows, payload) = entries.remove(key).unwrap_or_else(|| {
+            let key_bytes = u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX);
+            (Vec::new(), key_bytes)
+        });
+        if held(&rows) {
+            entries.insert(key.clone(), (rows, payload), payload);
             return;
         }
-        let rows = entries.entry(key.clone()).or_default();
         if rows.try_reserve_exact(1).is_err() {
             return;
         }
@@ -152,6 +141,8 @@ impl GuardedMemo {
                 candidates,
             }),
         ));
+        let payload = payload.saturating_add(bytes);
+        entries.insert(key.clone(), (rows, payload), payload);
     }
 
     #[cfg(feature = "test-support")]
@@ -160,23 +151,20 @@ impl GuardedMemo {
             .lock()
             .expect("task-source memo lock")
             .values()
-            .map(Vec::len)
+            .map(|(rows, _)| rows.len())
             .sum()
     }
 }
 
 #[implements("FR-277-AC-1")]
-fn entry_units(
-    rows: usize,
+fn row_bytes(
     key: &StateKey,
     anchor: Option<&SelectedAnchor>,
     state: &ModelSimState,
     steps: &GuardedSteps,
 ) -> Option<u64> {
-    let bytes = retained_bytes(key, anchor, state, steps)?.checked_add(
-        rows.checked_add(1)?
-            .checked_mul(std::mem::size_of::<Anchored>())?,
-    )?;
+    let bytes =
+        retained_bytes(key, anchor, state, steps)?.checked_add(std::mem::size_of::<Anchored>())?;
     u64::try_from(bytes).ok()
 }
 

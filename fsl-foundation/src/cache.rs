@@ -101,7 +101,8 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
         payload.saturating_add(length_amount(slots))
     }
 
-    /// The cached value of `key`, after polling `cancel`. A miss does not
+    /// The cached value of `key`, after polling `cancel`, the run's
+    /// cancellation handle (`None` for a run that has none). A miss does not
     /// poll: the caller's computation polls on its own.
     ///
     /// # Errors
@@ -109,7 +110,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
     /// The observed cause when `cancel` is tripped and `key` is cached, so a
     /// cached value is never returned after a cancel.
     #[implements("FR-255-AC-75")]
-    pub fn get<Q>(&self, key: &Q, cancel: &Cancel) -> Result<Option<&V>, CancelCause>
+    pub fn get<Q>(&self, key: &Q, cancel: Option<&Cancel>) -> Result<Option<&V>, CancelCause>
     where
         K: Borrow<Q>,
         Q: Ord + ?Sized,
@@ -117,9 +118,11 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
         let Some(entry) = self.entries.get(key) else {
             return Ok(None);
         };
-        if cancel.poll() {
-            if let Some(cause) = cancel.cause() {
-                return Err(cause);
+        if let Some(cancel) = cancel {
+            if cancel.poll() {
+                if let Some(cause) = cancel.cause() {
+                    return Err(cause);
+                }
             }
         }
         Ok(Some(&entry.value))
@@ -135,7 +138,9 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
     }
 
     /// Cache `value` under `key`, reserving [`Self::entry_bytes`] of
-    /// `payload` before insertion. An entry already under `key` is replaced
+    /// `payload` before insertion. `payload` is the entry's heap bytes: the
+    /// key's twice, since the lookup and order maps each hold a copy, and the
+    /// value's. An entry already under `key` is replaced
     /// and its bytes released first. Older entries are evicted, oldest first,
     /// until the reservation fits; an entry that does not fit in an empty
     /// cache is skipped and dropped.
@@ -176,6 +181,17 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
         let entry = self.entries.remove(key)?;
         self.order.remove(&entry.sequence);
         Some(entry.value)
+    }
+
+    /// Drop every entry, releasing its bytes.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    /// The cached values, by key. Never polls: for inspection, not reuse.
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.values().map(|entry| &entry.value)
     }
 
     /// The number of cached entries.
@@ -225,6 +241,10 @@ mod tests {
         );
         assert_eq!(cache.remove(&2), Some(20));
         assert_eq!(owner.live(), entry());
+        cache.clear();
+        assert_eq!(owner.live(), 0);
+        cache.insert(3, 30, 0);
+        assert_eq!(cache.values().copied().collect::<Vec<_>>(), vec![30]);
         drop(cache);
         assert_eq!(owner.live(), 0);
     }
@@ -239,12 +259,12 @@ mod tests {
         assert_eq!(cache.insert(3, 30, 0), Admission::Cached { evicted: 1 });
         let cancel = Cancel::new();
         assert_eq!(
-            cache.get(&1, &cancel),
+            cache.get(&1, Some(&cancel)),
             Ok(None),
             "the oldest entry went first"
         );
-        assert_eq!(cache.get(&2, &cancel), Ok(Some(&20)));
-        assert_eq!(cache.get(&3, &cancel), Ok(Some(&30)));
+        assert_eq!(cache.get(&2, Some(&cancel)), Ok(Some(&20)));
+        assert_eq!(cache.get(&3, Some(&cancel)), Ok(Some(&30)));
         assert_eq!(cache.insert(4, 40, entry() * 2), Admission::Skipped);
         assert!(
             cache.is_empty(),
@@ -271,7 +291,7 @@ mod tests {
         let owner = cache_owner(0);
         let mut cache = BoundedCache::<u32, u32>::new(owner.clone());
         assert_eq!(cache.insert(1, 10, 0), Admission::Skipped);
-        assert_eq!(cache.get(&1, &Cancel::new()), Ok(None));
+        assert_eq!(cache.get(&1, None), Ok(None));
         assert_eq!(owner.live(), 0);
     }
 
@@ -281,11 +301,11 @@ mod tests {
         let cancel = Cancel::new();
         let mut cache = BoundedCache::<u32, u32>::new(cache_owner(entry()));
         cache.insert(1, 10, 0);
-        assert_eq!(cache.get(&1, &cancel), Ok(Some(&10)));
+        assert_eq!(cache.get(&1, Some(&cancel)), Ok(Some(&10)));
         cancel.cancel(CancelCause::Deadline);
-        assert_eq!(cache.get(&1, &cancel), Err(CancelCause::Deadline));
+        assert_eq!(cache.get(&1, Some(&cancel)), Err(CancelCause::Deadline));
         assert_eq!(
-            cache.get(&2, &cancel),
+            cache.get(&2, Some(&cancel)),
             Ok(None),
             "a miss leaves polling to the computation"
         );
@@ -305,7 +325,7 @@ mod tests {
             let cached: Vec<u32> = reads
                 .iter()
                 .map(|n| {
-                    if let Some(hit) = cache.get(n, &cancel).expect("not cancelled") {
+                    if let Some(hit) = cache.get(n, Some(&cancel)).expect("not cancelled") {
                         return *hit;
                     }
                     let value = square(*n);
