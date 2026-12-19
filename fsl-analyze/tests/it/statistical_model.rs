@@ -657,7 +657,8 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     );
     assert_eq!(*statistical_value, low);
     assert!(statistical_required.is_none());
-    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = statistical.value()
+    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) =
+        statistical.value()
     else {
         panic!(
             "the work-unit stop remains incomplete: {:?}",
@@ -1034,6 +1035,209 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
         .all(|batch| batch[0] == *batch.iter().max().expect("nonempty batch")));
 }
 
+/// FR-191-AC-6: an error after the decision locus is discarded, even when
+/// the discarded trace occupies the same physical batch as the decision.
+#[trace("FR-191-AC-6")]
+#[test]
+fn a_worker_error_beyond_the_decision_is_discarded() {
+    let world = service();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let sequential = completed(run_workers(
+        &world,
+        "P95",
+        StatisticalMethod::Sprt,
+        limits,
+        DEFAULT_MAX_WITNESSES,
+        1,
+    ));
+    assert!(!sequential.witnesses.is_empty());
+    let decision_draws = sequential.basis.draws;
+    assert!(decision_draws > 0);
+
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    // The reversed-batch engine tests also exercise this ordering on hosts
+    // without a physical worker width that straddles the decision.
+    for width in (2..=available.min(16))
+        .filter(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
+    {
+        let error_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_error_started = Arc::clone(&error_started);
+        let actual = completed(
+            fsl_analyze::statistical::check_statistical_with_worker_observer(
+                StatisticalRequest {
+                    subject: world.subject(),
+                    claim: world.claim("P95"),
+                    method: StatisticalMethod::Sprt,
+                    seed: 7,
+                    workers: width,
+                    sampler: sampler(),
+                    limits,
+                    max_witnesses: DEFAULT_MAX_WITNESSES,
+                    symmetry: Vec::new(),
+                    timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                },
+                &Cancel::new(),
+                move |trace, event| {
+                    if trace == decision_draws
+                        && event == fsl_analyze::statistical::ModelSampleEvent::Started
+                    {
+                        observed_error_started.store(true, Ordering::Release);
+                        panic!("injected speculative worker failure beyond the decision prefix");
+                    }
+                },
+            ),
+        );
+        assert!(error_started.load(Ordering::Acquire));
+        assert_eq!(actual, sequential, "workers={width}");
+    }
+}
+
+/// FR-191-AC-6: samples with one or several successors, an undefined
+/// observation, or a terminal position retain their result and provenance.
+#[trace("FR-191-AC-6", "FR-191-AC-8")]
+#[test]
+fn sampled_positions_are_independent_of_physical_batch_width() {
+    let compare_widths = |world: &World, claim: &str| {
+        let limits = StatisticalLimits::default();
+        let reference = run_workers(world, claim, StatisticalMethod::Okamoto, limits, 4, 1)
+            .expect("the serial sample reference runs");
+        for workers in [2, 4, 64] {
+            let parallel =
+                run_workers(world, claim, StatisticalMethod::Okamoto, limits, 4, workers)
+                    .expect("the requested worker width runs the same sample route");
+            assert_eq!(
+                format!("{parallel:?}").as_bytes(),
+                format!("{reference:?}").as_bytes(),
+                "claim={claim}, workers={workers}"
+            );
+        }
+    };
+
+    let singleton = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(n.healthy) ] }";
+    compare_widths(
+        &World::new(&prob_world::health(
+            "self.healthy = pre(self.healthy)",
+            "true: 1",
+            false,
+            singleton,
+        )),
+        "One",
+    );
+
+    let multiple = "probabilistic Multiple using ev on M over (c: M::Coin) under Even on origin \
+         with alpha 0.01, beta 0.01, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
+    compare_widths(&World::new(&prob_world::coin(multiple)), "Multiple");
+
+    let terminal = "probabilistic Terminal using ev on M over (p: M::Proc) under Even on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(p.done or not p.done) ] }";
+    compare_widths(&World::new(&prob_world::process(terminal)), "Terminal");
+}
+
+/// FR-191-AC-8: hold the cold sample's completed result until the later
+/// warm sample has finished reading the shared predicate cache.
+#[trace("FR-191-AC-8")]
+#[test]
+fn warm_model_sample_finishes_while_earlier_result_is_held() {
+    if std::thread::available_parallelism().map_or(1, |count| count.get()) < 2 {
+        return;
+    }
+    let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.2, beta 0.2, indifference 0.1 \
+         { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1",
+        false,
+        claim,
+    ));
+    #[derive(Default)]
+    struct SampleOrder {
+        cold_finished: bool,
+        warm_finished: bool,
+    }
+    let order = Arc::new((Mutex::new(SampleOrder::default()), Condvar::new()));
+    let observed_order = Arc::clone(&order);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("One"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 2,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 2,
+                max_draws: 2,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |trace, event| {
+            use fsl_analyze::statistical::ModelSampleEvent;
+            let (order, changed) = &*observed_order;
+            match (trace, event) {
+                (1, ModelSampleEvent::Evaluating) => {
+                    let order = order.lock().expect("sample-order lock");
+                    let (order, _) = changed
+                        .wait_timeout_while(order, std::time::Duration::from_secs(5), |state| {
+                            !state.cold_finished
+                        })
+                        .expect("cold sample notification");
+                    assert!(
+                        order.cold_finished,
+                        "the warm sample starts with a populated cache"
+                    );
+                }
+                (0, ModelSampleEvent::Finished) => {
+                    let mut order = order.lock().expect("sample-order lock");
+                    order.cold_finished = true;
+                    changed.notify_all();
+                    let (order, _) = changed
+                        .wait_timeout_while(order, std::time::Duration::from_secs(5), |state| {
+                            !state.warm_finished
+                        })
+                        .expect("warm sample notification");
+                    assert!(
+                        order.warm_finished,
+                        "warm sample must finish before the cold result is sent"
+                    );
+                }
+                (1, ModelSampleEvent::Finished) => {
+                    order.lock().expect("sample-order lock").warm_finished = true;
+                    changed.notify_all();
+                }
+                _ => {}
+            }
+        },
+    )
+    .expect("the bounded two-sample run settles");
+    let StatisticalOutcome::Stopped {
+        stop:
+            StatisticalStop::Limit {
+                limit: StatisticalLimit::MaxSamples,
+                value: 2,
+            },
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the two-sample fixture stops at its sample cap: {outcome:?}");
+    };
+    assert_eq!((partial.samples, partial.draws), (2, 2));
+    assert_eq!(provenance.tests[0].traces.count, 2);
+}
+
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
 /// supported worker count.
 #[trace("FR-191-AC-8", "TC-1417")]
@@ -1350,6 +1554,83 @@ fn model_worker_panic_terminates_the_ordered_batch() {
         matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
         "worker loss stops sampling with a result: {outcome:?}"
     );
+}
+
+/// FR-191-AC-8: losing a speculative worker in test 0 preserves its decision
+/// and the earlier in-flight samples of the next binding test.
+#[trace("FR-191-AC-6", "FR-191-AC-8")]
+#[test]
+fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
+    let model = prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "true: 1, false: 1",
+        false,
+        "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.1 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }",
+    );
+    let world = World::with_objects(&model, &["a", "b"]);
+    let limits = StatisticalLimits {
+        max_samples: 64,
+        max_draws: 64,
+        ..StatisticalLimits::default()
+    };
+    let reference = completed(run_workers(
+        &world,
+        "One",
+        StatisticalMethod::Sprt,
+        limits,
+        0,
+        1,
+    ));
+    let decision_draws = reference.tests[0].draws;
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    for width in 2..=available.min(16) {
+        let width_u64 = u64::try_from(width).expect("small width");
+        let before_loss = decision_draws % width_u64;
+        if before_loss == 0 || before_loss >= reference.tests[1].draws {
+            continue;
+        }
+        let worker_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_worker_lost = Arc::clone(&worker_lost);
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("One"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: width,
+                sampler: sampler(),
+                limits,
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            move |trace, event| {
+                if trace == decision_draws * 2
+                    && event == fsl_analyze::statistical::ModelSampleEvent::Started
+                {
+                    observed_worker_lost.store(true, Ordering::Release);
+                    panic!("injected physical worker loss beyond test 0's decision");
+                }
+            },
+        )
+        .expect("worker loss settles as a statistical stop");
+        assert!(worker_lost.load(Ordering::Acquire));
+        let StatisticalOutcome::Stopped {
+            stop,
+            partial,
+            provenance,
+        } = outcome
+        else {
+            panic!("physical worker loss must stop test 1: {outcome:?}");
+        };
+        assert!(matches!(stop, StatisticalStop::Expansion(_)));
+        assert_eq!(partial.tests, 2);
+        assert_eq!(partial.samples, reference.tests[0].samples + before_loss);
+        assert_eq!(partial.draws, decision_draws + before_loss + 1);
+        assert_eq!(provenance.tests[0].traces.count, decision_draws);
+        assert_eq!(provenance.tests[1].traces.count, before_loss + 1);
+    }
 }
 
 /// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
@@ -3021,7 +3302,7 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
 /// `Health` whose `tick` sets `healthy` to a fair coin, a long-run fraction
 /// is decided by the regenerative method, which keeps no witness
 /// (FR-193-AC-3's `LongRun` clause).
-#[trace("TC-624", "TC-625", "TC-627", "FR-192-AC-6")]
+#[trace("TC-624", "TC-625", "TC-627", "FR-191-AC-6", "FR-192-AC-6")]
 #[test]
 fn fractions_are_decided_over_the_models_behaviours() {
     let mean = "probabilistic Mean using ev on M over (s: M::Server) under Steady on origin \
@@ -3059,6 +3340,17 @@ fn fractions_are_decided_over_the_models_behaviours() {
     assert!(long_run.witnesses.is_empty());
     // FR-192-AC-6: a long-run fraction carries no `quantile`.
     assert_eq!(long_run.quantile, None);
+    for workers in [2, 4, 64] {
+        let parallel = completed(run_workers(
+            &world,
+            "Up",
+            StatisticalMethod::Regenerative { min_cycles: 10 },
+            StatisticalLimits::default(),
+            DEFAULT_MAX_WITNESSES,
+            workers,
+        ));
+        assert_eq!(parallel, long_run, "workers={workers}");
+    }
 }
 
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.
