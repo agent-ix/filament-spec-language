@@ -80,6 +80,10 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   appears on a non-proof evaluation outcome, such as an `execute` outcome, and
   on a `monitor` item for FR-283's `InsufficientData` (category undefined,
   reason `insufficient-data`), and on no item of any other category (FR-285).
+  Whenever an item stops for a value, search, storage, count, deadline or
+  cancellation bound, it carries the common `StopRecord` with the stopped
+  outcome and no duplicate charge point, consumed-work value or limit-specific
+  `kind`/`bound`/`actual` tuple.
   A `generate` item also carries its zero-based `request_index`, requested
   `target` and `required` flag, typed `result`, `category`, terminal `record`,
   item `diagnostics`, and its `artifacts`. The item record and diagnostics
@@ -119,7 +123,7 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   its plain-text form writes. A `replay` outcome whose replay runs carries
   `{"kind": "replayed", "results": [R, ...]}`, each `R` one row of the FSpec
   FR-323 `results` document FR-862 returns, unchanged and in row order, so its
-  `arm`, `settlement`, `category`, `value`, `charges` and other FR-072 members
+  `arm`, `settlement`, `category`, `value` and other FR-072 members
   are all present;
   `OutcomeDocument::from_replay` builds it from the replay result, so the
   replay's outcome document and its text carry the arm and settlement the
@@ -144,12 +148,13 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   - `{"kind": "undefined", "reason": "<reason>"}`, `reason` spelled as
     FR-100's undefined tables spell it, such as `sum-out-of-domain` or
     `precondition-false`.
-  - `{"kind": "stopped", "stop": Stop}`, where `Stop` is FR-286's shared
-    bounded-execution stop record. A value or search stop names its cause,
-    setting, bound and needed amount; `needed` is exact, at-least, or
-    unrepresentable, with the unit. It carries the source location, call stack,
-    route position where one exists, and build-specific diagnostic steps.
-    Deadline and cancellation stops preserve their cause and are never verdicts.
+  - `{"kind": "stopped", "stop": StopRecord}`, where every value, search,
+    storage, count, deadline and cancellation stop uses the same closed shape:
+    `cause`, `setting`, `bound`, `needed`, `location`, `call_stack` and
+    `position`, with optional build-specific `steps`. `needed` is exact,
+    at-least or unrepresentable and names its unit. A field with no applicable
+    value is `null`; it is not omitted or replaced by a limit-specific shape.
+    Stops are never verdicts.
   - `{"kind": "incomplete", "reasons": [R, ...]}`, for FR-100's typed
     call-admission incompleteness, where each `R` is the exact typed reason
     record and text-valued fields FR-100 defines. It carries no `limit` member;
@@ -193,7 +198,7 @@ category:
 | violation (an `Undefined` evaluation, FR-283's `Undefined`) | `refuted` | `undefined-evaluation{where, cause}` |
 | pending (a finite-trace or finite-window `Pending`) | `pending` | null |
 | indeterminate (FR-501's `Indeterminate`) | `indeterminate` | FR-501's reason, as its result report spells it |
-| incomplete | `incomplete` | the exhausted limit |
+| incomplete | `incomplete` | the common `StopRecord` for an exhausted bound, deadline or cancellation |
 | unsupported (for example a missing fairness premise) | `unsupported` | the refusal cause |
 | refusal | `declined` | the refusal cause |
 | undefined (FR-283's `InsufficientData`) | `undefined` | `insufficient-data` |
@@ -495,8 +500,8 @@ envelope reads, and the driver can show them.
   location alone supplies no authored span, so `locus` remains null.
   A host refusal SHALL use `environment_refused` with cause
   `environment-refused` and retain the requested backend and denied resource.
-  A preparation limit SHALL use the FR-255 setting's cause and the same
-  four limit fields as a strict read. Neither a preparation refusal nor a
+  A preparation limit SHALL use the common `StopRecord` with the FR-255
+  setting and its cause. Neither a preparation refusal nor a
   cancellation supplies an evaluation result.
 - An `unimplemented_capability` diagnostic with cause `unimplemented-meaning`
   SHALL carry `{"capability": C}`, where C is the capability name required
@@ -505,10 +510,12 @@ envelope reads, and the driver can show them.
   a request lacking members SHALL carry `{"missing": [...]}`, and one it
   writes for a `format` the entry does not read SHALL carry `{"path":
   "/format", "accepted": [...]}`.
-- An `execute` diagnostic for a strict package read that reaches a configured
-  limit SHALL carry `{"kind": K, "bound": B, "actual": A, "setting": S}`
-  in `details`, using the catalog fields of `LimitExceeded`; it may also carry
-  `path` when the reader supplies a package pointer.
+- A strict package read that reaches a configured limit SHALL use the common
+  `StopRecord`, including the setting, bound, needed amount and package
+  pointer as `location` when supplied. A diagnostic wrapper may carry the
+  record in `details.stop`; it SHALL NOT duplicate it as `kind`, `bound`,
+  `actual` or `setting`. Non-limit diagnostic details, including a physical
+  allocator's `requested` value, remain unchanged.
 - A `resource_exhausted` diagnostic whose cause is `allocation-failed` SHALL
   carry `requested`, the original native allocator's physically refused byte
   request as a canonical unsigned decimal string. When evaluation retains an
@@ -570,8 +577,8 @@ For generation, the detail members have these meanings and kinds:
 `claim_occurrence` has exactly these members: `node` is a nonempty checked
 node id; `role` is one of `declaration`, `type`, `expression`, `anchor`,
 `claim` or `generated`; and `ordinal` is a nonnegative JSON safe integer.
-Generate limit diagnostics use the existing `setting` member with numeric
-`bound` and `value`; they do not use the legacy decimal-string `actual` member.
+Generation limits use the common `StopRecord`; they do not duplicate a
+counter as diagnostic `kind`, `bound`, `actual`, `setting` or `value` members.
 
 The object's members come from one closed vocabulary, each with one
 meaning and one JSON kind, and no other member is written:
@@ -594,10 +601,7 @@ meaning and one JSON kind, and no other member is written:
 | `stage` | string | the fault's stage identifier |
 | `invariant` | string | the fault's invariant identifier |
 | `capability` | string | the valid meaning the selected producer does not implement, for FSpec FR-272's `unimplemented-meaning` cause |
-| `kind` | string | the reached limit's catalog cause |
-| `bound` | string | the configured limit bound as a canonical unsigned decimal |
-| `actual` | string | the attempted counter value as a canonical unsigned decimal |
-| `setting` | string | the FR-255 setting name that raises the limit |
+| `stop` | closed object | the common `StopRecord` for value, search, storage, count, deadline or cancellation stops |
 | `requested` | string | the original native allocator's physically refused byte request, as a canonical unsigned decimal |
 | `location` | object | the original retained FR-207 expression location for `untranslatable-entry` or with `requested` for `allocation-failed` |
 | `backend` | string | the requested execution backend in a refusal, independent of executed-backend evidence |
@@ -1085,7 +1089,7 @@ five members and retains closure against unlisted item members.
 | FR-286-AC-29 | `check_hint_catalog(HINTS, fsl_command::diagnostic_pairs())` returns `Ok`, and `diagnostic_pairs()` holds every pair of the "Fix hints" table; with a row `(Code::IllTyped, Some("type-mistmatch"), None)` added it returns `Err(HintCatalogError::UnknownPair)` naming `ill_typed` and `type-mistmatch`; with a second `(Code::IllTyped, Some("type-mismatch"), None)` row added, or a second row of one `selection` of the missing-selection pair, `Err(DuplicatePair)`, while the nine `selection` rows of that pair together are not duplicates; with a row whose text holds a line feed, one holding U+0085, one that does not end in `.`, and one of 101 `é` and a final `.` (203 bytes, 102 code points), `Err(MalformedText)` naming its pair. | Test (TC-3113) |
 | FR-286-AC-30 | `hint_for(code, cause, None)` returns a text for every one of the 23 pairs of the "Fix hints" table, `io-error` with no cause included, and returns `None` for `(Code::OutputFailure, Some("output-failure"), None)` and for `(Code::InvalidRequest, None, None)`. | Test (TC-3113) |
 | FR-286-AC-31 | The schema completeness test passes over every writer of the "Published schema" table: the golden `execute` document of FR-963-AC-1's call with `requirements` and its root `registry`, an FR-990-AC-1 `analyze` item with `obligations`, `closure` and `global`, an FR-990-AC-3 item with `recording`, an FR-290 item diagnostic `{"code":"invalid_result","cause":"invalid-value","reason":"node-id-unresolved"}`, FR-634-AC-1's simulation item, a diagnostic with `construct`, `declaration`, `profile` and `text`, and an FR-650 record value whose `fields` hold the names `a` and `zz` all validate. Run against a copy of the schema with `max_messages` removed from the item definition, it fails naming `/items/*/max_messages`. A new optional field added to `OutcomeItem` with the full-member fixture left unchanged fails to compile; set in the fixture but absent from `MEMBERS`, it fails the writer's `MEMBERS` test; added to `MEMBERS` and not to the schema, it fails the completeness test naming its path. A Value-built writer that emits a key outside its `MEMBERS` fails its `MEMBERS` test; the corpus coverage test run against a copy declaring a diagnostic member `unused` fails naming `/diagnostics/*/unused`. | Test (TC-3116) |
-| FR-286-AC-33 | An `execute` outcome wrapping FR-100-AC-24's correlation incompleteness writes `result` `{"kind":"incomplete","reasons":[...]}` with the same typed reason codes and fields as `spine-run-result/1`, category incomplete and exit 22; a resource-limit outcome keeps FR-286's existing `limit` object form. | Test (`fsl-command/tests/it/native_run_relationships.rs::outcome_document_preserves_native_run_incomplete_reasons`) |
+| FR-286-AC-33 | An `execute` outcome wrapping FR-100-AC-24's correlation incompleteness writes `result` `{"kind":"incomplete","reasons":[...]}` with the same typed reason codes and fields as `spine-run-result/1`, category incomplete and exit 22. A value, search, storage or count stop writes `{"kind":"stopped","stop":StopRecord}` using the common shape, never a parallel `limit` object or diagnostic counter fields. | Test (`fsl-command/tests/it/native_run_relationships.rs::outcome_document_preserves_native_run_incomplete_reasons`) |
 | FR-286-AC-32 | A `prove` item from a state-graph record with seed 18446744073709551615 encodes `"seed":"18446744073709551615"`, validates against the schema, and reads back to the same `u64`; with seed 7 it encodes `"seed":"7"`. `fsl_foundation::canonical_json::encode` refuses `{"n": 9007199254740992}` with `CanonicalJsonError::UnsafeInteger` at `/n` and accepts `{"n": 9007199254740991}`. A request whose `witness_samples` is 9007199254740992 refuses `invalid-request` naming `witness_samples`. The handoff tree FR-517-AC-5 writes keeps its `selection.json` pretty-printed with two-space indentation and FR-517's member order, which the encoder rule does not touch. | Test (TC-3117) |
 | FR-286-AC-33 | A genuine `IndistinguishableHistories` refutation assembled through both Source and checked-Package intake gives an `analyze` item with its original request index, claim, admitted request, `refuted` record and category violation. Its `counterexample` has `type` `protocol-analysis-counterexample`, `kind` `indistinguishable-histories`, the exact analysis key and role, both histories and required actions, obligation and separating witness of the typed result. Each history retains its initial state and ordered successor/transition steps in FR-331's encodings; each send step carries its send record, and every non-send step omits `send_record`. Serializing the same settled item through the shared item producer gives the same canonical body bytes on either route. | Test |
 | FR-286-AC-34 | A genuine `EnvironmentDefeat` refutation assembled through both intake routes gives the same body type with `kind` `environment-defeat`, preserving its key, every `defeats_per_branch` play in branch order, obligation and separating witness; each play retains the data AC-33 requires. An empty or shortened replacement for a nonempty branch list, reordered branches or a substituted play fails the typed-result-to-body comparison even when the enclosing outcome validates structurally. | Test |
@@ -1096,7 +1100,7 @@ five members and retains closure against unlisted item members.
 | FR-286-AC-39 | `compile` over FR-810-AC-1's request (`output` `{"package": "spine.package.json"}`, the request file in directory `reqs`) returns a document with `operation` `package`, `result` exactly `{"kind":"packaged","package":{"bytes":N,"output":"reqs/spine.package.json","handoff":null}}` with `N` the length of `package_bytes()`, `artifacts` `[]`, valid against `OUTCOME_SCHEMA_1`; the same request without `output` has `"output":null`; with `RequestOverrides::output` `cli.package.json` has `"output":"cli.package.json"`; with FR-665-AC-1's `handoff` and no `output` has `"handoff":"reqs/<directory>"`, `D` the `directory` member joined to `reqs`. A compile refusal and a `check` outcome have `result` `null`. | Test (TC-3203) |
 | FR-286-AC-40 | For each `selection` of "Missing selections", the diagnostic its producer writes carries `selection` equal to that string, `code` `missing_import`, `cause` `missing-selection`, and `hint` equal to that row's text byte for byte; the document validates against `OUTCOME_SCHEMA_1`, which accepts exactly those nine `selection` values; the diagnostic of `UnresolvedDependency` carries no `selection` and the pair's catalog `hint`; `hint_for(Code::MissingImport, Some("missing-selection"), Some(<selection>))` returns the row's text for each of the nine, and `check_hint_catalog` returns `Ok`. | Test (TC-3203) |
 | FR-286-AC-41 | Each object reference a step of a `protocol-analysis-counterexample` body writes, the receiver, actor and reference arguments of a step's `transition` and the references of its `send_record`, in `history_a`, `history_b` and every `defeats_per_branch` play, is FSpec FR-181's typed reference with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21), never the engine's text spelling, on the Source and the checked-Package route alike, so each validates against FSpec's `TypedValue`. FR-941 reads a supplied trace's steps in this same form: a supplied step whose written transition and send record equal the engine's own transition respelled this way replays. A step that holds the engine text is not refused when the document is read (FR-941 "Read" checks shape only); it matches no successor, so it is stale at its position in the replay phase and the item settles `declined` `invalid-input`, `invalid-value`, `details.position` that step's position (FR-941 "Replay"). For `role Holder each L::Lock from locks` refuted at the key `m`, the step reference identity is `"6d"`, in the histories of an `indistinguishable-histories` body and the plays of an `environment-defeat` body. FR-741-AC-7 owns the other references an analyze result writes. | Test (TC-2066) |
-| FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes `details.kind`, `details.bound`, `details.actual` and `details.setting` as the exact catalog fields of the `LimitExceeded`; `details.path` is retained when the reader supplies one, and each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
+| FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes the common `StopRecord` with cause, setting, bound, needed amount and source location. A package pointer is retained as the stop location when supplied. No duplicate `details.kind`, `details.bound`, `details.actual` or `details.setting` fields are emitted; each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
 | FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or an allocation location without `requested` is rejected by that schema. | Test |
 | FR-286-AC-44 | A `native-generate/1` request with two items writes one canonical `filament-outcome/1` document with `operation` `generate`, both `aggregate` and `registry`, and one item per request index in request order. A generated item retains its requested target and required flag, typed result/category/record/diagnostics and each returned artifact's request index, kind, identity, exact bytes as unpadded base64url and source-map entries; the root `artifacts` member is `[]` and `result` is `null`. A stopped item has no artifacts. The document validates against `OUTCOME_SCHEMA_1` and reads through the strict outcome reader; removing either root member, any required item or artifact member, or adding an unknown member is refused. | Test (`fsl-command::command::generate`) |
 | FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and original expression location. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, cause `search-limit-exceeded` for `prepare.translation_nodes` or `value-limit-exceeded` for `prepare.code_bytes`, and includes the setting, decimal bound and needed amount. Cancellation exits 22 with a stopped outcome preserving `requested` or `deadline` cause. These documents validate against the outcome schema and have null locus and result. | Test |

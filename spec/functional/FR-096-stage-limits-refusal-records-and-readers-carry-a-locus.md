@@ -148,11 +148,11 @@ The checked package SHALL resolve a `filament_semantic_value::location::Expressi
 declarations by the same rule, so a consumer holding an S6a `Evaluation`
 resolves `Evaluation.location` without the forms.
 
-### A stage limit names its kind, bound, counter and locus
+### Stage limits use the shared stop record and preserve their locus
 
 `LimitKind` SHALL have eight variants: input bytes, token count, node
-count, edge count, occurrence count, diagnostic count, work budget and
-rational bits. Its
+count, edge count, occurrence count, diagnostic count, and stage-local visit
+count (the existing work-budget variant), plus rational bits. Its
 `catalog_code()` SHALL be `stage_limit_exceeded` with cause
 `input-bytes-exceeded`, `token-count-exceeded`, `node-count-exceeded`,
 `edge-count-exceeded`, `occurrence-count-exceeded`,
@@ -160,10 +160,11 @@ rational bits. Its
 `rational-bits-exceeded` respectively
 (ADR-030 D-1).
 
-`LimitExceeded` SHALL carry its `LimitKind`, the configured bound, the
-actual counter at the failed charge, the limit's setting name
-([FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md)), and an
-optional `Locus`. Its catalog code is its kind's.
+`LimitExceeded` SHALL wrap FR-286's common `StopRecord`, including cause,
+setting, configured bound, needed amount, optional `Locus`, call stack and
+position, with optional build-specific steps. A discrete stage count is
+owned by that stage; its needed amount is the next denied count. It does not
+share or debit evaluator work units.
 
 Every ceiling of a stage's own limits type in compiler stages S2 to S4, the
 I2 reader and a family `check`'s own per-declaration precheck (the row
@@ -174,43 +175,40 @@ check` re-reports that same `LimitExceeded` as a `SemanticCheckRefusal` with cod
 `stage_limit_exceeded` for its own caller -- one producer, one path, not a
 second ceiling. A package-level `CheckingLimits` stop with no `LimitExceeded`
 producer of its own -- `Typer`'s package-wide node count, a `choice`'s
-partition-proof charge (FR-218), and lowering's own work charge (the other
+partition valuation visits (FR-218), and lowering's own node visits (the other
 S3 rows below) -- is a stage limit
 by the same rule, but is reported directly as a `SemanticCheckRefusal` with code
 `stage_limit_exceeded`, carrying the locus this FR gives its row; it is
 never `resource_exhausted`. A ceiling of an
-accounting-contract limits type (`ModelNormalizationLimitsV1`,
-`PopulationAdmissionLimitsV1`, filament-specification FR-150) is the caller's
-meter wherever it is read and keeps `resource_exhausted`
+owner-specific limits type (`ModelNormalizationLimitsV1`,
+`PopulationAdmissionLimitsV1`, filament-specification FR-150) keeps its own
+record/fact/candidate/edge/member or phase-visit count wherever it is read
 ([ADR-014](../decisions/ADR-014-temporal-trace-and-boundedness-architecture.md)
 §1). The `filament.native.diagnostics/v1`
-`stage_limit_exceeded` row names these surfaces,
-together with S1, `replay` and `route`, and the catalog keeps `resource_exhausted` for the caller's
-work-budget meter, adding that a maximum fixed by the language is not a caller work
-budget. The check stage's `CheckingLimits` ceilings (node count, declaration
-input bytes and work, NFR-011) and the decimal literal scale and total carried
+`stage_limit_exceeded` row names these surfaces, together with S1, `replay`
+and `route`. The check stage's `CheckingLimits` ceilings (node count,
+declaration input bytes and discrete visit count, NFR-011) and the decimal literal scale and total carried
 in the assembly limits (FR-093 "Decimal constructors") are therefore stage
 limits. S1's syntax budgets (`SyntaxLimit`, FR-035) report
 `stage_limit_exceeded` with their kind's cause, the token budget as
 `token-count-exceeded`; S1 names its position by its diagnostic's region.
 The `replay` envelope readers' encoded-byte bound (`BoundExceeded`) is
-`input-bytes-exceeded`. This requirement does not rule on the complete-V1
-package-graph resolution limits
-(`ResolutionCause::InsufficientNextCharge`). The native-v1 parser's
+`input-bytes-exceeded`. Retired native-v1 package-graph resolution limits do
+not add a second limit representation. The native-v1 parser's
 budgets (FR-002-AC-4) report through the lane-private native-v1 `Code`
 (ADR-013 §6 Diagnostics row). S4 and the `route` module have no stage limit
 yet; their owners specify one with its locus when they add it.
 
-Each producer's locus is the position at which its charge failed:
+Each producer's locus is the position of the next denied count or bound:
 
 | Producer | Limits | Locus |
 | --- | --- | --- |
-| S3, a family `check`, for a declaration as a whole | the declaration's preimage input bytes and work charge | `Locus::Region` over that declaration's span |
-| S3, `Typer` and lowering, under `CheckingLimits` | the package-wide node count (NFR-011) | `Locus::Region` over the node whose entry failed the charge, resolved from its `filament_semantic_value::location::ExpressionLocation`. For the package-wide node count this is the node of whichever declaration was being checked when the running count passed the bound |
-| S3, `Typer`, under the assembly limits' decimal literal limits carried onto the package declarations | the written scale of one `decimal(c, s)` literal (`s3.decimal_literal_scale`) and the running total over the checked package's literals (`s3.decimal_literal_scale_total`), both limit kind work budget (FR-093 "Decimal constructors") | `Locus::Region` over the literal whose scale failed the charge, resolved from its `filament_semantic_value::location::ExpressionLocation` |
-| S3, a `choice`'s partition proof (FR-218), under `CheckingLimits` | the shared work meter, one unit per valuation, charged after the declaration's precheck and before its lowering | `Locus::Region` over the `choice`'s span |
-| S3, lowering's own work charge, under `CheckingLimits` (NFR-011) | the shared work meter lowering charges per node past a declaration's own precheck | `Locus::Region` over the node whose lowering charge crossed the bound, resolved from its `filament_semantic_value::location::ExpressionLocation` |
-| I2 reader, IR's reported limits | IR's `Bytes`, `Nodes`, `Edges`, `Occurrences`, `Diagnostics` and `Work` as input bytes, node count, edge count, occurrence count, diagnostic count and work budget | `Locus::Artifact` with the RFC 6901 pointer IR reports for the value at which the charge failed |
+| S3, a family `check`, for a declaration as a whole | the declaration's preimage input bytes and its own discrete visit count | `Locus::Region` over that declaration's span |
+| S3, `Typer` and lowering, under `CheckingLimits` | the package-wide node count (NFR-011) | `Locus::Region` over the node whose admission was denied, resolved from its `filament_semantic_value::location::ExpressionLocation`. For the package-wide node count this is the node of whichever declaration was being checked when the running count reached the bound |
+| S3, `Typer`, under the assembly limits' decimal literal limits carried onto the package declarations | the written scale of one `decimal(c, s)` literal (`s3.decimal_literal_scale`) and the running total over the checked package's literals (`s3.decimal_literal_scale_total`), each a value bound (FR-093 "Decimal constructors") | `Locus::Region` over the literal whose scale bound is exceeded, resolved from its `filament_semantic_value::location::ExpressionLocation` |
+| S3, a `choice`'s partition proof (FR-218), under `CheckingLimits` | the stage-local count of valuations visited after the declaration's precheck and before lowering | `Locus::Region` over the `choice`'s span |
+| S3, lowering, under `CheckingLimits` (NFR-011) | the stage-local count of lowered nodes past a declaration's own precheck | `Locus::Region` over the node whose lowering visit exceeds the bound, resolved from its `filament_semantic_value::location::ExpressionLocation` |
+| I2 reader, IR's reported limits | IR's `Bytes`, `Nodes`, `Edges`, `Occurrences`, `Diagnostics` and discrete `Work` visit count | `Locus::Artifact` with the RFC 6901 pointer IR reports for the value at which the next count is denied |
 
 `LimitExceeded`'s locus SHALL be absent in exactly these cases:
 
@@ -219,12 +217,13 @@ Each producer's locus is the position at which its charge failed:
    reading the oversized bytes, which is the ceiling's purpose, and the
    artifact has no other name to locate it by.
 3. An IR limit for which IR reports no pointer: IR's byte budget, which it
-   charges against the whole input rather than at a value.
+   measures against the whole input rather than at a value.
 
 `ValueFunctionFamily::check` SHALL return `Typer`'s node-count stop as
-`StageFailure::Limit` with kind node count, the configured `CheckingLimits`
-node limit as bound, the actual count, setting `s3.nodes`, and the locus of
-the node whose entry failed. `CheckContext` is not threaded through `Typer`: the
+`StageFailure::Limit` carrying a `StopRecord` with cause `node-count-exceeded`,
+the configured `CheckingLimits` node limit, setting `s3.nodes`, the needed
+node count and the locus of the node whose admission was denied.
+`CheckContext` is not threaded through `Typer`: the
 family maps `Typer`'s own stop. This backs FR-062-AC-7.
 
 ### A refusal record carries the code, category, locus and catalog fields
@@ -250,9 +249,9 @@ names the catalog payload item beside it (`filament.native.diagnostics/v1`):
 | `ModelQueryRefusal` | `invalid_runtime_input` / `absent-key` | `binding`: the population binding; `key`: the requested key |
 | `ModelQueryRefusal` | `foreign_reference` / `foreign-universe` | `required`: the required object universe (the binding's), as lowercase hex; `supplied`: the supplied object universe, as lowercase hex |
 | `ModelQueryRefusal` | `stage_limit_exceeded` / a model walk ceiling (`ancestor_steps` or `family_steps`) | the common stop record names the setting, bound and needed amount; the discrete stage counter remains `ancestor_steps` or `family_steps` |
-| `ModelQueryRefusal` | `resource_exhausted` / `intake-limit-exceeded` | `kind`: the exceeded limit kind's cause tag; `bound`: the configured bound; `actual`: the document's length; `setting`: `intake.input_bytes` |
-| `LimitExceeded` | `stage_limit_exceeded` / the kind's cause | `kind`: the exceeded limit kind's cause tag; `bound`: the configured bound; `actual`: the actual counter |
-| `BoundExceeded` (`replay`) | `stage_limit_exceeded` / `input-bytes-exceeded` | `kind`, `bound`, `actual`, as for `LimitExceeded` |
+| `ModelQueryRefusal` | `stage_limit_exceeded` / `intake-limit-exceeded` | the common `StopRecord` with setting `intake.input_bytes`, configured byte bound and needed document length |
+| `LimitExceeded` | `stage_limit_exceeded` / the kind's cause | the common `StopRecord`, with the stage-owned setting, bound, next denied count or needed amount and locus |
+| `BoundExceeded` (`replay`) | `stage_limit_exceeded` / `input-bytes-exceeded` | the common `StopRecord` with setting, byte bound, needed amount and artifact location when available |
 | kernel `Refusal::CardinalityOutOfBound` | `cardinality_out_of_bound` / `below-minimum` or `above-maximum` | `collection`: the collection kind; `bound`: the inclusive bound `[minimum, maximum]`; `count`: the formed count |
 | kernel `Refusal::ForeignReference` | `foreign_reference` / `foreign-universe` | `required`: the universe already in force (an equality's left operand, or membership's collection or already-kept member), as lowercase hex; `supplied`: the universe of the value tested against it, as lowercase hex |
 | kernel `Refusal::InexactDecimal` | `inexact_decimal` / `nonzero-discarded-digit` | `expected`: the target type's declared domain, `Decimal[lo, hi; smin, smax]` for a decimal target and `Int[lo, hi]` for an integer target (scale zero) |
@@ -320,8 +319,8 @@ of `N`'s domain, it SHALL return `Outcome::Undefined` with the kernel reason
 `Undefined::SumOutOfDomain`, never `Outcome::Refused`, and builds no refusal
 record. The outcome is located: `Evaluation.location` is the summand's node
 when the seed fails, and the `sum` node when an addition's running total
-fails. The sum exposes no total, and makes no charge after the failed
-membership decision: for an integer `N`, an addition fails after
+fails. The sum exposes no total, and performs no further arithmetic after
+the failed membership decision: for an integer `N`, an addition fails after
 `integer-arithmetic.arithmetic` and before `integer-arithmetic.result-retain`.
 This holds whatever `N`'s numeric family is. The final total is a running
 total, so S6a makes no separate `integer_out_of_domain` decision on it.
@@ -434,27 +433,27 @@ to raise a limit. The reader's `body_incomplete` record remains unchanged.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-096-AC-1 | For function `0` with body `if a then b else c + d` and measure `n`, under a unit reference `r`: location (`Body{0}`, `[]`) resolves to the region of the `If` node's span, (`Body{0}`, `[2]`) to the span of `c + d`, (`Body{0}`, `[2, 1]`) to the span of `d`, and (`Measure{0}`, `[]`) to the span of `n`. Each region is under `r`. The checked package of those declarations resolves the same four locations to the same four regions. When the unit is a body embedded at byte offset `k` of a document with reference `d`, with no layout deletions, the same locations resolve under `d` to the same spans shifted by `k`. When the embedding's map splits one of those spans into more than one document region (a layout deletion), the location resolves to no region. A location in an FR-151 synthesized function and a location with `Origin::Expression` resolve to no region. | Test |
-| FR-096-AC-2 | `LimitKind`'s `catalog_code()` gives `stage_limit_exceeded` with causes `input-bytes-exceeded`, `token-count-exceeded`, `node-count-exceeded`, `edge-count-exceeded`, `occurrence-count-exceeded`, `diagnostic-count-exceeded`, `work-budget-exceeded` and `rational-bits-exceeded` for its eight variants, and a `LimitExceeded` gives its kind's code and carries its setting name. | Test |
-| FR-096-AC-3 | S1 over a function body of `not`×8 `a`, with `s1.nodes` one below the unit's syntax-node count, returns `stage_limit_exceeded`/`node-count-exceeded` with that bound, the count reached and setting `s1.nodes`, at the region S1's diagnostic names under the unit's `RawSourceRef`; S2 over the same body, parsed at the default S1 limits, builds its form. | Test |
-| FR-096-AC-4 | A declaration whose preimage input bytes exceed a configured bound `B` returns `StageFailure::Limit` with kind input bytes, bound `B`, actual equal to the measured bytes, and `Locus::Region` over the declaration's span. The same limit reached for an FR-151 synthesized function carries no locus. | Test |
-| FR-096-AC-5 | A declaration whose work charge is denied by a work budget `W` returns `StageFailure::Limit` with kind work budget, bound `W`, actual equal to the spend the denied charge would have reached, and `Locus::Region` over the declaration's span. | Test |
+| FR-096-AC-2 | `LimitKind`'s `catalog_code()` gives `stage_limit_exceeded` with causes `input-bytes-exceeded`, `token-count-exceeded`, `node-count-exceeded`, `edge-count-exceeded`, `occurrence-count-exceeded`, `diagnostic-count-exceeded`, `work-budget-exceeded` and `rational-bits-exceeded` for its eight variants, and each `LimitExceeded` wraps the common `StopRecord` with its setting and cause. | Test |
+| FR-096-AC-3 | S1 over a function body of `not`×8 `a`, with `s1.nodes` one below the unit's syntax-node count, returns `stage_limit_exceeded`/`node-count-exceeded` with a common `StopRecord` naming that bound, needed count and setting `s1.nodes`, at the region S1's diagnostic names under the unit's `RawSourceRef`; S2 over the same body, parsed at the default S1 limits, builds its form. | Test |
+| FR-096-AC-4 | A declaration whose preimage input bytes exceed a configured bound `B` returns `StageFailure::Limit` with the common `StopRecord`, setting, bound `B`, needed byte amount and `Locus::Region` over the declaration's span. The same limit reached for an FR-151 synthesized function carries no locus. | Test |
+| FR-096-AC-5 | A declaration whose stage-local discrete visit count exceeds bound `W` returns `StageFailure::Limit` with the common `StopRecord`, setting, bound `W`, next denied visit count and `Locus::Region` over the declaration's span. | Test |
 | FR-096-AC-6 | A family refusal of `lookup<T>(p, r) absent refused` with no member for `r` builds a `RefusalRecord` with code `invalid_runtime_input`/`absent-key`, category refusal, fields `binding` and `key` naming the population binding and the requested key, and `Locus::Region` over the span of the `lookup` expression. An `Evaluation` whose `location` is `None` builds a record with no locus. | Test |
 | FR-096-AC-7 | For each `CatalogCoded` cause in the key table (every row but the thirteen kernel `Refusal` rows, which `kernel_refusal_record` maps and AC-8 checks), `catalog_fields()` holds exactly the keys the table lists for it. | Test |
 | FR-096-AC-8 | For each of the thirteen kernel causes in the key table, a `RefusalRecord` built from an S6a `Evaluation` whose outcome is that kernel `Refused` carries the table's code and cause, category refusal, exactly the table's field keys and the evaluation's resolved locus, and `Refusal::code()` and `Refusal::cause()` return the same code and cause. The fields are spelled exactly: `IntegerOutOfDomain` for target `Int[-5, 9]` gives `expected` `Int[-5, 9]`; `DecimalOutOfDomain` for `Decimal[-100, 100; 0, 2]` gives `expected` `Decimal[-100, 100; 0, 2]`; `RationalOutOfDomain` for `Rational[-9, 9; 1, 9]` gives `expected` `Rational[-9, 9; 1, 9]`; `TextLengthOutOfDomain` for `Text[1, 8; nfc]` gives `expected` `Text[1, 8; nfc]`; `InexactDecimal` for an integer target `Int[0, 9]` gives `expected` `Int[0, 9]`; `IeeeNotExact` for a `binary32` result whose `nearest-even` flags are inexact and overflow gives `expected` `binary32` and `flags` `overflow,inexact`; `IeeeNanPayloadNotRepresentable` for a `binary64` to `binary32` conversion gives `expected` `binary32` and `actual` `binary64`. A kernel `CheckedInvariant` builds no record. | Test |
 | FR-096-AC-9 | The I2 reader, given bytes whose `contract_version` is `filament.checked-package/v3`, returns `StageFailure::Refused` with code `unknown_wire`/`unsupported-wire`, `actual` `filament.checked-package/v3`, `expected` `filament.checked-package/v2`, and `Locus::Artifact` whose pointer is `/contract_version`. Given bytes that are not JSON, it refuses with no locus. A refusal IR reports at a value, such as a `package_id` of the wrong domain, is located at `Locus::Artifact` with the pointer of that value. | Test |
-| FR-096-AC-10 | The I2 reader, given a v2 wire whose graph has more nodes than its node bound `B`, returns `StageFailure::Limit` with kind node count, bound `B`, IR's consumed counter as actual, and `Locus::Artifact` with the pointer IR reports. The same holds for IR's edge, occurrence, diagnostic and work limits, each with its own kind. Given bytes longer than its artifact byte ceiling, it returns kind input bytes with no locus. | Test |
-| FR-096-AC-11 | A function whose body is the source text `not not not true` (four expression nodes), parsed under a unit reference so its forms carry spans and checked through `ValueFunctionFamily::check` with `CheckingLimits` node limit 3, returns `StageFailure::Limit` with kind node count, bound 3, actual 4, setting `s3.nodes`, and `Locus::Region` over the span of the node whose entry failed, reported as `stage_limit_exceeded`/`node-count-exceeded`. With node limit 4 and nothing else changed, it returns no limit. The same stop inside an FR-151 synthesized function carries no locus. | Test |
+| FR-096-AC-10 | The I2 reader, given a v2 wire whose graph has more nodes than its node bound `B`, returns `StageFailure::Limit` with the common `StopRecord`, bound `B`, next denied node count and `Locus::Artifact` with the pointer IR reports. The same holds for IR's edge, occurrence, diagnostic and discrete visit limits, each with its own setting and count. Given bytes longer than its artifact byte ceiling, it returns a stop naming the input-byte bound with no locus. | Test |
+| FR-096-AC-11 | A function whose body is the source text `not not not true` (four expression nodes), parsed under a unit reference so its forms carry spans and checked through `ValueFunctionFamily::check` with `CheckingLimits` node limit 3, returns `StageFailure::Limit` with a `StopRecord` naming cause `node-count-exceeded`, bound 3, needed count 4, setting `s3.nodes`, and `Locus::Region` over the span of the node whose admission was denied. With node limit 4 and nothing else changed, it returns no limit. The same stop inside an FR-151 synthesized function carries no locus. | Test |
 | FR-096-AC-12 | Exactly `Code::RuntimeInvariant`, the code of `InternalFault` (T-4), and `Code::OutputFailure` ([FR-286-AC-23](FR-286-serialize-every-outcome-as-one-json-outcome-document.md)) have the O-16 internal-failure category and resolve to FR-301 exit status 30 (tool failure) through the category's FR-285 exit code; every other `Code` resolves to 20, 21 or 22. A native `run` whose evaluation refuses with `runtime_invariant` exits 30. A report holding a `runtime_invariant` or `output-failure` diagnostic beside invalid, unsupported or incomplete ones exits 30. | Test |
 | FR-096-AC-13 | A kernel `DivisionOutOfDomain` for consumer domain `Int[0, 9]` builds a record with `expected` `Int[0, 9]` and cause `quotient-outside-domain` when the exposed member is the quotient and `remainder-outside-domain` when it is the remainder. | Test |
-| FR-096-AC-14 | With `type Small = Int[0, 3]` checked under `CheckMode::Kernel`, S6a evaluation of `sum<Small>(x in q: x)` for `q` of `Sequence<Int[0, 3]>[0, 2]` holding `2, 2` returns `FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))`, located at the `sum` node, with no refusal record and no charge after `integer-arithmetic.arithmetic`; it is not `Outcome::Refused(Refusal::IntegerOutOfDomain)`. The same `sum` for `q` holding `1, 2` completes with `3`. `sum<Small>(x in q: x)` for `q` of `Sequence<Int[0, 9]>[0, 2]` holding `5, 0` returns the same undefined outcome, located at the summand node, with no addition. | Test |
+| FR-096-AC-14 | With `type Small = Int[0, 3]` checked under `CheckMode::Kernel`, S6a evaluation of `sum<Small>(x in q: x)` for `q` of `Sequence<Int[0, 3]>[0, 2]` holding `2, 2` returns `FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))`, located at the `sum` node, with no refusal record and no further arithmetic after `integer-arithmetic.arithmetic`; it is not `Outcome::Refused(Refusal::IntegerOutOfDomain)`. The same `sum` for `q` holding `1, 2` completes with `3`. `sum<Small>(x in q: x)` for `q` of `Sequence<Int[0, 9]>[0, 2]` holding `5, 0` returns the same undefined outcome, located at the summand node, with no addition. | Test |
 | FR-096-AC-15 | An S6a evaluation of `not x` for `x: Boolean`, called through `fsl_semantics::check::ValueFunctionFamily::evaluate` with an Integer argument that admission would have refused, returns `Err(InternalFault)` naming stage `S6a` and invariant `boolean-value-expected` (category internal failure, code `runtime_invariant`), with no synthetic kernel cause, Evaluation or refusal record. | Test |
-| FR-096-AC-16 | A lowering work-budget stop -- the shared work meter denying a per-node charge past a declaration's own precheck -- is a `SemanticCheckRefusal`/`stage_limit_exceeded` with kind work budget, `region: None` on its `StageLimitCause`, and `DeclarationRegions::refusal_region` resolving to the specific node whose lowering charge crossed the bound, not the declaration span. | Test |
+| FR-096-AC-16 | A lowering visit-count stop -- the S3 stage-local count denying the next node visit past a declaration's own precheck -- is a `SemanticCheckRefusal`/`stage_limit_exceeded` carrying the common `StopRecord` with setting, bound and needed visit count; `DeclarationRegions::refusal_region` resolves to the specific node whose lowering visit was denied, not the declaration span. | Test |
 | FR-096-AC-17 | Two declarations `g1`, `g2`, each with an individually-under-bound node count, checked together under a package-wide node bound one past `g1`'s own count: `g1` types fully, and `Typer`'s package-wide counter, seeded from `g1`'s final count, crosses the bound partway through `g2`'s own body walk -- a `SemanticCheckRefusal`/`stage_limit_exceeded` with kind node count located at the specific node of `g2` where the running count passed the bound, never at either declaration's span. | Test |
 | FR-096-AC-18 | The I2 reader, given a v2 wire whose bytes are valid JSON for a valid envelope but carry one space after the opening brace, refuses with the native code `noncanonical_wire`, not `invalid_package`. | Test |
 | FR-096-AC-19 | For each typed kernel CheckedInvariantCause, a received CheckedInvariant at S6a returns an InternalFault with stage `S6a`, invariant `checked-program-invariant` and the identical typed cause payload as accessible provenance through public call, public evaluate and replay fault mappings; kernel code and cause accessors remain absent. | Test |
 | FR-096-AC-20 | A unit compiled with `body sizeA ... { 11 }`, `body sizeB ... { 22 }` and `pre preA`, `pre preB` on `A.size` and `B.size` (`B` redefining `A`), and a `pre` clause calling `size`: the body function of `A.size` resolves to the text `11` and that of `B.size` to `22`; the precondition function of `A.size` and of `B.size`, and the disjunction `B.size` takes with `A.size`, resolve to the text of `preA`, `preB` and `preB`; each of the five functions has one `generated` occurrence resolving to the same region as its body; and `compile_package` emits the unit. | Test (TC-1018) |
 | FR-096-AC-21 | A received `Refusal::CheckedInvariant { cause: NativeIntegerCapacityBreach }` at S6a, located or unlocated, returns `Err(InternalFault)` with stage `S6a`, invariant `checked-program-invariant`, code `runtime_invariant`, cause `established-invariant-broken`, category internal failure, no named fields and `kernel_cause()` equal to `NativeIntegerCapacityBreach`; building a kernel refusal record from it yields none, and the paired kernel `IntegerOutOfDomain { target: Int[-5, 9] }` stop still yields the `integer_out_of_domain` record with `expected` `Int[-5, 9]`. | Test |
-| FR-096-AC-22 | A partition-proof work-budget stop (FR-218-AC-30's 24-atom `choice` under the default `s3.work_units`) is a `SemanticCheckRefusal`/`stage_limit_exceeded` with kind work budget, `region: None` on its `StageLimitCause`, and `DeclarationRegions::refusal_region` resolving to the `choice`'s span, not the declaration span and not a lowering node. | Test (TC-1172) |
+| FR-096-AC-22 | A partition-proof visit-count stop (FR-218-AC-30's 24-atom `choice` under the default `s3.work_units`) is a `SemanticCheckRefusal`/`stage_limit_exceeded` carrying the common `StopRecord` with setting, bound and needed valuation count; `DeclarationRegions::refusal_region` resolves to the `choice`'s span, not the declaration span and not a lowering node. | Test (TC-1172) |
 | FR-096-AC-23 | For a call that `CheckedPackage::call` admits over a checked function of integer, rational, decimal or collection type, every completed outcome carries a value inside the checked type of the call node, and no outcome is an `InternalFault` with code `runtime_invariant`; each outcome is completed, undefined or a typed refusal. | Test (TC-3207) |
 | FR-096-AC-24 | For each package-read consumer in `fsl-package`, `fsl-replay`, `fsl-analyze` and `fsl-command`, an injected `HostAllocationFailed` after the reader admits the requested allocation ends as a host/internal failure whose message includes the stage and requested size; it produces no package refusal or package record and does not tell the user to raise a limit. The existing `body_incomplete` outcome and its closed record shape are unchanged. | Test |
 | FR-096-AC-25 | For each otherwise-unused source `record`, `tuple` or `union` declaration whose member type closure contains `Float32[...]` or `Float64[...]`, lowering and package emission succeed, and every generated occurrence required to emit its declared type metadata has a non-empty source-map region covering that declaration's name. The generated occurrence does not refuse as `UnlocatedOccurrence`. | Test (TC-1091) |
@@ -494,8 +493,8 @@ until that wiring lands.
   `checked_package`, IR-281): `CheckedPackageRefusal.path` is the RFC 6901
   pointer of the value the refusal concerns, absent for a refusal at no
   value; the `UnknownContractVersion` refusal carries the contract version
-  it read; and `CheckedPackageIncomplete` carries the pointer of the value
-  at which the charge failed, for every limit other than `Bytes`.
+  it read; and `CheckedPackageIncomplete` carries the pointer of the next
+  value whose discrete count is denied, for every limit other than `Bytes`.
 
 ## Open Questions
 
