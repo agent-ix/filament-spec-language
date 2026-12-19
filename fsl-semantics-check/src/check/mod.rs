@@ -75,6 +75,8 @@ pub use crate::value::node_path;
 mod clock_reference_tests;
 #[cfg(test)]
 mod document_admission_tests;
+#[cfg(test)]
+pub(crate) mod test_exact;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_owned_operation_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]

@@ -4,7 +4,10 @@
 //! constructors. Append-only; add a helper here only when no module already
 //! has it.
 
-use filament_exact::{Bounds, Identifier, NodeKey, PathSegment, Stop, StorageBudget};
+use filament_exact::{
+    Bounds, CarriedQuantityType, CollectionType, Identifier, Integer, MapType, NodeKey,
+    PathSegment, Rational, Stop, StorageBox, StorageBudget, ValueType,
+};
 
 use crate::check::exact_ops::Exact;
 use crate::check::stage_exec::StageExec;
@@ -46,4 +49,103 @@ pub(crate) fn node_key_of(
     ordinal: u64,
 ) -> Result<NodeKey, Stop> {
     NodeKey::construct(package.to_owned(), path, ordinal, bounds(), storage())
+}
+/// The collection type `collection`, formed under the roomy context.
+pub(crate) fn collection_of(collection: CollectionType) -> ValueType {
+    ValueType::collection(collection, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The option type over `payload`, formed under the roomy context.
+pub(crate) fn option_of(payload: ValueType) -> ValueType {
+    ValueType::option(payload, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The map type `map`, formed under the roomy context.
+pub(crate) fn map_of(map: MapType) -> ValueType {
+    ValueType::map(map, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The carried quantity type `quantity`, formed under the roomy context.
+pub(crate) fn carried_quantity_of(quantity: CarriedQuantityType) -> ValueType {
+    ValueType::carried_quantity(quantity, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// A copy of `value_type` under the roomy context.
+pub(crate) fn copied(value_type: &ValueType) -> ValueType {
+    value_type
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
+}
+
+/// The decimal text of `value`.
+pub(crate) fn integer_text(value: &Integer) -> String {
+    exact().text(value).expect("within the fixture limits")
+}
+
+/// The `numerator/denominator` text of `value`.
+pub(crate) fn rational_text(value: &Rational) -> String {
+    exact()
+        .rational_text(value)
+        .expect("within the fixture limits")
+}
+
+/// The integer `value` as a retained rational.
+pub(crate) fn rational(value: Integer) -> StorageBox<Rational> {
+    retained(
+        exact()
+            .of_integer(&value)
+            .expect("within the fixture limits"),
+    )
+}
+
+/// `value`, retained under the roomy context.
+pub(crate) fn retained<T>(value: T) -> StorageBox<T> {
+    exact().retain(value).expect("within the fixture limits")
+}
+
+/// The origin `(role, ordinal)`, admitted under the roomy context.
+pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let role = filament_exact::Role::construct(role.to_owned(), bounds(), storage())
+        .expect("an admissible fixture role");
+    filament_exact::Origin::construct(role, ordinal, bounds(), storage())
+        .expect("an admissible fixture origin")
+}
+
+/// The original declaration key `(package, node)`, admitted under the roomy
+/// context.
+pub(crate) fn original_key(package: &str, node: &str) -> filament_exact::OriginalDeclarationKey {
+    filament_exact::OriginalDeclarationKey::construct(
+        package.to_owned(),
+        node.to_owned(),
+        bounds(),
+        storage(),
+    )
+    .expect("an admissible fixture declaration key")
+}
+
+/// The effective id of `(package, node)` under `owner`, admitted under the
+/// roomy context.
+pub(crate) fn effective_id(
+    owner: Option<&filament_exact::EffectiveId>,
+    package: &str,
+    node: &str,
+) -> filament_exact::EffectiveId {
+    filament_exact::EffectiveId::construct(owner, original_key(package, node), bounds(), storage())
+        .expect("an admissible fixture effective id")
+}
+
+/// The closed type environment of `composites` and `object_types`, admitted
+/// under the roomy context.
+pub(crate) fn type_environment(
+    composites: impl IntoIterator<Item = filament_semantic_value::declaration::CompositeDeclaration>,
+    object_types: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
+) -> filament_semantic_value::declaration::TypeEnvironment {
+    filament_semantic_value::declaration::TypeEnvironment::bounded(
+        composites,
+        object_types,
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        bounds(),
+        storage(),
+    )
+    .expect("an admissible fixture type environment")
 }
