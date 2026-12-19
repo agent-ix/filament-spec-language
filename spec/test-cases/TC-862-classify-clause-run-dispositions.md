@@ -23,7 +23,8 @@ Scope: FR-342-AC-1 to FR-342-AC-5.
 2. Run a `Clause` selection naming `Absent`; a `Function` selection of a
    function returning `Integer`; dangling-parent; a `Function` selection
    of `sameIdentity` with an argument named `c`.
-3. Run incomplete-population; run evaluation with a caller value or storage
+3. Run incomplete-population; build argument admission stops carrying
+   cancellation with each cause; run evaluation with a caller value or storage
    bound below its need; build a `Compile` disposition holding a check refusal
    whose type admission reached a ceiling.
 4. Build `UnknownLanguage`, `Admit(Fault)` and
@@ -38,7 +39,9 @@ tests `#[trace("TC-862", "FR-342-AC-n")]`.
 - Step 1: `admitted`/`evaluate`; `refused`/`evaluate`; `refused`/`evaluate`.
 - Step 2: `absent`/`select`; `refused`/`select`; `refused`/`admit`;
   `refused`/`admit`.
-- Step 3: `incomplete`/`admit` naming `incomplete_population`/`incomplete-scope`; `incomplete`/`evaluate`
+- Step 3: `incomplete`/`admit` naming `incomplete_population`/`incomplete-scope`;
+  `incomplete`/`admit` naming `cancelled` and the observed `requested` or
+  `deadline` cause; `incomplete`/`evaluate`
   preserving the common stop record's setting, bound and needed amount;
   `incomplete`/`compile` naming the ceiling's setting and bound.
 - Step 4: `tool failure`, four times.
