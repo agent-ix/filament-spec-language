@@ -13,13 +13,13 @@
 //! evaluation `run_clause`'s `Clause` selection runs (FR-109) -- and
 //! settles an FR-072 result on the envelope's arm.
 
-use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_certificate_check::execute::refusal::causes::ClauseIdentityMismatch;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::temporal::StateClauseKind;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_certificate_check::execute::refusal::causes::ClauseIdentityMismatch;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -28,31 +28,30 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::implements;
 
+use super::ClauseDisposition;
 use super::{check_clause_admitted, ClauseCheck, CompiledRun};
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::source::Source;
 use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::identity::DefinitionSourceRef;
+use fsl_replay_base::result::StateClauseCounterexample;
+use fsl_replay_base::result::{
+    EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, SeparatingWitnessRecord,
+    WitnessArmResult, WitnessCheck, WitnessFailure,
+};
+use fsl_replay_base::target::{ReplayEntry, TargetMember};
+use fsl_replay_base::witness::EnvelopeSource;
+use fsl_replay_base::witness::WitnessEnvelope;
+use fsl_replay_certificate_check::execute::recompile::{request_limits, Recompiled};
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use fsl_replay_certificate_check::request::ReplayRequest;
+use fsl_replay_engine::compile_entry::recompile;
 use fsl_replay_engine::execute::{
     check_envelope_target, clone_witness_with_funding, consumed, separate,
     separating_records_equal_with_funding, settle_separation, wrong_target,
 };
-use fsl_replay_engine::compile_entry::recompile;
-use fsl_replay_certificate_check::execute::recompile::{request_limits, Recompiled};
-use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
-use fsl_replay_base::identity::DefinitionSourceRef;
-use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_base::result::{
-    EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
-    SeparatingWitnessRecord, WitnessArmResult, WitnessCheck,
-    WitnessFailure,
-};
 use fsl_replay_spine::spine::{CallOutcome, CallValue};
-use super::ClauseDisposition;
-use fsl_replay_base::target::{ReplayEntry, TargetMember};
-use fsl_replay_base::result::StateClauseCounterexample;
-use fsl_replay_base::witness::EnvelopeSource;
-use fsl_replay_base::witness::WitnessEnvelope;
-use filament_semantic_value::catalog::Category;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_foundation::source::Source;
 
 /// FR-122 Outputs: an FR-072 result on the envelope's arm, with the
 /// identities the replay kept: the source unit's reference, the
@@ -440,6 +439,7 @@ pub(crate) fn prepare_state_clause(
         input: payload.observation.clone(),
     };
     let run = CompiledRun {
+        cancel: None,
         consequent_limits: None,
         packages,
         model_limits: limits.spine.model,

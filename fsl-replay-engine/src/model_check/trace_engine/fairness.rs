@@ -78,13 +78,17 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
     payload: &TemporalCounterexample<S::TransitionId>,
     positions: &[Position<S::State>],
     lasso: Lasso,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Result<LoopStates<S::TransitionId>, ExpansionStop>, ReplayRefusal> {
     let mut states = Vec::new();
     if lasso.terminal_stutter {
         return Ok(Ok(states));
     }
     for (position, step) in positions.iter().zip(&payload.prefix).skip(lasso.entry) {
-        let expansion = match expand(system, &position.state)? {
+        super::cancellation_checkpoint(Some(cancel))?;
+        let expanded = expand(system, &position.state);
+        super::cancellation_checkpoint(Some(cancel))?;
+        let expansion = match expanded? {
             Ok(expansion) => expansion,
             Err(stop) => return Ok(Err(stop)),
         };
@@ -105,6 +109,7 @@ pub(super) fn unfair_constraint(
     states: &[LoopState],
     lasso: Lasso,
     fairness: &[FairnessConstraint],
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<FairnessConstraint>, ReplayRefusal> {
     let mut numbered: BTreeMap<ModelTransition, Identity> = BTreeMap::new();
     let mut number = |transition: &ModelTransition| {
@@ -118,6 +123,7 @@ pub(super) fn unfair_constraint(
         steps.push(LoopStep::new([], EdgeLabel::Stutter));
     }
     for state in states {
+        super::cancellation_checkpoint(Some(cancel))?;
         let enabled: Vec<Identity> = state.enabled.iter().map(&mut number).collect();
         let label = match &state.taken {
             Some(taken) => EdgeLabel::Transition(number(taken)),
@@ -129,6 +135,7 @@ pub(super) fn unfair_constraint(
     let mut constraints = Vec::new();
     let mut authored = Vec::new();
     for constraint in fairness {
+        super::cancellation_checkpoint(Some(cancel))?;
         let strength = Strength::from(constraint.kind());
         let operation = constraint.operation();
         let text = system
@@ -152,7 +159,9 @@ pub(super) fn unfair_constraint(
             }
         }
     }
-    match check_loop(&steps, &constraints) {
+    let checked = check_loop(&steps, &constraints);
+    super::cancellation_checkpoint(Some(cancel))?;
+    match checked {
         Ok(LassoFairness::Fair) => Ok(None),
         Ok(LassoFairness::Unfair { constraint }) => authored
             .get(constraint)

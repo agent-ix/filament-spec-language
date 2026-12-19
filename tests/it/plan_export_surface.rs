@@ -2040,19 +2040,15 @@ fn hybrid_plan_reports_grid_exhaustion_after_unproved_candidates() {
 fn hybrid_plan_observes_the_request_deadline_before_search() {
     let mut member = tank_member(Some(rational("1", "1")));
     member["deadline_ms"] = json!(0);
-    let (_, value) = run_with_providers(
+    let (exit, value) = run_with_providers(
         &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
         member,
         reference_hybrid_providers(),
     );
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"],
-        json!({"type": "cancelled", "source": "deadline"}),
-        "{value}"
-    );
-    assert_eq!(value["synthesis"]["explored"]["states"], 0, "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 0, "{value}");
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("deadline"), "{value}");
+    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// FR-1021-AC-2, FSpec FR-805-AC-8 and AC-6: `dwell_grid` is an exact
@@ -2418,7 +2414,10 @@ fn timed_plans_carry_exact_delays() {
 #[test]
 #[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
 fn timed_objectives_admit_only_supported_continuous_extrema() {
-    for objective in ["minimize Reach.elapsed * Reach.elapsed", "maximize Reach.elapsed"] {
+    for objective in [
+        "minimize Reach.elapsed * Reach.elapsed",
+        "maximize Reach.elapsed",
+    ] {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
@@ -2466,16 +2465,20 @@ fn a_dense_affine_objective_keeps_its_own_proved_bound() {
         assert_eq!(outcome["status"], status, "{document}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
         assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
-        assert_eq!(outcome["objective"]["value"]["numerator"], value, "{document}");
-        assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], delay, "{document}");
+        assert_eq!(
+            outcome["objective"]["value"]["numerator"], value,
+            "{document}"
+        );
+        assert_eq!(
+            outcome["plan"]["steps"][0]["delay"]["numerator"], delay,
+            "{document}"
+        );
         if status == "feasible" {
             assert_eq!(outcome["bound"]["value"]["numerator"], "4", "{document}");
             assert_eq!(outcome["bound"]["attained"], false, "{document}");
         }
     }
 }
-
-
 
 /// Native delay eligibility starts at two seconds, but the authored goal
 /// is false there. Both plan owners must search the later goal cells.
@@ -2555,7 +2558,6 @@ fn a_probabilistic_plan_cannot_schedule_only_its_enabled_draws() {
     assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
     assert!(outcome["plan"].is_null(), "{document}");
 }
-
 
 /// Every stochastic outcome advances the original policy after preparation;
 /// native replay and the independent closure checker keep that same rule.

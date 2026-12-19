@@ -603,6 +603,7 @@ pub fn analyze(
             cancel,
             certification: request.certification,
             source_read: None,
+            checkpoint: &|_| None,
         },
     )
 }
@@ -665,6 +666,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         cancel,
         certification,
         source_read,
+        checkpoint,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
@@ -847,13 +849,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
-        let mut settled = super::analyze_items_with_diagnostics(
+        let mut settled = super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
             items,
             cancel,
             certification,
             limits.diagnostics,
             &mut output_admission,
+            checkpoint,
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
@@ -975,6 +978,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
+    pub(crate) checkpoint: super::ItemCheckpoint<'a>,
     /// The original acquisition when document reduction admission needed it
     /// before negotiation; no reader or allowance is restarted for execution.
     pub(crate) source_read: Option<(

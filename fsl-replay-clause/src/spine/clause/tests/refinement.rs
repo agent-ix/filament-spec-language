@@ -917,12 +917,11 @@ fn an_incomplete_population_is_incomplete_at_admit() {
     assert!(classified.classification.limits().is_empty());
 }
 
-/// FR-342: a cancelled argument refusal reads as the table's `refused`,
-/// carrying the `cancelled` code.
-#[trace("TC-862", "FR-342-AC-2")]
+/// A cancelled argument admission establishes no refinement verdict.
+#[trace("TC-862", "FR-342-AC-3")]
 #[test]
-fn a_cancelled_argument_refusal_is_refused_at_admit() {
-    let report = ClauseRunReport {
+fn a_cancelled_argument_refusal_is_incomplete_at_admit() {
+    let mut report = ClauseRunReport {
         binding: None,
         usage: Default::default(),
         basis: fsl_replay_base::proof_result::SettlementBasis::Unavailable,
@@ -940,11 +939,18 @@ fn a_cancelled_argument_refusal_is_refused_at_admit() {
             filament_exact::CancelCause::Requested,
         ))),
     };
-    let classified = assert_run(&report, RefinementClass::Refused, ClauseRunStage::Admit);
-    assert_eq!(
-        classified.classification.causes,
-        [cause(Code::Cancelled, None)]
-    );
+    for (source, label) in [
+        (filament_exact::CancelCause::Requested, "requested"),
+        (filament_exact::CancelCause::Deadline, "deadline"),
+    ] {
+        report.disposition =
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(source)));
+        let classified = assert_run(&report, RefinementClass::Incomplete, ClauseRunStage::Admit);
+        assert_eq!(
+            classified.classification.causes,
+            [cause(Code::Cancelled, Some(label))]
+        );
+    }
 }
 
 /// FR-341 rules 3 and 4: the caller's model budget denied at S3 is
