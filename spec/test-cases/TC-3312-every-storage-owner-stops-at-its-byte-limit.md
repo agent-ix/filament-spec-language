@@ -24,10 +24,12 @@ FR-255-AC-77 and FR-255-AC-78.
    defaults; override each in turn and confirm no other setting changes.
 2. Check a certificate whose retained data needs one byte more than
    `storage.checker_bytes`, then exactly the bound; drop the checker and read
-   the reserved total.
+   the reserved total. Settle an analysis item whose readmission replay
+   stops at `storage.checker_bytes`.
 3. Run a model check with the truth cache bound to 0, to one entry, and to the
    default; compare answers; raise cancellation while only cache hits serve
-   the run.
+   the run. Build two model systems from one run input bound to one cache
+   owner.
 4. Evaluate a deep pending list and a large-leaf list under
    `storage.session_bytes` one byte below and exactly at the need.
 5. Build collections from large leaves and from high-duplicate-rate input
@@ -44,9 +46,11 @@ Tag the tests `#[trace("TC-3312", "FR-255-AC-73")]` through
   override changes only its own setting.
 - Step 2: one byte below the need returns a `storage-limit` stop naming
   `storage.checker_bytes`, the bound and the needed bytes; exactly the bound
-  succeeds; the reserved total is 0 after the drop.
+  succeeds; the reserved total is 0 after the drop. The item settles
+  `incomplete` with `limit-reached`, limit `checker_bytes`, setting
+  `storage.checker_bytes` and the bound, not a request refusal.
 - Step 3: the answers are equal for every cache bound with no stop; the
-  cancelled run stops as `cancelled`.
+  cancelled run stops as `cancelled`. Both systems report the one owner.
 - Steps 4 and 5: below the need a `storage-limit` stop names
   `storage.session_bytes` or `storage.builder_bytes` with bound and needed
   bytes; at the need the run completes with the same distinct result.
