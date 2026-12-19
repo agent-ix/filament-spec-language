@@ -320,6 +320,17 @@ pub struct RequirementResults {
     pub registry: Vec<fsl_analyze::analyze::document::RegistryEntry>,
 }
 
+/// The settled requirement records retained by a call stopped before its
+/// value was published. The call's failure remains the existing spine refusal.
+#[derive(Debug)]
+pub struct CancelledCallRequirements {
+    refusal: fsl_replay::spine::RunRefusal,
+    results: RequirementResults,
+    entries: Vec<serde_json::Value>,
+    registry: serde_json::Value,
+    category: filament_semantic_value::catalog::Category,
+}
+
 /// Successful compilation with the core's document and exact emitted bytes.
 pub struct CompileOutcome {
     artifact: CompileArtifact,
@@ -1486,6 +1497,10 @@ pub enum RunCause {
     /// FR-100: the spine run entry refused, at its own stage and cause code.
     #[error("{0}")]
     SpineRun(Box<fsl_replay::spine::RunRefusal>),
+    /// FR-276 and FR-963: a call stopped at publication, with the already
+    /// settled requirement items retained beside its typed cancellation.
+    #[error("{}", .0.refusal)]
+    CancelledCallRequirements(Box<CancelledCallRequirements>),
     /// FR-620: a `native-analyze/1` request member is unknown, forbidden,
     /// mistyped or inconsistent, or a document of another format was
     /// handed to the analyze reader or an analyze document to another
@@ -2118,6 +2133,14 @@ impl RunError {
     pub fn sources(&self) -> &crate::Sources {
         &self.sources
     }
+
+    /// Settled requirement items retained when the call's publication stopped.
+    pub fn requirements(&self) -> Option<&RequirementResults> {
+        match &self.cause {
+            RunCause::CancelledCallRequirements(retained) => Some(&retained.results),
+            _ => None,
+        }
+    }
     /// The cause's ADR-013 O-16 category (FR-285).
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         self.cause.category()
@@ -2210,6 +2233,14 @@ impl RunError {
             )
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
+            RunCause::CancelledCallRequirements(retained) => {
+                OutcomeDocument::from_run_refusal(operation, &retained.refusal)
+                    .with_requirement_items(
+                        retained.category,
+                        retained.entries.clone(),
+                        retained.registry.clone(),
+                    )
+            }
             RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
             RunCause::RecordingResultRead(error) => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![

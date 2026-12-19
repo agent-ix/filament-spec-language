@@ -795,6 +795,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
         RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
+        RunCause::CancelledCallRequirements(retained) => {
+            compile::run_failure_details(&retained.refusal)
+        }
     };
     let details = match (&error.recording_retained, details) {
         (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
@@ -852,6 +855,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => {
                 refusal.execution_cause()
             }
+            RunCause::CancelledCallRequirements(retained) => retained.refusal.execution_cause(),
             RunCause::SpineRun(refusal) => match refusal.as_ref() {
                 fsl_replay::spine::RunRefusal::Unsupported(_)
                 | fsl_replay::spine::RunRefusal::PrepareLimit(_)
@@ -1444,18 +1448,17 @@ pub(super) fn spine_run_result(
 /// call also settled requirement items, retain those already-decided records
 /// and their registry rather than discarding the settled analysis.
 pub(super) fn cancelled_run_publication(
-    mut result: RunResult,
+    result: RunResult,
     cause: filament_exact::CancelCause,
 ) -> super::Result<RunResult> {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::spine::RunRefusal;
-    use fsl_replay::{Operation, OutcomeDocument};
 
     let refusal = RunRefusal::Cancelled(cause);
-    let Some(requirements) = result.requirements.as_ref() else {
+    let Some(requirements) = result.requirements else {
         return Err(RunCause::SpineRun(Box::new(refusal)));
     };
-    let document = result.value.0.ordinary_mut();
+    let document = result.value.as_value();
     let entries = document["requirements"]
         .as_array()
         .cloned()
@@ -1476,13 +1479,15 @@ pub(super) fn cancelled_run_publication(
         .map(|record| record.value().category())
         .find(|category| category.exit_code() == exit_code)
         .unwrap_or(Category::Incomplete);
-    document["outcome"] = serde_json::json!({"kind":"incomplete", "code":"cancelled", "cause":super::cancel_cause_name(cause)});
-    result.exit_code = exit_code;
-    result.outcome = Some(
-        OutcomeDocument::from_run_refusal(Operation::Execute, &refusal)
-            .with_requirement_items(category, entries, registry),
-    );
-    Ok(result)
+    Err(RunCause::CancelledCallRequirements(Box::new(
+        super::CancelledCallRequirements {
+            refusal,
+            results: requirements,
+            entries,
+            registry,
+            category,
+        },
+    )))
 }
 
 #[implements("FR-100-AC-27")]

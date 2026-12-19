@@ -217,6 +217,7 @@ impl RunCause {
             Self::ExtensionCatalog(_) => Code::InvalidPackage,
             Self::UnknownExtensionCapability(_) => Code::UnknownRequiredFeature,
             Self::SpineRun(refusal) => refusal.code(),
+            Self::CancelledCallRequirements(retained) => retained.refusal.code(),
             Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
             Self::TemporalCorrection(_) => Code::InvalidRuntimeInput,
             Self::AnalyzeRequest { .. } | Self::ProveRequest { .. } => Code::InvalidRequest,
@@ -320,6 +321,7 @@ impl RunCause {
                 _ => self.code().category(),
             },
             Self::SpineRun(refusal) => refusal.category(),
+            Self::CancelledCallRequirements(retained) => retained.category,
             // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
             Self::PackageReadLimit {
                 plan_request: true, ..
