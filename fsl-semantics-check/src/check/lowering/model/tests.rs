@@ -2215,11 +2215,11 @@ mod quantities {
                 .expect("ordered bounds"),
             rounding: RoundingMode::Exact,
         };
-        let exact = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
+        let exact_integer = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             unit.clone(),
             integer_carrier,
         ));
-        let same = copied(&exact);
+        let same = copied(&exact_integer);
         let rounded = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             unit,
             QuantityCarrier::Integer {
@@ -2270,7 +2270,7 @@ mod quantities {
                 QuantityCarrier::Rational(rational_domain),
             ));
         let (keys, graph) = lower(&[], units(), |lowering| {
-            [&exact, &same, &rounded, &decimal, &rational, &same_rational].map(|value_type| {
+            [&exact_integer, &same, &rounded, &decimal, &rational, &same_rational].map(|value_type| {
                 lowering
                     .type_node(value_type, &generated_location())
                     .expect("the carried quantity type lowers")
