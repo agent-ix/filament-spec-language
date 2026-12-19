@@ -8,7 +8,7 @@ use filament_contract_model::{
     BoundedDomainForm, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, ClaimForm, ModelForm,
     SelectedExactIdentity,
 };
-use filament_exact::{IntegerInterval, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionOwner;
 use std::cell::RefCell;
@@ -371,8 +371,14 @@ impl BarePackage<'_> {
                     _ => Err(malformed()),
                 }
             };
-            let domain =
-                IntegerInterval::new(bound("min")?, bound("max")?).map_err(|_| malformed())?;
+            let domain = crate::exact::interval(
+                bound("min")?,
+                bound("max")?,
+                caller.bounds(),
+                caller.storage_budget(),
+            )
+            .map_err(|stop| caller.stop(stop))?
+            .ok_or_else(malformed)?;
             let candidate = caller.key(graph, candidate_id)?;
             let satisfies_key = caller.key(graph, satisfies_id)?;
             let project =
@@ -400,7 +406,8 @@ impl BarePackage<'_> {
             };
             let record = world
                 .types()
-                .composite(caller.copy_key(record)?)
+                .composite(record, caller.bounds(), caller.storage_budget())
+                .map_err(|stop| caller.stop(stop))?
                 .ok_or_else(malformed)?;
             if !matches!(record.shape(), CompositeShape::Record(_)) {
                 return Err(malformed());
