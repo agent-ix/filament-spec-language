@@ -22,8 +22,8 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_stacker = "0.1.11"
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "35894215325b3e02a33f96df194836219c3e19fd", features = ["json-object"] }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "c57d072c7628ab46d50c5753d0c0f5f7040ec674", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec", features = ["json-object"] }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "1e8455b434a3049c6fd687530eec47ce26dc645c", default-features = false }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
 filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7004ebeaa9344fb22b02cfce5d9224608931e" }
@@ -44,7 +44,7 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "4b5ea0866de3f6
 # IR-owned staged identity, operation-member, and model-enum witness joins.
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "421ceaceda3b1cec12d7fe3976a79387a87c7bc8" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "899f633dd0a39721655f3af380083752f9006cd5" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "55b2180dbcd064b9ce0073d7a12970f525d33828" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
 # extraction frontend's lowering and the semantic IR; the integration tests lift
 # fixtures through the frontend (`tests/support/lift_document.rs`).
@@ -142,7 +142,7 @@ serde_json_canonicalizer = "0.3.2"
 # package no emitter produces. Only this dev-dependency enables it.
 fsl-package = { path = "fsl-package", features = ["test-support"] }
 filament-eval = { workspace = true }
-filament-eval-corpus = { workspace = true, features = ["charge-log"] }
+filament-eval-corpus = { workspace = true }
 # `fsl-semantics`' test-only fixtures and views (`ReaderAuthority::fixture`,
 # `DeclarationKey::fixture`, `check::family::fixtures`, ...) for this crate's
 # unit and integration tests. Only this dev-dependency may enable
@@ -177,10 +177,6 @@ serde_json = { version = "1.0.151", features = ["raw_value"] }
 # workspace path dependency, dev-only, so it adds no edge to any shipped
 # build (PR #300 review).
 xtask = { path = "xtask" }
-# The ordered charge log (`Meter::admitted_charges`) the
-# charge-sequence tests assert. A production meter keeps a count only; only
-# this dev-dependency enables `test-support`.
-filament-exact = { workspace = true, features = ["test-support"] }
 # TC-251's signature scanner (`tests/it/name_resolution_confinement.rs`)
 # walks a parameter/return type's own AST directly (an exact path-segment
 # match, `syn::visit::Visit`) rather than text-matching a `Debug`-formatted
