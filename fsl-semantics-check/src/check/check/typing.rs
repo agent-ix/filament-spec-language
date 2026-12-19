@@ -746,7 +746,7 @@ impl<'r> Callee<'r> {
         location: &Location,
     ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => Ok(application.parameter(index)),
+            Self::Value(application) => application.parameter(index, typer, location),
             Self::Union(member) => member
                 .parameter(index)
                 .map(|parameter| typer.copy_type(parameter, location))
@@ -764,7 +764,7 @@ impl<'r> Callee<'r> {
         location: &Location,
     ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => Ok(application.call_parameter(index)),
+            Self::Value(application) => application.call_parameter(index, typer, location),
             Self::Union(_) => self.parameter(index, typer, location),
         }
     }
@@ -783,9 +783,12 @@ impl<'r> Callee<'r> {
         arguments: Vec<NodeId>,
         argument_types: Vec<ValueType>,
         location: &Location,
+        typer: &Typer<'_>,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => application.finish(arguments, argument_types, location),
+            Self::Value(application) => {
+                application.finish(arguments, argument_types, location, typer)
+            }
             Self::Union(member) => Ok(member.finish(arguments, location)),
         }
     }
@@ -4078,7 +4081,7 @@ impl<'a> Typer<'a> {
                     }
                 }
                 application
-                    .finish(typed, argument_types, &location)
+                    .finish(typed, argument_types, &location, self)
                     .map(Step::Typed)
             }
         }

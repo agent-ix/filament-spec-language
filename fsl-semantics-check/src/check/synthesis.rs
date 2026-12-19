@@ -51,7 +51,7 @@ impl CheckedSynthesisClaim {
 }
 
 /// One synthesis declaration after its names and expressions pass S3.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedSynthesis {
     /// The declaration's position in the source synthesis list.
     pub(crate) source_index: usize,
@@ -447,7 +447,16 @@ pub(crate) fn check_forms(
                     })?;
             }
         }
-        if plan.is_none() && !synthesis_domain_converts(scope.types(), &domain, &grammar) {
+        let converts = plan.is_some()
+            || synthesis_domain_converts(
+                scope.types(),
+                &domain,
+                &grammar,
+                sealing_exec.bounds(),
+                sealing_exec.storage(),
+            )
+            .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?;
+        if !converts {
             return Err(vec![SemanticCheckRefusal::ill_typed(
                 &location,
                 IllTypedCause::TypeMismatch,
@@ -512,14 +521,26 @@ pub(crate) fn check_forms(
     Ok((checked, nodes_used))
 }
 
-/// Whether every candidate of the declared domain also fits the grammar type.
+/// Whether every candidate of the declared domain also fits the grammar type,
+/// compared under `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The kernel stop of a comparison.
 #[implements("FSpec-FR-194-AC-9")]
 pub fn synthesis_domain_converts(
     types: &TypeEnvironment,
     domain: &ValueType,
     grammar: &ValueType,
-) -> bool {
-    super::refinement::conforms(types, domain, grammar)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
+    super::refinement::conforms(
+        types,
+        domain,
+        grammar,
+        super::exact_ops::Exact::new(bounds, storage),
+    )
 }
 
 /// Resolve source random declarations to operation parameter positions before
