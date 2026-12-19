@@ -18,7 +18,8 @@ use filament_checked::model::refinement::{
     CheckedPopulationUse, CheckedRefinement, CheckedRow, CheckedStepTarget, PopulationValue,
 };
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, NodeKey, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, Integer, NodeKey, Stop,
+    StorageBudget, ValueType,
 };
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::selection::AuthoredProfileSelection;
@@ -29,6 +30,7 @@ use crate::check::refinement::{
     KeyedClassCatalog, KeyedRefinementRows, RefinementClassCatalog, RefinementFairness,
     RefinementStepSource, RowRoots,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::step_simulation::StepSimulationEntry;
 use crate::check::{AbstractSide, AbstractStepClass, RefinementCause, RefinementRefusal};
 
@@ -297,40 +299,59 @@ pub fn is_step_for_step(refinement: &CheckedRefinement, concrete_time_is_dense: 
 
 /// The row value's type once the population's universe has `size` objects,
 /// or `None` when that bound is not representable.
-pub fn admitted_population_type(used: &CheckedPopulationUse, size: u64) -> Option<ValueType> {
+///
+/// # Errors
+///
+/// The stop of building the type under `bounds` and `storage`.
+pub fn admitted_population_type(
+    used: &CheckedPopulationUse,
+    size: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ValueType>, Stop> {
+    let exact = Exact::new(bounds, storage);
     let count = Integer::from(size);
-    match used.value() {
-        PopulationValue::Objects => Some(ValueType::collection(CollectionType::new(
-            CollectionKind::Set,
-            ValueType::Reference(used.member().clone()),
-            Some(CardinalityBound::new(0, size).ok()?),
-        ))),
-        PopulationValue::Count => Some(ValueType::Int(
-            IntegerInterval::new(Integer::zero(), count).ok()?,
-        )),
-        PopulationValue::Sum { summand } => {
-            let lower = summand.lower().mul(&count);
-            let upper = summand.upper().mul(&count);
-            let zero = Integer::zero();
-            Some(ValueType::Int(
-                IntegerInterval::new(
-                    if lower < zero { lower } else { zero.clone() },
-                    if upper > zero { upper } else { zero },
-                )
-                .ok()?,
-            ))
+    Ok(Some(match used.value() {
+        PopulationValue::Objects => {
+            let Ok(bound) = CardinalityBound::new(0, size) else {
+                return Ok(None);
+            };
+            ValueType::collection(
+                CollectionType::new(
+                    CollectionKind::Set,
+                    ValueType::Reference(used.member().clone()),
+                    Some(bound),
+                ),
+                bounds,
+                storage,
+            )?
         }
-    }
+        PopulationValue::Count => ValueType::Int(exact.interval(Integer::zero(), count)?),
+        PopulationValue::Sum { summand } => {
+            let lower = exact.mul(summand.lower(), &count)?;
+            let upper = exact.mul(summand.upper(), &count)?;
+            let zero = Integer::zero();
+            ValueType::Int(exact.interval(
+                if lower < zero { lower } else { Integer::zero() },
+                if upper > zero { upper } else { zero },
+            )?)
+        }
+    }))
 }
 
 /// Whether the row's value fits the type it is used as when the population
 /// has `size` objects.
-fn fits_at(used: &CheckedPopulationUse, size: u64) -> bool {
-    let Some(actual) = admitted_population_type(used, size) else {
-        return false;
+fn fits_at(
+    used: &CheckedPopulationUse,
+    size: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    let Some(actual) = admitted_population_type(used, size, bounds, storage)? else {
+        return Ok(false);
     };
     let required = used.required();
-    match (&actual, required) {
+    Ok(match (&actual, required) {
         (ValueType::Int(_), ValueType::Integer) => true,
         (ValueType::Int(source), ValueType::Int(target)) => {
             target.lower() <= source.lower() && source.upper() <= target.upper()
@@ -349,7 +370,7 @@ fn fits_at(used: &CheckedPopulationUse, size: u64) -> bool {
                 }
         }
         _ => actual == *required,
-    }
+    })
 }
 
 /// FR-139: checks the bounds that depend on a population's universe size,
@@ -362,12 +383,15 @@ fn fits_at(used: &CheckedPopulationUse, size: u64) -> bool {
 ///
 /// # Errors
 ///
-/// Every refusal, in row order.
+/// The stop of building a row's admitted type under `bounds` and `storage`;
+/// otherwise every refusal, in row order, in the inner result.
 pub fn admit_universes(
     refinement: &CheckedRefinement,
     facts: &RefinementFacts,
     universes: &BTreeMap<DeclarationKey, u64>,
-) -> Result<(), Vec<RefinementRefusal>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<(), Vec<RefinementRefusal>>, Stop> {
     // Fields and step rows only: a history update's population uses are not
     // universe-bounded.
     let history_rows: usize = refinement
@@ -386,7 +410,7 @@ pub fn admit_universes(
                     name: used.population().to_owned(),
                     held_by: None,
                 },
-                Some(size) if fits_at(used, *size) => continue,
+                Some(size) if fits_at(used, *size, bounds, storage)? => continue,
                 Some(size) => RefinementCause::PopulationBound {
                     row: used.row().to_owned(),
                     population: used.population().to_owned(),
@@ -401,8 +425,8 @@ pub fn admit_universes(
         }
     }
     if refusals.is_empty() {
-        Ok(())
+        Ok(Ok(()))
     } else {
-        Err(refusals)
+        Ok(Err(refusals))
     }
 }

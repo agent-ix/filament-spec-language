@@ -410,7 +410,7 @@ impl TypeFormError {
             }
             TypeFormFault::UnitIdentity(cause) => CheckCause::Identity(cause),
             TypeFormFault::Stopped(stop) => {
-                return super::stage_exec::stop_refusal(location, &stop, "type-form");
+                return super::stage_exec::stop_refusal(location, &stop);
             }
             TypeFormFault::Malformed
             | TypeFormFault::EmptyInterval
