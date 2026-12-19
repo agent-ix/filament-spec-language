@@ -320,7 +320,7 @@ pub fn reference_of(
                 other => ValueWireError::Stopped(other),
             }
         })?;
-    Ok(refined(
+    refined(
         ObjectReference::construct(
             universe,
             keys.object_type(object_type, "type")?,
@@ -329,7 +329,7 @@ pub fn reference_of(
             limits.storage,
         ),
         "reference",
-    )?)
+    )
 }
 
 /// A canonical decimal integer.
@@ -396,15 +396,6 @@ impl RationalWire {
 enum UnitDomainWire {
     Declared,
     Compound,
-}
-
-impl UnitDomainWire {
-    fn of(self) -> UnitDomain {
-        match self {
-            Self::Declared => UnitDomain::Declared,
-            Self::Compound => UnitDomain::Compound,
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, FixedShape)]
@@ -1753,14 +1744,19 @@ pub fn decode_element(
 #[cfg(test)]
 mod membership_tests {
     use super::*;
-    use filament_semantic_value::declaration::EnvironmentFailure;
+    use filament_semantic_value::declaration::{
+        EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
+    };
     /// A storage failure in a membership answer is reported as the storage
     /// failure, not read as a value outside its type; a `false` before it
     /// stops the walk first, as the `all` it replaces did.
     #[test]
     fn storage_failure_is_not_a_false_membership_answer() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        let failure = EnvironmentFailure::Allocation(StorageRequest::new(4, StorageUnit::Bytes));
+        let failure = EnvironmentFailure::Limit(EnvironmentLimit::new(
+            EnvironmentLimitKind::AncestorSteps,
+            4,
+            5,
+        ));
         let storage = || {
             Err(ValueWireError::Storage {
                 member: "slots",

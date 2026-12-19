@@ -270,7 +270,7 @@ impl DebugWith for PackageSourceMap {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 let mut map = f.debug_map();
                 let mut nodes: Vec<_> = self.0.entries.iter().collect();
-                nodes.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+                nodes.sort_unstable_by_key(|(key, _)| *key);
                 for (_, occurrences) in nodes {
                     for (key, regions) in occurrences.values() {
                         let at = (
@@ -417,7 +417,7 @@ impl PackageSourceMap {
 mod tests {
     use alloc::string::ToString;
     use alloc::{vec, vec::Vec};
-    use filament_exact::{PathSegment, Role};
+    use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -431,12 +431,12 @@ mod tests {
     }
 
     fn node(value: u8) -> NodeKey {
-        NodeKey::new("test", vec![PathSegment::Text(value.to_string())], 0)
+        crate::test_context::node_key("test", vec![PathSegment::Text(value.to_string())], 0)
             .expect("test node has a valid structural identity")
     }
 
     fn key(node: u8, role: &str, ordinal: u64) -> OccurrenceKey {
-        OccurrenceKey::new(self::node(node), Origin::new(Role::new(role), ordinal))
+        OccurrenceKey::new(self::node(node), crate::test_context::origin(role, ordinal))
     }
 
     /// A region's equality is lexical over (authority, identity, start,
@@ -486,21 +486,21 @@ mod tests {
         assert_eq!(key(1, "expression", 0), key(1, "expression", 0));
         assert_ne!(key(1, "expression", 0), key(2, "expression", 0));
         let same_path_other_package =
-            NodeKey::new("other", vec![PathSegment::Text("1".into())], 0).unwrap();
+            crate::test_context::node_key("other", vec![PathSegment::Text("1".into())], 0).unwrap();
         assert_ne!(
             key(1, "expression", 0),
             OccurrenceKey::new(
                 same_path_other_package,
-                Origin::new(Role::new("expression"), 0)
+                crate::test_context::origin("expression", 0)
             )
         );
         let same_path_other_ordinal =
-            NodeKey::new("test", vec![PathSegment::Text("1".into())], 1).unwrap();
+            crate::test_context::node_key("test", vec![PathSegment::Text("1".into())], 1).unwrap();
         assert_ne!(
             key(1, "expression", 0),
             OccurrenceKey::new(
                 same_path_other_ordinal,
-                Origin::new(Role::new("expression"), 0)
+                crate::test_context::origin("expression", 0)
             )
         );
         assert_ne!(key(1, "expression", 0), key(1, "type", 0));
@@ -559,7 +559,10 @@ mod tests {
     fn a_location_resolves_or_refuses_by_cause() {
         let map = map();
         let location = |node: u8, role: &str, ordinal| {
-            Location::new(self::node(node), Origin::new(Role::new(role), ordinal))
+            crate::test_context::location(
+                self::node(node),
+                crate::test_context::origin(role, ordinal),
+            )
         };
         assert_eq!(
             map.resolve(&location(2, "type", 0)),
@@ -614,14 +617,16 @@ mod tests {
     /// A source map of `depth` occurrences whose nodes nest one in the next
     /// (a sum's operand chain), and the byte count of its debug output.
     fn chain_debug(depth: u64) -> (PackageSourceMap, usize) {
-        let mut node = NodeKey::new("pkg", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        let mut node =
+            crate::test_context::node_key("pkg", vec![PathSegment::Text("leaf".into())], 0)
+                .unwrap();
         let mut entries = Vec::new();
         for level in 0..depth {
             entries.push((
-                OccurrenceKey::new(node.clone(), Origin::new(Role::new("operand"), level)),
+                OccurrenceKey::new(node.clone(), crate::test_context::origin("operand", level)),
                 vec![region("a", level, level + 1)],
             ));
-            node = NodeKey::new(
+            node = crate::test_context::node_key(
                 "pkg",
                 vec![PathSegment::Text("add".into()), PathSegment::Node(node)],
                 level,
@@ -676,14 +681,14 @@ mod tests {
             alloc::format!("{map:?}"),
             alloc::format!(
                 "WithNodes {{ value: PackageSourceMap {{ entries: {{\
-                 (#0, Role(\"operand\"), 2): {}, \
-                 (#2, Role(\"operand\"), 0): {}, \
-                 (#1, Role(\"operand\"), 1): {}}} }}, \
-                 nodes: {{#0: pkg:[\"add\",#1,]:1, #1: pkg:[\"add\",#2,]:0, \
-                 #2: pkg:[\"leaf\",]:0}} }}",
+                 (#2, Role(\"operand\"), 2): {}, \
+                 (#1, Role(\"operand\"), 1): {}, \
+                 (#0, Role(\"operand\"), 0): {}}} }}, \
+                 nodes: {{#0: pkg:[\"leaf\",]:0, #1: pkg:[\"add\",#0,]:0, \
+                 #2: pkg:[\"add\",#1,]:1}} }}",
                 region(2),
-                region(0),
-                region(1)
+                region(1),
+                region(0)
             )
         );
     }

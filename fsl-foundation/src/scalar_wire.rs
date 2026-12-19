@@ -24,7 +24,7 @@ pub fn rational(
     storage: &StorageBudget,
 ) -> Result<Option<Rational>, Stop> {
     let (numerator, denominator) = rational_parts(text);
-    let mut integer = |text| match Integer::parse_canonical(text, bounds, storage) {
+    let integer = |text| match Integer::parse_canonical(text, bounds, storage) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(stop),

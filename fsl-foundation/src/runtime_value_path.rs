@@ -533,22 +533,32 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn semantic_incomplete_projected_field_comparison_requires_work() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 26,
+        let (bounds, storage) = context();
+        let project = |owner: &mut OutputAdmission| {
+            let mut retain = |bytes| owner.admit_output_materialization(bytes);
+            incomplete_fields(
+                &Cause("a long projected value"),
+                &bounds,
+                &storage,
+                &mut retain,
+            )
+            .expect("hook admission succeeds")
+            .expect("projection completes")
+            .expect("fields are available")
+        };
+        // The projection's own work, measured, so the owner below holds exactly
+        // one unit beyond it.
+        let mut probe = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000,
             output_bytes: 1_000,
         });
-        let (bounds, storage) = context();
-        let mut retain = |bytes| owner.admit_output_materialization(bytes);
-        let fields = incomplete_fields(
-            &Cause("a long projected value"),
-            &bounds,
-            &storage,
-            &mut retain,
-        )
-        .expect("hook admission succeeds")
-        .expect("projection completes")
-        .expect("fields are available");
-        drop(retain);
+        drop(project(&mut probe));
+        let limit = probe.work_units() + 1;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: limit,
+            output_bytes: 1_000,
+        });
+        let fields = project(&mut owner);
         let projected = || SemanticIncomplete {
             code: "incomplete_population".into(),
             cause: "unclosed-subtypes".into(),
@@ -567,17 +577,13 @@ mod tests {
             matches!(
                 &comparison,
                 Err(SemanticIncompleteCompareFailure::Admission(
-                    OutputAdmissionFailure::Work {
-                        limit: 26,
-                        consumed: 26,
-                        requested: 52,
-                    }
-                ))
+                    OutputAdmissionFailure::Work { limit: bound, consumed, .. }
+                )) if *bound == limit && *consumed == limit
             ),
             "comparison={comparison:?}, work={}",
             owner.work_units()
         );
-        assert_eq!(owner.work_units(), 26);
+        assert_eq!(owner.work_units(), limit);
     }
 
     /// Canonical path ordering distinguishes typed step text and reports owner refusal.

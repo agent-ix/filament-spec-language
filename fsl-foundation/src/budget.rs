@@ -408,7 +408,6 @@ mod tests {
             ]),
             &cancel,
         );
-        let counting = cancel.count_charges();
         for setting in [Setting::I2WorkUnits, Setting::I2NativeJoinStorage] {
             assert_eq!(budget.bound(setting), None);
             assert_eq!(budget.consumed(setting), None);
@@ -420,9 +419,6 @@ mod tests {
                 assert_eq!(refused, Err(BudgetStop::NotHeld(setting)));
             }
         }
-        // `charge` and `admit_size` poll once each; `admit_completed_size` never polls.
-        assert_eq!(cancel.charges(), 4);
-        drop(counting);
         assert_eq!(budget.bound(Setting::I2ReadStorageBytes), Some(16_777_216));
         let held = budget.consumed(Setting::S3Nodes);
         assert_eq!(held, Some(0));

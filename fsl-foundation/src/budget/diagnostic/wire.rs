@@ -8,6 +8,9 @@ pub use transition::{identity_code, identity_details, transition_code, transitio
 mod native_limit_tests;
 
 #[cfg(test)]
+mod stopped_tests;
+
+#[cfg(test)]
 mod family_projection_tests;
 
 use ix_trace_rs::implements;
@@ -1635,6 +1638,3 @@ fn kernel_refusal_bytes<E>(
         | Refusal::CheckedInvariant { .. } => 0,
     })
 }
-
-#[cfg(test)]
-mod storage_tests;

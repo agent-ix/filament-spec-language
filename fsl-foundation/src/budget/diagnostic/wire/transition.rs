@@ -302,7 +302,7 @@ mod tests {
     use alloc::boxed::Box;
     use alloc::{string::ToString, vec, vec::Vec};
 
-    use filament_exact::{ScalarLimits, Undefined};
+    use filament_exact::Undefined;
     use filament_semantic_value::model_transition::ModelTransition;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
@@ -314,19 +314,7 @@ mod tests {
         DiagnosticGrant {
             retained_bytes: 0,
             max_candidates: 0,
-            scalar_limits: ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0,
-            },
+            scalar_limits: crate::budget::diagnostic::tests::limits(),
         }
     }
 

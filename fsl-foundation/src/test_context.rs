@@ -20,3 +20,30 @@ pub(crate) fn context() -> (Bounds, StorageBudget) {
     );
     (bounds, StorageBudget::new(StorageClass::Builder, 1 << 24))
 }
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use filament_exact::{Location, NodeKey, Origin, PathSegment, Role, Stop};
+
+/// A node key under the test limits, the way the removed unbounded `new` built it.
+pub(crate) fn node_key(
+    package: &str,
+    path: Vec<PathSegment>,
+    ordinal: u64,
+) -> Result<NodeKey, Stop> {
+    let (bounds, storage) = context();
+    NodeKey::construct(String::from(package), path, ordinal, &bounds, &storage)
+}
+
+/// An occurrence origin under the test limits.
+pub(crate) fn origin(role: &str, ordinal: u64) -> Origin {
+    let (bounds, storage) = context();
+    let role = Role::construct(String::from(role), &bounds, &storage).expect("test role");
+    Origin::construct(role, ordinal, &bounds, &storage).expect("test origin")
+}
+
+/// A location under the test limits.
+pub(crate) fn location(node: NodeKey, origin: Origin) -> Location {
+    let (bounds, storage) = context();
+    Location::construct(node, origin, &bounds, &storage).expect("test location")
+}

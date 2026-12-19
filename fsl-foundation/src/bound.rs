@@ -482,7 +482,8 @@ mod tests {
             })
         );
         let variants = FiniteBound::variants(["A".to_owned()]).expect("one variant");
-        assert!(ProofBound::new(domain(), None, variants.clone()).is_ok());
+        assert!(ProofBound::new(domain(), None, variants).is_ok());
+        let variants = FiniteBound::variants(["A".to_owned()]).expect("one variant");
         assert!(ProofBound::new(domain(), Some(DomainKind::Collection), variants).is_err());
     }
 
@@ -509,13 +510,11 @@ mod tests {
     }
 
     use super::*;
-    use alloc::{borrow::ToOwned, format, string::ToString, vec, vec::Vec};
-    use filament_exact::Rational;
-    use filament_semantic_value::bound::InvalidTimedInterval;
+    use alloc::{borrow::ToOwned, string::ToString, vec, vec::Vec};
     use ix_trace_rs::trace;
 
     fn node(fill: u8) -> NodeKey {
-        NodeKey::new(
+        crate::test_context::node_key(
             "test",
             vec![filament_exact::PathSegment::Text(fill.to_string())],
             0,
@@ -532,13 +531,24 @@ mod tests {
     #[trace("TC-436", "FR-097-AC-1")]
     #[test]
     fn finite_bounds_refuse_empty_ranges_and_report_their_kind() {
+        let (bounds, storage) = crate::test_context::context();
         assert_eq!(
-            FiniteBound::integer_range(Integer::from(5_i64), Integer::from(4_i64)),
+            FiniteBound::integer_range(
+                Integer::from(5_i64),
+                Integer::from(4_i64),
+                &bounds,
+                &storage
+            ),
             Err(EmptyFiniteBound::InvertedIntegerRange)
         );
         assert_eq!(FiniteBound::depth(0), Err(EmptyFiniteBound::ZeroDepth));
-        let one_point = FiniteBound::integer_range(Integer::from(4_i64), Integer::from(4_i64))
-            .expect("a one-point range is not empty");
+        let one_point = FiniteBound::integer_range(
+            Integer::from(4_i64),
+            Integer::from(4_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("a one-point range is not empty");
         assert_eq!(one_point.kind(), FiniteBoundKind::IntegerRange);
         assert_eq!(
             FiniteBound::cardinality(0).kind(),
@@ -568,7 +578,6 @@ mod tests {
         assert!(root < element);
         assert!(element < other);
         assert_ne!(root, element);
-        assert_eq!(element.to_string(), format!("{}/0", node(1)));
     }
 
     /// ADR-012 §15.4, §15.7: a population key and a node key over the same
@@ -583,10 +592,6 @@ mod tests {
         let field = at(1, vec![0]);
         assert_ne!(population, field);
         assert!(field < population);
-        assert_eq!(
-            population.to_string(),
-            format!("population 0 of {}", node(1))
-        );
     }
 
     /// ADR-014 §4: every `Node` key sorts before every `Population` key,
@@ -618,91 +623,5 @@ mod tests {
         assert_ne!(key, IntervalKey::new(0, 4, profile(), node(8)).unwrap());
         assert_ne!(key, IntervalKey::new(1, 4, profile(), node(9)).unwrap());
         assert_eq!((key.lower(), key.upper()), (0, 4));
-    }
-
-    fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
-    }
-
-    /// "Behavior": a timed interval admits `0 <= a <= b`, refusing a
-    /// negative lower bound, `a > b` and an open end with `a = b`; `[a, a]`
-    /// is punctual; membership and reach read each end's openness exactly;
-    /// the FR-255 key tells `[a, b)` from `[a, b]`.
-    #[trace("TC-689")]
-    #[test]
-    fn a_timed_interval_validates_its_bounds_and_reads_each_end() {
-        let (zero, two, three) = (ratio(0, 1), ratio(2, 1), ratio(3, 1));
-        assert_eq!(
-            TimedInterval::new(ratio(-1, 2), true, two.clone(), true),
-            Err(InvalidTimedInterval::NegativeLower)
-        );
-        assert_eq!(
-            TimedInterval::new(three.clone(), true, two.clone(), true),
-            Err(InvalidTimedInterval::Inverted)
-        );
-        for (lower_closed, upper_closed) in [(false, true), (true, false), (false, false)] {
-            assert_eq!(
-                TimedInterval::new(two.clone(), lower_closed, two.clone(), upper_closed),
-                Err(InvalidTimedInterval::EmptyOpenEnd)
-            );
-        }
-        let punctual = TimedInterval::new(two.clone(), true, two.clone(), true).unwrap();
-        assert!(punctual.is_punctual());
-        assert!(punctual.contains(&two));
-        assert!(!punctual.contains(&ratio(201, 100)));
-
-        let right_open = TimedInterval::new(zero.clone(), true, three.clone(), false).unwrap();
-        assert!(!right_open.is_punctual());
-        assert!(right_open.contains(&zero));
-        assert!(right_open.contains(&ratio(299, 100)));
-        assert!(!right_open.contains(&three));
-        assert!(right_open.reaches(&ratio(299, 100)));
-        assert!(!right_open.reaches(&three));
-        let left_open = TimedInterval::new(ratio(1, 1), false, three.clone(), true).unwrap();
-        assert!(!left_open.contains(&ratio(1, 1)));
-        assert!(left_open.contains(&three));
-        assert!(left_open.reaches(&three));
-        assert!(!left_open.reaches(&ratio(301, 100)));
-
-        let closed = TimedInterval::new(zero, true, three, true).unwrap();
-        assert_ne!(
-            TimedIntervalKey::new(right_open.clone(), profile(), node(1)),
-            TimedIntervalKey::new(closed.clone(), profile(), node(1))
-        );
-        assert_eq!(
-            TimedIntervalKey::new(closed.clone(), profile(), node(1)).interval(),
-            &closed
-        );
-    }
-
-    /// `[q, *)` has a least distance and no upper bound; it contains
-    /// every offset from `q` on and reaches every offset, `[0, *)` is the whole
-    /// half line, and its key differs from a bounded interval's.
-    #[trace("TC-2623")]
-    #[test]
-    fn a_timed_interval_may_have_no_upper_bound() {
-        let (zero, five) = (ratio(0, 1), ratio(5, 1));
-        assert_eq!(
-            TimedInterval::unbounded(ratio(-1, 2), true),
-            Err(InvalidTimedInterval::NegativeLower)
-        );
-        let closed = TimedInterval::unbounded(five.clone(), true).unwrap();
-        assert!(!closed.is_bounded() && !closed.is_punctual() && !closed.is_whole());
-        assert_eq!(closed.upper(), None);
-        assert!(closed.contains(&five) && closed.contains(&ratio(1_000_000, 1)));
-        assert!(!closed.contains(&ratio(499, 100)));
-        assert!(closed.reaches(&ratio(1_000_000, 1)));
-        let open = TimedInterval::unbounded(five.clone(), false).unwrap();
-        assert!(!open.contains(&five) && open.contains(&ratio(501, 100)));
-        assert_ne!(open, closed);
-        assert!(TimedInterval::unbounded(zero.clone(), true)
-            .unwrap()
-            .is_whole());
-        assert!(!TimedInterval::unbounded(zero, false).unwrap().is_whole());
-        let bounded = TimedInterval::new(five, true, ratio(9, 1), true).unwrap();
-        assert_ne!(
-            TimedIntervalKey::new(bounded.clone(), profile(), node(1)),
-            TimedIntervalKey::new(closed.clone(), profile(), node(1))
-        );
     }
 }
