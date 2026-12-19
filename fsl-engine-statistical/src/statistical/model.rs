@@ -1305,6 +1305,73 @@ struct WorkerPool {
     results: Vec<std::sync::mpsc::Receiver<WorkerResponse>>,
 }
 
+impl WorkerPool {
+    #[implements("FR-191-AC-8")]
+    fn send_chunk(
+        &self,
+        test: &TestSubject,
+        seed: u64,
+        first: usize,
+        chunk: &[u64],
+        ordered: &filament_exact::WorkScopeBatch,
+    ) -> Vec<Option<filament_exact::WorkScopeTicket>> {
+        let mut tickets = Vec::with_capacity(chunk.len());
+        for (local, trace) in chunk.iter().copied().enumerate() {
+            let index = first + local;
+            let ticket = ordered.ticket(index);
+            let command = WorkerCommand::Sample {
+                index,
+                test: test.clone(),
+                seed,
+                trace,
+                admission: ticket.admission(),
+            };
+            if self.senders[local].send(command).is_err() {
+                drop(ticket);
+                ordered.cancel();
+                break;
+            }
+            tickets.push(Some(ticket));
+        }
+        tickets
+    }
+}
+
+#[cfg(test)]
+mod worker_pool_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-191-AC-6", "FR-191-AC-8")]
+    #[test]
+    fn failed_send_preserves_the_earlier_in_flight_sample() {
+        let (first_sender, first_worker) = std::sync::mpsc::sync_channel(1);
+        let (failed_sender, failed_worker) = std::sync::mpsc::sync_channel(1);
+        drop(failed_worker);
+        let pool = WorkerPool {
+            senders: vec![first_sender, failed_sender],
+            results: Vec::new(),
+        };
+        let scope = filament_exact::WorkScope::new(
+            fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+        );
+        let ordered = scope.ordered_batch(2);
+        let test = TestSubject {
+            initial: 0,
+            binding: None,
+            reference: None,
+        };
+
+        let tickets = pool.send_chunk(&test, 7, 0, &[0, 1], &ordered);
+        assert_eq!(tickets.len(), 1, "the second worker has disconnected");
+        let WorkerCommand::Sample { admission, .. } = first_worker.recv().expect("sent sample");
+        assert!(
+            admission.try_enter().is_ok(),
+            "the earlier in-flight trace can still complete after the second worker disconnects"
+        );
+    }
+}
+
 enum WorkerCommand {
     Sample {
         index: usize,
@@ -2043,31 +2110,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 return;
             }
             let first = chunk_index * worker_count;
-            let mut tickets = std::iter::repeat_with(|| None)
-                .take(chunk.len())
-                .collect::<Vec<_>>();
-            let mut sent = vec![false; chunk.len()];
-            let mut failed_send = None;
-            for (local, trace) in chunk.iter().copied().enumerate() {
-                let index = first + local;
-                let ticket = ordered.ticket(index);
-                let command = WorkerCommand::Sample {
-                    index,
-                    test: test.clone(),
-                    seed,
-                    trace,
-                    admission: ticket.admission(),
-                };
-                if pool.senders[local].send(command).is_err() {
-                    drop(ticket);
-                    failed_send = Some(local);
-                    ordered.cancel();
-                    break;
-                }
-                tickets[local] = Some(ticket);
-                sent[local] = true;
-            }
-            let sent_count = sent.iter().take_while(|sent| **sent).count();
+            let mut tickets = pool.send_chunk(test, seed, first, chunk, &ordered);
+            let sent_count = tickets.len();
             for local in 0..sent_count {
                 let index = first + local;
                 let response = match pool.results[local].recv() {
@@ -2121,8 +2165,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     return;
                 }
             }
-            if let Some(failed_send) = failed_send {
-                let trace = chunk[failed_send];
+            if let Some(&trace) = chunk.get(sent_count) {
                 let _ = receive(trace, Err(broken()));
                 for ticket in &mut tickets {
                     ticket.take();
