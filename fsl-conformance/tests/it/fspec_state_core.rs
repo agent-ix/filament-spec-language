@@ -1782,7 +1782,7 @@ fn an_altered_expectation_is_a_mismatch_for_every_matched_case_of_each_file() {
             }
             let changed = altered(case);
             assert_ne!(&changed, case, "{id}: the alteration changed nothing");
-            let result = run(&changed);
+            let result = run(&changed, &id);
             assert!(
                 matches!(result, Ok(Settled::Mismatch(_))),
                 "{id}: an altered expectation was not reported as a mismatch: {result:?}"

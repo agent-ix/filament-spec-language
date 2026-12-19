@@ -119,26 +119,22 @@ mod source_journeys {
                 "successful example route {case} did not expose all eight Meter counters: {consumed:?}"
             );
         }
-        if peak.iter().all(Option::is_some) {
-            let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
-            println!(
-                "QSL4938 route=rover_example_command input={case} classification={expected} accounting_size_cap={} timing_scope=command_run integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
-                1 << 30,
-                integer_bits.unwrap(),
-                decimal_digits.unwrap(),
-                scale_expansion.unwrap(),
-                text_input_bytes.unwrap(),
-                text_scalars.unwrap(),
-                normalized_scalars.unwrap(),
-                unit_edges.unwrap(),
-                value_occurrences.unwrap(),
-            );
-        } else {
-            println!(
-                "QSL4938 route=rover_example_command input={case} classification={expected} accounting_size_cap={} timing_scope=command_run integer_bits=missing decimal_digits=missing scale_expansion=missing text_input_bytes=missing text_scalars=missing normalized_scalars=missing unit_edges=missing value_occurrences=missing elapsed_ns={elapsed_ns}",
-                1 << 30,
-            );
-        }
+        let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
+        let measurement = |value: Option<u64>| {
+            value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
+        };
+        println!(
+            "QSL4938 route=rover_example_command input={case} classification={expected} accounting_size_cap={} timing_scope=command_run integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
+            1 << 30,
+            measurement(integer_bits),
+            measurement(decimal_digits),
+            measurement(scale_expansion),
+            measurement(text_input_bytes),
+            measurement(text_scalars),
+            measurement(normalized_scalars),
+            measurement(unit_edges),
+            measurement(value_occurrences),
+        );
         (output.exit_code, document, output.value.as_value().clone())
     }
 

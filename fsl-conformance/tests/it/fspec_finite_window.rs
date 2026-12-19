@@ -848,7 +848,12 @@ fn settle_admit(case: &Admit) -> Settled {
     }
 }
 
-fn order_scenario(case: &Order, positions: &[(u64, OrderKey)], witness: Option<usize>) -> Scenario {
+fn order_scenario(
+    case: &Order,
+    positions: &[(u64, OrderKey)],
+    witness: Option<usize>,
+    variant: &str,
+) -> Scenario {
     let (activation, body) = match case.op.as_str() {
         "until" | "release" => ("origin", format!("holds(r.p) {}[0,1] holds(r.q)", case.op)),
         "since" | "triggered" => (
@@ -866,7 +871,7 @@ fn order_scenario(case: &Order, positions: &[(u64, OrderKey)], witness: Option<u
     let top = if witness.is_some() { top + 6 } else { top };
     Scenario {
         id: case.id.clone(),
-        input_name: format!("{}#order-row-{}", case.id, case.row),
+        input_name: format!("{}#order-row-{}-{variant}", case.id, case.row),
         activation: activation.to_owned(),
         body,
         readings: positions
@@ -900,7 +905,7 @@ fn order_scenario(case: &Order, positions: &[(u64, OrderKey)], witness: Option<u
 /// position the indeterminate verdict reports.
 fn settle_order(case: &Order, all: &[Order]) -> Settled {
     let _context = (case.row, &case.note);
-    let report = match run(&order_scenario(case, &case.positions, None)) {
+    let report = match run(&order_scenario(case, &case.positions, None, "baseline")) {
         Ok(report) => report,
         Err(error) => return Settled::Error(error),
     };
@@ -933,7 +938,12 @@ fn settle_order(case: &Order, all: &[Order]) -> Settled {
         let Some(twin) = all.iter().find(|candidate| &candidate.id == twin) else {
             return Settled::Unsupported(format!("{}: twin {twin} is not in the file", case.id));
         };
-        let twin_report = match run(&order_scenario(twin, &twin.positions, None)) {
+        let twin_report = match run(&order_scenario(
+            twin,
+            &twin.positions,
+            None,
+            &format!("twin-from-{}", case.id),
+        )) {
             Ok(report) => report,
             Err(error) => return Settled::Error(error),
         };
@@ -952,7 +962,12 @@ fn settle_order(case: &Order, all: &[Order]) -> Settled {
                     case.id
                 ));
             };
-            let probe = match run(&order_scenario(case, &case.positions, Some(listed))) {
+            let probe = match run(&order_scenario(
+                case,
+                &case.positions,
+                Some(listed),
+                &format!("witness-{listed}"),
+            )) {
                 Ok(report) => report,
                 Err(error) => return Settled::Error(error),
             };
