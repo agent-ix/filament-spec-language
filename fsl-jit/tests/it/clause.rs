@@ -8,8 +8,7 @@ use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
-    Cancel, Meter, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence, UniverseId,
-    Value,
+    Cancel, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence, UniverseId, Value,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{
@@ -242,22 +241,23 @@ fn compare_clause(body: &str) {
         .with_population_sizes([(population.clone(), 1)].into())
         .with_population_completeness(current.populations.clone())
         .with_population_members([(population, vec![observations.self_object.clone()])].into());
-    let accounting = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
-    let expected = package
-        .evaluate_clause(
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_exec(&package, &bounds, None, |exec| {
+        package.evaluate_clause(
             &QualifiedName::unqualified("TankLevel").expect("qualified name"),
             &observations,
-            &mut Meter::new(accounting),
+            exec,
         )
-        .expect("the interpreter evaluates the clause");
-    let actual = prepared
-        .evaluate(
+    })
+    .expect("the interpreter evaluates the clause");
+    let actual = crate::common::with_exec(&package, &bounds, None, |exec| {
+        prepared.evaluate(
             &QualifiedName::unqualified("TankLevel").expect("qualified name"),
             &observations,
-            &mut Meter::new(accounting),
-            &Cancel::new(),
+            exec,
         )
-        .expect("the JIT evaluates the clause");
+    })
+    .expect("the JIT evaluates the clause");
     assert!(matches!(
         (&actual.outcome, &expected.evaluation.outcome),
         (

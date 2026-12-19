@@ -53,13 +53,13 @@ fn check(
         assert_eq!(&entry.cause, cause, "{order:?} {function}");
         assert!(
             matches!(
-                jitted_call(&prepared, function, arguments),
+                jitted_call(&prepared, &package, function, arguments),
                 Err(CallFailure::Unsupported(actual)) if actual == *entry
             ),
             "{order:?} {function}"
         );
     }
-    let seven = jitted_call(&prepared, "seven", &[]).unwrap();
+    let seven = jitted_call(&prepared, &package, "seven", &[]).unwrap();
     assert!(matches!(
         seven.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(n))) if n == Integer::from(7_i64)
