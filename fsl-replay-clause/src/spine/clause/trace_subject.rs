@@ -751,6 +751,9 @@ mod tests {
          }\n\
          temporal Plain using t over (c: Counter) clock \"events\" on origin {\n\
            always[0,0] holds(c.level > 0)\n\
+         }\n\
+         temporal ThreeValueWindow using t over (c: Counter) clock \"events\" on origin {\n\
+           always[2,2] (count where holds(c.level >= 0) over past[0,2] min_count 3 >= 3)\n\
          }\n";
 
     const UNSUPPORTED_PROFILE_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -777,6 +780,21 @@ mod tests {
     }
 
     fn checked_types() -> (ValueType, ValueType) {
+        let checked = checked_unit();
+        let types = checked.package().checked().scope().types();
+        let composite = |name: &str| {
+            ValueType::Composite(
+                types
+                    .composites()
+                    .find(|declaration| declaration.name() == name)
+                    .expect("record declaration exists")
+                    .key(),
+            )
+        };
+        (composite("Counter"), composite("Other"))
+    }
+
+    fn checked_unit() -> fsl_replay_spine::spine::CheckedUnit {
         let parser_context = fsl_cst::ParserContext::new();
         let identity = SourceIdentity::new("agent-ix", "trace-subject-test");
         let bytes = SOURCE.as_bytes();
@@ -815,18 +833,7 @@ mod tests {
             },
         )
         .expect("temporal records check")
-        .into_value();
-        let types = checked.package().checked().scope().types();
-        let composite = |name: &str| {
-            ValueType::Composite(
-                types
-                    .composites()
-                    .find(|declaration| declaration.name() == name)
-                    .expect("record declaration exists")
-                    .key(),
-            )
-        };
-        (composite("Counter"), composite("Other"))
+        .into_value()
     }
 
     fn model_subject() -> (String, ModelPackageInput, ValueType) {
@@ -911,6 +918,65 @@ mod tests {
             accounting: fsl_replay_spine::route::test_limits(),
             cancel: filament_exact::Cancel::new(),
         }
+    }
+
+    /// FR-194: a window of exactly `max_window_values` values is evaluated;
+    /// one more value stops the run at the window limit, which is no verdict.
+    #[ix_trace_rs::trace("FR-194-AC-3")]
+    #[test]
+    fn a_window_of_exactly_max_window_values_is_accepted_and_one_more_stops() {
+        let (counter, _) = checked_types();
+        let ValueType::Composite(key) = &counter else {
+            unreachable!("Counter is a record")
+        };
+        let samples = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
+        let checked = checked_unit();
+        let mut sources = vec![checked.source().clone()];
+        sources.extend(checked.libraries().iter().cloned());
+        let packages = ModelPackageInput::default();
+        let cancel = Cancel::new();
+        let run = |max_window_values: u64| {
+            run_package_trace_subject(&PackageTraceSubjectRequest {
+                package: checked.package(),
+                sources: &sources,
+                packages: &packages,
+                model_limits: fsl_replay_spine::spine::SpineLimits::default().model,
+                name: "ThreeValueWindow",
+                subject: &counter,
+                samples: &samples,
+                accounting: fsl_replay_spine::route::test_limits(),
+                max_window_values,
+                cancel: &cancel,
+            })
+        };
+
+        let accepted = run(3);
+        assert!(
+            matches!(
+                accepted.disposition,
+                ClauseDisposition::Temporal(super::super::TemporalVerdict::Holds)
+            ),
+            "{:?}",
+            accepted.disposition
+        );
+
+        let stopped = run(2);
+        assert!(
+            matches!(
+                stopped.disposition,
+                ClauseDisposition::Temporal(
+                    super::super::TemporalVerdict::WindowLimitReached {
+                        limit: "max_window_values",
+                        value: 2,
+                        ..
+                    }
+                )
+            ),
+            "{:?}",
+            stopped.disposition
+        );
+        assert_eq!(stopped.disposition.truth(), None);
+        assert!(stopped.counterexample.is_none());
     }
 
     #[ix_trace_rs::trace("TC-840", "FR-330-AC-17")]
