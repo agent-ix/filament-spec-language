@@ -4,7 +4,7 @@
 //! unrepresentable cause, obligation names, the stop order, the generator,
 //! the `fsl:` comment spelling, population bounds and `Init`.
 
-use crate::plan_export_surface::{braking_request, counter_export, outcome_json};
+use crate::plan_export_surface::{braking_request, counter_export, counter_request, outcome_json};
 use crate::support::config_version_spine::{spine, Case};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -889,10 +889,19 @@ fn member_with_observer() -> Value {
 fn an_incomplete_export_names_its_limit_reached() {
     let mut member = tla(json!(["Bounded"]));
     member["limits"] = json!({"export.work_units": 1});
-    let (exit, value) = counter_export(member.clone());
-    assert_eq!(exit, 22, "{value}");
+    member["output"] = json!({"file": "counter.tla"});
+    let directory = tempfile::tempdir().unwrap();
+    let path = counter_request(directory.path(), member.clone());
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the incomplete export returns its typed outcome");
+    let value = serde_json::to_value(result.value).unwrap();
+    assert_eq!(result.exit_code, 22, "{value}");
     assert_eq!(value["export"]["status"], "incomplete", "{value}");
     assert_eq!(value["export"]["records"], json!([]), "{value}");
+    assert!(!directory.path().join("counter.tla").exists());
     assert_eq!(
         value["export"]["cause"],
         json!({"type": "limit-reached", "limit": "work_units", "value": 1,

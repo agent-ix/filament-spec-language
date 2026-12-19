@@ -589,6 +589,8 @@ impl CompileRefusal {
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
                 | Setting::PrepareCodeBytes
+                // A lifecycle deadline is reported through CancelCause, never a compile limit.
+                | Setting::EvaluationDeadlineMs
                 // S0 extraction preflight limits are represented directly by
                 // OutcomeStage::S0 on the native-fence route, not by a
                 // front-end compile refusal.
@@ -854,7 +856,6 @@ impl CompileRefusal {
             _ => vec![OutcomeDiagnostic::from_compile_refusal(self)],
         }
     }
-
 }
 
 /// Internal operations on [`CompileRefusal`] used by higher replay layers.

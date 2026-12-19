@@ -117,6 +117,79 @@ fn assert_execute_document_valid(document: &Value) {
     }
 }
 
+#[test]
+#[trace("FR-100-AC-12", "FR-276-AC-4", "FR-963-AC-1")]
+fn a_required_call_stopped_at_publication_uses_the_closed_cancelled_error_and_retains_items() {
+    use command::{DeadlineCheckpoint, RunRequest};
+    use filament_exact::{Cancel, CancelCause};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({})));
+    let run = |expire: bool| {
+        let reached = Arc::new(AtomicBool::new(false));
+        let observed = reached.clone();
+        let cancel = Cancel::new();
+        let mut request = RunRequest::new(&path, &Fr290);
+        request.cancel = Some(&cancel);
+        request.limits.deadline_ms = Some(100);
+        let result = command::run_with_test_clock(
+            &request,
+            Arc::new(move |checkpoint| {
+                if checkpoint == DeadlineCheckpoint::RunPublication {
+                    observed.store(true, Ordering::Relaxed);
+                }
+                Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                    100
+                } else {
+                    0
+                })
+            }),
+        );
+        assert!(
+            reached.load(Ordering::Relaxed),
+            "the call and its requirements reached publication"
+        );
+        assert_eq!(cancel.cause(), expire.then_some(CancelCause::Deadline));
+        result
+    };
+    let control = run(false).unwrap();
+    let (_, completed) = documents(&control);
+    assert_eq!(control.exit_code, 0);
+    assert_eq!(completed["items"].as_array().unwrap().len(), 3);
+
+    let stopped = run(true).expect_err("the cancelled call must not publish a spine-run-result");
+    assert_eq!(stopped.category().exit_code(), 22);
+    let envelope = stopped.value().unwrap();
+    assert_eq!(envelope["code"], "cancelled", "{envelope}");
+    assert_eq!(envelope["cause"], "deadline", "{envelope}");
+    assert!(matches!(
+        fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&envelope).unwrap()).unwrap(),
+        fsl_replay::spine::NativeRunResult::CommandError(_)
+    ));
+
+    let retained = stopped
+        .requirements()
+        .expect("the already-settled requirements remain typed");
+    assert_eq!(retained.records.len(), 3);
+    assert!(retained
+        .records
+        .iter()
+        .all(|record| record.value().category().exit_code() == 0));
+    let document = stopped.outcome_document();
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(&document).unwrap();
+    let outcome: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(outcome["category"], "incomplete", "{outcome}");
+    assert_eq!(outcome["diagnostics"][0]["cause"], "deadline", "{outcome}");
+    assert!(outcome["result"].is_null(), "{outcome}");
+    assert_eq!(outcome["items"], completed["items"]);
+    assert_eq!(outcome["registry"], completed["registry"]);
+    assert_execute_document_valid(&outcome);
+    fsl_replay::read_outcome_document(&bytes)
+        .expect("the cancelled outcome has the existing closed lifecycle shape");
+}
+
 /// FR-621-AC-37, FR-621-AC-38: every settled requirement item of an `execute`
 /// document carries accounting the strict reader admits and requires.
 #[trace("FR-621-AC-37")]
@@ -1283,6 +1356,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let limits = command::RunLimits {
         request_bytes,
         dependent_bytes,
+        ..command::RunLimits::default()
     };
     let clocks = serde_json::value::RawValue::from_string("{}".to_owned()).unwrap();
     let overrides = command::RequestOverrides {
@@ -1313,6 +1387,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let below_request_size = command::RunLimits {
         request_bytes: request_bytes - 1,
         dependent_bytes,
+        ..command::RunLimits::default()
     };
     let error = command::run(&fsl_command::command::RunRequest {
         limits: below_request_size,
@@ -1336,6 +1411,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let below_dependent_size = command::RunLimits {
         request_bytes,
         dependent_bytes: dependent_bytes - 1,
+        ..command::RunLimits::default()
     };
     let error = command::run(&fsl_command::command::RunRequest {
         limits: below_dependent_size,

@@ -454,6 +454,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     let run_limits = RunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
+        ..RunLimits::default()
     };
     let result = command::replay_with_limits(&request_path, run_limits, &caller)
         .expect("command::run admits the exact replay-input byte count");
@@ -509,6 +510,7 @@ fn timed_command_replay_with_exact_input_bound(
     let run_limits = RunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
+        ..RunLimits::default()
     };
     let exact_started = Instant::now();
     let result = command::replay_with_limits(&request_path, run_limits, &caller)

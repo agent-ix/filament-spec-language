@@ -862,6 +862,75 @@ fn a_replay_outcome_carries_and_renders_its_results() {
     assert_eq!(document["result"]["results"], rows, "{document}");
 }
 
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{run_with_test_clock, DeadlineCheckpoint, RunRequest};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
+    let path = fixture.request_file(&fixture.package);
+    let run = |expire: bool| {
+        let reached = Arc::new(AtomicBool::new(false));
+        let observed = reached.clone();
+        let cancel = Cancel::new();
+        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        request.cancel = Some(&cancel);
+        request.limits.deadline_ms = Some(100);
+        let result = run_with_test_clock(
+            &request,
+            Arc::new(move |checkpoint| {
+                if checkpoint == DeadlineCheckpoint::ReplayInput(2) {
+                    observed.store(true, Ordering::Relaxed);
+                }
+                Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                    100
+                } else {
+                    0
+                })
+            }),
+        );
+        assert!(
+            reached.load(Ordering::Relaxed),
+            "both real program sources admitted before the invocation byte provision"
+        );
+        assert_eq!(cancel.cause(), expire.then_some(CancelCause::Deadline));
+        result
+    };
+    let control = run(false).unwrap();
+    assert_eq!(control.exit_code, 0, "{}", control.value);
+    let error = run(true).expect_err("a cancelled replay cannot publish a reproduced verdict");
+    assert_eq!(error.category().exit_code(), 22);
+    let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "cancelled", "{envelope}");
+    assert_eq!(envelope["cause"], "deadline", "{envelope}");
+    assert_eq!(envelope["stage"], "request", "{envelope}");
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(document["operation"], "replay", "{document}");
+    assert_eq!(document["category"], "incomplete", "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["cause"], "deadline",
+        "{document}"
+    );
+    assert!(document["last_stage"].is_null(), "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["locus"],
+        json!({
+            "kind":"input", "operand":path.to_string_lossy(), "member":"invocation.json", "pointer":"/byte_provision/2/bytes_path"
+        }),
+        "{document}"
+    );
+    assert!(document["result"].is_null(), "{document}");
+    assert_eq!(document["items"], json!([]), "{document}");
+}
+
 /// FR-267-AC-27 (TC-3081): a replay package member refusal from
 /// `command::run` is located in the caller's request document.
 #[test]

@@ -625,16 +625,9 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
         json!({"declaration": "Pick", "accounting": {}, "deadline_ms": 0}),
     );
     assert_eq!(exit, 22, "{deadline}");
-    assert_eq!(deadline["synthesis"]["status"], "incomplete", "{deadline}");
-    assert_eq!(
-        deadline["synthesis"]["explored"]["visited"], 0,
-        "{deadline}"
-    );
-    assert_eq!(deadline["synthesis"]["explored"]["work"], 0, "{deadline}");
-    assert_eq!(
-        deadline["synthesis"]["cause"]["kind"], "deadline",
-        "{deadline}"
-    );
+    assert_eq!(deadline["code"], "cancelled", "{deadline}");
+    assert!(deadline.to_string().contains("deadline"), "{deadline}");
+    assert!(deadline.get("synthesis").is_none(), "{deadline}");
 }
 
 /// FR-1037-AC-2, FSpec FR-823-AC-3/AC-4: selection by declared name, an

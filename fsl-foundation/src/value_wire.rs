@@ -1005,7 +1005,9 @@ impl ScalarWire {
                 text_type: TextTypeWire::of(text.text_type()),
                 payload: text.payload().as_str().to_owned(),
             },
-            Value::String(text) => Self::String { text: text.clone() },
+            Value::String(text) => Self::String {
+                text: text.as_str().to_owned(),
+            },
             Value::Enum(member) => Self::Enum {
                 variant: crate::identity_text::variant_text(member.variant(), w)?
                     .unwrap_or_default(),
@@ -1064,7 +1066,7 @@ impl ScalarWire {
                 let text_type = text_type.read()?;
                 Value::Text(admitted_text(&payload, text_type, w)?)
             }
-            Self::String { text } => Value::String(text),
+            Self::String { text } => refined(Value::string(&text, w.bounds, w.storage), "text")?,
             Self::Enum { variant, rank } => Value::Enum(refined(
                 EnumMember::construct(
                     spelled(

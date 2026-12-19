@@ -6,6 +6,7 @@ use fsl_replay_spine::spine::refinement::ClassificationExt as _;
 use fsl_replay_base::outcome::front_end_refusal::RefusalCauseExt as _;
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
 use super::{
     classify_outcome, classify_refusal, ClassifiableClauseRun, Classification, RefinementClass,
@@ -23,6 +24,7 @@ impl ClassifiableClauseRun for ClauseRunReport {
     }
 }
 
+#[implements("FR-342-AC-3")]
 fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
     use RefinementClass::{Absent, Incomplete, Refused, ToolFailure};
     let one = |class, code, cause| Classification::new(class, vec![RefusalCause::new(code, cause)]);
@@ -75,6 +77,9 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
         },
+        ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {
+            one(Incomplete, Code::Cancelled, refusal.execution_cause())
+        }
         ClauseDisposition::ArgumentRefusal(refusal) => one(Refused, refusal.code(), None),
         ClauseDisposition::Evaluate(outcome) => classify_outcome(outcome),
         ClauseDisposition::FrameViolation(witness) => {

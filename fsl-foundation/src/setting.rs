@@ -148,6 +148,7 @@ settings! {
     IntakeInputBytes => "intake.input_bytes", "I1 semantic-IR intake", InputBytes, Some(67_108_864);
     IdentityInputBytes => "identity.input_bytes", "identity encoding", InputBytes, Some(16_777_216);
     ReplayInputBytes => "replay.input_bytes", "replay envelope readers", InputBytes, Some(1_048_576);
+    EvaluationDeadlineMs => "evaluation.deadline_ms", "lifecycle", WorkBudget, Some(600_000);
     FormatOutputBytes => "format.output_bytes", "format", InputBytes, Some(1_048_576);
     RenderOutputBytes => "render.output_bytes", "render", InputBytes, Some(16_777_216);
     PrepareCompileWorkUnits => "prepare.compile_work_units", "execution-backend prepare", WorkBudget, Some(16_777_216);
@@ -730,6 +731,7 @@ mod tests {
             ("intake.input_bytes", Some(67108864)),
             ("identity.input_bytes", Some(16777216)),
             ("replay.input_bytes", Some(1048576)),
+            ("evaluation.deadline_ms", Some(600000)),
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),
             ("generate.output_bytes", Some(16777216)),

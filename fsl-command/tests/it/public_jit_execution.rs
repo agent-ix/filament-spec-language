@@ -52,9 +52,11 @@ fn add(directory: &Path, requirements: bool) -> PathBuf {
 }
 
 fn linked(request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
-    let selection = command::preflight_execution(choice, request.path, request.limits)?;
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let selection = command::preflight_execution(choice, request.path, request.limits, &cancel)?;
     command::run(&RunRequest {
         execution: Some(selection.execution()),
+        cancel: Some(&cancel),
         ..request
     })
 }
@@ -90,7 +92,13 @@ fn refusal(error: &RunError, exit: u8, code: &str, cause: &str) -> Value {
     assert_eq!(document.get("result"), Some(&Value::Null), "{document}");
     assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
     let diagnostic = &document["diagnostics"][0];
-    assert_eq!(diagnostic.get("locus"), Some(&Value::Null), "{document}");
+    let expected_locus = match &error.cause {
+        command::RunCause::InputCancelled { operand, .. } => {
+            json!({"kind":"input", "operand":operand, "member":null, "pointer":null})
+        }
+        _ => Value::Null,
+    };
+    assert_eq!(diagnostic.get("locus"), Some(&expected_locus), "{document}");
     assert_eq!(diagnostic["code"], code, "{document}");
     assert_eq!(diagnostic["cause"], cause, "{document}");
     let envelope = error.value().unwrap();
@@ -191,12 +199,17 @@ fn execution_deadline_wins() {
                 cancel.cancel(first);
                 cancel.cancel(CancelCause::Requested);
                 let mut request = RunRequest::new(&path, &Fr290);
-                request.execution_cancel = Some(&cancel);
+                request.cancel = Some(&cancel);
                 arithmetic();
                 let error = linked(request, choice).unwrap_err();
                 let doc = refusal(&error, 22, "cancelled", cause);
                 assert_eq!(doc["category"], "incomplete");
                 assert_eq!(doc.get("last_stage"), Some(&Value::Null));
+                assert_eq!(
+                    doc["diagnostics"][0]["locus"],
+                    json!({"kind":"input", "operand":path.to_string_lossy(),
+                        "member":null, "pointer":null})
+                );
                 assert!(arithmetic().is_empty());
             }
         }
@@ -243,9 +256,14 @@ fn unavailable(error: &RunError, backend: Choice, name: &str) {
 fn engine_preflight_order() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("missing.json");
-    let failure = command::preflight_execution(Choice::Aot, &path, command::RunLimits::default())
-        .err()
-        .expect("AOT is not linked");
+    let failure = command::preflight_execution(
+        Choice::Aot,
+        &path,
+        command::RunLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .err()
+    .expect("AOT is not linked");
     unavailable(&failure, Choice::Aot, "aot");
     for supplies in [
         SuppliedBackends::default(),
@@ -328,9 +346,14 @@ fn linked_jit_rejects_non_calls() {
     for job in non_calls() {
         let path = write(directory.path(), &job);
         let mut request = with_duplicate_provider(&path);
-        let error = command::preflight_execution(Choice::Jit, &path, request.limits)
-            .err()
-            .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
+        let error = command::preflight_execution(
+            Choice::Jit,
+            &path,
+            request.limits,
+            &filament_exact::Cancel::new(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
         unavailable(&error, Choice::Jit, "jit");
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
         unavailable(&command::run(&request).unwrap_err(), Choice::Jit, "jit");
@@ -368,7 +391,10 @@ fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
     let directory = tempfile::tempdir().unwrap();
     let path = add(directory.path(), false);
     let mut request = RunRequest::new(&path, &Fr290);
-    let selection = command::preflight_execution(Choice::Jit, &path, request.limits).unwrap();
+    let cancel = filament_exact::Cancel::new();
+    let selection =
+        command::preflight_execution(Choice::Jit, &path, request.limits, &cancel).unwrap();
+    request.cancel = Some(&cancel);
     request.execution = Some(selection.execution());
     // Provider startup may change the request file after preflight.
     write(directory.path(), &json!({"argv":["check","unit.native"]}));
@@ -761,9 +787,14 @@ fn assert_jit_request_error(path: &Path) -> Value {
         aot: None,
     };
     let mut request = with_duplicate_provider(path);
-    let preflight = command::preflight_execution(Choice::Jit, path, request.limits)
-        .err()
-        .expect("a malformed call must refuse before provider startup");
+    let preflight = command::preflight_execution(
+        Choice::Jit,
+        path,
+        request.limits,
+        &filament_exact::Cancel::new(),
+    )
+    .err()
+    .expect("a malformed call must refuse before provider startup");
     request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
     let supplied = command::run(&request).unwrap_err();
     for error in [preflight, supplied] {

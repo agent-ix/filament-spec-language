@@ -20,10 +20,9 @@ use super::semantic_node::{
     is_qualified_name, refuse, NodeIdDocument, NodeOwner, NominalRefusal, OwnerSelection,
 };
 use crate::value::node_path;
-use filament_exact::is_identifier;
-use filament_exact::{EmptyVariantName, InvalidNodeKey, NodeKey, VariantId};
+use filament_exact::{is_identifier, Bounds, NodeKey, Stop, StorageBudget, VariantId};
 use filament_semantic_value::enumeration::{is_member_list, EnumDeclaration, EnumValue};
-use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
+use filament_semantic_value::semantic_node::SemanticGraphCause;
 
 const DECLARATION_VERSION: &str = "filament.enum-declaration-node/v1";
 const MEMBER_VERSION: &str = "filament.enum-member-node/v1";
@@ -59,15 +58,19 @@ pub struct EnumDeclarationPreimage {
 impl EnumDeclarationPreimage {
     /// Read a preimage object; any schema violation is non-canonical.
     #[ix_trace_rs::string_edge]
-    pub fn from_json(value: serde_json::Value) -> Result<Self, InvalidSemanticGraph> {
+    pub fn from_json(
+        value: serde_json::Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, NominalRefusal> {
         let document: DeclarationDocument = serde_json::from_value(value)
             .map_err(|_| refuse(SemanticGraphCause::NonCanonicalPreimage))?;
         let well_formed = document.version == DECLARATION_VERSION
             && document.owner.is_well_formed()
-            && is_qualified_name(&document.qualified_declaration)
-            && is_member_list(&document.members);
+            && is_qualified_name(&document.qualified_declaration, bounds, storage)?
+            && is_member_list(&document.members, bounds, storage)?;
         if !well_formed {
-            return Err(refuse(SemanticGraphCause::NonCanonicalPreimage));
+            return Err(refuse(SemanticGraphCause::NonCanonicalPreimage).into());
         }
         Ok(Self {
             owner: document.owner,
@@ -87,12 +90,14 @@ impl EnumDeclarationPreimage {
         qualified_declaration: Vec<String>,
         ordered: bool,
         members: Vec<String>,
-    ) -> Result<Self, InvalidSemanticGraph> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, NominalRefusal> {
         let well_formed = owner.is_well_formed()
-            && is_qualified_name(&qualified_declaration)
-            && is_member_list(&members);
+            && is_qualified_name(&qualified_declaration, bounds, storage)?
+            && is_member_list(&members, bounds, storage)?;
         if !well_formed {
-            return Err(refuse(SemanticGraphCause::NonCanonicalPreimage));
+            return Err(refuse(SemanticGraphCause::NonCanonicalPreimage).into());
         }
         Ok(Self {
             owner,
@@ -106,9 +111,10 @@ impl EnumDeclarationPreimage {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built.
-    pub fn key(&self) -> Result<NodeKey, InvalidNodeKey> {
-        self.owner.declaration_key(&self.qualified_declaration)
+    /// The kernel [`Stop`] when the key cannot be built.
+    pub fn key(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<NodeKey, Stop> {
+        self.owner
+            .declaration_key(&self.qualified_declaration, bounds, storage)
     }
 
     /// The owner projection.
@@ -142,14 +148,23 @@ pub struct EnumMemberPreimage {
 impl EnumMemberPreimage {
     /// Read a preimage object; any schema violation is non-canonical.
     #[ix_trace_rs::string_edge]
-    pub fn from_json(value: serde_json::Value) -> Result<Self, InvalidSemanticGraph> {
+    pub fn from_json(
+        value: serde_json::Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, NominalRefusal> {
         let document: MemberDocument = serde_json::from_value(value)
             .map_err(|_| refuse(SemanticGraphCause::NonCanonicalPreimage))?;
-        let declaration = document
-            .declaration_node_id
-            .key()
-            .filter(|_| document.version == MEMBER_VERSION && is_identifier(&document.case))
-            .ok_or(refuse(SemanticGraphCause::NonCanonicalPreimage))?;
+        let declaration = document.declaration_node_id.key(bounds, storage)?;
+        let declaration = match declaration {
+            Some(declaration)
+                if document.version == MEMBER_VERSION
+                    && is_identifier(&document.case, bounds, storage)? =>
+            {
+                declaration
+            }
+            _ => return Err(refuse(SemanticGraphCause::NonCanonicalPreimage).into()),
+        };
         Ok(Self {
             declaration,
             case: document.case,
@@ -163,10 +178,12 @@ impl EnumMemberPreimage {
     pub fn new(
         declaration: NodeKey,
         case: impl Into<String>,
-    ) -> Result<Self, InvalidSemanticGraph> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, NominalRefusal> {
         let case = case.into();
-        if !is_identifier(&case) {
-            return Err(refuse(SemanticGraphCause::NonCanonicalPreimage));
+        if !is_identifier(&case, bounds, storage)? {
+            return Err(refuse(SemanticGraphCause::NonCanonicalPreimage).into());
         }
         Ok(Self { declaration, case })
     }
@@ -177,9 +194,9 @@ impl EnumMemberPreimage {
     ///
     /// # Errors
     ///
-    /// [`InvalidNodeKey`] when the key cannot be built.
-    pub fn key(&self) -> Result<NodeKey, InvalidNodeKey> {
-        enum_value_key(&self.declaration, &self.case)
+    /// The kernel [`Stop`] when the key cannot be built.
+    pub fn key(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<NodeKey, Stop> {
+        enum_value_key(&self.declaration, &self.case, bounds, storage)
     }
 
     /// The referenced declaration node id, as read.
@@ -212,6 +229,8 @@ impl AdmittedEnumDeclaration {
         preimage: EnumDeclarationPreimage,
         key: NodeKey,
         owners: &OwnerSelection,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, NominalRefusal> {
         let EnumDeclarationPreimage {
             owner,
@@ -219,7 +238,7 @@ impl AdmittedEnumDeclaration {
             ordered,
             members,
         } = preimage;
-        let declaration = EnumDeclaration::new(key, ordered, members)?;
+        let declaration = EnumDeclaration::new(key, ordered, members, bounds, storage)??;
         if !owners.contains(&owner) {
             return Err(refuse(SemanticGraphCause::OwnerNotSelected).into());
         }
@@ -265,12 +284,16 @@ impl AdmittedEnumDeclaration {
         &self,
         preimage: &EnumMemberPreimage,
         key: NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<EnumValue, NominalRefusal> {
         // The member's declaration id must be this declaration's own key.
         if preimage.declaration != self.key() {
             return Err(refuse(SemanticGraphCause::ForeignDeclaration).into());
         }
-        Ok(self.declaration.member(&preimage.case, key)?)
+        Ok(self
+            .declaration
+            .member(&preimage.case, key, bounds, storage)??)
     }
 }
 
@@ -281,9 +304,20 @@ impl AdmittedEnumDeclaration {
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey`] when the key cannot be built.
-pub fn enum_value_key(declaration: &NodeKey, case: &str) -> Result<NodeKey, InvalidNodeKey> {
-    enum_value_key_in(declaration.view().package(), declaration, case)
+/// The kernel [`Stop`] when the key cannot be built.
+pub fn enum_value_key(
+    declaration: &NodeKey,
+    case: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    enum_value_key_in(
+        declaration.view().package(),
+        declaration,
+        case,
+        bounds,
+        storage,
+    )
 }
 
 /// [`enum_value_key`] under `package`, the importing package: a model
@@ -292,13 +326,21 @@ pub fn enum_value_key(declaration: &NodeKey, case: &str) -> Result<NodeKey, Inva
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey`] when the key cannot be built.
+/// The kernel [`Stop`] when the key cannot be built.
 pub fn enum_value_key_in(
     package: &str,
     declaration: &NodeKey,
     case: &str,
-) -> Result<NodeKey, InvalidNodeKey> {
-    node_path::node_key(package, node_path::enum_value_path(declaration, case)?, 0)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    node_path::node_key(
+        package,
+        node_path::enum_value_path(declaration, case, bounds)?,
+        0,
+        bounds,
+        storage,
+    )
 }
 
 /// Mint the FR-141/OQ-F enum-member `VariantId` of a member `case` of the
@@ -308,9 +350,19 @@ pub fn enum_value_key_in(
 ///
 /// # Errors
 ///
-/// [`EmptyVariantName`] for an empty case name.
-pub fn mint_variant_id(declaration: NodeKey, case: &str) -> Result<VariantId, EmptyVariantName> {
-    VariantId::new(declaration, case)
+/// The kernel [`Stop`] for an empty case name, a limit or storage.
+pub fn mint_variant_id(
+    declaration: NodeKey,
+    case: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<VariantId, Stop> {
+    VariantId::construct(
+        declaration,
+        node_path::owned_text(case, bounds)?,
+        bounds,
+        storage,
+    )
 }
 
 /// The `VariantId` of member `member` of the union whose declaration node is
@@ -319,10 +371,17 @@ pub fn mint_variant_id(declaration: NodeKey, case: &str) -> Result<VariantId, Em
 ///
 /// # Errors
 ///
-/// [`EmptyVariantName`] for an empty member name.
+/// The kernel [`Stop`] for an empty member name, a limit or storage.
 pub fn mint_union_variant_id(
     declaration: NodeKey,
     member: &str,
-) -> Result<VariantId, EmptyVariantName> {
-    VariantId::new(declaration, member)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<VariantId, Stop> {
+    VariantId::construct(
+        declaration,
+        node_path::owned_text(member, bounds)?,
+        bounds,
+        storage,
+    )
 }
