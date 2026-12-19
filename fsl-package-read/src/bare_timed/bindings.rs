@@ -14,6 +14,8 @@ impl BarePackage<'_> {
         root: &TimedModelNodes,
         binders: &[CheckedNodeId],
         bounds: &[CheckedNodeId],
+        value_bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BTreeMap<CheckedNodeId, ClockElementBinding>, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let selection = |failure| BareTimedModelFailure::Selection(Box::new(failure));
@@ -26,7 +28,7 @@ impl BarePackage<'_> {
                 return Err(bad());
             }
             let key = self.node_key(binder).ok_or_else(bad)?;
-            let node = self.node_by_key(&key, bounds, storage).map_err(selection)?.ok_or_else(bad)?;
+            let node = self.node_by_key(&key, value_bounds, storage).map_err(selection)?.ok_or_else(bad)?;
             let name = group_member(&node.body, "name")
                 .and_then(text)
                 .ok_or_else(bad)?;
