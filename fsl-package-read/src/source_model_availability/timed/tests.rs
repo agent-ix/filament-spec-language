@@ -227,7 +227,7 @@ fn native_stop(
 fn unavailable_root_join_and_consumption_deny_on_the_original_paid_prefix() {
     use crate::input_preparation::InputPreparationStop;
     use filament_contract_model::{
-        CheckedTraversalBudgetError, NativeJoinCharge, NativeJoinChargeKind,
+        CheckedTraversalBudgetError, NativeJoinCharge, NativeChargeKind,
     };
     fixture(false, |bare| {
         let (setup, joined, _, _) = prefixes(bare);
@@ -242,7 +242,7 @@ fn unavailable_root_join_and_consumption_deny_on_the_original_paid_prefix() {
                 setup.work + 1,
                 u64::MAX,
                 true,
-                NativeJoinChargeKind::Work,
+                NativeChargeKind::Work,
                 NativeJoinCharge {
                     work: setup.work + 1,
                     storage: setup.storage,
@@ -254,7 +254,7 @@ fn unavailable_root_join_and_consumption_deny_on_the_original_paid_prefix() {
                 joined.work,
                 u64::MAX,
                 false,
-                NativeJoinChargeKind::Work,
+                NativeChargeKind::Work,
                 joined,
                 phase_locus(),
                 1,
@@ -263,7 +263,7 @@ fn unavailable_root_join_and_consumption_deny_on_the_original_paid_prefix() {
                 u64::MAX,
                 joined.storage,
                 true,
-                NativeJoinChargeKind::Storage,
+                NativeChargeKind::Storage,
                 NativeJoinCharge {
                     work: joined.work + 1 + package_length + 1,
                     storage: joined.storage,
@@ -300,7 +300,7 @@ fn unavailable_root_join_and_consumption_deny_on_the_original_paid_prefix() {
             assert_eq!(denied.amount, amount);
             assert_eq!(
                 bound,
-                if kind == NativeJoinChargeKind::Work {
+                if kind == NativeChargeKind::Work {
                     work
                 } else {
                     storage
@@ -430,7 +430,7 @@ fn duplicate_model_comparison_uses_the_original_native_allowance() {
         assert_eq!(bound, setup.work + 1);
         assert_eq!(
             denied.kind,
-            filament_contract_model::NativeJoinChargeKind::Work
+            crate::native_row::NativeChargeKind::Work
         );
         assert_eq!(denied.amount, 1);
         assert_eq!(

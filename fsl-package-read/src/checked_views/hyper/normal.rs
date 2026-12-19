@@ -26,6 +26,10 @@ pub(super) struct Budget<'a> {
     node: &'a CheckedNodeId,
     work: u64,
     storage: u64,
+    /// The caller's value bounds and cancellation handle.
+    pub(super) bounds: &'a filament_exact::Bounds,
+    /// The caller's live storage owner.
+    pub(super) owner: &'a filament_exact::StorageBudget,
 }
 
 impl Budget<'_> {
@@ -980,9 +984,15 @@ pub(super) struct Conjunct<'p> {
     pub(super) universal: bool,
 }
 
-pub(super) fn new_budget(node: &CheckedNodeId) -> Budget<'_> {
+pub(super) fn new_budget<'a>(
+    node: &'a CheckedNodeId,
+    bounds: &'a filament_exact::Bounds,
+    owner: &'a filament_exact::StorageBudget,
+) -> Budget<'a> {
     Budget {
         node,
+        bounds,
+        owner,
         work: FORMULA_VISITS,
         storage: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
     }

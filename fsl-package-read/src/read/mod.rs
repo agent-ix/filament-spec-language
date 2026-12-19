@@ -382,6 +382,30 @@ pub fn read_v2(
     }
 }
 
+/// The stage failure of a stopped strict read: a cancellation, the live
+/// storage setting that stopped it, or a fault naming the bounded stop.
+fn stopped_stage_failure<P>(
+    stop: filament_exact::Stop,
+) -> StageFailure<fsl_package_base::V2ReadRefusal, P> {
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { cause } => StageFailure::Cancelled(cause),
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound, requested, ..
+        }) => StageFailure::Limit(LimitExceeded::new(
+            fsl_foundation::Setting::I2ReadStorageBytes,
+            bound,
+            match requested {
+                Needed::Exact(amount) | Needed::AtLeast(amount) => u128::from(amount),
+                Needed::Unrepresentable => u128::MAX,
+            },
+        )),
+        Stop::ValueLimit { .. } | Stop::Physical(_) | Stop::Semantic(_) => StageFailure::Fault(
+            InternalFault::new("I2", "the-bounded-strict-read-stopped"),
+        ),
+    }
+}
+
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {
     Ok(RawSourceRef::new(&*source.authority, &*source.identity)?)
 }
@@ -748,11 +772,9 @@ pub fn read_checked_package_v2_at(
                 "operation-catalog-unavailable",
             )))
         }
-        // The host refused an allocation the read had admitted: a tool fault,
-        // not a judgement of the package.
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => refused(
-            fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure),
-        ),
+        // The caller's bounds, cancellation or storage owner stopped the read:
+        // no judgement of the package.
+        CheckedPackageDispatchResult::Stopped(stop) => Err(stopped_stage_failure(stop)),
         CheckedPackageDispatchResult::Incomplete(CheckedPackageIncomplete {
             limit_kind: kind,
             limit,

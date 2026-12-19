@@ -776,10 +776,10 @@ impl<'p> BarePackage<'p> {
                 // unpaid charge; without one the denial is no allowance of this
                 // pass, and the witness is refused rather than given a setting.
                 let setting = match budget.first_unpaid().map(|charge| charge.kind) {
-                    Some(filament_contract_model::NativeJoinChargeKind::Work) => {
+                    Some(crate::native_row::NativeChargeKind::Work) => {
                         fsl_foundation::Setting::I2WorkUnits
                     }
-                    Some(filament_contract_model::NativeJoinChargeKind::Storage) => {
+                    Some(crate::native_row::NativeChargeKind::Storage) => {
                         fsl_foundation::Setting::I2NativeJoinStorage
                     }
                     None => return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
@@ -976,8 +976,8 @@ impl<'p> BarePackage<'p> {
                     work: refusal.work,
                     denied: refusal.denied,
                     configured_bound: refusal.denied.map(|charge| match charge.kind {
-                        filament_contract_model::NativeJoinChargeKind::Work => budget.work_limit(),
-                        filament_contract_model::NativeJoinChargeKind::Storage => {
+                        crate::native_row::NativeChargeKind::Work => budget.work_limit(),
+                        crate::native_row::NativeChargeKind::Storage => {
                             budget.storage_limit()
                         }
                     }),

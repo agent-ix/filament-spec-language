@@ -233,7 +233,7 @@ impl BinderProvision<'_> {
         if let Self::Native { budget, locus } = self {
             budget
                 .accounted_charge(
-                    filament_contract_model::NativeJoinChargeKind::Storage,
+                    crate::native_row::NativeChargeKind::Storage,
                     logical as u128,
                     *locus,
                 )
@@ -526,21 +526,21 @@ impl filament_contract_model::CheckedTraversalBudget for BinderProvision<'_> {
         &mut self,
         event: filament_contract_model::CheckedTraversalCharge,
     ) -> Result<(), Self::Error> {
-        use filament_contract_model::{CheckedTraversalCharge, NativeJoinChargeKind};
+        use filament_contract_model::{CheckedTraversalCharge, NativeChargeKind};
         let Self::Native { budget, .. } = self else {
             unreachable!("native node ordering borrows the native provision")
         };
         let (kind, amount, locus) = match event {
             CheckedTraversalCharge::Work { units, locus } => {
-                (NativeJoinChargeKind::Work, units, locus)
+                (NativeChargeKind::Work, units, locus)
             }
             CheckedTraversalCharge::Storage { footprint, locus } => (
-                NativeJoinChargeKind::Storage,
+                NativeChargeKind::Storage,
                 footprint.logical_units,
                 locus,
             ),
             CheckedTraversalCharge::AllocationReservation { locus, .. } => {
-                (NativeJoinChargeKind::Work, 0, locus)
+                (NativeChargeKind::Work, 0, locus)
             }
         };
         budget
@@ -1381,7 +1381,7 @@ mod tests {
     fn native_capture_scope_walk_retains_original_logical_storage_denial() {
         use crate::wire_id::WireGraphPreparationError as Error;
         use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+            NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
         };
         let nodes: Vec<CheckedSemanticNodeV2> = ordering_nodes("let")
             .into_iter()
@@ -1435,7 +1435,7 @@ mod tests {
             let original = denied
                 .first_unpaid()
                 .expect("original first unpaid native charge");
-            assert!(matches!(original.kind, NativeJoinChargeKind::Storage));
+            assert!(matches!(original.kind, NativeChargeKind::Storage));
             assert_eq!(denied.storage_limit(), bound);
             assert_eq!(
                 denied.first_unpaid_locus().expect("original locus").form,

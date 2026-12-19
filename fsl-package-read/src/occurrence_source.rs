@@ -143,14 +143,14 @@ impl UseSourceRefusal {
             },
             Self::Native(error) => match error.denied() {
                 Some(denied) => match denied.kind {
-                    filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                    filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+                    crate::native_row::NativeChargeKind::Work => "exhausted_work",
+                    crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
                 },
                 None => "invalid-value",
             },
             Self::Key(Key::Budget { denied, .. }) => match denied.kind {
-                filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+                crate::native_row::NativeChargeKind::Work => "exhausted_work",
+                crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
             },
             Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => "allocation-failed",
             Self::SizeOverflow => "size-overflow",
@@ -182,8 +182,8 @@ impl UseSourceRefusal {
                 Some(denied) => (
                     Code::StageLimitExceeded,
                     match denied.kind {
-                        filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                        filament_contract_model::NativeJoinChargeKind::Storage => {
+                        crate::native_row::NativeChargeKind::Work => "exhausted_work",
+                        crate::native_row::NativeChargeKind::Storage => {
                             "exhausted_storage"
                         }
                     },
@@ -193,8 +193,8 @@ impl UseSourceRefusal {
             Self::Key(Key::Budget { denied, .. }) => (
                 Code::StageLimitExceeded,
                 match denied.kind {
-                    filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
-                    filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+                    crate::native_row::NativeChargeKind::Work => "exhausted_work",
+                    crate::native_row::NativeChargeKind::Storage => "exhausted_storage",
                 },
             ),
             Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => {

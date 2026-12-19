@@ -2197,6 +2197,15 @@ pub enum BareClauseRefusal {
         /// The node that carries it.
         node: CheckedNodeId,
     },
+    /// The caller's bounds, cancellation or storage owner stopped the read;
+    /// the stop is no finding about the clause.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for BareClauseRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl From<BareSelectionFailure> for BareClauseRefusal {

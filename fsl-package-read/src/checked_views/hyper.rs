@@ -326,8 +326,16 @@ impl BarePackage<'_> {
     pub fn hyper_clause_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PackageHyperForm, BareClauseRefusal> {
-        self.read_hyper(claim, Mode::<BareClauseRefusal>::Bare, |_, _, _| Ok(()))?
+        self.read_hyper(
+            claim,
+            bounds,
+            storage,
+            Mode::<BareClauseRefusal>::Bare,
+            |_, _, _| Ok(()),
+        )?
             .form(claim)
     }
 
@@ -341,13 +349,15 @@ impl BarePackage<'_> {
     pub fn hyper_clause_form_with_owner_check<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         check: impl FnMut(
             filament_exact::EffectiveId,
             &str,
             &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
         ) -> Result<(), E>,
     ) -> Result<PackageHyperForm, E> {
-        self.read_hyper(claim, Mode::Bare, check)?
+        self.read_hyper(claim, bounds, storage, Mode::Bare, check)?
             .form(claim)
             .map_err(E::from)
     }
@@ -361,6 +371,8 @@ impl BarePackage<'_> {
     pub fn hyper_clause_form_with_model<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         model: &fsl_semantics::model::state::StateModel,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         operations: &filament_checked::model::operation::OperationTable,
@@ -373,6 +385,8 @@ impl BarePackage<'_> {
     ) -> Result<PackageHyperForm, E> {
         self.read_hyper(
             claim,
+            bounds,
+            storage,
             Mode::Model {
                 model,
                 types,
@@ -390,6 +404,8 @@ impl BarePackage<'_> {
     fn read_hyper<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         mode: Mode<'_, E>,
         mut check: impl FnMut(
             filament_exact::EffectiveId,
@@ -442,7 +458,7 @@ impl BarePackage<'_> {
         let quantifiers_term =
             group_member(&node.body, "quantifiers").ok_or_else(|| malformed(claim))?;
         let elements = members(quantifiers_term).ok_or_else(|| malformed(claim))?;
-        let mut budget = normal::new_budget(&node.node_id);
+        let mut budget = normal::new_budget(&node.node_id, bounds, storage);
         let mut quantifiers = Vec::new();
         for entry in elements {
             let variable = group_member(entry, "variable")

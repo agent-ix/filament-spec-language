@@ -99,13 +99,7 @@ fn reserve<T>(
         .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
         .ok_or(UseSourceRefusal::SizeOverflow)?;
     preparation.work(values.len() as u128)?;
-    filament_contract_model::CheckedTraversalBudget::charge(
-        preparation,
-        filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-            bytes,
-            locus: LOCUS,
-        },
-    )?;
+    preparation.storage(0, bytes as u128)?;
     values
         .try_reserve_exact(additional)
         .map_err(WireGraphPreparationError::Allocation)

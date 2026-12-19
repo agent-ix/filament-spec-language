@@ -4,7 +4,7 @@ use super::*;
 use crate::input_preparation::InputPreparationStop;
 use filament_contract_model::{
     CheckedNodePathSegment, CheckedSourceRef, CheckedTraversalBudgetError, NativeJoinBudget,
-    NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    NativeChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::Cancel;
 use ix_trace_rs::trace;
@@ -178,7 +178,7 @@ fn assert_original_work_stop(
     else {
         panic!("expected native work exhaustion, got {original:?}");
     };
-    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+    assert_eq!(denied.kind, NativeChargeKind::Work);
     assert_eq!(bound, allowance);
     assert_eq!(original_locus, expected_locus);
     assert!(u128::from(paid.work) + denied.amount > u128::from(allowance));

@@ -15,11 +15,11 @@ use filament_canonical::Node;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::type_invariant::TypeSlot;
 use filament_contract_model::{
-    CheckedNativeTraversalBudget, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedReferenceTraversalError, CheckedTraversalBudgetError, ModelForm, NativeJoinBudget,
+    CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedReferenceTraversalError, ModelForm,
+    NativeJoinBudget,
     SelectedExactIdentity,
 };
-use filament_exact::Cancel;
+use filament_exact::Stop;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
@@ -32,7 +32,7 @@ use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, Un
 
 /// The provider's typed failure of a funded table read: the original denial or
 /// cancellation of the caller's ledger, or the allocation it could not make.
-pub type BareFundingFailure = CheckedReferenceTraversalError<CheckedTraversalBudgetError>;
+pub type BareFundingFailure = CheckedReferenceTraversalError<Stop>;
 
 /// Why a package's invariants were not read.
 #[derive(Debug, thiserror::Error)]
@@ -102,12 +102,10 @@ impl BarePackage<'_> {
     pub fn type_invariants(
         &self,
         budget: &mut NativeJoinBudget,
-        cancel: &Cancel,
     ) -> Result<Vec<BareTypeInvariant>, BareTypeInvariantFailure> {
         let package = self.package();
-        let mut funded = CheckedNativeTraversalBudget::new(budget, cancel);
         let forms = package
-            .type_invariant_forms_with_budget(&mut funded)
+            .type_invariant_forms_with_budget(budget)
             .map_err(BareTypeInvariantFailure::Funding)?
             .ok_or(BareTypeInvariantFailure::Unavailable)?;
         if forms.is_empty() {
