@@ -31,29 +31,16 @@ where
         &mut self,
         operation: RationalArithmetic<'_>,
     ) -> Result<Rational, Error> {
-        self.work(1)?;
-        let bits = filament_exact::rational_arithmetic_bits(operation)
-            .to_u64()
-            .ok_or(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?;
-        self.reserve(
-            usize::try_from(bits.div_ceil(8))
-                .map_err(|_| fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::KeySizeOverflow)?,
-        )?;
+        self.poll()?;
+        let item = self.admission.item();
         let value = match filament_exact::evaluate_rational_arithmetic(
             operation,
             None,
-            self.admission.meter(),
+            item.bounds(),
+            item.storage(),
         ) {
             filament_exact::Outcome::Completed(value) => value,
-            filament_exact::Outcome::Incomplete(error) => {
-                self.work(0)?;
-                return Err(
-                    fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::Accounting(Box::new(error)).into(),
-                );
-            }
-            filament_exact::Outcome::Refused(_) | filament_exact::Outcome::Undefined(_) => {
-                return Err(fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::ObjectiveMismatch.into());
-            }
+            filament_exact::Outcome::Stopped(stop) => return Err(self.stopped(stop)),
         };
         super::super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
         Ok(value)
@@ -68,7 +55,7 @@ where
         geometry: &Geometry,
         ticks: u64,
     ) -> Result<Option<Geometry>, Error> {
-        self.work(1)?;
+        self.poll()?;
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, geometry)?;
         let duration = Rational::new(Integer::from(ticks), Integer::from(self.scale))
@@ -85,7 +72,7 @@ where
             .into_iter()
             .zip(geometry.region.caps())
         {
-            self.work(1)?;
+            self.poll()?;
             let translated = match place {
                 ClockPlace::Integer(value) => value.checked_add(ticks).map(ClockPlace::Integer),
                 ClockPlace::Open { integer, class } => integer
@@ -124,7 +111,7 @@ where
         )?;
         let mut corner = Vec::new();
         for (value, cap) in geometry.corner.iter().zip(geometry.region.caps()) {
-            self.work(1)?;
+            self.poll()?;
             let value = value
                 .checked_add(ticks)
                 .map(|value| value.min(cap - 1))
@@ -150,7 +137,7 @@ where
         let windows = self.current_windows(at)?;
         let mut racers = Vec::new();
         for window in windows.iter() {
-            self.work(1)?;
+            self.poll()?;
             let Some(declaration) =
                 self.system
                     .input()
@@ -172,7 +159,7 @@ where
             let mut eligible = SourceMap::new(true);
             let mut mass = zero();
             for (duration, probability) in support {
-                self.work(1)?;
+                self.poll()?;
                 super::super::check_scalar(probability.max_part_bits(), self.limits.scalar_bits)?;
                 if probability <= &zero() {
                     continue;
@@ -244,7 +231,7 @@ where
         Self::collection_work(&mut self.admission, Some(racers.len()))?;
         indices.resize(racers.len(), 0);
         loop {
-            self.work(1)?;
+            self.poll()?;
             let mut given = Vec::new();
             let mut probability = one();
             Self::collection_work(&mut self.admission, Some(racers.len()))?;
@@ -349,7 +336,7 @@ where
         let waiting = geometry.clone();
         let mut complete = false;
         loop {
-            self.work(1)?;
+            self.poll()?;
             if geometry.region.places().last() == Some(&ClockPlace::Saturated) {
                 break;
             }

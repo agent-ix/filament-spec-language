@@ -18,7 +18,7 @@ pub fn support_predecessors<'fund>(
         let mut changed = false;
         for edge in &product.edges {
             admission
-                .work(1)
+                .visit()
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
             if edge.probability > zero()
                 && keep(edge)
@@ -62,7 +62,7 @@ where
             return Ok(());
         }
         for at in 0..self.source.positions.len() {
-            self.work(1)?;
+            self.visit()?;
             let position = &self.source.positions[at];
             let GeneralLongRunControl::Free { ready, .. } = &position.control else {
                 continue;
@@ -93,7 +93,7 @@ where
                 }
             }
             for window in windows.iter() {
-                self.work(1)?;
+                self.poll()?;
                 let declared =
                     self.system
                         .input()
@@ -127,7 +127,7 @@ where
         Self::collection_work(&mut self.admission, Some(count))?;
         eligible.resize(count, false);
         for at in 0..count {
-            self.work(1)?;
+            self.visit()?;
             eligible[at] = !matches!(
                 self.source.positions[at].control,
                 GeneralLongRunControl::Free { .. }
@@ -137,7 +137,7 @@ where
             eligible[state.index()] = true;
         }
         for index in 0..self.source.product.edges.len() {
-            self.work(1)?;
+            self.visit()?;
             let edge = &self.source.product.edges[index];
             let position = &self.source.positions[edge.from.index()];
             let GeneralLongRunControl::Free { ready, .. } = &position.control else {
@@ -207,7 +207,7 @@ where
         loop {
             let mut changed = false;
             for index in 0..self.source.product.edges.len() {
-                self.work(1)?;
+                self.visit()?;
                 let edge = &self.source.product.edges[index];
                 if reachable[edge.from.index()]
                     && eligible[edge.to.index()]
@@ -223,7 +223,7 @@ where
             }
         }
         for at in 0..count {
-            self.work(1)?;
+            self.visit()?;
             if !reachable[at]
                 && !matches!(
                     self.source.positions[at].control,
@@ -243,7 +243,7 @@ where
         Self::reserve_capacity(&mut self.admission, &mut positions, count)?;
         let old = std::mem::replace(&mut self.source.positions, positions);
         for (index, position) in old.into_iter().enumerate() {
-            self.work(1)?;
+            self.visit()?;
             if reachable[index] {
                 mapped[index] = Some(ProbStateId(self.source.positions.len()));
                 self.source.positions.push(position);
@@ -253,7 +253,7 @@ where
         Self::reserve_capacity(&mut self.admission, &mut enabled, count)?;
         let old = std::mem::replace(&mut self.source.enabled, enabled);
         for (index, enabled) in old.into_iter().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             if reachable[index] {
                 self.source.enabled.push(enabled);
             }
@@ -262,7 +262,7 @@ where
         Self::reserve_capacity(&mut self.admission, &mut states, count)?;
         let old = std::mem::replace(&mut self.source.product.states, states);
         for (index, state) in old.into_iter().enumerate() {
-            self.work(1)?;
+            self.visit()?;
             if reachable[index] {
                 self.source.product.states.push(state);
             }
@@ -271,7 +271,7 @@ where
         Self::reserve_capacity(&mut self.admission, &mut labels, count)?;
         let old = std::mem::replace(&mut self.source.product.labels, labels);
         for (index, labels) in old.into_iter().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             if reachable[index] {
                 self.source.product.labels.push(labels);
             }
@@ -282,7 +282,7 @@ where
         Self::reserve_capacity(&mut self.admission, &mut edges, capacity)?;
         let old = std::mem::replace(&mut self.source.product.edges, edges);
         for (index, mut edge) in old.into_iter().enumerate() {
-            self.work(1)?;
+            self.visit()?;
             let (Some(from), Some(to)) = (mapped[edge.from.index()], mapped[edge.to.index()])
             else {
                 continue;
@@ -317,7 +317,7 @@ where
         }
         let old = std::mem::take(&mut self.source.product.decided);
         for (state, value) in old {
-            self.work(1)?;
+            self.poll()?;
             if let Some(at) = mapped[state.index()] {
                 Self::reserve_capacity(&mut self.admission, &mut self.source.product.decided, 1)?;
                 self.source.product.decided.push((at, value));
@@ -325,7 +325,7 @@ where
         }
         self.source.dead.clear();
         for at in 0..self.source.product.states.len() {
-            self.work(1)?;
+            self.visit()?;
             let state = ProbStateId(at);
             if self.source.product.outgoing(state).is_empty()
                 && !self

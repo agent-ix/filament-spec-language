@@ -47,7 +47,7 @@ where
         Self::collection_work(&mut self.admission, Some(count))?;
         bad.resize(count, false);
         for at in 0..count {
-            self.work(1)?;
+            self.visit()?;
             if matches!(
                 self.source.positions[at].control,
                 GeneralLongRunControl::Fire { .. }
@@ -59,7 +59,7 @@ where
             }
         }
         for index in 0..self.source.product.edges.len() {
-            self.work(1)?;
+            self.visit()?;
             let edge = &self.source.product.edges[index];
             if edge.probability > zero() && matches!(edge.choice, ProductAction::IdleObserve) {
                 bad[edge.from.index()] = true;
@@ -67,7 +67,7 @@ where
         }
         let bad = support_predecessors(&self.source.product, bad, |_| true, &mut self.admission)?;
         for (at, &is_bad) in bad[..count].iter().enumerate() {
-            self.work(1)?;
+            self.visit()?;
             let state = ProbStateId(at);
             if !is_bad
                 && !self

@@ -2,6 +2,7 @@
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
 use super::*;
+use crate::exact_probabilistic::item::{fixture, ItemExec};
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use ix_trace_rs::trace;
@@ -14,19 +15,13 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     scenario: &mut S,
     state_cap: usize,
     cancel_first: bool,
-) -> (
-    u64,
-    Vec<u8>,
-    ModelInstance,
-    filament_exact::WorkScope,
-    Cancel,
-) {
-    use filament_exact::{CancelCause, WorkScope};
+) -> (u64, Vec<u8>, ModelInstance, ItemExec<'static>) {
+    use filament_exact::CancelCause;
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original source binding is supplied");
-    let cancel = Cancel::new();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    let item = fixture::item();
+    let cancel = item.cancel();
+    let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
@@ -37,17 +32,12 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         .into_instances()
         .pop()
         .unwrap();
-    let mut limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
+    let mut limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     limits.states = state_cap;
-    let mut meter = work.meter();
     let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let grid = super::super::grid::derive(
         &timed,
         claim,
@@ -114,10 +104,9 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     if cancel_first {
         cancel.cancel(CancelCause::Deadline);
     }
-    let admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -194,7 +183,7 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     if cancel_first {
         assert_eq!(storage, prefix);
     }
-    (storage, bytes, instance, work.clone(), cancel.clone())
+    (storage, bytes, instance, item)
 }
 
 #[trace("FR-196-AC-28", "FR-204-AC-45")]
@@ -213,9 +202,8 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
 >(
     scenario: &mut S,
 ) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
-    let (mut storage, _, instance, work, cancel) = exercise_known_intern(scenario, 16, false);
-    let mut meter = work.meter();
+    use filament_exact::CancelCause;
+    let (mut storage, _, instance, item) = exercise_known_intern(scenario, 16, false);
     let fields = [
         &instance.population.package,
         &instance.population.node,
@@ -228,10 +216,9 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
         .sum::<u64>();
     let prefix = storage;
     let copied = {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, prefix + bytes, &cancel);
+        let mut admission = scenario
+            .operations()
+            .admission(&item, &mut storage, prefix + bytes);
         Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(
                 &instance,
                 &mut admission,
@@ -249,10 +236,9 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
     assert_eq!(storage, prefix + bytes);
     let spent = storage;
     let error = {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, spent + bytes - 1, &cancel);
+        let mut admission = scenario
+            .operations()
+            .admission(&item, &mut storage, spent + bytes - 1);
         Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(
                 &instance,
                 &mut admission,
@@ -271,23 +257,11 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
                 .unwrap(),
         "earlier native strings stay spent when the last field is denied"
     );
-    let remaining = scenario.scalar_limits().work_units - work.consumed_work();
-    work.meter()
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-        .unwrap();
     let spent = storage;
     {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, spent, &cancel);
-        assert!(
-            matches!(Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(&instance, &mut admission),
-                Err(Error::Document(ProbabilityDocumentError::Accounting(record)))
-                    if record.limit_kind == LimitKind::WorkUnits)
-        );
-        cancel.cancel(CancelCause::Deadline);
-        cancel.cancel(CancelCause::Requested);
+        let mut admission = scenario.operations().admission(&item, &mut storage, spent);
+        item.cancel().cancel(CancelCause::Deadline);
+        item.cancel().cancel(CancelCause::Requested);
         assert!(matches!(
                     Builder::<
                         Admission<'_, S::Operations>,
@@ -309,8 +283,7 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
 >(
     scenario: &mut S,
 ) {
-    let (mut storage, bytes, instance, work, cancel) = exercise_known_intern(scenario, 16, false);
-    let mut meter = work.meter();
+    let (mut storage, bytes, instance, item) = exercise_known_intern(scenario, 16, false);
     let key_bytes = u64::try_from(bytes.len()).unwrap();
     let fields = u64::try_from(
         instance.population.package.len() + instance.population.node.len() + instance.key.len(),
@@ -322,12 +295,10 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
     let input_pointer = key.as_bytes().as_ptr();
     let prefix = storage;
     let copied = {
-        let mut admission = scenario.operations().admission(
-            &mut meter,
-            &mut storage,
-            prefix + fields + layout,
-            &cancel,
-        );
+        let mut admission =
+            scenario
+                .operations()
+                .admission(&item, &mut storage, prefix + fields + layout);
         Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_post_key(
                 Some(&instance),
                 key,
@@ -357,7 +328,7 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
         let mut admission =
             scenario
                 .operations()
-                .admission(&mut meter, &mut storage, prefix + key_bytes, &cancel);
+                .admission(&item, &mut storage, prefix + key_bytes);
         ProbabilityProductKey::from_canonical_bytes(
                 Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_key_bytes(
                     &mut admission,
@@ -369,10 +340,7 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
     let spent = storage;
     let bound = spent + fields;
     let error = {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
         Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_post_key(
                 Some(&instance),
                 next,
@@ -400,18 +368,15 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
 >(
     scenario: &mut S,
 ) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
-    let (_, bytes, _, _, _) = exercise_known_intern(scenario, 16, false);
+    use filament_exact::CancelCause;
+    let (_, bytes, _, _) = exercise_known_intern(scenario, 16, false);
     assert!(!bytes.is_empty());
-    let work = WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
+    let item = fixture::item();
     let mut storage = 23;
     {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 24, &cancel);
+        let mut admission = scenario
+            .operations()
+            .admission(&item, &mut storage, 1 << 24);
         assert_eq!(
                 Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_key_bytes(
                     &mut admission,
@@ -423,22 +388,12 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
     }
     let spent = storage;
     assert_eq!(spent, 23 + u64::try_from(bytes.len()).unwrap());
-    for case in 0..4 {
-        let work = WorkScope::new(scenario.scalar_limits());
-        let cancel = Cancel::new();
-        if case == 2 {
-            work.meter()
-                .charge(
-                    Charge::new(ChargePoint::GraphEdge)
-                        .work(Integer::from(scenario.scalar_limits().work_units)),
-                )
-                .unwrap();
-        }
+    for case in [0, 1, 3] {
+        let item = fixture::item();
         if case == 3 {
-            cancel.cancel(CancelCause::Deadline);
-            cancel.cancel(CancelCause::Requested);
+            item.cancel().cancel(CancelCause::Deadline);
+            item.cancel().cancel(CancelCause::Requested);
         }
-        let mut meter = work.meter();
         let mut storage = 23;
         let bound = if case == 0 {
             spent
@@ -447,10 +402,7 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
         } else {
             23
         };
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
         let result = Builder::<
             Admission<'_, S::Operations>,
             CapacityKey<Admission<'_, S::Operations>>,
@@ -467,9 +419,6 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
             ) => {
                 assert_eq!(actual_bound, bound);
                 assert_eq!(actual, spent);
-            }
-            (2, Err(Error::Document(ProbabilityDocumentError::Accounting(record)))) => {
-                assert_eq!(record.limit_kind, LimitKind::WorkUnits);
             }
             (
                 3,
@@ -489,28 +438,17 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
 >(
     scenario: &mut S,
 ) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
-    for case in 0..4 {
-        let work = WorkScope::new(scenario.scalar_limits());
-        let cancel = Cancel::new();
-        if case == 2 {
-            work.meter()
-                .charge(
-                    Charge::new(ChargePoint::GraphEdge)
-                        .work(Integer::from(scenario.scalar_limits().work_units)),
-                )
-                .unwrap();
-        }
+    use filament_exact::CancelCause;
+    for case in [0, 1, 3] {
+        let item = fixture::item();
         if case == 3 {
-            cancel.cancel(CancelCause::Deadline);
+            item.cancel().cancel(CancelCause::Deadline);
         }
-        let mut meter = work.meter();
         let mut storage = 23;
         let mut admission = scenario.operations().admission(
-            &mut meter,
+            &item,
             &mut storage,
             if case == 0 { 1 << 20 } else { 23 },
-            &cancel,
         );
         let mut known = SourceMap::new(true);
         let result =
@@ -547,9 +485,6 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
                 actual,
                 23 + u64::try_from(std::mem::size_of::<(usize, usize)>()).unwrap()
             ),
-            (2, Err(Error::Document(ProbabilityDocumentError::Accounting(record)))) => {
-                assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-            }
             (
                 3,
                 Err(Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
@@ -576,32 +511,28 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
 }
 
 fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+    use filament_exact::CancelCause;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock, Weak};
+    use std::sync::{Arc, OnceLock};
     let (request, claim, reference) = scenario.fixture(usize::from(case));
     let reference = reference.expect("the original source binding is supplied");
     let armed = Arc::new(AtomicBool::new(false));
     let polls = Arc::new(AtomicUsize::new(0));
-    let token = Arc::new(OnceLock::<Weak<Cancel>>::new());
-    let cancel = Arc::new(Cancel::observing({
+    let token = Arc::new(OnceLock::<Cancel>::new());
+    let cancel = Cancel::observing({
         let armed = armed.clone();
         let polls = polls.clone();
         let token = token.clone();
         move || {
             if armed.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 8 {
-                token
-                    .get()
-                    .unwrap()
-                    .upgrade()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
+                token.get().unwrap().cancel(CancelCause::Deadline);
             }
         }
-    }));
-    token.set(Arc::downgrade(&cancel)).unwrap();
-    let work = WorkScope::new(scenario.scalar_limits());
-    let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+    });
+    token.set(cancel.clone()).unwrap();
+    let item = fixture::item_with(cancel, u64::MAX);
+    let cancel = item.cancel();
+    let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
@@ -612,16 +543,11 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         .into_instances()
         .pop()
         .unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(
-        &scenario.exact_limits(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel((*cancel).clone());
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     let mut storage = 23;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let grid = super::super::grid::derive(
         &timed,
         claim,
@@ -708,27 +634,18 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         prefix > 23,
         "real original key and grid setup consumed storage"
     );
-    let before_work = work.consumed_work();
     let bound = if case == 2 {
         prefix
     } else {
         limits.storage_bytes
     };
-    if case == 3 {
-        let remaining = limits.accounting.work_units - work.consumed_work();
-        work.meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-            .unwrap();
-    }
     if case == 4 {
         cancel.cancel(CancelCause::Deadline);
     }
     if case == 5 {
         armed.store(true, Ordering::SeqCst);
     }
-    let admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, bound, &cancel);
+    let admission = scenario.operations().admission(&item, &mut storage, bound);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -770,9 +687,6 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
                         ..
                     }),
                 ) => assert_eq!(bound, prefix),
-                (3, Error::Document(ProbabilityDocumentError::Accounting(record))) => {
-                    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-                }
                 (
                     4 | 5,
                     Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
@@ -784,18 +698,11 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         assert!(builder.windows[0].is_none());
         drop(builder);
         assert!(storage >= prefix);
-        if case == 2 || case == 3 || case == 4 {
+        if case == 2 || case == 4 {
             assert_eq!(storage, prefix);
-        }
-        if case == 3 {
-            assert_eq!(work.consumed_work(), limits.accounting.work_units);
         }
         if case == 5 {
             assert!(polls.load(Ordering::SeqCst) > 8);
-            assert!(
-                work.consumed_work() > before_work,
-                "cancel after entry, not a pre-cancel"
-            );
         }
         return;
     }
@@ -823,11 +730,9 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         .laws_in(&model, &positive, Some(ActivationPhase::Waiting))
         .err()
         .expect("the actual partial current law is not Markov");
-    assert!(
-        matches!(strict, Error::Product(error)
+    assert!(matches!(strict, Error::Product(error)
             if matches!(error.as_ref(), ProductRefusal::NotMarkov(cause)
-                if cause.post_states == 0 && matches!(cause.random.as_slice(), [Value::Boolean(false)])))
-    );
+                if cause.post_states == 0 && matches!(cause.random.as_slice(), [Value::Boolean(false)]))));
     let windows = builder.current_windows(0).unwrap();
     assert_eq!(windows.len(), 1);
     assert!(windows[0]
@@ -885,7 +790,7 @@ fn general_window_and_current_laws_preserve_original_prefix_and_cancel_failures<
 >(
     scenario: &mut S,
 ) {
-    for case in 2..6 {
+    for case in [2, 4, 5] {
         exercise_window_law_use(scenario, case);
     }
 }
@@ -897,13 +802,13 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
 >(
     scenario: &mut S,
 ) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
-    for case in 0..4 {
+    use filament_exact::CancelCause;
+    for case in [0, 1, 3] {
         let (request, claim, reference) = scenario.fixture(case);
         let reference = reference.expect("the original source binding is supplied");
-        let work = WorkScope::new(scenario.scalar_limits());
-        let cancel = Cancel::new();
-        let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
+        let item = fixture::item();
+        let cancel = item.cancel();
+        let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
         let initial = timed
             .initial()
@@ -975,25 +880,14 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
             states: 4096,
             edges: 65_536,
             scalar_bits: 4096,
-            accounting: scenario.scalar_limits(),
         };
-        if case == 2 {
-            let remaining = limits.accounting.work_units - work.consumed_work();
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .unwrap();
-        }
         if case == 3 {
             cancel.cancel(CancelCause::Deadline);
         }
-        let mut meter = work.meter();
         let mut storage = 23;
-        let admission = scenario.operations().admission(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let admission = scenario
+            .operations()
+            .admission(&item, &mut storage, limits.storage_bytes);
         let mut builder =
             Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>> {
                 system: &system,
@@ -1034,9 +928,6 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
                             ..
                         }),
                     ) => (),
-                    (2, Error::Document(ProbabilityDocumentError::Accounting(record))) => {
-                        assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-                    }
                     (
                         3,
                         Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
@@ -1060,9 +951,6 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
         } else {
             assert_eq!(storage, 23);
         }
-        if case == 2 {
-            assert_eq!(work.consumed_work(), limits.accounting.work_units);
-        }
     }
 }
 
@@ -1073,13 +961,11 @@ fn general_builder_capacity_owner_preserves_vector_and_queue_order_and_first_err
 >(
     scenario: &mut S,
 ) {
-    let work = filament_exact::WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
+    let item = fixture::item();
     let mut storage = 23;
     let mut admission = scenario
         .operations()
-        .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        .admission(&item, &mut storage, 1 << 20);
     let mut rows = Vec::new();
     let mut pending = VecDeque::new();
     let mut labels = Vec::new();
@@ -1110,7 +996,7 @@ fn general_builder_capacity_owner_preserves_vector_and_queue_order_and_first_err
     assert_eq!(pending.iter().copied().collect::<Vec<_>>(), rows);
     assert_eq!(labels.iter().filter(|held| **held).count(), 9);
     drop(admission);
-    assert!(storage > 23 && work.consumed_work() > 0);
+    assert!(storage > 23);
 
     let mut untouched = VecDeque::<usize>::new();
     let mut requests = 0;
@@ -1146,29 +1032,15 @@ fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_gr
 >(
     scenario: &mut S,
 ) {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
-    for case in 0..3 {
-        let mut scalar = scenario.scalar_limits();
-        if case == 1 {
-            scalar.work_units = 3;
-        }
-        let work = WorkScope::new(scalar);
-        let cancel = Cancel::new();
-        if case == 1 {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-                .unwrap();
-        }
+    use filament_exact::CancelCause;
+    for case in [0, 2] {
+        let item = fixture::item();
         if case == 2 {
-            cancel.cancel(CancelCause::Deadline);
+            item.cancel().cancel(CancelCause::Deadline);
         }
-        let mut meter = work.meter();
         let mut storage = 23;
         let bound = if case == 0 { 23 } else { 1 << 20 };
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
         let mut rows = Vec::<u64>::new();
         let mut pending = VecDeque::<usize>::new();
         for error in
@@ -1194,9 +1066,6 @@ fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_gr
                             ..
                         }),
                     ) => (),
-                    (1, Error::Document(ProbabilityDocumentError::Accounting(record))) => {
-                        assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-                    }
                     (
                         2,
                         Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
@@ -1208,9 +1077,6 @@ fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_gr
         assert_eq!((pending.len(), pending.capacity()), (0, 0));
         drop(admission);
         assert_eq!(storage, 23);
-        if case == 1 {
-            assert_eq!(work.consumed_work(), 3);
-        }
     }
 }
 
@@ -1221,17 +1087,14 @@ fn general_builder_capacity_growth_reserves_the_new_full_request_without_refund<
 >(
     scenario: &mut S,
 ) {
-    let work = filament_exact::WorkScope::new(scenario.scalar_limits());
-    let cancel = Cancel::new();
-    let mut meter = work.meter();
+    let item = fixture::item();
     let mut storage = 23;
     let mut rows = Vec::<u64>::new();
     let mut pending = VecDeque::<u64>::new();
     {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        let mut admission = scenario
+            .operations()
+            .admission(&item, &mut storage, 1 << 20);
         Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::reserve_capacity(
                 &mut admission,
                 &mut rows,
@@ -1254,9 +1117,7 @@ fn general_builder_capacity_growth_reserves_the_new_full_request_without_refund<
     // One further entry fits this allowance; a complete new requested
     // backing buffer does not. Earlier allocations remain consumed.
     let bound = before + u64::try_from(std::mem::size_of::<u64>()).unwrap();
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, bound, &cancel);
+    let mut admission = scenario.operations().admission(&item, &mut storage, bound);
     for error in [
             Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::reserve_capacity(
                 &mut admission,
@@ -1316,21 +1177,19 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         .state_key(initial.discrete(), IdentityLimits::default())
         .unwrap()
         .0;
-    let cancel = Cancel::new();
+    let item = fixture::item();
+    let cancel = item.cancel();
     let limits = ProbabilityDocumentLimits {
         bytes: 1 << 24,
         storage_bytes: 1 << 30,
         states: 4096,
         edges: 65_536,
         scalar_bits: 4096,
-        accounting: system.meter_limits(),
     };
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let grid = super::super::grid::derive(
         &timed,
         claim,
@@ -1418,7 +1277,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         }
     }
     let accepting = source
-        .accepting_components(&mut meter, &cancel)
+        .accepting_components(&item, &cancel)
         .expect("complete physical-region observation covers");
     assert!(!accepting.is_empty());
     assert!(
@@ -1440,7 +1299,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         crate::exact_probabilistic::unbounded::UnboundedObjective::Max,
         &scenario.exact_limits(),
         &cancel,
-        &mut meter,
+        &item,
     )
     .expect("original observation acceptance removes the nonobserving true gain");
     for (_, _, initial) in &source.product.initial {
@@ -1465,22 +1324,19 @@ fn planner_source_result<'model, S: Scenario<'model>>(
         .into_instances()
         .pop()
         .unwrap();
-    let cancel = Cancel::new();
-    let accounting = system.meter_limits();
+    let item = fixture::item();
+    let cancel = item.cancel();
     let limits = ProbabilityDocumentLimits {
         bytes: 1 << 24,
         storage_bytes: 1 << 30,
         states: 4096,
         edges: 65_536,
         scalar_bits: 4096,
-        accounting,
     };
-    let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
     let mut storage = 0;
-    let mut admission =
-        scenario
-            .operations()
-            .admission(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+    let mut admission = scenario
+        .operations()
+        .admission(&item, &mut storage, limits.storage_bytes);
     let grid = super::super::grid::derive(
         &timed,
         claim,

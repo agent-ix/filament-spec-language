@@ -9,10 +9,10 @@ use crate::exact_probabilistic::route::{
     FundedProbability, ProbabilityFunding, ProbabilityOperations,
 };
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
+use filament_exact::{Cancel, Rational};
+use fsl_foundation::budget::Budget;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
-use fsl_foundation::budget::Budget;
 
 #[cfg(feature = "test-support")]
 pub(super) fn run_private_scenario<
@@ -263,6 +263,11 @@ impl Encode for SourceProjection<'_> {
     }
 }
 
+/// A byte count as the storage owner reads it.
+fn storage_bytes(bytes: usize) -> u64 {
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
 fn project_admitted<'fund>(
     key: &ProbKey,
@@ -284,12 +289,7 @@ fn project_admitted<'fund>(
     let Node::Array(clocks) = clocks.node() else {
         return Err(fault("elapsed-model-clocks"));
     };
-    let count = u64::try_from(clocks.len())
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    admission
-        .work(count.saturating_mul(count).saturating_mul(count))
-        .map_err(|_| {
+    admission.poll().map_err(|_| {
             super::source_admission_refusal(
                 admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
             )

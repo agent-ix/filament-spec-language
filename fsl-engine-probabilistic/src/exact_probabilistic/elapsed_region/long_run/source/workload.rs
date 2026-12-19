@@ -94,9 +94,7 @@ where
                 self.cancel,
             )
             .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-        self.work(
-            u64::try_from(left_key.len().saturating_add(right_key.len())).unwrap_or(u64::MAX),
-        )?;
+        self.poll()?;
         if left_key != right_key {
             return Ok(Some(false));
         }
@@ -112,18 +110,7 @@ where
         let places = geometry.region.places();
         let timed = self.timed;
         for (slot, place) in timed.places().iter().enumerate() {
-            self.work(
-                u64::try_from(
-                    left.resets()
-                        .len()
-                        .saturating_add(right.resets().len())
-                        .saturating_add(left.carries().len())
-                        .saturating_add(right.carries().len())
-                        .saturating_add(geometry.live.len())
-                        .saturating_add(1),
-                )
-                .unwrap_or(u64::MAX),
-            )?;
+            self.poll()?;
             let live = admitted_live(self.timed, place, left.post(), &mut self.admission)?;
             if live != admitted_live(self.timed, place, right.post(), &mut self.admission)? {
                 return Ok(Some(false));
@@ -223,7 +210,7 @@ where
         let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
         let idle = !has_given && admitted_quiescent(self.timed, &model, &mut self.admission)?;
         for window in windows.iter() {
-            self.work(1)?;
+            self.poll()?;
             if self.given_operation(&window.identity.operation)? {
                 continue;
             }
@@ -250,7 +237,7 @@ where
     #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn given_operation(&mut self, operation: &str) -> Result<bool, Error> {
         for declaration in self.system.input().probabilistic.delays() {
-            self.work(1)?;
+            self.poll()?;
             let named = declaration.operation();
             let text = self
                 .system
@@ -298,7 +285,7 @@ where
         let windows = self.current_windows(ready)?;
         let mut eligible = Self::retained_buffer(&mut self.admission, windows.len())?;
         for (index, window) in windows.iter().enumerate() {
-            self.work(1)?;
+            self.poll()?;
             let declared = self.given_operation(&window.identity.operation)?;
             let GeneralLongRunControl::Fire { given, .. } =
                 &self.source.positions[original].control
@@ -339,7 +326,7 @@ where
             self,
             &mut weights,
             |builder, index| {
-                builder.work(1)?;
+                builder.poll()?;
                 let schedule = remaining
                     .get(index)
                     .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
@@ -350,14 +337,14 @@ where
                     .clone()
                     .find(|window| window.schedule == law.schedule)
                     .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-                builder.work(u64::try_from(eligible.len()).unwrap_or(u64::MAX))?;
+                builder.poll()?;
                 let count = eligible
                     .clone()
                     .filter(|candidate| candidate.identity.operation == window.identity.operation)
                     .count();
                 let mut weight = None;
                 for (operation, value) in workload.operations() {
-                    builder.work(1)?;
+                    builder.poll()?;
                     let text = builder
                         .system
                         .operation_text_with_budget(
