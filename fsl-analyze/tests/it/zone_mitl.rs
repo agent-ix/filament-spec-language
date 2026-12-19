@@ -615,6 +615,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                     node.clause(),
                     &letters,
                     system.meter_limits(),
+                    &Cancel::new(),
                 )
                 .expect("untimed counterexample re-executes");
                 let ModelTraceEnd::Evaluated(run) = replayed else {

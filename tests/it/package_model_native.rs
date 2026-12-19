@@ -284,6 +284,7 @@ impl Fixture {
 fn replay_read_witness(
     fixture: &Fixture,
     document: &Value,
+    cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::ModelTraceEnd, fsl_replay::ReplayRefusal> {
     let request = fixture.model_request();
     let text = std::fs::read(fixture.directory.path().join("unit.native")).unwrap();
@@ -374,6 +375,7 @@ fn replay_read_witness(
         node.clause(),
         &letters,
         request.accounting,
+        cancel,
     )
 }
 
@@ -542,7 +544,7 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
             ATTEMPT_UPDATE
         );
     }
-    let replay = replay_read_witness(&fixture, &document)
+    let replay = replay_read_witness(&fixture, &document, &filament_exact::Cancel::new())
         .expect("decoded native steps replay over the authenticated source model");
     let fsl_replay::ModelTraceEnd::Evaluated(replay) = replay else {
         panic!("the actual replay completes")
@@ -554,15 +556,38 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
     stale["disposition"]["temporal"]["counterexample"]["prefix"][0]["post_state"]["key"] =
         json!(URL_SAFE_NO_PAD.encode(b"{}"));
     assert!(
-        matches!(replay_read_witness(&fixture, &stale), Err(fsl_replay::ReplayRefusal::ModelTrace(ref error)) if matches!(**error, fsl_replay::ModelTraceRefusal::PostState { step: 0, .. }))
+        matches!(replay_read_witness(&fixture, &stale, &filament_exact::Cancel::new()), Err(fsl_replay::ReplayRefusal::ModelTrace(ref error)) if matches!(**error, fsl_replay::ModelTraceRefusal::PostState { step: 0, .. }))
     );
     stale = document.clone();
     stale["disposition"]["temporal"]["counterexample"]["prefix"][0]["transition"]["operation"] =
         json!("ix://example/config-version/ConfigVersion/missing");
     assert!(
-        matches!(replay_read_witness(&fixture, &stale), Err(fsl_replay::ReplayRefusal::ModelGraphEvidence { ref pointer }) if pointer == "/transition/operation"),
+        matches!(replay_read_witness(&fixture, &stale, &filament_exact::Cancel::new()), Err(fsl_replay::ReplayRefusal::ModelGraphEvidence { ref pointer }) if pointer == "/transition/operation"),
         "a URI the checked package has no operation for is refused"
     );
+}
+
+#[test]
+#[trace("FR-276-AC-7", "FR-330-AC-19")]
+fn supplied_model_trace_inherits_deadline_during_evaluation() {
+    use filament_exact::{Cancel, CancelCause};
+    use std::sync::{Arc, Weak};
+
+    let fixture = Fixture::new(
+        "holds(c.versionNumber <= 1)",
+        "on each (d: Config::ConfigVersion)",
+        true,
+    );
+    let document = fixture.result();
+    let cancel: Arc<Cancel> = Arc::new_cyclic(|handle: &Weak<Cancel>| {
+        let handle = handle.clone();
+        Cancel::observing(move || handle.upgrade().unwrap().cancel(CancelCause::Deadline))
+    });
+    assert!(matches!(
+        replay_read_witness(&fixture, &document, &cancel),
+        Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline))
+    ));
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
 }
 
 /// Closed native reference members are checked on documents produced by a real source run.

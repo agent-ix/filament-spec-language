@@ -4703,7 +4703,8 @@ fn package_clause_selections_timed_samples_match_source() {
     "FR-531-AC-65",
     "FR-531-AC-66",
     "FR-531-AC-70",
-    "FR-267-AC-42"
+    "FR-267-AC-42",
+    "FR-276-AC-7"
 )]
 fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes() {
     let fixture = include_str!("../corpus/temporal/timestamped-window.native");
@@ -5151,7 +5152,8 @@ fn package_window_adapter_controls(
         ("StampedPulse", Some((&source_clause, &key))),
         ("NoSuchClause", None),
     ] {
-        let report = replay::run_package_snapshots(&replay::PackageSnapshotRequest {
+        let cancel = filament_exact::Cancel::new();
+        let request = replay::PackageSnapshotRequest {
             sources: &sources,
             progress_capacity: limits.progress.covered_positions,
             package: &bare,
@@ -5167,14 +5169,23 @@ fn package_window_adapter_controls(
             over: &over,
             ledger: None,
             emit: replay::PackageEmissionLimits::default().emit(),
-        })
-        .expect("the snapshot route reports");
+            cancel: &cancel,
+        };
+        let report = replay::run_package_snapshots(&request).expect("the snapshot route reports");
         let bound = report.binding.as_deref().expect("the snapshot run binds");
         assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
         assert_eq!(
             bound.claim.as_ref().map(|claim| claim.node()),
             driven.map(|(_, key)| key)
         );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let stopped = replay::run_package_snapshots(&request).expect("the snapshot stop reports");
+        assert!(matches!(
+            stopped.disposition,
+            replay::ClauseDisposition::Temporal(replay::TemporalVerdict::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
     }
     let window = full.finite_window.as_ref().unwrap();
     assert_window_support(window, labels);

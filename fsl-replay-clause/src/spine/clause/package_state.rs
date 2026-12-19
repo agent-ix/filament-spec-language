@@ -63,6 +63,8 @@ pub struct PackageStateClauseRequest<'a, 'p> {
     pub snapshot_path: Option<&'a str>,
     /// Caller-admitted sources, used only to render regions.
     pub sources: &'a [Source],
+    /// Cancellation inherited from the owning route.
+    pub cancel: &'a filament_exact::Cancel,
 }
 
 fn not_read(reason: impl Into<String>) -> PackageSelectionNotRead {
@@ -77,11 +79,20 @@ fn not_read(reason: impl Into<String>) -> PackageSelectionNotRead {
 ///
 /// [`PackageSelectionNotRead`] when the package's state-clause rows or the
 /// clause's node do not read.
-#[implements("FR-1039-AC-14", "FR-109-AC-1")]
+#[implements("FR-1039-AC-14", "FR-109-AC-1", "FR-276-AC-7")]
 pub fn run_package_state_clause(
     request: &PackageStateClauseRequest<'_, '_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     let selection = request.selection;
+    if let Some(cause) = request.cancel.cause() {
+        let mut report = undecided_report(ClauseDisposition::ArgumentRefusal(Box::new(
+            RunRefusal::Cancelled(cause),
+        )));
+        report.binding = Some(Box::new(RunBinding::of_admitted_package(
+            request.package.package(),
+        )));
+        return Ok(Box::new(report));
+    }
     let declarations = request
         .package
         .state_clause_declarations()
@@ -148,7 +159,7 @@ pub fn run_package_state_clause(
     if let Some(table) = input.clock_declarations {
         models = models.with_clock_declaration_table(table);
     }
-    let mut report = match admit_observations(
+    let admission = admit_observations(
         models,
         input.types,
         &facts,
@@ -160,9 +171,15 @@ pub fn run_package_state_clause(
         },
         selection,
         request.observation_limits,
-    ) {
-        Ok(observations) => {
-            let mut meter = Meter::new(request.accounting);
+    );
+    let mut report = match (request.cancel.cause(), admission) {
+        (Some(cause), _) => undecided_report(
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(
+                cause,
+            ))),
+        ),
+        (None, Ok(observations)) => {
+            let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
             let qualified = QualifiedName::unqualified(&selection.name)
                 .map_err(|_| not_read("the clause name is not one identifier"))?;
             let mut derived = None;
@@ -218,7 +235,7 @@ pub fn run_package_state_clause(
                 },
             )
         }
-        Err(failure) => undecided_report(match &selection.input {
+        (None, Err(failure)) => undecided_report(match &selection.input {
             ClauseSelectionInput::Current { snapshot, .. } => {
                 ClauseDisposition::SnapshotAdmission {
                     failure,

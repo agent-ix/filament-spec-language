@@ -834,6 +834,7 @@ fn execute_clause(
                 over,
                 ledger: work.ledger.as_ref(),
                 emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
+                cancel,
             })
             .map_err(selection_not_read)?
         }
@@ -882,6 +883,7 @@ fn execute_state(
             selection,
             snapshot_path: work.snapshot_path.as_deref(),
             sources: inputs.sources,
+            cancel,
         },
     )
     .map_err(selection_not_read)?;

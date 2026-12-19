@@ -171,7 +171,9 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
     rules: &StepRules<S::TransitionId, Stop>,
     select_initial: impl FnOnce(&S, usize) -> Result<Result<S::State, Stop>, ReplayRefusal>,
     funding: Option<Reconstruction<'_, S, Stop>>,
+    cancel: Option<&filament_exact::Cancel>,
 ) -> Result<Result<Vec<Position<S::State>>, Stop>, ReplayRefusal> {
+    super::cancellation_checkpoint(cancel)?;
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
             step: Some(step),
@@ -193,6 +195,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         Ok(state) => state,
         Err(stop) => return Ok(Err(stop)),
     };
+    super::cancellation_checkpoint(cancel)?;
     let state_key = state_key_of(system, &state)?;
     let mut positions = if let Some(owner) = &funding {
         let bytes = (owner.dynamic)(system, &state).saturating_add(key_bytes(&state_key));
@@ -206,8 +209,11 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         vec![Position { state, state_key }]
     };
     for (index, step) in payload.prefix.iter().enumerate() {
+        super::cancellation_checkpoint(cancel)?;
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
-        let expansion = match expand(system, &current.state)? {
+        let expanded = expand(system, &current.state);
+        super::cancellation_checkpoint(cancel)?;
+        let expansion = match expanded? {
             Ok(expansion) => expansion,
             Err(stop) => return Ok(Err(stop.into())),
         };
@@ -218,6 +224,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         let mut reached = None;
         let mut state_keys = Vec::new();
         for (transition, next) in expansion.successors {
+            super::cancellation_checkpoint(cancel)?;
             if !(rules.same_identity)(&transition, &step.transition) {
                 continue;
             }
@@ -282,6 +289,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         }
         positions.push(next);
     }
+    super::cancellation_checkpoint(cancel)?;
     Ok(Ok(positions))
 }
 
