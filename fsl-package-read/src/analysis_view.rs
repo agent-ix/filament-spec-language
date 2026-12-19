@@ -303,8 +303,10 @@ pub trait AnalysisView: sealed::Sealed {
     fn model_relation_form(
         &self,
         claim: &ClaimOccurrence,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::PackageModelRelationForm, crate::ModelRelationFormRefusal> {
-        crate::model_relation_form::model_relation_form(self.package(), claim)
+        crate::model_relation_form::model_relation_form(self.package(), claim, bounds, storage)
     }
 
     /// The admitted claim-name rows, in package order.

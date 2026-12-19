@@ -384,6 +384,8 @@ impl FairnessWork for MeteredFairness<'_, '_> {
 }
 
 trait FormWork: FairnessWork {
+    /// The caller's bounds and storage owner for each kernel read or construction.
+    fn exact(&self) -> (&Bounds, &StorageBudget);
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error>;
     /// Convert an operator interval, `None` for one that is no interval.
     fn interval(
@@ -392,6 +394,9 @@ trait FormWork: FairnessWork {
     ) -> Result<Option<filament_checked::model::temporal::CheckedInterval>, Self::Error>;
 }
 impl FormWork for UnmeteredFairness<'_> {
+    fn exact(&self) -> (&Bounds, &StorageBudget) {
+        (self.bounds, self.storage)
+    }
     fn value_type(&mut self, _: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -422,6 +427,9 @@ impl FairnessWork for MeteredForm<'_, '_> {
     }
 }
 impl FormWork for MeteredForm<'_, '_> {
+    fn exact(&self) -> (&Bounds, &StorageBudget) {
+        (self.budget.bounds(), self.budget.owner())
+    }
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(native_row::value_type(self.budget, self.locus, value)?)
     }

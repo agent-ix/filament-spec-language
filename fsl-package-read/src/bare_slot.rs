@@ -1707,7 +1707,10 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        let Some(key) = self.node_key(&function.node) else {
+        let key = self
+            .node_key(&function.node, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-value-function-key"))?;
+        let Some(key) = key else {
             return Ok(None);
         };
         self.project_selected_function(FunctionSelector::Node(&key), bounds, storage)
@@ -1835,7 +1838,10 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
-        let Some(key) = self.node_key(&function.node) else {
+        let key = self
+            .node_key(&function.node, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-value-function-body-key"))?;
+        let Some(key) = key else {
             return Ok(None);
         };
         self.selected_function_body(FunctionSelector::Node(&key), bounds, storage)

@@ -87,6 +87,9 @@ pub enum ModelRelationFormRefusal {
         /// The relation's node locus.
         node: CheckedNodeId,
     },
+    /// The caller's bounds or storage owner stopped the read.
+    #[error("the model relation read was stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// One model read's execution and snapshot ownership, without source locations.
@@ -103,6 +106,8 @@ pub struct ModelRelationRead {
 pub(crate) fn model_relation_form(
     package: &CheckedPackageV2,
     claim: &ClaimOccurrence,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PackageModelRelationForm, ModelRelationFormRefusal> {
     if claim.occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim {
         return Err(ModelRelationFormRefusal::UnresolvedRelation);
@@ -162,14 +167,17 @@ pub(crate) fn model_relation_form(
         .cloned()
         .ok_or_else(malformed)?;
     let reads = model_reads(package, &body).ok_or_else(malformed)?;
-    let key = crate::read::wire_graph(package)
-        .map_err(|_| malformed())?
-        .key(&node.node_id)
-        .map_err(|_| malformed())?;
-    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        key,
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), claim.occurrence.ordinal),
-    );
+    let wire = |error| match error {
+        crate::wire_id::WireIdError::Stopped(stop) => ModelRelationFormRefusal::Stopped(stop),
+        _ => malformed(),
+    };
+    let key = crate::read::wire_graph(package, bounds, storage)
+        .map_err(wire)?
+        .key(&node.node_id, bounds, storage)
+        .map_err(wire)?;
+    let origin = crate::exact::origin("claim", claim.occurrence.ordinal, bounds, storage)
+        .map_err(ModelRelationFormRefusal::Stopped)?;
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(key, origin);
     Ok(PackageModelRelationForm {
         claim: claim.clone(),
         occurrence,
@@ -232,9 +240,11 @@ impl crate::BarePackage<'_> {
         use crate::protocol_selection::SlotSelectionFailure;
         use crate::protocol_view::{group_member, text};
         use filament_contract_model::CheckedTerm;
-        use filament_exact::{Identifier, ValueType};
+        use filament_exact::ValueType;
+        let stopped = crate::BareSelectionFailure::stopped;
         let key = self
-            .node_key(&form.claim.declaration)
+            .node_key(&form.claim.declaration, bounds, storage)
+            .map_err(stopped("relation-node-key"))?
             .ok_or_else(|| crate::bare_term::fault("relation-has-node-key"))?;
         let malformed =
             || crate::BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(key.clone()));
@@ -259,8 +269,10 @@ impl crate::BarePackage<'_> {
                     .exact_type_projections()
                     .get(parameter)
                     .and_then(|projection| projection.as_ref().ok())
-                    .map(|projection| projection.value_type().clone())
-                    .ok_or_else(malformed)?;
+                    .ok_or_else(malformed)?
+                    .value_type()
+                    .checked_copy(bounds, storage)
+                    .map_err(stopped("relation-parameter-type"))?;
                 if name == "self" {
                     let ValueType::Reference(context) = &value_type else {
                         return Err(malformed());
@@ -271,7 +283,11 @@ impl crate::BarePackage<'_> {
                     });
                 }
                 parameters.push((format!("{}.{}", execution.variable, name), value_type));
-                binders.push(self.node_key(parameter).ok_or_else(malformed)?);
+                binders.push(
+                    self.node_key(parameter, bounds, storage)
+                        .map_err(stopped("relation-binder-key"))?
+                        .ok_or_else(malformed)?,
+                );
             }
             let anchor = node(&execution.operation)?;
             let CheckedTerm::OperationAnchorBody(body) = &anchor.body else {
@@ -285,7 +301,9 @@ impl crate::BarePackage<'_> {
                 execution.variable.to_string(),
                 filament_checked::model::operation::OperationKey {
                     declaring: declaring.ok_or_else(malformed)?,
-                    operation: Identifier::new(operation.to_owned()).map_err(|_| malformed())?,
+                    operation: crate::exact::identifier(operation, bounds, storage)
+                        .map_err(stopped("relation-operation-name"))?
+                        .ok_or_else(malformed)?,
                 },
             ));
         }
@@ -302,7 +320,10 @@ impl crate::BarePackage<'_> {
         .map_err(crate::BareSelectionFailure::walker(
             "bare-walker-indexes-the-package",
         ))?;
-        let body = self.node_key(&form.body.body).ok_or_else(malformed)?;
+        let body = self
+            .node_key(&form.body.body, bounds, storage)
+            .map_err(stopped("relation-body-key"))?
+            .ok_or_else(malformed)?;
         let projection = walker
             .project_term(
                 &body,

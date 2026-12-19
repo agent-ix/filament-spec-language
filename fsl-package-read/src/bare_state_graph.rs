@@ -128,16 +128,27 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
-    fn predicate_shape(&self, node: &CheckedSemanticNodeV2) -> Option<Shape> {
+    fn predicate_shape(
+        &self,
+        node: &CheckedSemanticNodeV2,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Shape>, BareSelectionFailure> {
         if &*node.node_tag == "expression" {
-            return Some(Shape::Expression);
+            return Ok(Some(Shape::Expression));
         }
-        let read = node.body.literal_read()?;
-        match (read.kind, read.value) {
+        let read = node
+            .body
+            .literal_read(bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-state-graph-predicate"))?;
+        let Some(read) = read else {
+            return Ok(None);
+        };
+        Ok(match (read.kind, read.value) {
             (LiteralKind::Boolean, CheckedLiteralValue::Boolean(true)) => Some(Shape::ConstantTrue),
             (LiteralKind::Boolean, CheckedLiteralValue::Boolean(false)) => Some(Shape::Expression),
             _ => None,
-        }
+        })
     }
 
     /// FR-940: the package form of the state-graph claim declared at the
@@ -204,7 +215,10 @@ impl<'p> BarePackage<'p> {
             let node = self
                 .node_by_key(key, bounds, storage)?
                 .ok_or_else(malformed)?;
-            predicates.push(match self.predicate_shape(node).ok_or_else(malformed)? {
+            let shape = self
+                .predicate_shape(node, bounds, storage)?
+                .ok_or_else(malformed)?;
+            predicates.push(match shape {
                 Shape::ConstantTrue => PackageStatePredicate::ConstantTrue { role },
                 Shape::Expression => {
                     let read = self.project_state_graph_predicate(claim, role, bounds, storage)?;
@@ -269,7 +283,10 @@ impl<'p> BarePackage<'p> {
         let predicate = self
             .node_by_key(key, bounds, storage)?
             .ok_or_else(malformed)?;
-        if !matches!(self.predicate_shape(predicate), Some(Shape::Expression)) {
+        if !matches!(
+            self.predicate_shape(predicate, bounds, storage)?,
+            Some(Shape::Expression)
+        ) {
             return Err(malformed());
         }
         let mut keys = Vec::new();

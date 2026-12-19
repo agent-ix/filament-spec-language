@@ -134,11 +134,20 @@ impl BarePackage<'_> {
                     continue;
                 };
                 let package_name = effective.original().package();
-                let root = fsl_semantics::value::node_path::model_root_path()
-                    .and_then(|path| {
-                        fsl_semantics::value::node_path::node_key(package_name, path, 0)
-                    })
-                    .map_err(|_| fault("terminal-model-type"))?;
+                let root = crate::exact::unless_refused(
+                    fsl_semantics::value::node_path::model_root_path(bounds).and_then(|path| {
+                        fsl_semantics::value::node_path::node_key(
+                            package_name,
+                            path,
+                            0,
+                            bounds,
+                            storage,
+                        )
+                    }),
+                    |stop| matches!(stop, filament_exact::SemanticStop::NodeKey(_)),
+                )
+                .map_err(BareSelectionFailure::stopped("terminal-model-root"))?
+                .ok_or_else(|| fault("terminal-model-type"))?;
                 if root == model_key {
                     declared.push(effective.clone());
                 }

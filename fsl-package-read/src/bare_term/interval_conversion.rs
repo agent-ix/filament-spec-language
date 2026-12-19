@@ -37,16 +37,15 @@ pub(crate) fn checked_interval(
             upper_end,
         } => {
             let rational = |value: &crate::CheckedOperationRational| {
-                filament_exact::Rational::new(value.numerator.clone(), value.denominator.clone())
-                    .ok()
+                crate::exact::ratio(&value.numerator, &value.denominator, bounds, storage)
             };
-            let Some(lower) = rational(lower) else {
+            let Some(lower) = rational(lower)? else {
                 return Ok(None);
             };
             let lower_closed = *lower_end == crate::CheckedIntervalEnd::Closed;
             let interval = match upper {
                 Some(upper) => {
-                    let Some(upper) = rational(upper) else {
+                    let Some(upper) = rational(upper)? else {
                         return Ok(None);
                     };
                     TimedInterval::new(

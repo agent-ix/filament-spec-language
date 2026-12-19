@@ -338,7 +338,9 @@ impl crate::BarePackage<'_> {
         };
         let package = self.package();
         let root = self
-            .node_key(target)
+            .node_key(target, bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped("refinement-row-root-key"))
+            .map_err(RefinementRowRefusal::Projection)?
             .ok_or_else(|| unsupported(Code::Expression, "mapping expression identity"))?;
         let sources: Vec<_> = package
             .source_map()
@@ -443,13 +445,16 @@ impl crate::BarePackage<'_> {
         if unsupported_parameter || binders.len() > usize::from(receiver.is_some()) + 1 {
             return Err(unsupported(Code::Expression, "mapping operation parameters").into());
         }
-        let binders = binders
-            .iter()
-            .map(|node| {
-                self.node_key(node)
-                    .ok_or_else(|| unsupported(Code::Expression, "mapping binder identity"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut binder_keys = Vec::new();
+        for node in &binders {
+            let key = self
+                .node_key(node, bounds, storage)
+                .map_err(crate::BareSelectionFailure::stopped("refinement-row-binder-key"))
+                .map_err(RefinementRowRefusal::Projection)?
+                .ok_or_else(|| unsupported(Code::Expression, "mapping binder identity"))?;
+            binder_keys.push(key);
+        }
+        let binders = binder_keys;
         let (_, identities) = self.witness().map_err(RefinementRowRefusal::Projection)?;
         let walker = crate::reader_protocol_projection::BareWalker::new(
             package,
