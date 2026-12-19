@@ -31,6 +31,13 @@ request (ADR-030 D-4.8, D-3).
 
 ## Behavior
 
+Replay is an external route and always inherits a finite monotonic deadline
+from intake, using FR-255's finite default (`TBD(measurement)`) when none is
+supplied. Neither `stage_limits` nor another replay request member can remove
+or disable that deadline. Expiration is observed through the original
+`Cancel` handle and returns the direct cancellation cause with no partial
+result or verdict, as FR-098 requires.
+
 1. **Every stage limit passes through.** The request's `stage_limits` SHALL
    be a map from setting name (FR-255) to a non-negative bound. Replay SHALL
    run each stage of its recompile with every entry naming that stage's

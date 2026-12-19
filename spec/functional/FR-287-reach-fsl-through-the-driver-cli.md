@@ -194,10 +194,14 @@ FR-298) and takes FR-285's exit code.
   and pass the resolved limits with the started providers as
   `ProviderOptions.provider_limits`. FSL's entries parse no option. Analyze
   and run routes SHALL also inherit a finite monotonic execution deadline
-  from intake through publication, as FR-620 requires. External replay,
-  independent checking and third-party packages cannot disable it; only an
-  explicitly trusted local run may opt out of its default deadline. A caller
-  may shorten, but not remove, the inherited deadline on all other routes.
+  from intake through publication, as FR-620 requires. When omitted, the
+  frontend uses FR-255's finite default (`TBD(measurement)`); a caller may
+  shorten but not remove that deadline. External replay, independent checking,
+  servers and third-party packages cannot select `DeadlineSupply::Unbounded`.
+  Only an explicitly trusted local entry point may opt out of its default
+  deadline. The provider-specific `deadline_ms` limit above remains a finite
+  transport bound and cannot disable or replace the inherited operation
+  deadline.
   writes the limits into every `ProviderRequest` it builds (FR-635), and
   `ProcessProvider` enforces the transport limits of the request it carries. An argument with no `=`, an unknown name, a
   name given twice, or a value that is empty, zero, signed, has a leading

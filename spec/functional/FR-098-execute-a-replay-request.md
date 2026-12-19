@@ -109,6 +109,15 @@ list.
 - An FR-071 replay request, in its wire shape, with its optional
   `object_environment` (FR-071).
 
+Replay is an external lifecycle route and SHALL always run under a finite
+monotonic deadline inherited from intake, using FR-255's finite default
+(`TBD(measurement)`) when none is supplied. No replay request or trusted
+provider configuration can disable it; `DeadlineSupply::Unbounded` is not
+available on this route. The frontend arms the request's `Cancel` handle and
+the executor reads no clock. If cancellation or the deadline is observed
+before replay completes, replay returns the direct `Cancelled` cause with no
+partial result and establishes no proved, refuted or reproduced verdict.
+
 ## Outputs
 
 - An FR-072 replay result on the arm of the request's `ReplaySource`, or a
