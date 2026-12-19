@@ -16,10 +16,7 @@ pub(crate) fn construct(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<Rational>, Stop> {
-    if denominator.is_zero() {
-        return Ok(None);
-    }
-    Rational::from_parts(numerator, denominator, bounds, storage).map(Some)
+    crate::exact::ratio(numerator, denominator, bounds, storage)
 }
 
 impl crate::input_preparation::InputPreparation<'_> {

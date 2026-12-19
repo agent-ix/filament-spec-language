@@ -668,7 +668,7 @@ fn unit_id(joins: &impl TypeKeys, unit: &UnitId, compound: bool) -> Result<Json,
 fn unit_from(joins: &impl TypeKeys, json: &Json, compound: bool) -> Result<UnitId, Bad> {
     let (tag, members) = json.tagged(&[("declared", &["node"]), ("compound", &["terms"])])?;
     if tag == "declared" {
-        return Ok(UnitId::declared(joins.read_key(members[0])?));
+        return Ok(UnitId::Declared(joins.read_key(members[0])?));
     }
     if !compound {
         return malformed("a compound unit in a source unit row");

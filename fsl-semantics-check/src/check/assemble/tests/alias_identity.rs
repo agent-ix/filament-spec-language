@@ -11,6 +11,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::trace;
 
 use super::assemble_model_units_with;
+use crate::check::test_exact::effective_id_text;
 use crate::check::SourceCheckedGraph;
 use filament_checked::model::terminal::TerminalDeclaration;
 
@@ -326,7 +327,7 @@ fn a_plan_synthesis_through_a_shared_alias_reads_its_own_units_package() {
             let declaring: Vec<String> = shape
                 .operations()
                 .iter()
-                .map(|operation| format!("{:?}", operation.declaring()))
+                .map(|operation| effective_id_text(operation.declaring()))
                 .collect();
             let all = shape.operations().len();
             assert_eq!(

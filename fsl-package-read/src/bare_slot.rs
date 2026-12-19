@@ -957,9 +957,8 @@ impl<'p> BarePackage<'p> {
             None,
             None,
             None,
-            bounds,
-            storage,
-        );
+        )
+        .with_exact(bounds, storage);
         // A carrier's exact projection can be unavailable while its admitted
         // type declaration has a native reader (for example Text bounds or
         // Option<Integer>). Reuse that reader without widening its refusals.
@@ -1291,9 +1290,8 @@ impl<'p> BarePackage<'p> {
             None,
             admission.0,
             None,
-            bounds,
-            storage,
         )
+        .with_exact(bounds, storage)
         .with_projection_rows(walker.index.projection_rows());
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
             self.resolve_protocol_slot_using(
@@ -1873,7 +1871,7 @@ impl<'p> BarePackage<'p> {
         ))?;
         walker
             .function_body(function)
-            .map_err(walk_selection_failure)
+            .map_err(crate::bare_term::walk_failure)
     }
 
     /// The projection of the clause function at `node`, such as the function a

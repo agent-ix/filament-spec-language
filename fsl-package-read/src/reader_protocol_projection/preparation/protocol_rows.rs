@@ -454,17 +454,17 @@ impl<'a> OriginRows<'a> {
                         Some(caller) => caller.copy_key(key).map_err(BuildError::from)?,
                         None => key.clone(),
                     };
-                    let role = admission.text(row.occurrence.role.as_wire())?;
+                    let origin = crate::exact::origin(
+                        row.occurrence.role.as_wire(),
+                        row.occurrence.ordinal,
+                        index.bounds,
+                        index.storage,
+                    )?;
                     let node = &mut projection.nodes[position];
                     node.location = Some(location);
-                    node.occurrence =
-                        Some(filament_semantic_value::provenance::OccurrenceKey::new(
-                            key,
-                            filament_exact::Origin::new(
-                                filament_exact::Role::new(role),
-                                row.occurrence.ordinal,
-                            ),
-                        ));
+                    node.occurrence = Some(
+                        filament_semantic_value::provenance::OccurrenceKey::new(key, origin),
+                    );
                 }
             }
         }

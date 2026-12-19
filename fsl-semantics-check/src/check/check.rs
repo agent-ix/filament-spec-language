@@ -2202,10 +2202,13 @@ impl Scope {
     /// its declared name for a quantity literal (FR-185). An empty graph
     /// leaves the scope unchanged.
     ///
+    /// A unit the table already holds under an id keeps its held entry: the
+    /// package's aggregate table (cross-unit equivalences applied) is the
+    /// one the scope was admitted with.
+    ///
     /// # Errors
-    /// The environment's refusal of a declared unit that differs from the
-    /// one its table holds under the same id, or the kernel stop of copying
-    /// the environment under `bounds` and `storage`.
+    /// The kernel stop of copying the unit table under `bounds` and
+    /// `storage`.
     pub(crate) fn with_declared_units(
         mut self,
         graph: &filament_semantic_value::unit::UnitGraph,
@@ -2221,14 +2224,9 @@ impl Scope {
         self.index
             .units
             .extend(unit_ids_by_name(graph, &declared, &packages));
-        self.types = self.types.extended(
-            [],
-            [],
-            declared,
-            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
-            bounds,
-            storage,
-        )?;
+        let mut units = self.types.units().checked_copy(bounds, storage)?;
+        units.append(declared);
+        self.types = std::mem::take(&mut self.types).with_units(units);
         Ok(self)
     }
 
@@ -4844,7 +4842,8 @@ impl<'a> Typer<'a> {
         if denominator.as_str() == "0" {
             return Err(refuse(location, CheckCause::Unproved(Obligation::Nonzero)));
         }
-        let (bounds, storage) = (self.bounds(), self.storage());
+        let rational = self.exec.rational_bounds();
+        let (bounds, storage) = (&rational, self.storage());
         let stopped = |stop| self.stopped(location, &stop);
         let numerator = numerator.to_integer(bounds, storage).map_err(stopped)?;
         let denominator = denominator.to_integer(bounds, storage).map_err(stopped)?;
@@ -4859,7 +4858,11 @@ impl<'a> Typer<'a> {
         }
         Ok(node(
             NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
-            ValueType::Rational(domain.checked_copy(bounds, storage).map_err(stopped)?),
+            ValueType::Rational(
+                domain
+                    .checked_copy(self.bounds(), storage)
+                    .map_err(stopped)?,
+            ),
             location,
         ))
     }

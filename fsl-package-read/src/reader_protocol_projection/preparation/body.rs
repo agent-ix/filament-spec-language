@@ -374,15 +374,14 @@ pub(in crate::reader_protocol_projection) fn locate(
                         Some(caller) => caller.copy_key(original_key).map_err(BuildError::from)?,
                         None => original_key.clone(),
                     };
-                    let role = row.occurrence.role.as_wire();
-                    let role = admission.text(role)?;
-                    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-                        key,
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new(role),
-                            row.occurrence.ordinal,
-                        ),
-                    );
+                    let origin = crate::exact::origin(
+                        row.occurrence.role.as_wire(),
+                        row.occurrence.ordinal,
+                        bounds,
+                        storage,
+                    )?;
+                    let occurrence =
+                        filament_semantic_value::provenance::OccurrenceKey::new(key, origin);
                     let location = admission.location_copy(&row.location)?;
                     admission.push(&mut located, (position, location, occurrence))?;
                 }

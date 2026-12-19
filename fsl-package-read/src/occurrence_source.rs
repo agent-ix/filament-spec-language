@@ -302,7 +302,7 @@ pub(crate) fn source_from_use_row<B: VisitFunding>(
     let region = crate::read::source_region(&row.region)
         .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
     Ok(OccurrenceSource {
-        occurrence: OccurrenceKey::new(node, Origin::new(Role::new(role), row.occurrence.ordinal)),
+        occurrence: OccurrenceKey::new(node, budget.origin(role, row.occurrence.ordinal)?),
         region,
     })
 }
@@ -508,10 +508,9 @@ pub(crate) fn composition_occurrence_source(
     let mut work = Metered { budget, locus };
     let role = occurrence.role.as_wire();
     work.text(role)?;
-    let key = OccurrenceKey::new(
-        node.clone(),
-        Origin::new(Role::new(role), occurrence.ordinal),
-    );
+    let origin = crate::exact::origin(role, occurrence.ordinal, work.budget.bounds(), work.budget.owner())
+        .map_err(crate::row_ledger::stopped("component_composition"))?;
+    let key = OccurrenceKey::new(node.clone(), origin);
     source_for_key(package, application, occurrence, key, None, &mut work)
 }
 

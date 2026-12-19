@@ -4105,18 +4105,25 @@ impl<'a> Lowering<'a> {
             let object = domain.object();
             let member = &object;
             let ordinal = domain.ordinal();
-            let mut entries = self.models.iter().flat_map(|model| {
-                model
-                    .population_domains()
-                    .filter_map(move |(held, population, canonical)| {
-                        (held == ordinal && &canonical == member).then(|| {
-                            (
-                                population.key.clone(),
-                                model.population_bound(&population.key).cloned(),
-                            )
+            // A package selected under several aliases declares each
+            // population once: its first alias stands for it.
+            let mut packages = BTreeSet::new();
+            let mut entries = self
+                .models
+                .iter()
+                .filter(|model| packages.insert(model.declarations.selection.identity.as_str()))
+                .flat_map(|model| {
+                    model
+                        .population_domains()
+                        .filter_map(move |(held, population, canonical)| {
+                            (held == ordinal && &canonical == member).then(|| {
+                                (
+                                    population.key.clone(),
+                                    model.population_bound(&population.key).cloned(),
+                                )
+                            })
                         })
-                    })
-            });
+                });
             let Some((declaration, authored)) = entries.next() else {
                 return Err(fault(location, KeyFault::UnresolvedDraft));
             };

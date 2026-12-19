@@ -93,17 +93,29 @@ impl BareWorld {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BareSelectionFailure> {
+        let stopped = || BareSelectionFailure::stopped("bare-world-model-object");
         let key = declaration.key();
-        let mut objects: Vec<_> = self
+        let mut objects = self
             .types
             .object_types()
             .filter(|existing| existing.key() != key)
-            .cloned()
-            .collect();
+            .map(|existing| existing.checked_copy(bounds, storage))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(stopped())?;
         objects.push(declaration);
+        let composites = self
+            .types
+            .composites()
+            .map(|composite| composite.checked_copy(bounds, storage))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(stopped())?;
+        let units = self
+            .types
+            .units()
+            .checked_copy(bounds, storage)
+            .map_err(stopped())?;
         self.types = std::sync::Arc::new(
-            admit_world_types(self.types.composites().cloned().collect(), objects, bounds, storage)?
-                .with_units(self.types.units().clone()),
+            admit_world_types(composites, objects, bounds, storage)?.with_units(units),
         );
         Ok(self)
     }
@@ -562,7 +574,14 @@ impl BarePackage<'_> {
                 CompositeDeclaration::new(
                     tuple.node_key().clone(),
                     tuple.original_identity(),
-                    CompositeShape::Tuple(tuple.positions().to_vec()),
+                    CompositeShape::Tuple(
+                        tuple
+                            .positions()
+                            .iter()
+                            .map(|position| position.checked_copy(bounds, storage))
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(BareSelectionFailure::stopped("bare-world-tuple"))?,
+                    ),
                 ),
             ));
         }
@@ -681,7 +700,12 @@ impl BarePackage<'_> {
                 CompositeShape::Union(_) => true,
             });
         }
-        let mut objects = objects.unwrap_or(&[]).to_vec();
+        let mut objects = objects
+            .unwrap_or(&[])
+            .iter()
+            .map(|object| object.checked_copy(bounds, storage))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(BareSelectionFailure::stopped("bare-world-objects"))?;
         if source_objects {
             objects.extend(
                 self.source_object_declarations()

@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use crate::reader_protocol_projection::preparation::native_type::{
-    NativeTypePreparation, NativeTypeProvision,
+    exact_with, NativeTypePreparation, NativeTypeProvision,
 };
 use crate::reader_protocol_projection::{
     hybrid_range_type_native, integer_range_type, rational_range_type,
@@ -113,6 +113,9 @@ pub enum HybridReadError {
     /// A selected read's preparation owner recorded the original failure.
     #[doc(hidden)]
     Preparation,
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    /// The stop is no judgement of the package.
+    Stopped(filament_exact::Stop),
     /// A selected package term calls a function.
     Callable {
         /// The admitted expression node of the call.
@@ -120,8 +123,6 @@ pub enum HybridReadError {
     },
     /// The selected model's exact construct has the wrong count of rows for a term.
     OccurrenceCount(Box<HybridOccurrenceCount>),
-    /// The caller's bounds, cancellation or storage owner stopped the read.
-    Stopped(filament_exact::Stop),
 }
 
 /// A malformed checked package's hybrid expression occurrence count.
@@ -354,6 +355,9 @@ impl Reader<'_, '_> {
         if let Some(native) = self.native {
             self.native_result(native.storage(1 + name.len(), name.len()))?;
             self.native_result(native.permit(name.len()))?;
+            return shape(self.native_result(exact_with(native, |bounds, storage| {
+                crate::exact::identifier(name, bounds, storage)
+            }))?);
         }
         shape(Identifier::new(name).ok())
     }
@@ -600,7 +604,7 @@ pub(crate) fn decimal_range_type_using(
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    decimal_range_type_with_native(package, id, caller, None)
+    decimal_range_type_with_native(package, id, caller, None, None)
 }
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
@@ -623,8 +627,9 @@ pub(crate) fn decimal_range_type_with_native(
     native: Option<
         &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
     >,
+    exact: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    scalar::decimal_range_type(package, id, caller, native)
+    scalar::decimal_range_type(package, id, caller, native, exact)
 }
 
 mod scalar;
@@ -1078,6 +1083,7 @@ impl Reader<'_, '_> {
                         id,
                         None,
                         Some(native),
+                        None,
                     ));
                 }
                 decimal_range_type(self.package, id).map_err(HybridReadError::Fault)

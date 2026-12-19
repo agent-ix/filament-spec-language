@@ -135,10 +135,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let mut next = Some(key);
         while let Some(entry) = next {
             self.room(&mut chain)?;
-            chain.push(OriginalDeclarationKey::new(
-                self.copy_text(&entry.original.package)?,
-                self.copy_text(&entry.original.node)?,
-            ));
+            chain.push(crate::exact::original_key(
+                &entry.original.package,
+                &entry.original.node,
+                self.index.bounds,
+                self.index.storage,
+            )?);
             next = entry.owner_effective_type.as_deref();
         }
         self.work(chain.len())?;

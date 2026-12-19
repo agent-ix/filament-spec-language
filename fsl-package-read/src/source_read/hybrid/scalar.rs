@@ -10,8 +10,36 @@ struct Reader<'a> {
     package: &'a CheckedPackageV2,
     caller: Option<&'a dyn ReaderProvision>,
     native: Option<&'a dyn NativeTypeProvision>,
+    /// The read's bounds and storage owner, where neither provision lends
+    /// its own.
+    exact: Option<(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget)>,
 }
 impl Reader<'_> {
+    /// `construct`'s value under the bounds and storage owner of this read's
+    /// provision; a stop is the provision's first failure.
+    fn exact<T>(
+        &self,
+        construct: impl FnOnce(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<T, filament_exact::Stop>,
+    ) -> Result<T, TypeError> {
+        if let Some(native) = self.native {
+            return crate::reader_protocol_projection::preparation::native_type::exact_with(
+                native, construct,
+            );
+        }
+        if let Some(caller) = self.caller {
+            return construct(caller.bounds(), caller.storage_budget()).map_err(|stop| {
+                caller.stop(stop);
+                TypeError::Preparation
+            });
+        }
+        match self.exact {
+            Some((bounds, storage)) => construct(bounds, storage).map_err(TypeError::Stopped),
+            None => Err(fault("reader-decimal-range-has-bounds")),
+        }
+    }
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn work(&self, units: usize) -> Result<(), TypeError> {
         if let Some(native) = self.native {
@@ -77,7 +105,7 @@ impl Reader<'_> {
                 Some(caller) => caller
                     .parse_integer(text)
                     .map_err(|_| TypeError::Preparation)?,
-                None => text.parse().ok(),
+                None => self.exact(|bounds, storage| crate::exact::integer(text, bounds, storage))?,
             }
         };
         parsed.ok_or_else(|| fault("reader-decimal-range-coefficient-is-an-integer"))
@@ -106,6 +134,7 @@ pub(super) fn float_rounding_type(
         package,
         caller,
         native,
+        exact: None,
     };
     let node = reader
         .node(id)?
@@ -145,11 +174,13 @@ pub(super) fn decimal_range_type(
     id: &CheckedNodeId,
     caller: Option<&dyn ReaderProvision>,
     native: Option<&dyn NativeTypeProvision>,
+    exact: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
 ) -> Result<ValueType, TypeError> {
     let reader = Reader {
         package,
         caller,
         native,
+        exact,
     };
     if !matches!(
         reader.kind(id)?,
@@ -187,7 +218,10 @@ pub(super) fn decimal_range_type(
         })?;
     reader.work(limbs)?;
     reader.work(1)?;
-    DecimalType::new(lower, upper, scale_min, scale_max, rounding)
+    reader
+        .exact(|bounds, storage| {
+            DecimalType::from_bounds(lower, upper, scale_min, scale_max, rounding, bounds, storage)
+        })?
         .map(ValueType::Decimal)
         .map_err(|_| fault("reader-decimal-range-bounds-are-valid"))
 }
