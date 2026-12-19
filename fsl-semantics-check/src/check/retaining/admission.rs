@@ -533,9 +533,9 @@ fn timed_drafts(
                     span,
                 )
             },
+            exact: crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
         },
         &mut declarations.state_clauses,
-        exec,
     )
     .map_err(|refusal| vec![refusal])
 }

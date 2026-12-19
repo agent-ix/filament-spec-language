@@ -354,7 +354,7 @@ fn lower_all<'l>(
     let mut ordered = lower_in_order(lowering, work, function_edges, locations);
     lower_imported_operation_clauses(lowering, work)?;
     let sites = operation_sites(work);
-    let (hyper_align, abstraction_operation_frames) = lower_anchors(lowering, work, &sites);
+    let (hyper_align, abstraction_operation_frames) = lower_anchors(lowering, work, &sites)?;
     let clauses = lower_clauses_and_attempts(lowering, work, &sites);
     let lowered_relations = lower_relations(lowering, work, &sites, &clauses)?;
     let attempt_nodes_written = lower_attempt_protocols(lowering, work, &clauses, &mut ordered)?;
@@ -1167,13 +1167,16 @@ fn lower_anchors(
     lowering: &mut lowering::Lowering<'_>,
     work: &mut Work<'_>,
     sites: &Sites,
-) -> (
-    Vec<Vec<NodeKey>>,
-    Vec<(
-        filament_checked::model::operation::ClauseOperation,
-        lowering::OperationBinding,
-    )>,
-) {
+) -> Result<
+    (
+        Vec<Vec<NodeKey>>,
+        Vec<(
+            filament_checked::model::operation::ClauseOperation,
+            lowering::OperationBinding,
+        )>,
+    ),
+    Halt,
+> {
     let Work {
         unit,
         environment,
@@ -1288,38 +1291,51 @@ fn lower_anchors(
     // declaration and operation-anchor machinery used by clauses and
     // protocol attempts. Keep the input owned here so the anchor joins
     // the canonical frame-registration order above.
-    let timed_operations: Vec<(
+    let mut timed_operations: Vec<(
         usize,
         filament_exact::EffectiveId,
         filament_checked::model::operation::OperationDeclaration,
         Location,
         Location,
-    )> = self_time_sources
-        .iter()
-        .enumerate()
-        .filter_map(|(index, source)| {
-            let TimeSourceKind::Tick { .. } = source.source else {
-                return None;
-            };
-            let key = source.tick_operation_key.as_ref()?;
-            let model = models.iter().find(|model| source.times(model))?;
-            let (declaring, name) = model.operation_anchor_declaration(key)?;
-            let operation = scope
-                .operation_declaration(declaring.clone(), &name)?
-                .clone();
-            Some((
-                index,
-                declaring,
-                operation,
-                root(Origin::TypeDeclaration {
-                    name: time_source_origin(index),
-                }),
-                root(Origin::TypeDeclaration {
-                    name: time_operation_origin(index),
-                }),
-            ))
-        })
-        .collect();
+    )> = Vec::new();
+    for (index, source) in self_time_sources.iter().enumerate() {
+        let TimeSourceKind::Tick { .. } = source.source else {
+            continue;
+        };
+        let Some(key) = source.tick_operation_key.as_ref() else {
+            continue;
+        };
+        let location = root(Origin::TypeDeclaration {
+            name: time_source_origin(index),
+        });
+        let model = match crate::check::temporal_clause::timed::timed_model_of(
+            source,
+            models,
+            lowering.exact(),
+        ) {
+            Ok(Some(model)) => model,
+            Ok(None) => continue,
+            Err(stop) => {
+                refusals.push(crate::check::stage_exec::stop_refusal(&location, &stop));
+                return Err(Halt);
+            }
+        };
+        let Some((declaring, name)) = model.operation_anchor_declaration(key) else {
+            continue;
+        };
+        let Some(operation) = scope.operation_declaration(declaring.clone(), &name) else {
+            continue;
+        };
+        timed_operations.push((
+            index,
+            declaring,
+            operation.clone(),
+            location,
+            root(Origin::TypeDeclaration {
+                name: time_operation_origin(index),
+            }),
+        ));
+    }
     for (_, declaring, operation, location, reference) in &timed_operations {
         anchors.push(lowering::AnchorInput {
             declaring: declaring.clone(),
@@ -1461,7 +1477,7 @@ fn lower_anchors(
             });
         }
     }
-    (hyper_align, abstraction_operation_frames)
+    Ok((hyper_align, abstraction_operation_frames))
 }
 
 /// FR-104, FR-114: lower the state clauses, attempts and compensation

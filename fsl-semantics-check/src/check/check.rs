@@ -1856,32 +1856,37 @@ impl Scope {
 
     /// Attach the structural keys S3 assigns to timed models' clock
     /// places, in their time-source and place order (FSpec FR-322).
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`](filament_exact::Stop) of matching a time source's model or minting a
+    /// place key under `bounds` and `storage`.
     pub(crate) fn with_clock_place_keys(
         mut self,
         models: &[super::AdmittedModel],
         time_sources: &[super::temporal_clause::ModelTimeSource],
         package_name: &str,
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let exact = super::exact_ops::Exact::new(bounds, storage);
         let mut ordinal = 0_u64;
-        let keys: Vec<_> = time_sources
-            .iter()
-            .filter_map(|source| models.iter().find(|model| source.times(model)))
-            .flat_map(|model| {
-                self.clock_presence_places
-                    .extend(super::timed_model::presence_places(
-                        &super::timed_model::clock_fields(model),
-                    ));
-                super::AdmittedModel::clock_places(model)
-                    .iter()
-                    .map(|place| (place.owner.clone(), place.path.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .map(|(owner, path)| {
-                let key = super::clock_place_node_key(package_name, ordinal).ok();
+        let mut keys = Vec::new();
+        for source in time_sources {
+            let Some(model) = super::temporal_clause::timed::timed_model_of(source, models, exact)?
+            else {
+                continue;
+            };
+            self.clock_presence_places
+                .extend(super::timed_model::presence_places(
+                    &super::timed_model::clock_fields(model),
+                ));
+            for place in super::AdmittedModel::clock_places(model) {
+                let key = super::clock_place_node_key(package_name, ordinal, bounds, storage)?;
                 ordinal = ordinal.saturating_add(1);
-                (owner, path, key)
-            })
-            .collect();
+                keys.push((place.owner.clone(), place.path.clone(), key));
+            }
+        }
         for (owner, path, key) in keys {
             if let Some(place) =
                 self.clock_places
@@ -1890,10 +1895,10 @@ impl Scope {
                         *candidate == owner && *candidate_path == path
                     })
             {
-                place.2 = key;
+                place.2 = Some(key);
             }
         }
-        self
+        Ok(self)
     }
 
     pub(crate) fn with_known_populations(mut self, names: Vec<String>) -> Self {

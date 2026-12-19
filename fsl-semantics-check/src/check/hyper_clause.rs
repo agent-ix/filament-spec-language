@@ -4170,7 +4170,10 @@ pub fn check_hyper_clauses(
         &package.models,
         &package.time_sources,
         &package.package_name,
+        bounds,
+        storage,
     )
+    .expect("a roomy context keys the clock places")
     .with_complete_model(!package.models.is_empty())
     .with_model_spellings(package.model_spellings.clone())
     .with_source_owners(package.source_owners.clone())

@@ -41,6 +41,7 @@ use filament_semantic_value::node_table::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use super::exact_ops::Exact;
 use super::stage_exec::StageExec;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, Integer, NodeKey, Rational, ValueType};
@@ -68,6 +69,7 @@ use super::state_clause::{
     check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseView,
     StateClauseDeclaration,
 };
+use super::temporal_clause::timed::{time_source_of, timed_model_of};
 use super::temporal_clause::ModelTimeSource;
 use super::time_units::{TimeScale, TimeUnits};
 use crate::family::CheckContext;
@@ -893,6 +895,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) model_spans: &'a std::collections::BTreeMap<String, Span>,
     /// The source region a span of the unit names.
     pub(crate) locate: &'a dyn Fn(Span) -> Option<SourceRegion>,
+    /// The stage's bounded exact arithmetic and the cancellation it observes.
+    pub(crate) exact: Exact<'a>,
 }
 
 /// `cause`, located by the span it carries.
@@ -1473,7 +1477,7 @@ pub(crate) fn claim_clock_parts(
     let mut budget = PartBudget {
         limit: input.nodes,
         used: 0,
-        exec,
+        exact: Exact::new(exec.bounds(), exec.storage()),
         locate: input.locate,
     };
     // A read the guard reading cannot place is a misused clock only where it
@@ -2427,7 +2431,7 @@ type Dnf = Vec<(Vec<(DataLiteral, bool)>, Vec<ClockConstraintDraft>)>;
 struct PartBudget<'m> {
     limit: u64,
     used: u64,
-    exec: &'m mut StageExec,
+    exact: Exact<'m>,
     /// The source region of a span, for a refusal located at a call.
     locate: &'m dyn Fn(Span) -> Option<SourceRegion>,
 }
@@ -2455,7 +2459,7 @@ impl PartBudget<'_> {
     /// Observe the stage's cancellation before unfolding a clock-reading
     /// declaration.
     fn unfold(&self) -> Result<(), CheckCause> {
-        self.exec.bounds().poll().map_err(CheckCause::Stopped)
+        self.exact.bounds().poll().map_err(CheckCause::Stopped)
     }
 
     /// The refusal of a constant of `bits` bits past the rational-bit
@@ -4011,19 +4015,22 @@ fn state_context(
     let objects: Vec<EffectiveId> = if model.source_package().is_some() {
         model.population_objects().into_iter().collect()
     } else {
-        let source = inputs
-            .time_sources
-            .iter()
-            .find(|source| source.times(model))
+        let source = time_source_of(inputs.time_sources, model, inputs.exact)
+            .map_err(TemporalCause::Stopped)?
             .ok_or(TemporalCause::TimedStateObject {
                 ambiguous: false,
                 span,
             })?;
-        model
-            .object_types()
-            .filter(|(key, _)| model.model_node_key(key).as_ref() == Some(&source.model_node))
-            .map(|(_, id)| id)
-            .collect()
+        let mut objects = Vec::new();
+        for (key, id) in model.object_types() {
+            let node = model
+                .model_node_key(key, inputs.exact)
+                .map_err(TemporalCause::Stopped)?;
+            if node.as_ref() == Some(&source.model_node) {
+                objects.push(id);
+            }
+        }
+        objects
     };
     let [context] = objects.as_slice() else {
         return Err(TemporalCause::TimedStateObject {
@@ -4403,7 +4410,6 @@ fn urgency(
 pub(crate) fn prepare(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
-    exec: &mut StageExec,
 ) -> Result<TimedDrafts, SemanticCheckRefusal> {
     // FR-146 over the clock-reading declarations, which have no function
     // node for the value checker's measure check to reach (FR-091-AC-30).
@@ -4420,7 +4426,7 @@ pub(crate) fn prepare(
             }),
         });
     }
-    prepare_models(inputs, state_clauses, exec)
+    prepare_models(inputs, state_clauses)
 }
 
 /// A timed predicate's spans are relative to the declaration's own unit.
@@ -4693,12 +4699,11 @@ fn note_parameter_ranges(
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
-    exec: &mut StageExec,
 ) -> Result<TimedDrafts, SemanticCheckRefusal> {
     let mut budget = PartBudget {
         limit: inputs.nodes,
         used: 0,
-        exec,
+        exact: inputs.exact,
         locate: inputs.locate,
     };
     // FR-230 "Clock-reading declarations": each body is checked once. A call
@@ -4721,31 +4726,39 @@ fn prepare_models(
             })));
         }
     }
+    let stopped = |stop| refusal(CheckCause::Stopped(stop));
     let source_of = |model: &AdmittedModel| {
         inputs
             .time_sources
             .iter()
-            .find(|source| source.covers_clocks_of(model))
+            .find_map(
+                |source| match source.covers_clocks_of(model, inputs.exact) {
+                    Ok(true) => Some(Ok(source)),
+                    Ok(false) => None,
+                    Err(stop) => Some(Err(stop)),
+                },
+            )
+            .transpose()
     };
     let clocks_of = |model| {
         let fields = clock_fields(model);
-        let target = source_of(model)
+        let target = source_of(model)?
             .and_then(|source| inputs.units.target(&source.unit).ok())
             .flatten();
-        Clocks {
+        Ok::<_, filament_exact::Stop>(Clocks {
             model,
             fields,
             units: inputs.units,
             target,
             rational_bits: inputs.rational_bits,
             declarations: &declarations,
-        }
+        })
     };
     // A clock of a tick model refuses at its time declaration; one of an
     // untimed model at its first read, or at the model's declaration when no
     // clause reads it.
     for model in inputs.models {
-        let clocks = clocks_of(model);
+        let clocks = clocks_of(model).map_err(stopped)?;
         let source_field = model.first_source_clock();
         // A clock, or a bound on clocks (FR-230-AC-25), needs dense time.
         let field = match (clocks.fields.first(), model.clock_bounds().next()) {
@@ -4755,7 +4768,7 @@ fn prepare_models(
             (None, Some(bound)) => bound.key.node.clone(),
             (None, None) => continue,
         };
-        let span = match source_of(model) {
+        let span = match source_of(model).map_err(stopped)? {
             Some(source) if matches!(source.source, TimeSourceKind::Dense) => {
                 // A place under an optional member is guarded by a presence
                 // FR-230 does not yet give S3 a reading of (STD-493 item
@@ -4809,17 +4822,15 @@ fn prepare_models(
             )
         })
         .collect();
-    let timed_models: Vec<(&str, &AdmittedModel)> = inputs
-        .time_sources
-        .iter()
-        .filter_map(|source| {
-            inputs
-                .models
-                .iter()
-                .find(|model| source.times(model))
-                .and_then(|model| model.alias().map(|alias| (alias, model)))
-        })
-        .collect();
+    let mut timed_models: Vec<(&str, &AdmittedModel)> = Vec::new();
+    for source in inputs.time_sources {
+        let model = timed_model_of(source, inputs.models, inputs.exact).map_err(stopped)?;
+        if let Some((alias, model)) =
+            model.and_then(|model| model.alias().map(|alias| (alias, model)))
+        {
+            timed_models.push((alias, model));
+        }
+    }
     let declaration_owners: BTreeMap<String, String> = declarations
         .iter()
         .map(|form| {
@@ -4830,7 +4841,8 @@ fn prepare_models(
         .collect::<Result<_, SemanticCheckRefusal>>()?;
     let mut models = Vec::new();
     for source in inputs.time_sources {
-        let Some(model) = inputs.models.iter().find(|model| source.times(model)) else {
+        let Some(model) = timed_model_of(source, inputs.models, inputs.exact).map_err(stopped)?
+        else {
             continue;
         };
         let declarations: Vec<&TimedDeclaration> = declarations
@@ -4850,7 +4862,7 @@ fn prepare_models(
                 })
             })
             .collect();
-        let clocks = clocks_of(model);
+        let clocks = clocks_of(model).map_err(stopped)?;
         // The `Clock` parameters some postcondition of their operation
         // resets, by the operation's key and the parameter's name.
         let operation_resets: BTreeSet<(DeclarationKey, String)> = state_clauses

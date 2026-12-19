@@ -775,7 +775,10 @@ fn scope(
         &declarations.models,
         &declarations.time_sources,
         &declarations.package_name,
+        bounds,
+        storage,
     )
+    .map_err(stopped)?
     .with_clock_reading(
         declarations
             .clock_reading
